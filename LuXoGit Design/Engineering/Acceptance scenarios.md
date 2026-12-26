@@ -91,6 +91,15 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | S3 | Commit a single line from a file with two hunks. Check the commit and reopen Changes. | Only the chosen line enters the commit. The remaining lines stay unstaged and the second hunk survives unchanged. |
 | S4 | Save a conflict resolution and stage only some of its lines. Stage the rest using a file drop. | Finishing is blocked until the complete resolution is staged. Reopening the editor restores all saved text. |
 
+## Repository tabs
+
+| ID | Set up and act | Pass condition |
+| --- | --- | --- |
+| R1 | Open two repositories, choose one again, open a linked worktree, then switch with the keyboard. | Each worktree has one tab. The active branch, history selection and toolbar belong to that worktree. |
+| R2 | Partially stage a file and write a summary. Switch tabs, check out another branch there and return. | Staged and unstaged diffs, summary, selected file and branch are unchanged in the first tab. |
+| R3 | Type into a conflict draft. Complete a clean merge in another tab. Return to the draft and undo an edit. Close and reopen the first tab. | The original merge remains pending with its own inputs and undo history. Its branch is unchanged. The other tab shows the completed merge. |
+| R4 | Open more repositories than fit, then close the active tab and the remaining tabs. | The selected tab scrolls into view. Closing the active tab focuses a neighbor. Closing the last tab opens the picker. |
+
 ## Evidence to retain
 
 Record the build, Git version, platform, fixture, before and after IDs, unexpected paths and the first screen where the user’s expectation diverged from Git. Attach a redacted screenshot only if it explains a layout or wording problem.

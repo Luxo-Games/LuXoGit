@@ -38,6 +38,7 @@ tags:
 | D25 | Close the conflict editor after a successful save. | Open the saved file in Changes and use the standard [[Commit panel]] to stage, review the message and finish. Keep the saved version available for editing. See M11 and M12 in [[Acceptance scenarios]]. |
 | D26 | Stage and unstage by dragging a file or choosing a hunk or line in the diff. | Show partially staged files in both lists in the [[Commit panel]]. Preserve unstaged edits when committing. |
 | D27 | Complete a clean merge on the initial confirmation. | Retain the [[Merge preview]] and skip the additional commit step for clean merges. A conflict still pauses for D25. |
+| D28 | Give each open repository its own tab above the toolbar. | Preserve selection, staged changes and unsaved drafts across [[Workspace layouts#Repository tabs]]. Bind every operation to its original worktree. |
 
 ## Proposed defaults
 

@@ -7,7 +7,7 @@ tags:
 
 # Visual identity
 
-**The cup with two leaves is LuXoGit’s logo.** Use the supplied artwork beside the name in this vault. In the desktop toolbar the cup stands alone beside the repository picker.
+**The cup with two leaves is LuXoGit’s logo.** Use the supplied artwork beside the name in this vault. In the desktop workspace the cup stands at the left of the [[Workspace layouts#Repository tabs|repository tabs]].
 
 ![[Cup palette.svg]]
 

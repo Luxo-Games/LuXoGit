@@ -20,6 +20,10 @@ Open the [partial staging example](../Prototype/LuXoGit.html#stage) or choose **
 
 Try clicking the added Print line. The file now appears in both lists with a **Partial** label. Select the **Staged** copy to compare the last commit with the index. Select the **Unstaged** copy to compare the index with the working copy. A regular **Commit** records only the staged snapshot. Other edits stay available for the next commit.
 
+![[Partial staging.png]]
+
+In this example, Print is already staged. The first hunk still contains the removal of Export and the addition of Share. The second hunk contains both keyboard shortcuts. Switching [[Workspace layouts#Repository tabs|repository tabs]] preserves these choices.
+
 Context lines stay read-only. Keep the diff near the edited hunk and switch groups when the last change leaves the selected side. If the underlying comparison changes elsewhere, refresh the diff before applying a selection.
 
 ## Finish the Folio merge

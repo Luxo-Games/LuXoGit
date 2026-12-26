@@ -77,6 +77,12 @@ A `MergePlan` holds the repository and worktree identities, checked-out ref, des
 
 Use the same Git settings and supported merge strategy for forecast and execution. If behavior depends on an unsupported driver, operation or configuration, explain the limit and offer inspection. Never assume a clean forecast guarantees the actual result.
 
+## Repository tabs
+
+Use the canonical repository and worktree identities to look up an existing tab. Different linked worktrees can share an object database while having separate working files, index and checked-out branches. Bind reads, writes and completion events to that identity and a session generation. Never apply a late result to whichever tab happens to be visible.
+
+Keep the selected revision, scroll position, file and diff scope, commit message and active editor state with the tab. On return, refresh the observed Git state before enabling writes. If a paused operation or file changed elsewhere, protect the draft and follow [[Recovery and interruption]]. Closing a tab releases its views. Retain draft recovery data and surface any running operation before closing the application.
+
 ## Partial staging
 
 Pin the worktree, path, mode and compared versions when building the [[Commit panel]] diff. For ordinary text, apply selected edits from index to disk to the index only. For unstaging, reverse the selected edits from the HEAD-to-index comparison. Use the original bytes and positions, preserving line endings and the final newline. Validate the current index and file before writing. Refresh both comparisons afterward. The same text at another position must never be treated as the selected line. See [Git’s patch selection model](https://git-scm.com/docs/git-add).

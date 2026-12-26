@@ -21,6 +21,18 @@ Open [LuXoGit.html](../Prototype/LuXoGit.html) in a browser. This offline mockup
 
 The sample resets on reload. The standalone preview keeps graph preferences in browser storage when available. The file contents, conflict choices and remote responses are illustrative. See [[The Folio merge]] for the corresponding Git exercise.
 
+## Repository tabs
+
+The strip above the [[Top toolbar]] shows one tab for each open repository. The active tab has a teal edge. An amber dot marks local changes and a diamond marks a paused operation. Hover or focus the tab to read the status. The toolbar acts on the active repository and its checked-out branch.
+
+- **Switch** by clicking a tab. With a tab focused, use Left and Right to cycle or Home and End to jump to the first or last tab. The selected tab stays visible as the strip narrows.
+- **Open** with **+**. The prototype starts with Folio and Atlas and also offers Lumen and Orbit. Choosing an open repository focuses its tab. In the Rust client the picker should also offer local folders and recent worktrees. Show enough of the parent path to distinguish matching names.
+- **Close** with **×**, a middle click or Delete on a focused tab. Closing the active tab selects its neighbor. Closing the last one opens the repository chooser. Closing a tab must never abort a merge, discard a draft or change a branch. Reopen a closed sample with **+** to resume it until the mockup reloads.
+
+Try [partial staging in Folio](../Prototype/LuXoGit.html#stage). Stage one line, enter a summary and switch to Atlas. Check out `feature/pins` there and return to Folio. The selected file, its two diffs and the summary are still in place. A draft in the [[Conflict editor]] also retains its text, line choices and undo history.
+
+Keep the checked-out branch, selected commit, history position, Tree or List choice, [[Commit panel]] and pending operation independent per worktree. Share graph columns, date format, curves, row height and lane spacing across tabs.
+
 ## Browse history
 
 ![[Browse history.svg]]

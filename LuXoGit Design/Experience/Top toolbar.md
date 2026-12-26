@@ -20,7 +20,7 @@ Keep **Pull**, **Push**, **Stash** and **Pop** visible at the top. Each has an i
 | **Stash** | Review the changes to set aside, add a message and choose whether to include untracked files. | Include tracked staged and unstaged edits by default. Keep ignored files out. Show what remains on disk. |
 | **Pop** ▾ | Open the stash picker with the newest entry selected. | Verify the entry, destination and local edits before applying it. Offer **Apply** to keep a copy. |
 
-The branch picker beside the repository name identifies the working branch. Selecting `feature/share` in history leaves `main` checked out. In this example, **Push** still starts with `main → origin/main`. For tracking details, open the picker or focus a [[Branch indicators|branch label]].
+The branch picker below the [[Workspace layouts#Repository tabs|repository tabs]] identifies the working branch. Selecting `feature/share` in history leaves `main` checked out. In this example, **Push** still starts with `main → origin/main`. For tracking details, open the picker or focus a [[Branch indicators|branch label]].
 
 ## Right end of the bar
 
@@ -43,7 +43,7 @@ This example adds two illustrative stashes to Folio. **Pop onto main** names the
 
 ## Small windows and feedback
 
-Shorten the repository name first. On very narrow windows wrap to a second row before hiding the four priority actions. Give every icon a keyboard focus state, tooltip and accessible name.
+Scroll the repository tabs horizontally when needed. On very narrow windows wrap the toolbar to a second row before hiding the four priority actions. Give every icon a keyboard focus state, tooltip and accessible name.
 
 A clean repository needs no status strip. During a command, show progress beside the action and disable incompatible commands with a reason. Show missing upstream setup or “No saved stashes” in the relevant menu. Keep errors visible until the user can act on them. Refresh after success, cancellation or error. If a push loses its connection, check the remote before offering another attempt.
 
