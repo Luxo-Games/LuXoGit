@@ -32,7 +32,7 @@ Block when the worktree is dirty, a different operation is running, the base can
 
 The [[Conflict editor]] shows **Rebased so far** and **Commit being replayed**, plus the original change and editable result. In Folio’s second step the first side has Print and the second has Share. Keep both in the result. The progress header reads **Rebase · 2 of 2**.
 
-- **Continue rebase** resumes after the current resolution has been staged and reviewed.
+- **Save result** closes the editor. Stage the file in the [[Commit panel]] and choose **Continue rebase** to resume the replay.
 - **Skip commit…** identifies the exact patch being omitted and requires confirmation.
 - **Abort rebase…** warns about resolution work that will be discarded, then asks Git to restore the branch from before the replay. If checkout happened separately, the user remains on that checked-out branch.
 

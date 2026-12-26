@@ -19,7 +19,7 @@ The blue row shows the selected commit on `feature/share`. The green checkmark i
 
 **History**　[[History and files]] · [[Graph columns]] · [[Branch indicators]] · [[File list]]
 
-**Actions**　[[Top toolbar]] · [[Checkout]] · [[Drag and drop]]
+**Actions**　[[Top toolbar]] · [[Checkout]] · [[Drag and drop]] · [[Commit panel]]
 
 **Integration**　[[Merge preview]] · [[Rebase preview]] · [[Conflict editor]] · [[Recovery and interruption]]
 

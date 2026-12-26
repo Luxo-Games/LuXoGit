@@ -43,7 +43,7 @@ items = ["Open", "Save", "Print", "Share"]
 compact = false
 ```
 
-Review, save and stage the file. The two new Rust files were merged automatically. Review those files too.
+Choose **Save result** to close the editor. In [[Commit panel|Changes]], stage the toolbar file alongside the two Rust files Git merged automatically. Check all three diffs, review the message and choose **Finish merge**.
 
 ## 4 · Check the outcome
 

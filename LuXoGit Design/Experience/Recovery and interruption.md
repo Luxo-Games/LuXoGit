@@ -15,7 +15,7 @@ The word **Cancel** is useful while the preview is open. It becomes misleading o
 | Opened a preview | No branch, index or working file changed by the gesture | Cancel or refresh |
 | Started a two-head merge | Merge in progress, possibly with unmerged files | Resume review, resolve or inspect abort options |
 | Edited a draft | Unsaved changes in this window | Undo, save, export or explicitly discard |
-| Saved a result | Working file changed, index may still be unmerged | Compare with disk, stage or continue editing |
+| Saved a result | The editor closed and selected the working file in Changes. The index may still be unmerged. | Review, stage or reopen via **Edit result** in the [[Commit panel]] |
 | Staged a result | Index contains a resolution | Review the staged patch and any later disk edits |
 | Finished a merge or fast-forward | Branch moved | Inspect the old and new tips. Offer recovery guidance. |
 

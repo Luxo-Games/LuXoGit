@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="686" viewBox="0 0 1200 686" role="img" aria-labelledby="title description">
   <title id="title">LuXoGit · Folio · Resolve a toolbar conflict</title>
-  <desc id="description">Full files on main and feature/share are aligned side by side. The two checked changes contribute Print and Share to one editable toolbar array below. Save the draft before staging it.</desc>
+  <desc id="description">Full files on main and feature/share are aligned side by side. The two checked changes contribute Print and Share to one editable toolbar array below. Save result closes the editor and opens Changes for staging.</desc>
   <rect x="0" y="0" width="1200" height="686" rx="12" fill="#171a21"/>
   <clipPath id="window"><rect width="1200" height="686" rx="12"/></clipPath>
   <g clip-path="url(#window)">
@@ -133,10 +133,8 @@
   <rect x="253" y="601" width="947" height="84" fill="#1c2028" rx="0" stroke="none"/>
   <rect x="253" y="601" width="947" height="1" fill="#343e4a" rx="0" stroke="none"/>
   <text x="279" y="649" fill="#a3afc0" font-family="'Segoe UI', sans-serif" font-size="15.5" font-weight="500" text-anchor="start">Unsaved draft</text>
-  <rect x="845" y="624" width="138" height="36" fill="#42d7b6" rx="5" stroke="none"/>
-  <text x="914" y="647" fill="#0c2622" font-family="'Segoe UI', sans-serif" font-size="15.2" font-weight="600" text-anchor="middle">Save result</text>
-  <rect x="995" y="624" width="174" height="36" fill="#202832" rx="5" stroke="#424e5b"/>
-  <text x="1082" y="647" fill="#c8cfd9" font-family="'Segoe UI', sans-serif" font-size="15.2" font-weight="500" text-anchor="middle">Stage resolution</text>
+  <rect x="1031" y="624" width="138" height="36" fill="#42d7b6" rx="5" stroke="none"/>
+  <text x="1100" y="647" fill="#0c2622" font-family="'Segoe UI', sans-serif" font-size="15.2" font-weight="600" text-anchor="middle">Save result</text>
   </g>
   <rect x="0.5" y="0.5" width="1199" height="685" rx="11.5" fill="none" stroke="#303641" stroke-width="1"/>
 </svg>

@@ -14,9 +14,10 @@ Open a repository to see its branches and history. Select a commit to see what c
 Open [LuXoGit.html](../Prototype/LuXoGit.html) in a browser. This offline mockup simulates Git actions using the fictional Folio history. It never reads or changes a repository.
 
 1. Drag **feature/share** onto the **main** label in history or the sidebar. Choose **Merge feature/share into main…**. Dropping on the commit subject instead compares the two snapshots.
-2. Check the two incoming commits and three changed files. Choose **Start merge**. Select the incoming line and choose **Combine items** in the [[Conflict editor]]. Review the editable result, then choose **Save result → Stage resolution → Finish merge**. Read the new commit’s two parents and the combined toolbar diff.
-3. Use **More (⋯) → Reset sample repository** to start again. Repeat the drop and choose **Rebase**. This time the preview asks to check out `feature/share` before replaying its two commits on `main`.
-4. Double-click a branch to check it out, or right-click a commit to see the actions for that revision. For keyboard access, focus a branch, press **Shift+F10** and choose **Branch actions with…**.
+2. Check the two incoming commits and three changed files. Choose **Start merge**. Select the incoming line and choose **Combine items** in the [[Conflict editor]]. **Save result** closes the editor and takes you to Changes.
+3. In the [[Commit panel]], review the toolbar diff. Choose **Stage** next to the file, check the message and select **Finish merge**. Inspect the new commit’s two parents and combined toolbar diff.
+4. Use **More (⋯) → Reset sample repository** to start again. Repeat the drop and choose **Rebase**. This time the preview asks to check out `feature/share` before replaying its two commits on `main`.
+5. Double-click a branch to check it out, or right-click a commit to see the actions for that revision. For keyboard access, focus a branch, press **Shift+F10** and choose **Branch actions with…**.
 
 The sample resets on reload. The standalone preview keeps graph preferences in browser storage when available. The file contents, conflict choices and remote responses are illustrative. See [[The Folio merge]] for the corresponding Git exercise.
 
@@ -98,8 +99,8 @@ The extra rows below `origin/stable` are sample commits added to show the effect
 
 - **Layout** sits between Find and More. Choose **Beside**, **Below** or **Hide details** and toggle the sidebar independently. Remember the preferred split, sidebar state and pane sizes per repository.
 - **Small windows** fold the sidebar first, then hide optional columns. If neither split leaves a readable diff, open details in a drawer. Escape returns focus to the selected commit.
-- **Conflict resolution** replaces the graph and inspector with the [[Conflict editor]]. Restore the saved arrangement after review or abort.
+- **Changes** shows the file diff with the [[Commit panel]] on the right. **Save result** closes the [[Conflict editor]] and selects the file here. Restore the saved graph arrangement when returning to History.
 
 ## Layout references
 
-[GitKraken’s interface guide](https://help.gitkraken.com/gitkraken-desktop/interface/) inspired the branch navigation and right-hand inspector. [SourceGit](https://github.com/sourcegit-org/sourcegit) inspired the compact history and lower review pane. Both arrangements use LuXoGit’s [[Visual identity|cup and branch colors]].
+[GitKraken’s interface guide](https://help.gitkraken.com/gitkraken-desktop/interface/) inspired the branch navigation, right-hand inspector and shared staging and commit panel. [SourceGit](https://github.com/sourcegit-org/sourcegit) inspired the compact history and lower review pane. Both arrangements use LuXoGit’s [[Visual identity|cup and branch colors]].

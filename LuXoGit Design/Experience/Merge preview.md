@@ -41,8 +41,8 @@ Multiple best bases require Git’s merge calculation. Hide the single-base file
 
 **Fast-forward main** performs the approved branch movement immediately. Show the old and new IDs. There is no later commit step.
 
-**Start merge** updates the index and working tree. Keep `main` at its old tip while the user reviews. If Git reports unmerged entries, open [[Conflict editor]]. Otherwise, go straight to **Review staged result**. The actual index takes precedence over the forecast.
+**Start merge** updates the index and working tree. Keep `main` at its old tip while the user reviews. If Git reports unmerged entries, open [[Conflict editor]]. Saving returns to [[Commit panel|Changes]] with the saved path awaiting staging. A clean two-parent merge opens Changes directly with the merged files staged. The actual index takes precedence over the forecast.
 
-**Create merge commit** shows the message, target, two expected parents and complete staged diff. Require review of any unexpected path and block while unmerged entries, unsaved drafts or unexplained file changes remain. After success, focus the new commit and link to both parents.
+**Finish merge** in the [[Commit panel]] records the reviewed message, target, two expected parents and staged snapshot. Require review of any unexpected path and block while unmerged entries, unsaved drafts or unexplained file changes remain. After success, focus the new commit and link to both parents.
 
 **Cancel** closes an untouched preview. After a merge has begun use [[Recovery and interruption#Abort an active merge|Abort merge]] with an explicit warning. Completed operations have their own recovery rules.

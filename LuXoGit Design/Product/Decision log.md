@@ -35,6 +35,7 @@ tags:
 | D22 | Make the horizontal distance between branch lanes adjustable. | Expose [[Workspace layouts#Lane spacing]] independently of curve style and row height. See G26 in [[Acceptance scenarios]]. |
 | D23 | Compare both full files side by side above an editable merged file. | In the [[Conflict editor]], each conflicting line toggles independently. Preserve manual edits across line choices. See M10 in [[Acceptance scenarios]]. |
 | D24 | Use the same checkmark for the checked-out branch in history and the sidebar. | Keep selection independent. In detached mode clear both checkmarks and show the commit ID in the picker. See [[Branch indicators]]. |
+| D25 | Close the conflict editor after a successful save. | Open the saved file in Changes and use the standard [[Commit panel]] to stage, review the message and finish. Keep the saved version available for editing. See M11 and M12 in [[Acceptance scenarios]]. |
 
 ## Proposed defaults
 
