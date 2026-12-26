@@ -7,9 +7,9 @@ tags:
 
 This vault describes the design of LuXoGit, a Git client built in Rust. Follow branch history, select a commit to inspect its files, or drop one branch on another to choose a merge or rebase.
 
-![[Full workspace.svg]]
+![[Full workspace 2x.png]]
 
-The blue row shows the selected commit on `feature/share`. The green checkmark identifies `main`, the branch still checked out. [[Workspace layouts#Browse history|Hide the inspector]] to give the graph more room.
+Click the amber **Working Changes** row to open the [[Commit panel]] alongside the graph. The blue row shows the selected commit on `feature/share`. The green checkmark identifies `main`, the branch still checked out. [[Workspace layouts#Browse history|Hide the inspector]] to give the graph more room.
 
 [[Workspace layouts|Explore layouts]]　·　[[Workspace layouts#Repository tabs|Switch repositories]]　·　[[Workspace layouts#Graph curves|Choose graph curves]]　·　[[Workspace layouts#Commit row height|Adjust row height]]　·　[[Merge walkthrough.canvas|Walk through a merge]]　·　[[The Folio merge|Read the example]]
 

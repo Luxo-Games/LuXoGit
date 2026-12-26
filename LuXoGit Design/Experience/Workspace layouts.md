@@ -11,7 +11,9 @@ Open a repository to see its branches and history. Select a commit to see what c
 
 ## Try the mockup
 
-Open [LuXoGit.html](../Prototype/LuXoGit.html) in a browser. This offline mockup simulates Git actions using the fictional Folio history. It never reads or changes a repository.
+Open [LuXoGit.html](../Prototype/LuXoGit.html) in a browser. Folio starts with three sample changes and one staged file. Click [[Commit panel#Working Changes|Working Changes]] in the graph to prepare a commit. This offline mockup simulates Git actions and never reads or changes a repository.
+
+For the merge walkthrough, [start with a clean Folio checkout](../Prototype/LuXoGit.html#history).
 
 1. Drag **feature/share** onto the **main** label in history or the sidebar. Choose **Merge feature/share into main…**. Dropping on the commit subject instead compares the two snapshots.
 2. Check the two incoming commits and three changed files. Choose **Start merge**. Select the incoming line and choose **Combine items** in the [[Conflict editor]]. **Save result** closes the editor and takes you to Changes.
@@ -71,7 +73,7 @@ Use the arrow keys to preview a style and Enter to keep it, or click a style dir
 
 With the sidebar and inspector open, the full workspace shows 24 compact rows, rounded turns and all four default data columns. Select `feature/share` to inspect Leo Rossi’s commit, then choose `config/toolbar.toml` to see where he added **Share**. The green checkmark stays on `main`.
 
-[[Full workspace.svg|Open the full layout]]　·　[[Full workspace 2x.png|View the high-resolution PNG]]
+[[Full workspace.svg|Open the clean layout]]　·　[[Full workspace 2x.png|See the graph with local edits]]
 
 ### Narrower window
 
@@ -112,7 +114,7 @@ The extra rows below `origin/stable` are sample commits added to show the effect
 
 - **Layout** sits between Find and More. Choose **Beside**, **Below** or **Hide details** and toggle the sidebar independently. Remember the preferred split, sidebar state and pane sizes per repository.
 - **Small windows** fold the sidebar first, then hide optional columns. If neither split leaves a readable diff, open details in a drawer. Escape returns focus to the selected commit.
-- **Changes** shows the file diff with the [[Commit panel]] on the right. **Save result** closes the [[Conflict editor]] and selects the file here. Restore the saved graph arrangement when returning to History.
+- **Working Changes** opens the [[Commit panel]] on the right. Keep the graph visible while staging files or writing the message. Selecting a file opens its diff in the center. **Save result** closes the [[Conflict editor]] and selects the saved file directly. Restore the saved graph arrangement when returning to History.
 
 ## Layout references
 

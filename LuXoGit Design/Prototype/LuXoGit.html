@@ -144,7 +144,7 @@
       <div class="lx-rows" role="list"></div>
     </div>
 </main><aside class="inspector" aria-label="Commit details"></aside>
-<main class="changes" aria-label="Changes" hidden></main></div>
+<section class="changes" id="working-panel" aria-label="Changes" hidden></section></div>
 <section class="settings" aria-label="Layout" hidden>
 <div class="flex"><h2>Layout</h2><button class="dismiss cursor-interaction" data-act="layout" aria-label="Close layout">×</button></div>
 <div class="flex"><label><input id="railcheck" type="checkbox" class="cursor-interaction" checked> Sidebar</label>
@@ -682,9 +682,49 @@
 #luxo-spacing .busy button:disabled{opacity:.52}
 #luxo-spacing .busy .repo,#luxo-spacing .busy .branchpick{opacity:1}
 #luxo-spacing .desk.reviewing{grid-template-columns:var(--side) minmax(0,1fr);grid-template-areas:"rail changes";grid-template-rows:auto}
+/* Working Changes is a selectable row in the graph, never a Git ref. */
+#luxo-spacing .work-row{height:var(--pitch);background:#212228}
+#luxo-spacing .work-row button{
+  display:grid;grid-template-columns:var(--refs) var(--lanes) minmax(0,1fr);
+  width:100%;height:100%;align-items:center;padding:0 var(--gap);border-radius:0;
+  white-space:nowrap;font-size:var(--graph-font);font-weight:600;color:var(--amber);text-align:left;
+}
+#luxo-spacing .work-row button:hover{background:#302e2a}
+#luxo-spacing .work-row button[aria-pressed=true]{background:#373128;color:#ffcf88;box-shadow:inset 2px 0 var(--amber)}
+#luxo-spacing .work-row button:focus-visible{outline-offset:-2px}
+#luxo-spacing .work-row .work-counts{justify-self:end;padding-right:6px;font-size:12px;font-weight:400;color:#d4c6b6}
+#luxo-spacing .work-row .work-title{grid-column:3;padding:0 6px;display:flex;align-items:center;gap:6px;min-width:0}
+#luxo-spacing .work-row .work-title svg{width:15px;height:15px}
+#luxo-spacing .work-row.compact button{font-size:11px}
+#luxo-spacing .work-row.compact .work-counts{grid-area:1/3;font-size:11px;padding:0;justify-self:start}
+#luxo-spacing .work-row.compact .work-title{grid-area:1/1;justify-self:end;padding:0 4px}
+#luxo-spacing .work-row.compact .work-title svg{display:none}
+#luxo-spacing .desk{--commit-width:clamp(300px,28cqw,430px)}
+#luxo-spacing .desk.composing{grid-template-columns:var(--side) minmax(0,1fr) var(--commit-width);grid-template-areas:"rail graph changes"}
+#luxo-spacing .composing .changes{grid-template-columns:minmax(0,1fr)}
+#luxo-spacing .composing .change-bar{border-left:1px solid var(--thin);background:var(--sheet);gap:7px;padding:7px 12px}
+#luxo-spacing .composing .change-bar .mono{display:none}
+#luxo-spacing .change-bar .close-panel{margin-left:auto;padding:5px;display:flex}
+#luxo-spacing .change-bar .close-panel svg{width:16px;height:16px}
+#luxo-spacing .change-bar .back-graph{padding:6px 9px;color:var(--teal);font-size:13px;white-space:nowrap}
+#luxo-spacing .composing .back-graph{display:none}
+#luxo-spacing .reviewing .close-panel{display:none}
+#luxo-spacing .change-group .clean-actions{padding:8px 6px;display:flex;flex-wrap:wrap;gap:5px}
+@container (max-width:940px){
+  #luxo-spacing .desk{--commit-width:286px}
+}
+@container (max-width:660px){
+  #luxo-spacing .desk.composing{grid-template-columns:minmax(0,1fr);grid-template-areas:"graph" "changes"}
+  /* Match the stacked diff height so a second click stays on the same filename. */
+  #luxo-spacing .desk{--short-graph:min(250px,7 * var(--pitch))}
+  #luxo-spacing .composing .lx-history{height:var(--short-graph)}
+  #luxo-spacing .reviewing .change-view{height:calc(51px + var(--short-graph))}
+  #luxo-spacing .composing .changes{min-height:0;border-top:1px solid var(--edge)}
+  #luxo-spacing .composing .change-bar{border-left:0}
+}
 #luxo-spacing .desk.reviewing .rail{max-height:none}
-#luxo-spacing .changes{grid-area:changes;display:grid;grid-template-columns:minmax(0,1fr) clamp(300px,28cqw,430px);grid-template-rows:auto 1fr;min-width:0;min-height:calc(var(--deskH) + 50px)}
-#luxo-spacing .change-bar{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:8px 14px;min-height:48px;background:#1a1e26;border-bottom:1px solid var(--thin);flex-wrap:wrap}
+#luxo-spacing .changes{grid-area:changes;display:grid;grid-template-columns:minmax(0,1fr) var(--commit-width);grid-template-rows:auto 1fr;min-width:0;min-height:calc(var(--deskH) + 50px)}
+#luxo-spacing .change-bar{grid-column:1/-1;display:flex;align-items:center;gap:12px;padding:8px 14px;min-height:50px;background:#1a1e26;border-bottom:1px solid var(--thin);flex-wrap:wrap}
 #luxo-spacing .change-bar h2{display:flex;align-items:center;gap:8px;font-size:14px;overflow-wrap:anywhere}
 #luxo-spacing .change-bar h2 svg{color:var(--teal)}
 #luxo-spacing .change-bar .mono{font-size:12px;color:var(--hint)}
@@ -797,7 +837,7 @@
 #luxo-spacing .tools .switch-view{color:var(--teal)}
 @container (max-width:940px){
   #luxo-spacing .desk.reviewing:not(.noinfo){grid-template-areas:"rail changes";grid-template-rows:auto}
-  #luxo-spacing .changes{grid-template-columns:minmax(0,1fr) 286px}
+  #luxo-spacing .change-bar .cancel-op{font-size:11px}
   #luxo-spacing .change-bar .mono{display:none}
   #luxo-spacing .change-view .diffline{grid-template-columns:27px 27px 20px minmax(0,1fr) 24px;padding-right:4px}
   #luxo-spacing .hunk{padding-inline:7px;font-size:11.5px}
@@ -1662,11 +1702,25 @@
     }
     return out;
   }
+  // The index and working tree share a path when it is partially staged.
+  const stagedCount=files=>files.filter(f=>inGroup(f,true)).length;
+  function workingRow(available){
+    const files=changeSet().files,total=files.length,staged=stagedCount(files);
+    const counts=total+" file"+(total===1?"":"s")+" · "+staged+" staged";
+    const label="Working Changes · "+counts+" · "+headText();
+    const visibleCounts=available<92?total+" · "+staged+" staged":counts;
+    return '<div role="listitem" class="work-row'+(available<144?' compact':'')+'">'+
+      '<button type="button" class="cursor-interaction" data-act="working" aria-controls="working-panel" aria-pressed="'+(!review.hidden)+'" aria-label="'+esc(label)+'" data-tooltip="'+esc(label)+'">'+
+      '<span class="work-counts">'+visibleCounts+'</span><span class="work-title"><span class="truncate">Working Changes</span>'+icon("Changes")+'</span></button></div>';
+  }
   const checkedBadge='<span class="tick" aria-hidden="true">✓</span>';
   const branchStatus=n=>n===head?' aria-current="true" aria-label="'+esc(n)+', checked out"':' aria-label="'+esc(n==="HEAD"?"Detached HEAD":n)+'"';
   function draw(){
     const w=graphWidth();if(!w)return;
     historyRows=layoutRows();
+    const tip=historyRows.findIndex(r=>r.id===headId());
+    const hasChanges=tip>=0&&changeSet().files.length>0;
+    if(hasChanges)historyRows.splice(tip,0,{id:"working",lane:historyRows[tip].lane,work:true});
     const h=view.height,wide=w>=840,spacing=view.spacing,refWidth=w<390?110:w<570?130:wide?176:138,gap=w<480?4:wide?14:7;
     const maxLane=Math.max(1,...historyRows.map(r=>r.lane)),left=wide?19:14;
     const lanes=left+spacing*maxLane+(wide?20:11);
@@ -1685,11 +1739,18 @@
     slider.value=String(h);lane.value=String(spacing);
     slider.setAttribute("aria-valuetext",h+" pixels");lane.setAttribute("aria-valuetext",spacing+" pixels");
     get("#lx-error").hidden=true;
-    get("#lx-count").textContent=Math.min(historyRows.length,Math.floor(area.clientHeight/h))+" commits in view";
+    const capacity=Math.min(historyRows.length,Math.floor(area.clientHeight/h));
+    get("#lx-count").textContent=(hasChanges&&tip<capacity?capacity-1:capacity)+" commits in view";
     const nodes=new Map(historyRows.map((n,i)=>[n.id,{...n,x:left+n.lane*spacing,y:(i+.5)*h}]));
     const pieces=[],dots=[],html=[];
     for(const [id,r] of nodes){
       const {x,y,color,author}=r;
+      if(r.work){
+        pieces.push('<path d="M'+x+' '+y+' V'+nodes.get(headId()).y+'" stroke="var(--amber)" stroke-dasharray="3 3" stroke-width="1.6"/>');
+        dots.push('<g transform="translate('+x+' '+y+')" stroke="var(--amber)" stroke-width="1.6"><circle r="6.4" fill="var(--surface)"/><path d="M-3.5 0H3.5 M0 -3.5V3.5"/></g>');
+        html.push(workingRow(w-refWidth-lanes-gap*2));
+        continue;
+      }
       for(const parent of r.parents){
         const q=nodes.get(parent);if(!q)continue;
         const b=q.x,v=q.y,dir=Math.sign(b-x),dist=Math.abs(b-x);
@@ -1708,7 +1769,7 @@
         }
         pieces.push(`<path data-child="${id}" data-parent="${parent}" d="${d}" stroke="var(--${dir>0?q.color:color})" fill="none" stroke-width="2" stroke-linecap="round"/>`);
       }
-      const picked=id===focusId,isHead=id===headId(),fill=picked?"var(--chosen)":"var(--surface)",stroke="var(--"+color+")";
+      const picked=review.hidden&&id===focusId,isHead=id===headId(),fill=picked?"var(--chosen)":"var(--surface)",stroke="var(--"+color+")";
       if(isHead||picked)dots.push(`<circle cx="${x}" cy="${y}" r="7" stroke="${stroke}" stroke-width="1.5" fill="${fill}"/>`);
       dots.push(`<circle data-node="${id}" cx="${x}" cy="${y}" r="4.3" stroke="${r.parents.length>1?stroke:fill}" stroke-width="${r.parents.length>1?2:1.2}" fill="${r.parents.length>1?fill:stroke}"/>`);
       const labels=entries().filter(n=>refs[n]===id&&!tags.has(n)&&!(remote(n)&&refs[n.slice(7)]===id));
@@ -1726,13 +1787,15 @@
     const refKey=list.contains(focus)&&focus.dataset.ref, rowKey=list.contains(focus)&&focus.closest("[data-id]")?.dataset.id;
     lines.style.height=historyRows.length*h+"px";lines.setAttribute("width",lanes);lines.setAttribute("height",historyRows.length*h);
     lines.innerHTML=pieces.concat(dots).join("");list.innerHTML=html.join("");
+    if(focus?.dataset.act==="working")get(".work-row button")?.focus({preventScroll:true});
     if(rowKey)(refKey?refButton(refKey):get('[data-id="'+rowKey+'"] .lx-subject'))?.focus({preventScroll:true});
   }
   const refButton=n=>all(".lx-name").find(el=>el.dataset.ref===n)||all(".rail [data-ref]").find(el=>el.dataset.ref===n);
   function showTip(id){
     const i=historyRows.findIndex(r=>r.id===id),h=view.height;
     if(i<0)return;
-    if(i*h<area.scrollTop)area.scrollTop=i*h;
+    const first=historyRows[i-1]?.work?i-1:i;
+    if(first*h<area.scrollTop)area.scrollTop=first*h;
     if((i+1)*h>area.scrollTop+area.clientHeight)area.scrollTop=(i+1)*h-area.clientHeight;
   }
   function toast(msg){
@@ -1807,7 +1870,7 @@
   const review=get(".changes"),historyPane=get(".graph");
   let pending=null,ordinary=null;
   const changeSet=()=>pending||ordinary;
-  const draftMessage=(files,summary="")=>({files,summary,description:"",active:0,indexSide:false,folded:new Set()});
+  const draftMessage=(files,summary="")=>({files,summary,description:"",active:0,indexSide:false,diffOpen:false,folded:new Set()});
   // Store an intermediate snapshot only for a split path. An unchanged resolution
   // can still require an explicit stage to mark the conflict as resolved.
   const partial=f=>f.indexText!==undefined;
@@ -1891,9 +1954,18 @@
   function revealPath(state,f,indexSide){
     state.folded.delete((indexSide?"Staged/":"Unstaged/")+f.path.split("/").slice(0,-1).join("/"));
   }
-  function showChanges(){
+  function showChanges(withDiff=false){
+    const state=changeSet();
+    state.diffOpen=withDiff&&!!state.files.length;
+    if(scope&&!ancestry(refs[scope]).has(headId()))scope="";
     hidePop();hideSettings();notice.hidden=true;smallRail=false;
     review.hidden=false;updateSidebar();shells();renderChanges();
+    if(!state.diffOpen)showTip("working");
+  }
+  function leaveChanges(){
+    if(changeSet().diffOpen)showChanges();
+    else showHistory();
+    (get(".work-row button")||get('.lx-row.picked .lx-subject'))?.focus({preventScroll:true});
   }
   function showHistory(){
     review.hidden=true;review.innerHTML="";smallRail=false;
@@ -1904,9 +1976,10 @@
     const state=changeSet(),{files,summary,description}=state;
     const tree=modeFiles==="tree",op=pending;
     if(!files[state.active])state.active=0;
-    const selectedFile=files[state.active];
+    const selectedFile=state.diffOpen?files[state.active]:null;
     if(selectedFile&&!inGroup(selectedFile,state.indexSide))state.indexSide=!state.indexSide;
     const label=op?op.title:"Changes";
+    const cleanActions='<div class="clean-actions">'+(repoName==="Folio"?btn("try-staging","Try partial staging","subtle"):"")+btn("pop","Open stashes","subtle")+"</div>";
     const parents=op?.kind==="merge"?"Parents · "+op.b.id+" + "+op.a.id:op?.kind==="rebase"?"Step "+op.step+" of "+op.step:"";
     const renderGroup=staged=>{
       const name=staged?"Staged":"Unstaged",entries=files.map((f,i)=>({f,i})).filter(({f})=>inGroup(f,staged));
@@ -1938,16 +2011,18 @@
       const bulk=entries.length>1&&entries.every(({f})=>!f.conflict||f.draft)?
         btn(staged?"unstage-all":"stage-all",staged?"Unstage all":"Stage all",staged?"space":""):"";
       return `<section class="change-group" data-side="${staged?"index":"work"}" aria-label="${name} files"><div class="heading"><strong>${name}</strong>${entries.length}${views}${bulk}</div>
-        ${rows||'<p class="empty">'+(files.length?"Drop files here to "+(staged?"stage":"unstage"):"No "+name.toLowerCase()+" files")+'</p>'}</section>`;
+        ${rows||'<p class="empty">'+(files.length?"Drop files here to "+(staged?"stage":"unstage"):staged?"No staged files":"Working tree clean")+'</p>'}
+        ${!staged&&!files.length?cleanActions:""}</section>`;
     };
     const f=selectedFile,indexSide=state.indexSide,shown=f&&comparison(f,indexSide);
     const scopeLabel=indexSide?"Staged":f?.draft&&!partial(f)?"✓ Saved":"Unstaged";
     const diff=f?`<div class="heading"><strong class="truncate">${esc(f.path)}</strong><span class="diff-scope${indexSide||f.draft?" index":""}">${scopeLabel}</span>${stats(shown)}
         ${f.conflict?btn("resolve:"+state.active,f.draft?"Edit result":"Resolve","subtle"):""}</div>
       <div class="patch">${f.conflict&&!f.draft?'<div class="empty">Resolve this conflict to review the result.</div>':reviewDiff(shown,indexSide)}</div>`:
-      '<div class="empty"><h2>Working tree clean</h2><div class="btnrow">'+(repoName==="Folio"?btn("try-staging","Try partial staging","subtle"):"")+btn("pop","Open stashes","subtle")+'</div></div>';
+      "";
     if(diffOnly){
-      get(".change-view").innerHTML=diff;
+      const view=get(".change-view");
+      view.hidden=false;view.innerHTML=diff;
       for(const row of all(".change-group .file-row")){
         const side=row.closest(".change-group").dataset.side==="index";
         row.classList.toggle("selected",side===indexSide&&row.querySelector(".path-button").dataset.act==="review:"+state.active);
@@ -1956,10 +2031,12 @@
     }
     const commitLabel=!op?"Commit":op.kind==="pick"?"Continue cherry-pick":op.kind==="rebase"?"Continue rebase":op.kind==="squash"?"Create squash commit":"Finish merge";
     review.innerHTML=`<div class="change-bar">
+        ${btn("back-graph","← Graph","back-graph","Back to graph")}
         <h2>${icon("Branch")}${esc(label)}</h2><span class="mono">${parents}</span>
         ${op?btn("abort-op","Abort "+esc(op.verb),"subtle space cancel-op"):""}
+        ${btn("close-panel",icon("Close"),"close-panel","Close commit panel")}
       </div>
-      <section class="change-view" aria-label="File diff">${diff}</section>
+      <section class="change-view" aria-label="File diff"${state.diffOpen?"":" hidden"}>${diff}</section>
       <aside class="commit-panel" aria-label="Commit panel">
         ${renderGroup(false)}${renderGroup(true)}
         <div class="commit-fields">
@@ -1974,11 +2051,12 @@
     body.value=description;
     subject.oninput=()=>{state.summary=subject.value;updateCommitState()};
     body.oninput=()=>{state.description=body.value};
+    if(!state.diffOpen)draw();
     updateCommitState();
   }
   function updateCommitState(){
     const {files,summary}=changeSet();
-    const staged=files.filter(f=>inGroup(f,true)).length;
+    const staged=stagedCount(files);
     const split=files.filter(partial).length;
     const unresolved=files.some(f=>f.conflict&&!f.draft);
     const remaining=files.filter(f=>!f.staged);
@@ -2002,8 +2080,11 @@
     const count=working.length;
     pruneCleanFiles();
     if(count!==working.length)updateSidebar();
+    if(!state.files.length){showChanges();return}
     renderChanges();
-    get(".selected .move")?.focus({preventScroll:true});
+    const destination=staged?"index":"work";
+    const moved=get('[data-side="'+destination+'"] [data-act="review:'+state.active+'"]');
+    (get(".selected .move")||moved||get(".work-row button"))?.focus({preventScroll:true});
   }
   function finishReview(){
     if(!updateCommitState())return;
@@ -2029,9 +2110,10 @@
       dialog("Open "+label+"?","<p>This replaces the current Folio simulation, including its local changes and message. Layout settings stay in place.</p>",[cancel,["Start example",launch]]);
     }else launch();
   }
-  function tryStaging(){
+  function tryStaging(fromGraph=false){
     startSample("partial staging",()=>{
-      closeDialog();resetSample();
+      if(!shade.hidden)closeDialog();
+      resetSample();
       const source=[
         "fn toolbar(ui: &mut Toolbar) {",'    ui.add("Open");','    ui.add("Save");','    ui.add("Export");',
         '    ui.add("Close");',"}","","fn shortcuts(keys: &mut Keymap) {",
@@ -2045,7 +2127,7 @@
       working.push(file("src/toolbar.rs",source.join(nl),next.join(nl)),
         file("theme/toolbar.css","",[".toolbar {","    gap: 8px;","}"].join(nl)),
         {...file("docs/keys.md","Ctrl+S · Save","Ctrl+S · Save"+nl+"Ctrl+P · Print"),staged:true});
-      redraw();showChanges();
+      redraw();if(!fromGraph)showChanges(true);
     });
   }
   function tryCleanMerge(){
@@ -2242,7 +2324,7 @@
     function abort(){
       const exit=()=>{
         closeDialog();leave();
-        if(returning){showChanges();return}
+        if(returning){showChanges(pending.diffOpen);return}
         pending=null;showHistory();toast("Simulation aborted · Branches unchanged");
       };
       if(box.value===textOf(original)){exit();return}
@@ -2274,7 +2356,7 @@
         case "save":{
           if(!issue.draft||issue.newText!==box.value){issue.staged=false;delete issue.indexText;pending.indexSide=false}
           issue.newText=box.value;issue.draft=draft;pending.active=index;pending.folded.clear();
-          leave();showChanges();
+          leave();showChanges(true);
           get(".selected .move")?.focus({preventScroll:true});
           break;
         }
@@ -2312,6 +2394,7 @@
     if(!viewer)return;
     const {history}=viewer;
     parkViewer();viewer=null;renderTabs();
+    if(!history&&!changeSet().files.length)showChanges();
     if(restore)get(history?'.inspector .file.mark':'.change-group .selected .path-button')?.focus({preventScroll:true});
   }
   function requestFileClose(){
@@ -2347,7 +2430,7 @@
     revealPath(ordinary,f,false);
     viewer.original=fileText(path);
     viewer.saved=box.value;
-    parkViewer();updateSidebar();renderChanges();mountViewer();
+    parkViewer();redraw();renderChanges();mountViewer();
     viewer.box.focus({preventScroll:true});
     viewer.status.textContent="Saved to working copy";
     return true;
@@ -2464,8 +2547,10 @@
   function shells(){
     const off=isSmall()?!smallRail:!sideOn;
     rail.hidden=off;detail.hidden=!review.hidden||position==="hidden";
-    historyPane.hidden=!review.hidden;
-    desk.classList.toggle("reviewing",!review.hidden);
+    const showingDiff=!review.hidden&&!!changeSet().diffOpen;
+    historyPane.hidden=showingDiff;
+    desk.classList.toggle("composing",!review.hidden&&!showingDiff);
+    desk.classList.toggle("reviewing",showingDiff);
     get(".switch-view").hidden=!off&&(!pending||!review.hidden);
     desk.classList.toggle("noside",off);desk.classList.toggle("noinfo",detail.hidden);
     desk.classList.toggle("below",review.hidden&&position==="below");
@@ -2901,7 +2986,7 @@
       else if(!pop.hidden)hidePop(true);
       else if(!settings.hidden)showLayout();
       else if(viewer)requestFileClose();
-      else if(!review.hidden)showHistory();
+      else if(!review.hidden)leaveChanges();
       else if(repoName&&position!=="hidden"){position="hidden";shells();draw()}
       return;
     }
@@ -2931,9 +3016,11 @@
     if(o&&(ev.key==="ContextMenu"||ev.shiftKey&&ev.key==="F10")){
       ev.preventDefault();context(o,pointFor(ev.target));return;
     }
-    if(o&&["ArrowUp","ArrowDown"].includes(ev.key)&&list.contains(ev.target)){
-      ev.preventDefault();const next=historyRows[historyRows.findIndex(r=>r.id===o.id)+(ev.key==="ArrowUp"?-1:1)];
-      if(next){select(next.id);get('[data-id="'+next.id+'"] .lx-subject')?.focus({preventScroll:true})}
+    const onWork=ev.target.dataset.act==="working";
+    if((o||onWork)&&["ArrowUp","ArrowDown"].includes(ev.key)&&list.contains(ev.target)){
+      ev.preventDefault();const next=historyRows[historyRows.findIndex(r=>r.id===(onWork?"working":o.id))+(ev.key==="ArrowUp"?-1:1)];
+      if(next?.work)get(".work-row button").focus();
+      else if(next){select(next.id);get('[data-id="'+next.id+'"] .lx-subject')?.focus({preventScroll:true})}
     }
     if(ev.key==="Enter"&&o?.ref&&!ev.target.closest(".branchpick")){ev.preventDefault();activate(o.ref)}
     if(repoName&&(ev.ctrlKey||ev.metaKey)&&ev.key==="f"){ev.preventDefault();find()}
@@ -2954,7 +3041,7 @@
       const n=Number(get("#stashlist").value),item=stashes[n];
       if(item.files.some(f=>working.some(w=>w.path===f.path))){error("That file already has local changes.");return}
       checkpoint();working.push(...item.files.map(f=>file(f.path,f.old,f.newText)));if(drop)stashes.splice(n,1);
-      closeDialog();updateSidebar();renderChanges();toast((drop?"Popped":"Applied")+" stash on "+headText());
+      closeDialog();redraw();renderChanges();toast((drop?"Popped":"Applied")+" stash on "+headText());
     };
     dialog("Pop onto "+headText(),`<p>Apply keeps a saved copy. Pop removes the entry after restoring its changes.</p><select aria-label="Saved stashes" id="stashlist">${options}</select>`,[cancel,["Apply",()=>apply(false)],["Pop stash",()=>apply(true)]]);
   }
@@ -2962,7 +3049,7 @@
     if(!working.length){dialog("Stash changes","<p>The working tree is clean. Pop a sample stash to try setting changes aside.</p>",[cancel,["Open stashes",()=>stashPicker()]]);return}
     const paths=working.map(f=>f.path).join(", ");
     dialog("Stash changes",`<p>${esc(paths)}</p><input id="stashmsg" aria-label="Stash message" value="${esc(paths)}">`,[cancel,["Stash",()=>{
-      checkpoint();stashes.unshift({msg:get("#stashmsg").value||paths,on:headText(),files:working});working=[];ordinary=draftMessage(working);closeDialog();updateSidebar();renderChanges();toast("Changes stashed");
+      checkpoint();stashes.unshift({msg:get("#stashmsg").value||paths,on:headText(),files:working});working=[];ordinary=draftMessage(working);closeDialog();redraw();renderChanges();toast("Changes stashed");
     }]]);
   }
   // Only an established upstream with a legible destination gets one-click Push.
@@ -3076,9 +3163,18 @@
       case "stash":stash();break;
       case "fetch":toast("Fetched origin · No new commits in this sample");break;
       case "pull":case "push":sync(key==="push");break;
-      case "changes":showChanges();break;
+      case "changes":case "working":
+        showChanges();
+        (get(".work-row button")||get(".close-panel"))?.focus({preventScroll:true});
+        break;
+      case "back-graph":case "close-panel":leaveChanges();break;
       case "try-staging":tryStaging();break;
-      case "review":changeSet().active=Number(arg);changeSet().indexSide=el.closest(".change-group").dataset.side==="index";renderChanges(true);get(".selected .path-button")?.focus({preventScroll:true});break;
+      case "review":{
+        const state=changeSet();
+        state.active=Number(arg);state.indexSide=el.closest(".change-group").dataset.side==="index";
+        state.diffOpen=true;shells();renderChanges(true);
+        el.focus({preventScroll:true});break;
+      }
       case "hunk":case "line":changePatch(key,Number(arg));break;
       case "fold":{
         const {folded}=changeSet();
@@ -3092,7 +3188,7 @@
       case "abort-op":abortReview();break;
       case "more":showPopup(repoName,[
         ["New branch…",()=>makeBranch(focusId),"Branch"],["Merge…",()=>branchPicker("merge")],["Rebase…",()=>branchPicker("rebase")],["Compare…",()=>branchPicker("compare")],null,
-        ...(repoName==="Folio"?[["Try partial staging…",tryStaging,"Changes"],["Try clean merge…",tryCleanMerge,"Branch"],["Try conflict editor…",tryResolver,"Changes"],null]:[]),
+        ...(repoName==="Folio"?[["Try partial staging…",()=>tryStaging(),"Changes"],["Try clean merge…",tryCleanMerge,"Branch"],["Try conflict editor…",tryResolver,"Changes"],null]:[]),
         ["Graph columns…",()=>toggle(true),"Layout"],["Find…",find,"Find"],null,
         !!opUndo&&["Undo last simulated action",undo],["Reset sample repository",resetRepo,"History"]
       ],el);break;
@@ -3194,6 +3290,7 @@
   setupRepository();redraw();
   if(location.hash==="#resolve"||stage.hasAttribute("data-resolve"))tryResolver();
   else if(location.hash==="#stage"||stage.hasAttribute("data-staging"))tryStaging();
+  else if(!location.hash||location.hash==="#working"||stage.hasAttribute("data-working"))tryStaging(true);
   else if(location.hash==="#clean")tryCleanMerge();
   const observer=new ResizeObserver(()=>{
     if(gesture?.dragging||!repoName)return;

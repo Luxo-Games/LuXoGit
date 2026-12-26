@@ -6,11 +6,17 @@ tags:
 
 # Commit panel
 
-Open **Changes** from the sidebar to prepare a commit. Saving a conflict result returns to this same workspace with the saved file selected. The diff fills the center. The right panel holds **Unstaged**, **Staged**, the commit message and the final action. Narrow windows put the panel below the diff.
+## Working Changes
 
-![[Commit panel.png]]
+In the [Folio mockup](../Prototype/LuXoGit.html), select **Working Changes** above `main`. The commit panel opens on the right, with the graph still visible and no file selected. **Changes** in the sidebar opens the same panel. Narrow windows stack the panel below the graph.
 
-Single-click a filename for the diff. Double-click an **Unstaged** file to edit the full working copy in the [[History and files#File viewer|file viewer]]. Double-click **Staged** to inspect the exact contents prepared for the commit.
+![[Working Changes.png]]
+
+The row shows **3 files · 1 staged**. Drag `toolbar.css` to **Staged** and the count changes to **3 files · 2 staged**. You can enter a summary and commit directly from this view.
+
+Select `toolbar.rs` to replace the graph with its diff. Choose **← Graph** or press **Escape** to bring the graph back alongside the panel. Another **Escape** or **×** closes the panel. Selecting a commit returns to its inspector. The commit message and staged selections survive these transitions.
+
+Double-click an **Unstaged** file to edit the full working copy in the [[History and files#File viewer|file viewer]]. Double-click **Staged** to inspect the exact contents prepared for the commit.
 
 ## Stage a file, hunk or line
 
@@ -29,6 +35,8 @@ In this example, Print is already staged. The first hunk still contains the remo
 Context lines stay read-only. Keep the diff near the edited hunk and switch groups when the last change leaves the selected side. If the underlying comparison changes elsewhere, refresh the diff before applying a selection.
 
 ## Finish the Folio merge
+
+![[Commit panel.png]]
 
 1. In [[The Folio merge]], **Save result** closes the editor. The diff shows how the saved toolbar differs from the current branch. The label **✓ Saved** means the file is on disk. Git still has an unresolved index entry.
 2. Drag `config/toolbar.toml` into **Staged** or select **Stage**. Verify that it joins `src/share.rs` and `src/targets.rs`. Git merged those two files automatically. Select any file to inspect its diff. Switch between Tree and [[File list|List]] without changing the selection.

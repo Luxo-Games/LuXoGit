@@ -92,6 +92,9 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | S2 | Stage one addition from a replacement. Compare the two entries for the file. Unstage that line, then stage and unstage a hunk. | The staged view includes only the selected changes. The unstaged view includes the rest. Reversing the action restores the original diff. |
 | S3 | Commit a single line from a file with two hunks. Check the commit and reopen Changes. | Only the chosen line enters the commit. The remaining lines stay unstaged and the second hunk survives unchanged. |
 | S4 | Save a conflict resolution and stage only some of its lines. Stage the rest using a file drop. | Finishing is blocked until the complete resolution is staged. Reopening the editor restores all saved text. |
+| S5 | Open Folio and select Working Changes. Move a file to Staged, switch Tree to List, write a summary and switch repositories. | The row sits above the checked-out tip. The graph stays visible beside the panel. No file is preselected. The count changes from 3 files and 1 staged to 3 files and 2 staged. The summary survives the round trip. |
+| S6 | Select a file, stage a line, then use Back to graph. Press Escape and reopen the row with Enter. Repeat on a narrow window. | Only a file selection replaces the graph with a diff. The panel retains the summary and partial staging. The split path counts once. On small screens the panel sits below the graph. |
+| S7 | Commit a subset from the graph. Stage and commit the remaining edits. Pop a stash and stash it again. | The row follows the new tip after a partial commit, disappears when clean, returns on Pop and disappears after Stash. It has no commit ID and offers no checkout or branch actions. |
 
 ## Repository tabs
 

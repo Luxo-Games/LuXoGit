@@ -12,6 +12,10 @@ Select a commit to inspect one change. Right-click it for [[Checkout|checkout op
 
 ## A stable place to read
 
+When local edits exist, an amber **Working Changes** row sits immediately above the checked-out tip. Its plus marker and dashed connector distinguish it from a commit. Select the row or focus it and press **Enter** to open the [[Commit panel#Working Changes|commit panel]] beside the graph.
+
+Count each changed path once. A partially staged path contributes one file to the total and one to the staged count. After a partial commit the row follows the new tip and shows the remaining files. It disappears when the index and working tree are clean.
+
 Open in [[Workspace layouts#Browse history|History]] with the full graph beside the sidebar. Selecting a commit opens the inspector on the right. It lists changed files until you choose one to read. The [[Workspace layouts#Below the graph|bottom inspector]] gives the diff more width. Closing details returns focus to the same commit.
 
 Use **Layout → [[Workspace layouts#Commit row height|Commit row height]]** to adjust the graph. Keep subjects on a single line. Align the branch label and commit subject with the center of the node. The branch target extends through the height of its row, with no overlap into the next row. Use the full row highlight for selection without changing its height.
