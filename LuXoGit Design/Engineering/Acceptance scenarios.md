@@ -64,6 +64,8 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | T5 | Stash tracked edits and opt in to an untracked file. Insert another stash externally while the picker is open. | Preview lists the saved paths. A stale selector never pops a different entry. Apply retains the entry. A successful Pop removes the selected entry. |
 | T6 | Pop a stash onto conflicting changes in a test fixture. | The stash is retained, conflicts are visible, and the next step offers resolution without repeating Pop. |
 | T7 | With a disposable local remote, try a fast-forward Pull, a diverged Pull and a rejected Push. Select a different branch in the graph first. | Show the actual branch pair. Divergence requires a decision. A rejected push offers comparison and never retries with force. |
+| T8 | Complete the clean merge on main. Select a feature commit and press Push twice. | The toolbar shows origin/main throughout. The first click advances only that remote branch without a dialog. The second reports that it is up to date. |
+| T9 | Check out a branch without an upstream. Open Push, cancel, then publish to an explicit destination. Switch tabs and return. Narrow the window until the destination clips. | Cancelling leaves the remote unchanged. The chosen destination follows the correct branch and worktree. A clipped or ambiguous destination requires a full review before sending. |
 
 ## Merge and recovery
 

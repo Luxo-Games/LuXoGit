@@ -41,6 +41,7 @@ tags:
 | D28 | Give each open repository its own tab above the toolbar. | Preserve selection, staged changes and unsaved drafts across [[Workspace layouts#Repository tabs]]. Bind every operation to its original worktree. |
 | D29 | Drag repository tabs to reorder them. | Keep the active repository selected. Support Shift+Left and Shift+Right in [[Workspace layouts#Repository tabs]]. |
 | D30 | Double-click a file to open the full text over history or the diff. | The [[History and files#File viewer]] edits the working copy and preserves committed and staged snapshots. |
+| D31 | Show the remote and branch directly on Push. | One click pushes to a clear, configured [[Top toolbar#Push destination]]. Ask first if the destination is missing, ambiguous or clipped. Preserve normal rejection handling. |
 
 ## Proposed defaults
 

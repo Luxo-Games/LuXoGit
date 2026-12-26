@@ -39,6 +39,10 @@ Try [Folio](../Prototype/LuXoGit.html). Double-click `toolbar.toml` in the right
 | Unstaged | Current working copy | Start typing directly. |
 | Unresolved conflict | Both inputs and the editable result | Use the [[Conflict editor]] to save the result. |
 
+![[File viewer.png]]
+
+In the [partial staging example](../Prototype/LuXoGit.html#stage), the green marks beside lines 4 and 12 show two unsaved edits to the Print label. The staged version still contains the original label.
+
 **Save** or **Ctrl+S** (**Cmd+S** on macOS) updates only the working copy. Review the new diff in the [[Commit panel]]. Previously staged lines stay staged. If you close a file with unsaved edits, choose **Keep editing**, **Discard edits** or **Save and close**. Switching [[Workspace layouts#Repository tabs|repository tabs]] preserves the draft. Reloading the browser resets all sample files and drafts.
 
 ## Reading the author column

@@ -28,7 +28,7 @@ The laptop indicates where a ref lives. A laptop by itself can also appear when 
 
 Anchor each label to its actual commit. Keep the laptop on the local tip and the avatar on the remote-tracking tip. Read counts from the local branch’s perspective.
 
-- **Ahead 2** — Two commits are local only. Preview the outgoing commits with **Push**.
+- **Ahead 2** — Two commits are local only. Inspect them with **Compare**. [[Top toolbar#Push destination|Push]] sends them immediately when the destination is clear.
 - **Behind 1** — One commit is upstream only. **Pull** shows the incoming change.
 - **2 ahead · 1 behind** — Both tips have unique work. **Compare** shows both sides before choosing merge or rebase.
 - **Unknown** — The upstream is missing or there is insufficient history. Offer **Fetch**. Never substitute zero for an unknown count.

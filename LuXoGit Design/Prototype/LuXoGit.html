@@ -483,6 +483,15 @@
 #luxo-spacing .truncate,#luxo-spacing .lx-name .reftext{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #luxo-spacing .sync{position:absolute;left:50%;transform:translateX(-50%);gap:clamp(1px,1.4cqw,24px)}
 #luxo-spacing .sync .sep{width:1px;height:21px;background:#3a424e}
+#luxo-spacing .push-label{display:flex;align-items:baseline;gap:7px}
+#luxo-spacing .push-target{display:block;color:var(--teal);font-size:12px;max-width:clamp(86px,10cqw,180px);overflow:hidden;text-overflow:ellipsis}
+#luxo-spacing .sheet :is(.push-route,#modalName){overflow-wrap:anywhere;min-width:0}
+#luxo-spacing #push-dest{min-width:0;max-width:73%}
+@container (max-width:1140px){
+  #luxo-spacing .topbar .sync [data-act="push"]{padding-block:3px}
+  #luxo-spacing .push-label{flex-direction:column;line-height:1.15;gap:1px}
+  #luxo-spacing .push-target{font-size:11px;max-width:clamp(64px,10cqw,95px)}
+}
 #luxo-spacing .tools{margin-left:auto;gap:3px}
 #luxo-spacing .tools .layout{font-weight:500;gap:5px}
 #luxo-spacing .desk{display:grid;grid-template-columns:var(--side) minmax(0,1fr) var(--details);grid-template-areas:"rail graph inspect";align-items:stretch}
@@ -1421,7 +1430,7 @@
     [file("src/recent.rs","","open(paths);")],[file("src/main.rs","open();","open(args);")],
     [file("src/main.rs","fn main() {}","fn main() { open(); }")],[file("src/main.rs","","fn main() {}")]
   ];
-  let commits,refs,head,detached,focusId,fileIndex,closed,stashes,working,seq,scope="",modeFiles="tree",position="beside",sideOn=true,smallRail=false,expanded=false;
+  let commits,refs,upstreams,head,detached,focusId,fileIndex,closed,stashes,working,seq,scope="",modeFiles="tree",position="beside",sideOn=true,smallRail=false,expanded=false;
   let sections={local:true,remotes:true,tags:false,stashes:false},historyRows=[],lastNotice,dialogActions=[],menuActions=[],restoreFocus,gesture=null,opUndo=null;
   const tags=new Set(["v0.1.0"]);
   const remote=n=>n?.startsWith("origin/");
@@ -1435,7 +1444,9 @@
   const ref=n=>({ref:n,id:refs[n]});
   const row=id=>({id,ref:null});
   const here=()=>head?ref(head):row(detached);
+  const initialTracking=()=>Object.assign(Object.create(null),{main:"origin/main"});
   function resetSample(){
+    upstreams=initialTracking();
     commits=data.map(([,subject,id,time],i)=>({id,subject,time,author:authors[i],files:examples[i].map(f=>({...f})),parents:(defs[i]||[i+1]).map(idAt),seed:i}));
     refs=Object.create(null);
     data.forEach(([n,,id])=>{if(n)refs[n]=id});
@@ -1459,6 +1470,7 @@
   let repoName="Folio";
   function setupRepository(){
     if(repoName==="Folio"){resetSample();return}
+    upstreams=initialTracking();
     const {base,topic,item,title,module,setting,unit}=repositories[repoName];
     const id=i=>(base-i*0x129d7).toString(16);
     const config="config/"+module+".toml",src="src/"+module+".rs";
@@ -1516,7 +1528,7 @@
     return selected;
   }
   function captureRepo(){
-    sessions.set(repoName,{commits,refs,head,detached,focusId,fileIndex,closed,stashes,working,seq,scope,modeFiles,position,sideOn,sections,opUndo,
+    sessions.set(repoName,{commits,refs,upstreams,head,detached,focusId,fileIndex,closed,stashes,working,seq,scope,modeFiles,position,sideOn,sections,opUndo,
       ordinary,pending,resolver,activeResolver,viewer,changes:!review.hidden,historyY:area.scrollTop,sidebarY:rail.scrollTop,
       diffY:get(".change-view .patch")?.scrollTop||0,editorY:get(".result-text")?.scrollTop||0,sourceY:get(".sourcecode")?.scrollTop||0});
   }
@@ -1542,7 +1554,7 @@
       renderTabs(true);return;
     }
     if(saved){
-      ({commits,refs,head,detached,focusId,fileIndex,closed,stashes,working,seq,scope,modeFiles,position,sideOn,sections,opUndo,ordinary,pending,activeResolver}=saved);
+      ({commits,refs,upstreams,head,detached,focusId,fileIndex,closed,stashes,working,seq,scope,modeFiles,position,sideOn,sections,opUndo,ordinary,pending,activeResolver}=saved);
     }else{
       position="beside";sideOn=true;sections={local:true,remotes:true,tags:false,stashes:false};modeFiles="tree";
       setupRepository();
@@ -1742,6 +1754,7 @@
       btn("layout",icon("Tools")+"Settings","settingslink");
     pick.innerHTML=icon("Branch")+'<span class="truncate">'+esc(headText())+'</span>⌄';
     pick.dataset.ref=head||"HEAD";pick.setAttribute("aria-label",headText());pick.dataset.tooltip=headText();
+    updatePush();
     all('.sync button,.topbar .branchpick,.topbar .repo,.rail [data-act^="stashpick:"]').forEach(el=>el.disabled=!!pending);
     const back=get(".switch-view");
     back.dataset.act=review.hidden?"changes":"history";
@@ -2552,11 +2565,12 @@
   const cancel=["Cancel",closeDialog];
   function error(txt){get(".sheet .error").textContent=txt}
   function checkpoint(){
-    opUndo=copy({commits,refs,head,detached,focusId,working,stashes,seq});
+    opUndo=copy({commits,refs,upstreams,head,detached,focusId,working,stashes,seq});
   }
   function undo(){
     if(!opUndo)return;
-    ({commits,refs,head,detached,focusId,working,stashes,seq}=opUndo);
+    ({commits,refs,upstreams,head,detached,focusId,working,stashes,seq}=opUndo);
+    upstreams=Object.assign(Object.create(null),upstreams);
     ordinary=draftMessage(working);showHistory();
     refs=Object.assign(Object.create(null),refs);scope="";fileIndex=0;opUndo=null;redraw();showTip(focusId);toast("Last simulated action undone");
   }
@@ -2572,6 +2586,7 @@
         const n=get("#newref").value.trim();
         if(!/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(n)||n.includes("..")||n.includes("//")||n.endsWith("/")||n.endsWith(".")||remote(n)||refs[n]||n==="HEAD"||n.length>60){error("Enter a new local branch name, for example feature/demo.");return}
         checkpoint();refs[n]=id;sections.local=true;
+        if(tracking)upstreams[n]=suggest;
         if(get("#switchto").checked)checkout(n,id,false);
         else{closeDialog();redraw();toast("Created "+n)}
       }]]);
@@ -2585,7 +2600,7 @@
     if(remote(n)){
       const name=n.slice(7);
       if(!refs[name])return makeBranch(refs[n],n,true);
-      dialog("Checkout "+name+"?",`<p>Local branch ${esc(name)} already tracks ${esc(n)}.</p>`,[cancel,["Checkout "+name,()=>checkout(name)]]);
+      dialog("Checkout "+name+"?",`<p>Local branch ${esc(name)} ${upstreams[name]===n?"already tracks "+esc(n):"already exists"}.</p>`,[cancel,["Checkout "+name,()=>checkout(name)]]);
     }else if(tags.has(n))detachedPrompt(refs[n]);else checkout(n);
   }
   function snapshot(id){
@@ -2950,22 +2965,66 @@
       checkpoint();stashes.unshift({msg:get("#stashmsg").value||paths,on:headText(),files:working});working=[];ordinary=draftMessage(working);closeDialog();updateSidebar();renderChanges();toast("Changes stashed");
     }]]);
   }
+  // Only an established upstream with a legible destination gets one-click Push.
+  const upstream=()=>head&&upstreams[head];
+  function updatePush(){
+    const button=get('.sync [data-act="push"]'),target=upstream();
+    const label=target?"Push "+head+" → "+target:head?"Choose where to push "+head:"Create a branch to push";
+    button.innerHTML=icon("Push")+'<span class="push-label">Push'+(target?
+      '<span class="push-target">'+esc(target)+'</span>':"…")+'</span>';
+    button.setAttribute("aria-label",label);button.dataset.tooltip=label;
+    button.removeAttribute("title");
+  }
+  function pushTo(target){
+    const from=headId(),remoteId=refs[target],route=head+" → "+target;
+    if(remoteId&&!ancestry(from).has(remoteId)){
+      dialog("Push rejected · "+route,"<p>The remote has commits missing from "+esc(head)+". Compare the branches, then pull to integrate the changes.</p>",
+        [["Close",closeDialog],["Compare",()=>compare(ref(target),here())]]);
+      return;
+    }
+    if(!shade.hidden)closeDialog();
+    if(remoteId!==from||upstream()!==target){
+      checkpoint();refs[target]=from;upstreams[head]=target;
+      redraw();
+    }
+    toast(remoteId===from?target+" · Already up to date":"Pushed "+route);
+  }
+  function choosePush(){
+    const suggested=upstream()||"origin/"+head;
+    const targets=[...new Set([suggested,...entries().filter(remote)])];
+    const options=targets.map(n=>'<option>'+esc(n)+'</option>').join("");
+    dialog("Push "+head,'<label>Destination <select id="push-dest">'+options+'</select></label>'+
+      '<p class="push-route"></p><p>This sets the upstream for future pushes and pulls.</p>',
+      [cancel,["Push",()=>pushTo(get("#push-dest").value)]]);
+    const dest=get("#push-dest");
+    dest.onchange=()=>{
+      get(".push-route").textContent=(refs[dest.value]?"Update ":"Create ")+dest.value+" from "+head+" ("+headId()+").";
+    };
+    dest.onchange();
+  }
   function sync(push){
     if(!head){dialog("Detached HEAD","<p>Create a local branch to sync your work.</p>",[cancel,["Create branch…",()=>makeBranch(detached)]]);return}
-    const target="origin/"+head,remoteId=refs[target];
-    if(!remoteId&&!push){dialog("No upstream for "+head,"<p>Publish this branch to the sample remote first.</p>",[cancel,["Push…",()=>sync(true)]]);return}
+    const target=upstream(),remoteId=target&&refs[target];
+    if(push){
+      if(!target||!remoteId){choosePush();return}
+      const visible=get(".push-target");
+      if(!visible||visible.textContent!==target||!visible.clientWidth||visible.scrollWidth>visible.clientWidth){
+        dialog("Push "+head+" → "+target,"<p>Check the full destination before pushing.</p>",[cancel,["Push",()=>pushTo(target)]]);
+        return;
+      }
+      pushTo(target);return;
+    }
+    if(!remoteId){dialog("No upstream for "+head,"<p>Publish this branch to the sample remote first.</p>",[cancel,["Push…",choosePush]]);return}
     const actions=[cancel];
-    let message=remoteId===headId()?"Already up to date.":push?"Publish the current local tip to "+target+".":"Review changes before integrating.";
-    if(remoteId&&remoteId!==headId())actions.push(["Compare",()=>compare(ref(target),here())]);
+    let message="Already up to date.";
     if(remoteId!==headId()){
-      if(push){
-        if(!remoteId||ancestry(headId()).has(remoteId))actions.push(["Push",()=>{checkpoint();refs[target]=headId();redraw();closeDialog();toast("Sample remote updated")}]);
-        else message="Push rejected. Integrate the remote changes first.";
-      }else if(!ancestry(headId()).has(remoteId)){
+      actions.push(["Compare",()=>compare(ref(target),here())]);
+      if(!ancestry(headId()).has(remoteId)){
+        message="Review changes before integrating.";
         actions.push(["Merge…",()=>plan("merge",ref(target),here())],["Rebase…",()=>plan("rebase",here(),ref(target))]);
       }else message="No incoming commits.";
     }
-    dialog(push?"Push "+head+" → "+target:"Pull "+target+" → "+head,"<p>"+esc(message)+"</p>",actions);
+    dialog("Pull "+target+" → "+head,"<p>"+esc(message)+"</p>",actions);
   }
   function branchPicker(kind){
     const choices=entries().filter(local);
@@ -3051,7 +3110,7 @@
     }
     if(ev.target===shade){closeDialog();return}
     const el=ev.target.closest("[data-act]");
-    if(viewer&&shade.hidden&&(el||objectAt(ev.target))&&!ev.target.closest(".file-view")&&
+    if(viewer&&shade.hidden&&(el||objectAt(ev.target))&&!ev.target.closest(".file-view")&&!(head&&el?.dataset.act==="push")&&
        (!ev.target.closest(".repo-strip")||el?.dataset.act==="repo")){
       if(fileDirty()){requestFileClose();return}
       exitFile(false);

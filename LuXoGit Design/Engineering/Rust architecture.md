@@ -61,7 +61,9 @@ Keep the selected row separate from the checked-out ref. A primary click changes
 
 A branch drop produces a pair of full refs and pinned tip IDs. Only a menu choice creates an operation. For dragged A and target B, a merge updates **B**, a rebase replays **A** onto B and comparison writes neither. If a separate checkout is required, invalidate the old plan and rebuild it afterwards. Toolbar and keyboard commands use the same planners.
 
-For [[Top toolbar|remote actions]], pin the local source, remote name, destination ref and observed upstream state. Separate fetch from integration. Keep normal push rejection intact. For Pop, pin the stash object and verify the current selector before applying. Refresh the stash list and index even on conflict. Never reuse a merge abort for a stash operation.
+For [[Top toolbar#Push destination|Push]], resolve the configured push remote and destination ref for the checked-out branch. Bind the displayed route to the worktree, source ref and object ID, remote, destination ref and observed remote state. Recheck that binding before sending. Allow a single normal update immediately when the displayed destination is complete and unambiguous. If the binding changes, refresh the route and require a new action. Reject implicit multi-ref updates and forced retries.
+
+Keep fetch separate from integration. For Pop, pin the stash object and verify the current selector before applying. Refresh the stash list and index even on conflict. Never reuse a merge abort for a stash operation.
 
 ## Planning a merge
 
