@@ -24,7 +24,7 @@ Show the [[Top toolbar]] above both layouts. Distinguish single-click selection,
 
 Enable local and detached checkout, fast-forwards and reviewable two-parent merges. Include text resolution, explicit save, staging, final review and recovery. Establish the trust policy before running repository-configured tools in unfamiliar checkouts.
 
-**Exit check** — Complete [[The Folio merge]], abort a separate attempt and recover a saved result after restarting. Run [[Acceptance scenarios#Toolbar and checkout|T2–T4]] and [[Acceptance scenarios#Merge and recovery|M1–M8]].
+**Exit check** — Complete [[The Folio merge]], abort a separate attempt and recover a saved result after restarting. Run [[Acceptance scenarios#Toolbar and checkout|T2–T4]] and [[Acceptance scenarios#Merge and recovery|M1–M8 and M10]].
 
 ## 4 · Set work aside, replay and sync
 

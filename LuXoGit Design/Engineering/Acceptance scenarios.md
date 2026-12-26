@@ -78,6 +78,7 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | M7 | Open add/add, modify/delete, binary and rename conflicts. | Missing inputs are identified. Unsupported cases offer inspection and external resolution without staging a guessed result. |
 | M8 | Make the forecast unavailable, then test an ignored file that the merge would overwrite. | The first case cannot be presented as clean. The second preserves the ignored file and reports the obstruction. |
 | M9 | Rebase the two Folio commits onto main. Resolve the second step, then repeat from a fresh fixture and abort. | The result includes both buttons. Main stays fixed. The successful run rewrites the feature commits. Abort restores the old feature tip. |
+| M10 | Toggle individual lines from both panes. Edit an included line and an unchanged line below. Toggle a different line. Undo, redo, save and stage. Edit again. | Source files stay aligned and unchanged. Selected lines appear once, the changed text survives, and undo covers both kinds of edit. An edit reopens a staged draft. After saving and staging again, the final file matches the draft, including blank lines. |
 
 ## Evidence to retain
 

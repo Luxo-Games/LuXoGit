@@ -6,11 +6,19 @@ tags:
 
 # Conflict editor
 
-One line in Folio defines the toolbar. On `main` someone appended **Print**. On `feature/share` someone appended **Share**. Choosing either line would lose an action. The editor should make it easy to keep both.
+Compare the two complete files side by side. **Current** is on the left and **Incoming** is on the right. Click any highlighted line to include or remove it in **Merged file** below. Type directly in the bottom pane to change any part of the result.
 
 ![[Conflict editor.svg]]
 
-## Four views of one decision
+## Try it in Folio
+
+Open the [practice merge](../Prototype/LuXoGit.html#resolve) in a browser or choose **More → Try conflict editor…**. This example expands the toolbar into several lines so you can pick individual actions and shortcuts. It runs in memory.
+
+1. The draft starts with the current file. Click the **+** beside **Share** on the right to add it. Click the checkmark beside **Print preview** on the left to remove that line. The whole highlighted row is clickable. Enter or Space does the same on a focused line.
+2. Change `compact = false` to `compact = true` in **Merged file**. Toggle either shortcut above. Your manual change stays in place. If you rewrite a selected line, the text becomes your own and the source checkmark clears. Picking that source again inserts its original text alongside your edit.
+3. Use **Undo** and **Redo** for both typing and line choices. Select **Save result → Stage resolution → Finish merge** to inspect the simulated commit. A later edit requires a fresh save and stage.
+
+## Reading the comparison
 
 The file rail groups **Unresolved**, **Draft**, **Saved** and **Staged**. A separate **Auto-merged** group keeps clean paths available for review. The title shows both the file and the number of remaining conflicts. Use branch names throughout a two-head merge.
 
@@ -19,14 +27,14 @@ The file rail groups **Unresolved**, **Draft**, **Saved** and **Staged**. A sepa
 | Base · `8157287` | See what both sides started with | `items = ["Open", "Save"]` |
 | Current · `main` | Inspect the target branch | `items = ["Open", "Save", "Print"]` |
 | Incoming · `feature/share` | Inspect the branch being merged | `items = ["Open", "Save", "Share"]` |
-| Result · editable | Compose the exact line to keep | `items = ["Open", "Save", "Print", "Share"]` |
+| Merged file · editable | Compose the exact line to keep | `items = ["Open", "Save", "Print", "Share"]` |
 
-Align corresponding hunks, allow independent scrolling and keep the result visible. On small screens tab between the read-only inputs above the result. Highlight changed words as well as lines. A blank side must distinguish **File absent** from **Empty file**.
+Keep the two read-only files aligned, including wrapped lines and gaps on one side. Scroll the pair together and the result independently. Highlight changed words within lines. Use **Base** to reveal the common ancestor on demand. A blank side must distinguish **File absent** from **Empty file**.
 
 ## Working through a file
 
 1. **Find a conflict.** Next and Previous jump to a region across files. The highlight includes unchanged context. A counter says how many regions still need a decision.
-2. **Choose or compose.** Use Current, Incoming or Base for this region. For independent lines, offer both orders with an inline preview. For Folio, start with Current and add `"Share"` to its array. Blindly concatenating both lines would create two `items` keys.
+2. **Choose or compose.** Keep shared lines once. Within a changed block, insert selected lines in source order, current side first. In the original [[The Folio merge|Folio example]], selecting both assignments produces two `items` keys. Choose **Combine items** to put Print and Share in one array or edit the line yourself. This shortcut is specific to the toolbar example.
 3. **Review the draft.** Undo and redo apply to result edits. Compare the result against any input. **Mark reviewed** records a manual decision. Editing a reviewed range reopens it. Keep unrelated automatic merges intact.
 4. **Save result.** Recheck the file on disk. Save the draft to the working tree only after explicit action. Retain the original encoding, line endings and final newline where supported. Warn on possible leftover conflict markers. A literal marker in a test fixture needs explicit review.
 5. **Stage resolution.** Require reviewed regions and a saved, unchanged file. Stage that path and re-read the index. Only move it to **Staged** when there are no unmerged entries for that path. If disk changes after staging, show the unstaged difference.

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="686" viewBox="0 0 1200 686" role="img" aria-labelledby="title description">
   <title id="title">LuXoGit · Folio · Resolve a toolbar conflict</title>
-  <desc id="description">The current branch adds Print, the incoming branch adds Share. The result combines both changes on a single line. Save it before staging the resolution.</desc>
+  <desc id="description">Full files on main and feature/share are aligned side by side. The two checked changes contribute Print and Share to one editable toolbar array below. Save the draft before staging it.</desc>
   <rect x="0" y="0" width="1200" height="686" rx="12" fill="#171a21"/>
   <clipPath id="window"><rect width="1200" height="686" rx="12"/></clipPath>
   <g clip-path="url(#window)">
@@ -77,46 +77,66 @@
   <text x="53" y="377" fill="#c8cfd9" font-family="'Segoe UI', Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start">src/targets.rs</text>
   <text x="24" y="649" fill="#98a3b4" font-family="'Segoe UI', Arial, sans-serif" font-size="15.5" font-weight="500" text-anchor="start">Abort merge…</text>
   <text x="281" y="106" fill="#f2f5fa" font-family="'Segoe UI', Arial, sans-serif" font-size="21.5" font-weight="600" text-anchor="start">config/toolbar.toml</text>
-  <text x="1169" y="105" fill="#c8cfd9" font-family="'Segoe UI', Arial, sans-serif" font-size="15.5" font-weight="400" text-anchor="end">1 unresolved file</text>
-  <path d="M252 138 L1200 138" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-  <rect x="253" y="139" width="947" height="80" rx="0" fill="#1c2028"/>
-  <text x="281" y="184" fill="#98a3b4" font-family="'Segoe UI', Arial, sans-serif" font-size="16" font-weight="550" text-anchor="start">Base</text>
-  <text x="334" y="184" fill="#98a3b4" font-family="Consolas, 'Courier New', monospace" font-size="15" font-weight="400" text-anchor="start">8157287</text>
-  <text x="461" y="185" fill="#c8cfd9" font-family="Consolas, 'Courier New', monospace" font-size="17" font-weight="400" text-anchor="start">items = [&quot;Open&quot;, &quot;Save&quot;]</text>
-  <text x="1169" y="185" fill="#98a3b4" font-family="'Segoe UI', Arial, sans-serif" font-size="15.5" font-weight="500" text-anchor="end">Use base</text>
-  <path d="M252 219 L1200 219" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-  <text x="281" y="266" fill="#f2f5fa" font-family="'Segoe UI', Arial, sans-serif" font-size="16.3" font-weight="600" text-anchor="start">Current</text>
-  <text x="359" y="266" fill="#6bdfa6" font-family="'Segoe UI', Arial, sans-serif" font-size="16" font-weight="500" text-anchor="start">main</text>
-  <text x="698" y="266" fill="#c8cfd9" font-family="'Segoe UI', Arial, sans-serif" font-size="15.6" font-weight="500" text-anchor="end">Use current</text>
-  <rect x="253" y="291" width="473" height="46" rx="0" fill="#1d3632"/>
-  <text x="281" y="320" fill="#f2f5fa" font-family="Consolas, 'Courier New', monospace" font-size="17.5" font-weight="400" text-anchor="start">items = [&quot;Open&quot;, &quot;Save&quot;, &quot;Print&quot;]</text>
-  <text x="755" y="266" fill="#f2f5fa" font-family="'Segoe UI', Arial, sans-serif" font-size="16.3" font-weight="600" text-anchor="start">Incoming</text>
-  <text x="846" y="266" fill="#74c5ff" font-family="'Segoe UI', Arial, sans-serif" font-size="16" font-weight="500" text-anchor="start">feature/share</text>
-  <text x="1172" y="266" fill="#c8cfd9" font-family="'Segoe UI', Arial, sans-serif" font-size="15.6" font-weight="500" text-anchor="end">Use incoming</text>
-  <rect x="727" y="291" width="473" height="46" rx="0" fill="#1c3246"/>
-  <text x="755" y="320" fill="#f2f5fa" font-family="Consolas, 'Courier New', monospace" font-size="17.5" font-weight="400" text-anchor="start">items = [&quot;Open&quot;, &quot;Save&quot;, &quot;Share&quot;]</text>
-  <path d="M726 219 L726 368" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-  <rect x="253" y="368" width="947" height="61" rx="0" fill="#1c2028"/>
-  <path d="M252 368 L1200 368" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-  <text x="281" y="406" fill="#f2f5fa" font-family="'Segoe UI', Arial, sans-serif" font-size="18" font-weight="600" text-anchor="start">Result</text>
-  <circle cx="365" cy="400" r="3.8" fill="#edbc78"/>
-  <text x="379" y="406" fill="#edbc78" font-family="'Segoe UI', Arial, sans-serif" font-size="15.5" font-weight="500" text-anchor="start">Unsaved</text>
-  <path d="M1025 399.5 l4 4 8 -9" stroke="#6bdfa6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-  <text x="1049" y="406" fill="#c8cfd9" font-family="'Segoe UI', Arial, sans-serif" font-size="15.6" font-weight="400" text-anchor="start">Region reviewed</text>
-  <path d="M252 429 L1200 429" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-  <rect x="253" y="490" width="947" height="40" rx="0" fill="#1e2a38"/>
-  <text x="282" y="476" fill="#98a3b4" font-family="Consolas, 'Courier New', monospace" font-size="16" font-weight="400" text-anchor="start">1</text>
-  <text x="282" y="516" fill="#98a3b4" font-family="Consolas, 'Courier New', monospace" font-size="16" font-weight="400" text-anchor="start">2</text>
-  <text x="282" y="556" fill="#98a3b4" font-family="Consolas, 'Courier New', monospace" font-size="16" font-weight="400" text-anchor="start">3</text>
-  <text x="330" y="476" fill="#c8cfd9" font-family="Consolas, 'Courier New', monospace" font-size="18" font-weight="400" text-anchor="start">[toolbar]</text>
-  <text x="330" y="516" font-family="Consolas, 'Courier New', monospace" font-size="18" fill="#f2f5fa" xml:space="preserve">items = ["Open", "Save", <tspan fill="#6bdfa6">"Print"</tspan>, <tspan fill="#74c5ff">"Share"</tspan>]</text>
-  <text x="330" y="556" fill="#c8cfd9" font-family="Consolas, 'Courier New', monospace" font-size="18" font-weight="400" text-anchor="start">compact = false</text>
-  <path d="M252 601 L1200 601" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
-  <text x="281" y="648" fill="#98a3b4" font-family="'Segoe UI', Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start">Save the file before staging.</text>
-  <rect x="823" y="621" width="152" height="42" rx="6" fill="#42d7b6"/>
-  <text x="899" y="648" fill="#0e231d" font-family="'Segoe UI', Arial, sans-serif" font-size="17" font-weight="600" text-anchor="middle">Save result</text>
-  <rect x="990" y="621" width="181" height="42" rx="6" fill="#272b34"/>
-  <text x="1080.5" y="648" fill="#7e90a7" font-family="'Segoe UI', Arial, sans-serif" font-size="17" font-weight="600" text-anchor="middle">Stage resolution</text>
+  <rect x="1012" y="80" width="155" height="36" fill="#202832" rx="5" stroke="#424e5b"/>
+  <text x="1089.5" y="103" fill="#c8cfd9" font-family="'Segoe UI', sans-serif" font-size="15.2" font-weight="500" text-anchor="middle">Base · 8157287</text>
+  <rect x="253" y="138" width="947" height="56" fill="#1c2028" rx="0" stroke="none"/>
+  <text x="276" y="172" fill="#a3afc0" font-family="'Segoe UI', sans-serif" font-size="16" font-weight="500" text-anchor="start">Current</text>
+  <text x="353" y="172" fill="#6bdfa6" font-family="'Segoe UI', sans-serif" font-size="17" font-weight="600" text-anchor="start">main</text>
+  <text x="700" y="172" fill="#a3afc0" font-family="Consolas, monospace" font-size="15" font-weight="400" text-anchor="end">d590822</text>
+  <rect x="253" y="249" width="473" height="42" fill="#233e35" rx="0" stroke="none"/>
+  <rect x="253" y="249" width="3" height="42" fill="#6bdfa6" rx="0" stroke="none"/>
+  <rect x="267" y="260" width="20" height="20" fill="#6bdfa6" rx="4" stroke="none"/>
+  <path d="M271 270 l4 4 8 -9" fill="none" stroke="#14232c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="311" y="234" fill="#a3afc0" font-family="Consolas, monospace" font-size="14.4" font-weight="400" text-anchor="end">1</text>
+  <text x="311" y="276" fill="#6bdfa6" font-family="Consolas, monospace" font-size="14.4" font-weight="400" text-anchor="end">2</text>
+  <text x="311" y="318" fill="#a3afc0" font-family="Consolas, monospace" font-size="14.4" font-weight="400" text-anchor="end">3</text>
+  <text x="331" y="234" fill="#c8cfd9" font-family="Consolas, monospace" font-size="16.5" font-weight="400" text-anchor="start">[toolbar]</text>
+  <text x="331" y="276" fill="#f2f5fa" font-family="Consolas, monospace" font-size="16.5" font-weight="400" text-anchor="start">items = ["Open", "Save", <tspan fill="#6bdfa6" font-weight="600">"Print"</tspan>]</text>
+  <text x="331" y="318" fill="#c8cfd9" font-family="Consolas, monospace" font-size="16.5" font-weight="400" text-anchor="start">compact = false</text>
+  <text x="749" y="172" fill="#a3afc0" font-family="'Segoe UI', sans-serif" font-size="16" font-weight="500" text-anchor="start">Incoming</text>
+  <text x="845" y="172" fill="#75c5ff" font-family="'Segoe UI', sans-serif" font-size="17" font-weight="600" text-anchor="start">feature/share</text>
+  <text x="1173" y="172" fill="#a3afc0" font-family="Consolas, monospace" font-size="15" font-weight="400" text-anchor="end">afef898</text>
+  <rect x="726" y="249" width="473" height="42" fill="#243d55" rx="0" stroke="none"/>
+  <rect x="726" y="249" width="3" height="42" fill="#75c5ff" rx="0" stroke="none"/>
+  <rect x="740" y="260" width="20" height="20" fill="#75c5ff" rx="4" stroke="none"/>
+  <path d="M744 270 l4 4 8 -9" fill="none" stroke="#14232c" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="784" y="234" fill="#a3afc0" font-family="Consolas, monospace" font-size="14.4" font-weight="400" text-anchor="end">1</text>
+  <text x="784" y="276" fill="#75c5ff" font-family="Consolas, monospace" font-size="14.4" font-weight="400" text-anchor="end">2</text>
+  <text x="784" y="318" fill="#a3afc0" font-family="Consolas, monospace" font-size="14.4" font-weight="400" text-anchor="end">3</text>
+  <text x="804" y="234" fill="#c8cfd9" font-family="Consolas, monospace" font-size="16.5" font-weight="400" text-anchor="start">[toolbar]</text>
+  <text x="804" y="276" fill="#f2f5fa" font-family="Consolas, monospace" font-size="16.5" font-weight="400" text-anchor="start">items = ["Open", "Save", <tspan fill="#75c5ff" font-weight="600">"Share"</tspan>]</text>
+  <text x="804" y="318" fill="#c8cfd9" font-family="Consolas, monospace" font-size="16.5" font-weight="400" text-anchor="start">compact = false</text>
+  <rect x="726" y="138" width="1" height="216" fill="#343e4a" rx="0" stroke="none"/>
+  <rect x="253" y="138" width="947" height="1" fill="#343e4a" rx="0" stroke="none"/>
+  <rect x="253" y="194" width="947" height="1" fill="#343e4a" rx="0" stroke="none"/>
+  <rect x="253" y="354" width="947" height="62" fill="#1c2028" rx="0" stroke="none"/>
+  <rect x="253" y="354" width="947" height="1" fill="#343e4a" rx="0" stroke="none"/>
+  <rect x="253" y="415" width="947" height="1" fill="#343e4a" rx="0" stroke="none"/>
+  <text x="279" y="392" fill="#f2f5fa" font-family="'Segoe UI', sans-serif" font-size="18.5" font-weight="600" text-anchor="start">Merged file</text>
+  <text x="396" y="392" fill="#42d7b6" font-family="'Segoe UI', sans-serif" font-size="15.3" font-weight="500" text-anchor="start">Editable</text>
+  <text x="484" y="392" fill="#a3afc0" font-family="'Segoe UI', sans-serif" font-size="15.3" font-weight="400" text-anchor="start">2 lines selected</text>
+  <rect x="825" y="367" width="144" height="36" fill="#202832" rx="5" stroke="#424e5b"/>
+  <text x="897" y="390" fill="#c8cfd9" font-family="'Segoe UI', sans-serif" font-size="15.2" font-weight="500" text-anchor="middle">Combine items</text>
+  <rect x="981" y="367" width="88" height="36" fill="#202832" rx="5" stroke="#424e5b"/>
+  <text x="1025" y="390" fill="#c8cfd9" font-family="'Segoe UI', sans-serif" font-size="15.2" font-weight="500" text-anchor="middle">↶ Undo</text>
+  <rect x="1080" y="367" width="87" height="36" fill="#202832" rx="5" stroke="#424e5b"/>
+  <text x="1123.5" y="390" fill="#c8cfd9" font-family="'Segoe UI', sans-serif" font-size="15.2" font-weight="500" text-anchor="middle">↷ Redo</text>
+  <rect x="253" y="416" width="947" height="185" fill="#15181f" rx="0" stroke="none"/>
+  <rect x="253" y="474" width="947" height="42" fill="#1c2834" rx="0" stroke="none"/>
+  <rect x="253" y="474" width="3" height="42" fill="#42d7b6" rx="0" stroke="none"/>
+  <text x="304" y="459" fill="#a3afc0" font-family="Consolas, monospace" font-size="15" font-weight="400" text-anchor="end">1</text>
+  <text x="304" y="501" fill="#42d7b6" font-family="Consolas, monospace" font-size="15" font-weight="400" text-anchor="end">2</text>
+  <text x="304" y="543" fill="#a3afc0" font-family="Consolas, monospace" font-size="15" font-weight="400" text-anchor="end">3</text>
+  <text x="329" y="459" fill="#c8cfd9" font-family="Consolas, monospace" font-size="17" font-weight="400" text-anchor="start">[toolbar]</text>
+  <text x="329" y="501" fill="#f2f5fa" font-family="Consolas, monospace" font-size="17" font-weight="400" text-anchor="start">items = ["Open", "Save", <tspan fill="#6bdfa6">"Print"</tspan>, <tspan fill="#75c5ff">"Share"</tspan>]</text>
+  <text x="329" y="543" fill="#c8cfd9" font-family="Consolas, monospace" font-size="17" font-weight="400" text-anchor="start">compact = false</text>
+  <rect x="253" y="601" width="947" height="84" fill="#1c2028" rx="0" stroke="none"/>
+  <rect x="253" y="601" width="947" height="1" fill="#343e4a" rx="0" stroke="none"/>
+  <text x="279" y="649" fill="#a3afc0" font-family="'Segoe UI', sans-serif" font-size="15.5" font-weight="500" text-anchor="start">Unsaved draft</text>
+  <rect x="845" y="624" width="138" height="36" fill="#42d7b6" rx="5" stroke="none"/>
+  <text x="914" y="647" fill="#0c2622" font-family="'Segoe UI', sans-serif" font-size="15.2" font-weight="600" text-anchor="middle">Save result</text>
+  <rect x="995" y="624" width="174" height="36" fill="#202832" rx="5" stroke="#424e5b"/>
+  <text x="1082" y="647" fill="#c8cfd9" font-family="'Segoe UI', sans-serif" font-size="15.2" font-weight="500" text-anchor="middle">Stage resolution</text>
   </g>
   <rect x="0.5" y="0.5" width="1199" height="685" rx="11.5" fill="none" stroke="#303641" stroke-width="1"/>
 </svg>

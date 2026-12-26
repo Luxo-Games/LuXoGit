@@ -13,7 +13,7 @@ The blue row shows the selected commit on `feature/share`. The green **HEAD** la
 
 [[Workspace layouts|Explore layouts]]　·　[[Workspace layouts#Graph curves|Choose graph curves]]　·　[[Workspace layouts#Commit row height|Adjust row height]]　·　[[Merge walkthrough.canvas|Walk through a merge]]　·　[[The Folio merge|Read the example]]
 
-**[Open the interactive mockup](Prototype/LuXoGit.html)** · [[Workspace layouts#Try the mockup|Try a merge]] · [[Workspace layouts#Lane spacing|Adjust lane spacing]]
+**[Open the interactive mockup](Prototype/LuXoGit.html)** · [Try the conflict editor](Prototype/LuXoGit.html#resolve) · [[Workspace layouts#Try the mockup|Try a merge]] · [[Workspace layouts#Lane spacing|Adjust lane spacing]]
 
 ## Design notes
 

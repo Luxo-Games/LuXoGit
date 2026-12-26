@@ -128,6 +128,7 @@
 <div class="sync" role="group" aria-label="Repository actions"></div>
 <div class="tools" role="group" aria-label="Workspace tools"></div>
 </div>
+<section class="resolver" aria-label="Conflict editor" hidden></section>
 <div class="desk">
 <nav class="rail" aria-label="Repository"></nav>
 <main class="graph" aria-label="History">
@@ -644,6 +645,109 @@
   #luxo-spacing .lx-refbox .lx-head{font-size:9px}
   #luxo-spacing .lx-row .lx-subject{font-size:12px;padding:0 2px}
 }
+#luxo-spacing .busy{pointer-events:none}
+#luxo-spacing .busy button:disabled{opacity:.52}
+#luxo-spacing .busy .repo,#luxo-spacing .busy .branchpick{opacity:1}
+#luxo-spacing .resolver{
+  --code:13px;--step:23px;--current:#6bdfa6;--incoming:#75c5ff;
+  display:grid;grid-template-columns:minmax(0,1fr);background:var(--surface);
+  min-height:calc(var(--deskH) + 50px);font-size:13px;
+}
+#luxo-spacing .resolve-body{display:flex;flex-direction:column;min-width:0}
+#luxo-spacing .conflict-rail{display:none;background:#15181e;border-right:1px solid var(--thin);padding:17px 9px}
+#luxo-spacing .conflict-rail h2{padding:0 10px}
+#luxo-spacing .conflict-rail h3{font-weight:500;color:var(--soft);font-size:13px;margin:32px 10px 10px}
+#luxo-spacing .conflict-rail .path{display:flex;gap:8px;align-items:center;padding:11px 9px;border-radius:4px}
+#luxo-spacing .conflict-rail .selected{background:var(--chosen);color:var(--ink)}
+#luxo-spacing .conflict-rail .selected svg{color:var(--amber)}
+#luxo-spacing .filebar,#luxo-spacing .result-head,#luxo-spacing .resolver-foot,#luxo-spacing .sidehead{
+  display:flex;align-items:center;gap:12px;min-height:45px;padding:7px 17px;border-bottom:1px solid var(--thin);background:var(--sheet)
+}
+#luxo-spacing .filebar{min-height:50px;background:#191d25}
+#luxo-spacing .resolver h2,#luxo-spacing .operation,#luxo-spacing .sidehead strong{display:flex;gap:7px;align-items:center;min-width:0}
+#luxo-spacing .resolver h2{font-size:15px}
+#luxo-spacing .filebar h2 .icon{color:var(--soft)}
+#luxo-spacing .filebar button,#luxo-spacing .result-head button{font-size:12px;padding:6px 9px;color:var(--text);border:1px solid #3c4653}
+#luxo-spacing .filebar button[aria-expanded=true]{color:var(--teal);background:#203431}
+#luxo-spacing .operation{color:var(--amber);font-size:12px}
+#luxo-spacing .operation span{display:inline-block;width:6px;height:6px;background:currentColor;border-radius:50%}
+#luxo-spacing .ancestor{background:#12161c;color:var(--text);font:var(--code)/var(--step) Consolas,monospace;padding:10px 18px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;margin:0}
+#luxo-spacing .inputs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-bottom:1px solid #404956}
+#luxo-spacing .current{--accent-line:var(--current);--added:#20362e;--extra:#2c5644}
+#luxo-spacing .incoming{--accent-line:var(--incoming);--added:#1d3043;--extra:#254e70}
+#luxo-spacing .sourcepane{min-width:0;background:#171a21}
+#luxo-spacing .sourcepane+.sourcepane{border-left:1px solid #424b58}
+#luxo-spacing .sidehead{gap:10px;min-height:40px;padding-block:6px}
+#luxo-spacing .sidecaption{font-size:12px;color:var(--soft)}
+#luxo-spacing .sidehead strong{font-weight:600;color:var(--accent-line);overflow-wrap:anywhere}
+#luxo-spacing .sidehead .icon{width:16px;height:16px}
+#luxo-spacing .sidehead .mono{font-size:12px;color:var(--hint)}
+#luxo-spacing .sourcecode{padding:8px 0;min-height:calc(6 * var(--step) + 16px);max-height:calc(12 * var(--step) + 16px);overflow:auto;scrollbar-width:thin}
+#luxo-spacing .sourcecode .code-row{
+  width:100%;display:grid;grid-template-columns:32px 33px minmax(0,1fr);align-items:center;
+  text-align:left;padding:0 8px 0 0;min-height:var(--step);border:0;border-radius:0;background:transparent;
+  font:var(--code)/var(--step) Consolas,ui-monospace,monospace;box-shadow:none;color:#b9c3cf;
+}
+#luxo-spacing .sourcecode .code-row code{font:inherit;background:transparent;color:inherit;white-space:pre-wrap;overflow-wrap:anywhere;padding:0}
+#luxo-spacing .code-row .num{text-align:right;padding-right:13px;color:#8591a2;user-select:none;font-size:12px}
+#luxo-spacing .sourcecode button.pick-line{background:var(--added);color:#e0e9f4;box-shadow:inset 3px 0 transparent}
+#luxo-spacing .sourcecode button.pick-line[aria-pressed=true]{background:color-mix(in srgb,var(--accent-line) 8%,var(--added));box-shadow:inset 3px 0 var(--accent-line)}
+#luxo-spacing .sourcecode button.pick-line:hover{background:var(--extra);color:var(--ink)}
+#luxo-spacing .pick-line .sign{display:grid;place-items:center;justify-self:center;line-height:1;width:16px;height:16px;border:1px solid currentColor;border-radius:4px;color:var(--accent-line);font:600 14px/1 "Segoe UI",sans-serif}
+#luxo-spacing .pick-line[aria-pressed=true] .sign{background:var(--accent-line);color:#152329;border-color:transparent;font-size:12px}
+#luxo-spacing .code-row mark{background:var(--extra);color:var(--accent-line);font-weight:600;border-radius:2px;padding:1px 0}
+#luxo-spacing .code-row.filler{background:repeating-linear-gradient(135deg,#1b1e26 0 4px,#171a21 4px 8px)}
+#luxo-spacing .result-head{gap:10px;flex-wrap:wrap}
+#luxo-spacing .result-head .editable{color:var(--teal);font-size:12px}
+#luxo-spacing .result-head button.combine{color:var(--teal);border-color:#406653}
+#luxo-spacing .writebox{background:#15181f;display:grid;grid-template-columns:58px minmax(0,1fr);flex:1;min-height:calc(var(--row-count,10) * var(--step) + 22px);position:relative}
+#luxo-spacing .writebox:focus-within{box-shadow:inset 0 0 0 1px #389880}
+#luxo-spacing .writebox .numbers,#luxo-spacing .result-text{font:var(--code)/var(--step) Consolas,ui-monospace,monospace;position:absolute;inset:0;padding:10px 0;tab-size:2}
+#luxo-spacing .writebox .numbers{width:58px;overflow:hidden;background:#171b22;color:#8e9cae;user-select:none;border-right:1px solid var(--thin)}
+#luxo-spacing .numbers>div{text-align:right;padding-right:14px;font-size:12px;border-left:3px solid transparent;height:var(--step)}
+#luxo-spacing .numbers :is(.current,.incoming){color:var(--accent-line);border-color:var(--accent-line);background:var(--added)}
+#luxo-spacing .numbers .manual{border-color:var(--amber);color:var(--amber)}
+#luxo-spacing .numbers .both{border-color:var(--teal);color:var(--teal)}
+#luxo-spacing .writebox textarea.result-text{display:block;left:58px;width:calc(100% - 58px);height:100%;border:0;border-radius:0;color:#e3eaf3;background:transparent;caret-color:#5ce5bf;resize:none;padding-inline:14px;white-space:pre;overflow:auto;scrollbar-width:thin;box-shadow:none}
+#luxo-spacing .resolver-foot{min-height:54px;border-top:1px solid var(--thin);border-bottom:0;flex-wrap:wrap;gap:10px;padding:8px 12px}
+#luxo-spacing .resolver-foot button{border:1px solid #404c59;font-size:13px}
+#luxo-spacing .resolver-foot button.primary{border-color:transparent}
+#luxo-spacing .resolver-foot .draftStatus{color:var(--soft);font-size:12px;max-width:100%}
+#luxo-spacing .resolver-foot .problem{color:var(--amber)}
+@container (min-width:1180px){
+  #luxo-spacing .resolver{grid-template-columns:clamp(196px,16cqw,248px) minmax(0,1fr);--code:14px;--step:24px}
+  #luxo-spacing .conflict-rail{display:block}
+}
+@container (max-width:796px){
+  #luxo-spacing .sidehead,#luxo-spacing .filebar,#luxo-spacing .result-head{padding-inline:10px;gap:7px}
+  #luxo-spacing .sourcecode .code-row{grid-template-columns:26px 26px minmax(0,1fr)}
+  #luxo-spacing .code-row .num{padding-right:7px}
+  #luxo-spacing .resolver{--code:12px}
+  #luxo-spacing .result-head button{padding-inline:6px}
+}
+@container (max-width:640px){
+  #luxo-spacing .sidehead .mono,#luxo-spacing #counts,#luxo-spacing .operation,#luxo-spacing .filebar h2 .icon{display:none}
+  #luxo-spacing .sidehead{display:grid;gap:2px;font-size:12px}
+  #luxo-spacing .result-head .editable{display:none}
+  #luxo-spacing .filebar button,#luxo-spacing .result-head button{font-size:11.5px;padding:6px 4px}
+  #luxo-spacing .resolver .resolver-foot .draftStatus{flex:1}
+  #luxo-spacing .resolver-foot .btnrow{gap:4px}
+  #luxo-spacing .resolver h2{font-size:13px}
+  #luxo-spacing .sourcecode .code-row{grid-template-columns:24px 21px minmax(0,1fr);padding-right:2px}
+  #luxo-spacing .result-text{font-size:13px}
+}
+@container (max-width:475px){
+  #luxo-spacing .sourcecode .code-row{grid-template-columns:23px minmax(0,1fr);font-size:11px}
+  #luxo-spacing .sourcecode .num{display:none}
+  #luxo-spacing .sourcecode .fixedline:before{content:""}
+  #luxo-spacing .sourcecode .fixedline span{display:none}
+  #luxo-spacing .sourcecode .code-row code{line-height:17px}
+  #luxo-spacing .sidehead{padding-inline:6px}
+  #luxo-spacing .resolver .writebox .numbers{width:36px}
+  #luxo-spacing .numbers>div{padding-right:7px}
+  #luxo-spacing .writebox textarea.result-text{left:36px;width:calc(100% - 36px);padding-inline:7px;font-size:12px}
+  #luxo-spacing .resolver-foot{padding-inline:7px}
+}
 </style>
 <script>
 (()=>{
@@ -1138,12 +1242,13 @@
   const defs={0:[3],3:[6,4],8:[10,9],9:[11],10:[13],14:[16,15],15:[18],16:[21],17:[19],18:[20],19:[21],22:[25,23],27:[]};
   const baseLine='items = ["Open", "Save"]', printLine='items = ["Open", "Save", "Print"]', shareLine='items = ["Open", "Save", "Share"]', bothLine='items = ["Open", "Save", "Print", "Share"]';
   const file=(path,old,newText,context=false)=>({path,old,newText,context});
-  const toolbar=(a,b)=>file("config/toolbar.toml",a,b,true);
+  const asToolbar=line=>["[toolbar]",line,"compact = false"].join(nl);
+  const toolbar=(a,b)=>file("config/toolbar.toml",a?asToolbar(a):"",asToolbar(b));
   const shareFile=file("src/share.rs","","pub fn share() {}"),targetFile=file("src/targets.rs","","pub const TARGETS: &[&str] = &[\u0022Link\u0022];");
   const examples=[
     [toolbar(baseLine,printLine)], [toolbar(baseLine,shareLine),shareFile], [targetFile],
     [file("docs/keys.md","","Ctrl+S · Save")],[file("docs/keys.md","","Ctrl+S · Save")],
-    [file("src/files.rs","show(name);","show(full_path);")],[file("config/toolbar.toml","",baseLine,true)],
+    [file("src/files.rs","show(name);","show(full_path);")],[toolbar("",baseLine)],
     [file("src/session.rs","open(home);","open(last_file);")],[file("src/search.rs","","pub fn search() {}")],
     [file("src/search.rs","highlight(hit);","highlight(active_hit);")],[file("src/session.rs","save(path);","save(path, width);")],
     [file("src/search.rs","select(hit);","select(next_hit);")],[file("src/index.rs","","index(headings);")],
@@ -1294,10 +1399,268 @@
     pick.innerHTML=icon("Branch")+'<span class="truncate">'+esc(headText())+'</span>⌄';
     pick.dataset.ref=head||"HEAD";pick.setAttribute("aria-label",headText());pick.dataset.tooltip=headText();
   }
+  // Match whole lines so an edit elsewhere never rebuilds the user's draft.
+  function matches(left,right){
+    const same=[],end=[],m=left.length,n=right.length;
+    let a=0,b=0,c=m,d=n;
+    while(a<c&&b<d&&left[a]===right[b])same.push([a++,b++]);
+    while(c>a&&d>b&&left[c-1]===right[d-1])end.push([--c,--d]);
+    if((c-a)*(d-b)<300000&&a<c&&b<d){
+      const offset=a,other=b;
+      const table=Array.from({length:c-a+1},()=>new Uint32Array(d-b+1));
+      for(let i=c-1;i>=a;i--)for(let j=d-1;j>=b;j--){
+        const r=i-offset,s=j-other;
+        table[r][s]=left[i]===right[j]?1+table[r+1][s+1]:Math.max(table[r+1][s],table[r][s+1]);
+      }
+      while(a<c&&b<d){
+        if(left[a]===right[b])same.push([a++,b++]);
+        else if(table[a-offset+1][b-other]>=table[a-offset][b-other+1])a++;
+        else b++;
+      }
+    }
+    return same.concat(end.reverse());
+  }
+  const splitLines=text=>text===""?[]:text.split(nl);
+  function blocks(before,after){
+    const a=splitLines(before),b=splitLines(after),out=[];
+    let i=0,j=0;
+    for(const [x,y] of [...matches(a,b),[a.length,b.length]]){
+      if(x>i||y>j)out.push({left:a.slice(i,x),right:b.slice(j,y),i,j});
+      if(x<a.length)out.push({equal:a[x],i:x,j:y});
+      i=x+1;j=y+1;
+    }
+    return out;
+  }
+  function stats(f){
+    const diffs=blocks(f.old,f.newText).filter(t=>t.left);
+    return `<span class="space add">+${diffs.reduce((n,x)=>n+x.right.length,0)}</span><span class="del">−${diffs.reduce((n,x)=>n+x.left.length,0)}</span>`;
+  }
   function patch(f){
     const line=(n,value,kind="")=>`<div class="diffline ${kind}"><span>${n}</span>${esc(value)}</div>`;
-    return (f.context?line(1,"[toolbar]"):"")+
-      (f.old?line("−",f.old,"del"):"")+(f.newText?line("+",f.newText,"add"):"")+(f.context?line(3,"compact = false"):"");
+    return blocks(f.old,f.newText).map(t=>t.left?
+      t.left.map(s=>line("−",s,"del")).join("")+t.right.map(s=>line("+",s,"add")).join(""):
+      line(t.j+1,t.equal)).join("")||'<div class="mini muted">No text changes</div>';
+  }
+  const resolver=get(".resolver");
+  let activeResolver=null;
+  function tryResolver(){
+    // The longer teaching fixture replaces only the simulated toolbar files.
+    function launch(){
+      closeDialog();resetSample();
+      const config=(items,shortcut)=>["[toolbar]","items = [",'  "Open", "Save",',...items.map(t=>'  "'+t+'",'),"]","compact = false","","[shortcuts]",...shortcut].join(nl);
+      const base=config([],[]);
+      record(idAt(6)).files[0].newText=base;
+      for(const [i,items,shortcut] of [[0,["Print","Print preview"],'print = "Ctrl+P"'],[1,["Share","Copy link"],'share = "Ctrl+Shift+S"']]){
+        const f=record(idAt(i)).files[0];f.old=base;f.newText=config(items,[shortcut]);
+      }
+      redraw();plan("merge",ref("feature/share"),ref("main"),0,true);
+    }
+    if(opUndo)dialog("Open the practice merge?","<p>This starts a fresh Folio simulation with a longer toolbar file. Your layout settings stay in place.</p>",[cancel,["Start practice merge",launch]]);
+    else launch();
+  }
+  function openResolver({kind,verb,title,a,b,base,issue,changes,finish,step}){
+    closeDialog();hidePop();hideSettings();cancelDrag();notice.hidden=true;
+    const cmd=verb[0].toUpperCase()+verb.slice(1);
+    const top=get(".topbar");
+    desk.hidden=true;resolver.hidden=false;top.classList.add("busy");
+    top.querySelectorAll("button").forEach(button=>button.disabled=true);
+    const source=[[],[]],choices=new Map(),initial=[],hunks=[];
+    const labels=[labelOf(b),labelOf(a)],tints=["current","incoming"];
+    const captions=kind==="rebase"?["Rebased so far","Replaying"]:kind==="pick"?["Destination","Cherry-pick"]:["Current","Incoming"];
+    const classic=[issue.old,issue.newText].includes(asToolbar(printLine))&&[issue.old,issue.newText].includes(asToolbar(shareLine));
+    let rank=0;
+    const plain=(num,text)=>`<div class="code-row fixedline"><span></span><span class="num">${num}</span><code>${esc(text)}</code></div>`;
+    function marked(text,peer){
+      if(peer==null)return "<mark>"+esc(text)+"</mark>";
+      let i=0,j=0;
+      while(i<Math.min(text.length,peer.length)&&text[i]===peer[i])i++;
+      while(j<Math.min(text.length,peer.length)-i&&text[text.length-j-1]===peer[peer.length-j-1])j++;
+      return esc(text.slice(0,i))+"<mark>"+esc(text.slice(i,text.length-j))+"</mark>"+esc(text.slice(text.length-j));
+    }
+    for(const block of blocks(issue.old,issue.newText)){
+      const {left,right,i,j,equal}=block;
+      if(!left){
+        source[0].push(plain(i+1,equal));source[1].push(plain(j+1,equal));
+        initial.push({text:equal,rank:++rank,ids:[]});
+        continue;
+      }
+      const group=[];
+      for(const side of [0,1]){
+        const lines=side?right:left;
+        for(let k=0;k<Math.max(left.length,right.length);k++){
+          if(k>=lines.length){source[side].push('<div class="code-row filler"></div>');continue}
+          const num=(side?j:i)+k+1,key=(side?"R":"L")+num,text=lines[k];
+          const item={rank:++rank,text,ids:[key],side,num};
+          choices.set(key,item);group.push(item);
+          if(!side)initial.push(item);
+          source[side].push(`<button type="button" class="code-row pick-line cursor-interaction" data-line="${key}" aria-pressed="${!side}"><span class="sign"></span><span class="num">${num}</span><code>${marked(text,(side?left:right)[k])}</code></button>`);
+        }
+      }
+      hunks.push(group);
+    }
+    const pane=side=>`<section class="sourcepane ${tints[side]}" aria-label="${esc(captions[side])} file">
+      <div class="sidehead"><span class="sidecaption">${captions[side]}</span><strong>${icon("Branch")}${esc(labels[side])}</strong>
+      <span class="mono space">${side?a.id:b.id}</span></div>
+      <div class="sourcecode">${source[side].join("")}</div></section>`;
+    const action=(key,caption,cls="")=>`<button type="button" class="cursor-interaction ${cls}" data-res="${key}">${caption}</button>`;
+    const stateLabel=kind==="rebase"?"Rebase · "+step+" of "+step:cmd+" in progress";
+    resolver.innerHTML=`<aside class="conflict-rail">
+      <h2>${cmd} files</h2><h3 id="fileStatus">Draft</h3><div class="path selected">${icon("Changes")}${esc(issue.path)}</div>
+      <h3>Auto-merged</h3>${changes.filter(f=>!f.conflict).map(f=>`<div class="path"><span class="add">✓</span>${esc(f.path)}</div>`).join("")}</aside>
+      <div class="resolve-body"><div class="filebar"><h2>${icon("Changes")}${esc(issue.path)}</h2>
+      <span class="operation"><span></span>${esc(stateLabel)}</span>
+      <div class="space">${action("base","Base · "+(base||"empty"))}</div></div>
+      <pre class="ancestor" hidden>${esc(issue.base)||"No base file"}</pre>
+      <div class="inputs">${pane(0)}${pane(1)}</div>
+      <div class="result-head"><h2>Merged file</h2><span class="editable">Editable</span><span id="counts" class="muted"></span>
+      <div class="space btnrow">${classic?action("combine","Combine items","combine"):""}${action("undo","↶ Undo") }${action("redo","↷ Redo")}</div></div>
+      <div class="writebox"><div class="numbers" aria-hidden="true"></div><textarea class="result-text" aria-label="Merged file" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off"></textarea></div>
+      <div class="resolver-foot">${action("abort","Abort "+esc(verb))}<output class="draftStatus" aria-live="polite"></output>
+      <div class="btnrow space">${action("save","Save result","primary") }${action("stage","Stage resolution") }${action("finish","Finish "+esc(verb),"primary")}</div></div></div>`;
+    const box=get(".result-text"),gutter=get(".numbers"),out=get(".draftStatus"),heads=all(".sourcecode");
+    const command=k=>get('[data-res="'+k+'"]');
+    const textOf=rows=>rows.map(x=>x.text).join(nl);
+    const original=textOf(initial);
+    let draft=initial.slice(),saved=null,staged=false,previous=[],next=[],typing=0;
+    const snapshotDraft=()=>({draft,start:box.selectionStart,end:box.selectionEnd});
+    function remember(typed=false){
+      if(!typed||!typing||Date.now()-typing>550||next.length)previous.push(snapshotDraft());
+      if(previous.length>100)previous.shift();
+      next=[];typing=typed?Date.now():0;
+      staged=false;
+    }
+    function syncGutter(){gutter.scrollTop=box.scrollTop}
+    function paint(message=""){
+      const ids=new Set(draft.flatMap(x=>x.ids));
+      for(const el of all(".pick-line")){
+        const key=el.dataset.line,item=choices.get(key),on=ids.has(key);
+        el.setAttribute("aria-pressed",String(on));
+        el.setAttribute("aria-label",(on?"Remove ":"Add ")+labels[item.side]+" line "+item.num+", "+item.text);
+        el.querySelector(".sign").textContent=on?"✓":"+";
+      }
+      const savedNow=saved===box.value;
+      const duplicate=classic&&draft.filter(l=>l.text.trimStart().startsWith("items =")).length>1;
+      const marker=draft.some(l=>/^(<<<<<<<|=======|>>>>>>>)( |$)/.test(l.text));
+      const warning=duplicate?"Two items keys. Combine them or edit below.":marker?"Remove conflict markers before saving.":"";
+      const fileState=staged?"Staged":savedNow?"Saved":"Draft";
+      get("#fileStatus").textContent=fileState;
+      get("#counts").textContent=ids.size+(ids.size===1?" line selected":" lines selected");
+      get(".writebox").style.setProperty("--row-count",Math.min(14,Math.max(7,draft.length)));
+      command("undo").disabled=!previous.length;command("redo").disabled=!next.length;
+      command("save").disabled=!!warning||savedNow;command("save").classList.toggle("primary",!savedNow);
+      command("stage").disabled=!savedNow;command("stage").hidden=staged;
+      command("stage").classList.toggle("primary",savedNow&&!staged);
+      command("finish").hidden=!staged;
+      if(classic)command("combine").disabled=draft.some(l=>l.ids.length===2);
+      out.classList.toggle("problem",!!warning);
+      out.textContent=warning||message||(staged?"Resolution staged":savedNow?"Result saved":"Unsaved draft");
+      gutter.innerHTML=(draft.length?draft:[{ids:[]}]).map((d,i)=>`<div class="${d.ids.length===2?"both":d.ids.length?tints[choices.get(d.ids[0]).side]:d.manual?"manual":""}">${i+1}</div>`).join("");
+      syncGutter();
+    }
+    function setDraft(rows,selection){
+      draft=rows;
+      const scroll=box.scrollTop,x=box.scrollLeft;
+      box.value=textOf(draft);
+      if(selection)box.setSelectionRange(selection.start,selection.end);
+      box.scrollTop=scroll;box.scrollLeft=x;paint();
+    }
+    function change(key){
+      const item=choices.get(key),index=draft.findIndex(r=>r.ids.includes(key));
+      remember();
+      const rows=draft.slice();
+      let line=index;
+      if(index<0){
+        line=rows.findIndex(r=>r.rank>item.rank);
+        if(line<0)line=rows.length;
+        rows.splice(line,0,item);
+      }else{
+        const rest=rows[index].ids.filter(k=>k!==key).map(k=>choices.get(k));
+        rows.splice(index,1,...rest);
+      }
+      setDraft(rows);
+      const y=line*parseFloat(getComputedStyle(box).lineHeight);
+      if(y<box.scrollTop||y+44>box.scrollTop+box.clientHeight)box.scrollTop=Math.max(0,y-box.clientHeight/2);
+    }
+    function combine(){
+      const items=hunks[0];
+      const same=draft.filter(x=>x.ids.length===0);
+      if(same.some(l=>l.text.trimStart().startsWith("items ="))){paint("Edit your custom items line directly.");return}
+      remember();
+      const joined={ids:items.flatMap(t=>t.ids),text:bothLine,rank:items[0].rank};
+      setDraft([...same,joined].sort((a,b)=>a.rank-b.rank));
+    }
+    function undo(redo=false){
+      const from=redo?next:previous,to=redo?previous:next;
+      if(!from.length)return;
+      to.push(snapshotDraft());typing=0;staged=false;
+      const state=from.pop();setDraft(state.draft,state);
+    }
+    box.addEventListener("input",()=>{
+      remember(true);
+      const old=draft.map(d=>d.text),value=splitLines(box.value),newDraft=[];
+      let prev=-1;
+      for(const [i,j] of [...matches(old,value),[draft.length,value.length]]){
+        const low=newDraft.at(-1)?.rank||0,high=draft[i]?.rank??rank+1;
+        for(let k=prev+1;k<j;k++){
+          newDraft.push({text:value[k],ids:[],manual:true,rank:low+(high-low)*(k-prev)/(j-prev)});
+        }
+        if(i<draft.length)newDraft.push(draft[i]);
+        prev=j;
+      }
+      draft=newDraft;paint("Edited draft");
+    });
+    box.addEventListener("scroll",syncGutter);
+    for(const [i,src] of heads.entries())src.onscroll=()=>{
+      if(heads[1-i].scrollTop!==src.scrollTop)heads[1-i].scrollTop=src.scrollTop;
+    };
+    // Wrapped text must not shift later differences out of alignment.
+    let lastWidth=0;
+    const align=new ResizeObserver(()=>{
+      if(lastWidth===heads[0].clientWidth)return;
+      lastWidth=heads[0].clientWidth;
+      const pairs=Array.from(heads[0].children,(r,i)=>[r,heads[1].children[i]]);
+      for(const rows of pairs)for(const r of rows)r.style.height="";
+      const sizes=pairs.map(([a,b])=>Math.max(a.offsetHeight,b.offsetHeight));
+      pairs.forEach((rows,i)=>rows.forEach(r=>r.style.height=sizes[i]+"px"));
+    });
+    align.observe(heads[0]);
+    function leave(){
+      align.disconnect();activeResolver=null;resolver.hidden=true;resolver.innerHTML="";desk.hidden=false;
+      top.classList.remove("busy");top.querySelectorAll("button").forEach(button=>button.disabled=false);
+      draw();
+    }
+    function abort(){
+      const exit=()=>{closeDialog();leave();toast("Simulation aborted · Branches unchanged")};
+      if(box.value===original&&saved===null){exit();return}
+      dialog("Discard this resolution?","<p>The edited file will be discarded. The branch tips will stay where they were.</p>",[["Keep editing",()=>{closeDialog();box.focus()}],["Discard and abort",exit]]);
+    }
+    activeResolver={abort};
+    command("base").setAttribute("aria-expanded","false");
+    resolver.onkeydown=e=>{
+      if((e.ctrlKey||e.metaKey)&&["z","y"].includes(e.key.toLowerCase())){
+        e.preventDefault();undo(e.shiftKey||e.key.toLowerCase()==="y");
+      }
+    };
+    resolver.onclick=e=>{
+      const line=e.target.closest("[data-line]"),control=e.target.closest("[data-res]");
+      if(line){change(line.dataset.line);return}
+      if(!control||control.disabled)return;
+      typing=0;
+      switch(control.dataset.res){
+        case "base":{
+          const ancestor=get(".ancestor");ancestor.hidden=!ancestor.hidden;
+          control.setAttribute("aria-expanded",String(!ancestor.hidden));break;
+        }
+        case "undo":undo();break;
+        case "redo":undo(true);break;
+        case "combine":combine();break;
+        case "abort":abort();break;
+        case "save":saved=box.value;paint();break;
+        case "stage":staged=saved===box.value;paint();break;
+        case "finish":if(staged&&saved===box.value){leave();finish(saved)}break;
+      }
+    };
+    setDraft(initial.slice(),{start:0,end:0});
   }
   function inspector(){
     const r=record(focusId);if(!r)return;
@@ -1317,7 +1680,7 @@
       <span class="muted">${r.parents.length>1?"Parents":r.parents.length?"Parent":"Initial commit"} </span>${r.parents.map(p=>btn("jump:"+p,p,"parent")).join(" ")}
       </div><div class="files"><div class="heading"><strong>${paths.length} file${paths.length===1?"":"s"} changed</strong>
       ${btn("tree",icon("Tree"),"space"+(isTree?" mark":""),"Tree") }${btn("list",icon("List"),isTree?"":"mark","List") }${btn("expand",icon("Expand"),"",expanded?"Restore workspace":"Expand files")}</div>
-      ${files}</div><div class="patch"><div class="heading"><strong class="truncate">${esc(activeFile.path)}</strong><span class="space add">+1</span><span class="del">−${activeFile.old?1:0}</span></div>${patch(activeFile)}</div>`;
+      ${files}</div><div class="patch"><div class="heading"><strong class="truncate">${esc(activeFile.path)}</strong>${stats(activeFile)}</div>${patch(activeFile)}</div>`;
   }
   function shells(){
     const off=isSmall()?!smallRail:!sideOn;
@@ -1464,7 +1827,7 @@
     const diff=[];
     for(const path of new Set([...left.keys(),...right.keys()])){
       if(left.get(path)===right.get(path))continue;
-      diff.push(file(path,left.get(path)||"",right.get(path)||"",path==="config/toolbar.toml"));
+      diff.push(file(path,left.get(path)||"",right.get(path)||""));
     }
     dialog("Compare "+labelOf(a)+" → "+labelOf(b),
       `<p class="muted">${a.id} → ${b.id} · ${diff.length} changed file${diff.length===1?"":"s"}</p><div class="results">${diff.map(f=>'<h3>'+esc(f.path)+'</h3>'+patch(f)).join("")||"<p>These snapshots match.</p>"}</div>`,
@@ -1475,7 +1838,7 @@
     commits.unshift({subject,id,time:"2026-01-10 10:37",author,parents,files,seed:-1});return id;
   }
   const opName=(kind,a,b)=>kind==="rebase"?"Rebase "+labelOf(a)+" onto "+labelOf(b):kind==="pick"?"Cherry-pick "+a.id+" onto "+labelOf(b):(kind==="squash"?"Squash merge ":"Merge ")+labelOf(a)+" into "+labelOf(b);
-  function plan(kind,a,b,parentIndex=0){
+  function plan(kind,a,b,parentIndex=0,openEditor=false){
     const title=opName(kind,a,b),replay=kind==="rebase",pickOne=kind==="pick",squash=kind==="squash";
     const change=replay?a:b;
     if(!local(change.ref)||refs[change.ref]!==change.id){toast("Choose a local branch to update");return}
@@ -1491,7 +1854,7 @@
     for(const [path,value] of origin){
       const old=before.get(path)||"",existing=dest.get(path)||"";
       if(value===old||value===existing)continue;
-      changes.push({...file(path,existing,value,path==="config/toolbar.toml"),conflict:existing!==old,base:old});
+      changes.push({...file(path,existing,value),conflict:existing!==old,base:old});
     }
     const issue=changes.find(f=>f.conflict);
     const ff=!pickOne&&!squash&&(replay?bb.has(a.id):aa.has(b.id));
@@ -1514,7 +1877,7 @@
         }
       }else{
         const parents=pickOne||squash?[b.id]:[b.id,a.id];
-        const folio=parents.length===2&&a.id===idAt(1)&&b.id===idAt(0)&&answer===bothLine;
+        const folio=parents.length===2&&a.id===idAt(1)&&b.id===idAt(0)&&issue?.old===asToolbar(printLine)&&answer===asToolbar(bothLine);
         result=newCommit(pickOne?record(a.id).subject:title,parents,resolved.length?resolved:record(a.id).files,pickOne?record(a.id).author:0,folio?"9137715":"");
       }
       refs[change.ref]=result;scope="";closeDialog();redraw();select(result);
@@ -1522,22 +1885,9 @@
     }
     function resolve(){
       if(!issue){finish();return}
-      const both=issue.context?bothLine:issue.old+" "+issue.newText;
-      dialog("Resolve "+issue.path,`<p class="muted">${esc(title)}</p>
-      <h3>Base · ${base||"empty"}</h3><pre>${esc(issue.base)||"No previous line"}</pre>
-      <h3 class="add">${esc(labelOf(b))} · ${b.id}</h3><pre>${esc(issue.old)}</pre>
-      <h3>${esc(labelOf(a))} · ${a.id}</h3><pre>${esc(issue.newText)}</pre>
-      <div class="btnrow">${btn("ours","Use "+esc(labelOf(b)),"choice") }${btn("theirs","Use "+esc(labelOf(a)),"choice") }${btn("both","Keep both","choice")}</div>
-      <h3>Result</h3><textarea aria-label="Resolution" rows="2" placeholder="Choose a version or type the result"></textarea>`,
-        [["Abort",closeDialog],["Finish "+verb,()=>{
-          const answer=get(".sheet textarea").value.trim();
-          if(!answer){error("Choose or enter a result first.");return}
-          finish(answer);
-        }]],"Folio · Simulated conflict");
-      for(const [id,value] of [["ours",issue.old],["theirs",issue.newText],["both",both]]){
-        get('[data-act="'+id+'"]').onclick=()=>{get(".sheet textarea").value=value;error("")};
-      }
+      openResolver({kind,verb,title,a,b,base,issue,changes,finish,step:incoming.length});
     }
+    if(openEditor&&issue&&head===change.ref){resolve();return}
     const needsCheckout=head!==change.ref;
     let content=`<p>${esc(noop?"Already up to date. No commits would change.":intro)}</p>`;
     if(!noop)content+=`<p class="muted">${pickOne?"One commit":incoming.length+(replay?" to replay":" incoming")+" · "+other.length+" on "+esc(labelOf(b))+" only"}${base?" · Base "+base:""}</p>
@@ -1663,6 +2013,10 @@
   });
   stage.addEventListener("keydown",ev=>{
     if(ev.defaultPrevented)return;
+    if(activeResolver&&shade.hidden){
+      if(ev.key==="Escape"){ev.preventDefault();activeResolver.abort()}
+      return;
+    }
     const o=objectAt(ev.target);
     if(ev.key==="Escape"){
       ev.preventDefault();lastTap=null;
@@ -1790,7 +2144,7 @@
       case "changes":dialog("Working tree · "+headText(),"<p>"+(working.length?working.map(esc).join(" · "):"No uncommitted changes.")+"</p>",[cancel,working.length?["Stash…",stash]:["Open stashes",()=>stashPicker()]]);break;
       case "more":showPopup("Folio",[
         ["New branch…",()=>makeBranch(focusId),"Branch"],["Merge…",()=>branchPicker("merge")],["Rebase…",()=>branchPicker("rebase")],["Compare…",()=>branchPicker("compare")],null,
-        ["Graph columns…",()=>toggle(true),"Layout"],["Find…",find,"Find"],null,
+        ["Try conflict editor…",tryResolver,"Changes"],["Graph columns…",()=>toggle(true),"Layout"],["Find…",find,"Find"],null,
         !!opUndo&&["Undo last simulated action",undo],["Reset sample repository",resetRepo,"History"]
       ],el);break;
     }
@@ -1884,6 +2238,7 @@
     }
   });
   resetSample();redraw();
+  if(location.hash==="#resolve"||stage.hasAttribute("data-resolve"))tryResolver();
   const observer=new ResizeObserver(()=>{
     if(gesture?.dragging)return;
     shells();draw();

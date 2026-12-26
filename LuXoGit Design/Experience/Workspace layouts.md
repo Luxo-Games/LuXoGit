@@ -14,7 +14,7 @@ Open a repository to see its branches and history. Select a commit to see what c
 Open [LuXoGit.html](../Prototype/LuXoGit.html) in a browser. This offline mockup simulates Git actions using the fictional Folio history. It never reads or changes a repository.
 
 1. Drag **feature/share** onto the **main** label in history or the sidebar. Choose **Merge feature/share into main…**. Dropping on the commit subject instead compares the two snapshots.
-2. Check the two incoming commits and three changed files. Choose **Start merge → Keep both → Finish merge**. Read the new commit’s two parents and the combined toolbar diff.
+2. Check the two incoming commits and three changed files. Choose **Start merge**. Select the incoming line and choose **Combine items** in the [[Conflict editor]]. Review the editable result, then choose **Save result → Stage resolution → Finish merge**. Read the new commit’s two parents and the combined toolbar diff.
 3. Use **More (⋯) → Reset sample repository** to start again. Repeat the drop and choose **Rebase**. This time the preview asks to check out `feature/share` before replaying its two commits on `main`.
 4. Double-click a branch to check it out, or right-click a commit to see the actions for that revision. For keyboard access, focus a branch, press **Shift+F10** and choose **Branch actions with…**.
 
