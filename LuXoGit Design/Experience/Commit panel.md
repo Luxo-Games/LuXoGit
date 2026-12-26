@@ -10,17 +10,29 @@ Open **Changes** from the sidebar to prepare a commit. Saving a conflict result 
 
 ![[Commit panel.png]]
 
+## Stage a file, hunk or line
+
+Open the [partial staging example](../Prototype/LuXoGit.html#stage) or choose **More → Try partial staging…**. The first file contains two changes to the toolbar and its shortcuts. The documentation is already staged.
+
+- **File** — Drag a filename into the opposite group. Drop anywhere inside the highlighted group, including an empty list. **Stage** and **Unstage** beside the filename do the same job. A whole-file action moves every remaining change in that direction.
+- **Hunk** — Choose **Stage hunk** in the header above a group of changes. In the staged diff, **Unstage hunk** returns that group to the working copy.
+- **Line** — Click a green addition or red removal. Enter or Space works on a focused line. The two halves of a replacement are independent. If you stage the addition alone, the original line remains in the staged version.
+
+Try clicking the added Print line. The file now appears in both lists with a **Partial** label. Select the **Staged** copy to compare the last commit with the index. Select the **Unstaged** copy to compare the index with the working copy. A regular **Commit** records only the staged snapshot. Other edits stay available for the next commit.
+
+Context lines stay read-only. Keep the diff near the edited hunk and switch groups when the last change leaves the selected side. If the underlying comparison changes elsewhere, refresh the diff before applying a selection.
+
 ## Finish the Folio merge
 
 1. In [[The Folio merge]], **Save result** closes the editor. The diff shows how the saved toolbar differs from the current branch. The label **✓ Saved** means the file is on disk. Git still has an unresolved index entry.
-2. Select **Stage** beside `config/toolbar.toml`. Verify that it joins `src/share.rs` and `src/targets.rs` under **Staged**. Git merged those two files automatically. Select any file to inspect its diff. Switch between Tree and [[File list|List]] without changing the selection.
+2. Drag `config/toolbar.toml` into **Staged** or select **Stage**. Verify that it joins `src/share.rs` and `src/targets.rs`. Git merged those two files automatically. Select any file to inspect its diff. Switch between Tree and [[File list|List]] without changing the selection.
 3. Review the target `main`, parents `d590822` and `afef898`, summary and optional description. **Finish merge** becomes available when all merge files are staged, the index is resolved and the summary has text. The branch advances only after the commit succeeds.
 
 ## Reconsider a choice
 
 **Edit result** reopens the [[Conflict editor]] with the saved draft and original inputs. Saving different text requires staging that version again. Keep the commit message and the staging state of other paths. If the user leaves the saved content unchanged, preserve its staging state too.
 
-**Unstage** moves a file back for review. For a merge, show which files still need staging. When a file changes outside LuXoGit after staging, keep its staged snapshot visible and show the newer working copy separately. Recheck the index and file before staging or finishing. See [[Recovery and interruption]].
+**Unstage** moves a file back for review. Resolve and save an unmerged path before choosing lines. A saved result can be reviewed in parts, but **Finish merge** requires the complete resolution. When a file changes outside LuXoGit after staging, keep its staged snapshot visible and show the newer working copy separately. Recheck the index and file before staging or finishing. See [[Recovery and interruption]].
 
 **History** lets the user inspect commits without losing the pending operation. Return to **Changes** to continue. Confirm before discarding saved work with **Abort merge**. After a rejected commit keep the staged files, message and diagnostic together.
 
@@ -29,7 +41,7 @@ Open **Changes** from the sidebar to prepare a commit. Saving a conflict result 
 | Context | Final action |
 | --- | --- |
 | Ordinary edits | **Commit** records only staged files. Other edits stay in the working tree. |
-| Two-parent merge | **Finish merge** creates the reviewed merge commit. |
+| Merge paused by a conflict | **Finish merge** creates the reviewed merge commit. A clean merge skips this panel. See [[Merge preview]]. |
 | Squash merge | **Create squash commit** records the combined changes with one parent. |
 | [[Rebase preview]] or cherry-pick | **Continue rebase** or **Continue cherry-pick** resumes the active operation. Another conflict can follow. |
 

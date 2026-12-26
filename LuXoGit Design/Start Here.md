@@ -15,6 +15,8 @@ The blue row shows the selected commit on `feature/share`. The green checkmark i
 
 **[Open the interactive mockup](Prototype/LuXoGit.html)** · [Try the conflict editor](Prototype/LuXoGit.html#resolve) · [[Workspace layouts#Try the mockup|Try a merge]] · [[Workspace layouts#Lane spacing|Adjust lane spacing]]
 
+[Stage lines and hunks](Prototype/LuXoGit.html#stage) · [Try a clean merge](Prototype/LuXoGit.html#clean)
+
 ## Design notes
 
 **History**　[[History and files]] · [[Graph columns]] · [[Branch indicators]] · [[File list]]

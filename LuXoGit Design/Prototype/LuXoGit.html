@@ -658,10 +658,21 @@
 #luxo-spacing .change-bar .cancel-op{color:#ffb6ac}
 #luxo-spacing .change-view{min-width:0;display:flex;flex-direction:column}
 #luxo-spacing .change-view .heading{padding:10px 15px;gap:9px;min-height:50px;border-bottom:1px solid var(--thin);flex-wrap:wrap}
-#luxo-spacing .change-view .patch{overflow:auto;max-height:calc(var(--deskH) - 62px);padding:10px 0;font:clamp(13px,1cqw,15px)/1.6 Consolas,monospace;scrollbar-width:thin}
-#luxo-spacing .change-view .diffline{grid-template-columns:38px 38px 26px minmax(0,1fr);padding:2px 14px 2px 4px;line-height:1.55}
+#luxo-spacing .change-view .patch{overflow:auto;max-height:calc(var(--deskH) - 62px);padding:0 0 10px;font:clamp(13px,1cqw,15px)/1.6 Consolas,monospace;scrollbar-width:thin}
+#luxo-spacing .change-view .diffline{grid-template-columns:38px 38px 26px minmax(0,1fr) 32px;width:100%;padding:2px 6px 2px 4px;font:inherit;line-height:1.55;border-radius:0;text-align:left;min-height:26px;align-items:start}
 #luxo-spacing .change-view .diffline span{text-align:right;font-size:12px;color:var(--hint);line-height:1.75}
 #luxo-spacing .change-view .diffline span:nth-child(3){text-align:center;color:inherit;border-left:1px solid var(--thin)}
+#luxo-spacing .diffline code{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere;background:none;padding:0;color:inherit}
+#luxo-spacing .hunk{display:flex;align-items:center;gap:6px;padding:4px 11px 4px 16px;background:#1e2936;color:#9ebcd7;font-size:12px;border-block:1px solid #293849}
+#luxo-spacing .hunk+.diffline{margin-top:5px}
+#luxo-spacing .diffline+.hunk{margin-top:8px}
+#luxo-spacing .hunk button{display:flex;gap:7px;align-items:center;background:#273a49;border:1px solid #3c5569;color:#bce1ff;font-size:12px;font-weight:500;padding:5px 9px}
+#luxo-spacing .diffline .move-icon,#luxo-spacing .hunk .move-icon{width:15px;height:15px;justify-self:center;align-self:center;flex:none}
+#luxo-spacing .diffline .move-icon{opacity:.7}
+#luxo-spacing .change-view button.diffline:hover,#luxo-spacing .change-view button.diffline:focus-visible{background:#284355;box-shadow:inset 3px 0 var(--blue);color:var(--ink);outline-offset:-2px}
+#luxo-spacing .change-view button.diffline:hover .move-icon{color:var(--teal);opacity:1}
+#luxo-spacing .diff-scope{font-size:12px;color:var(--soft)}
+#luxo-spacing .diff-scope.index{color:var(--teal)}
 #luxo-spacing .change-view .empty{margin:auto;padding:30px;text-align:center;color:var(--soft)}
 #luxo-spacing .change-view .empty h2{margin-bottom:10px}
 #luxo-spacing .commit-panel{background:var(--sheet);border-left:1px solid var(--thin);display:flex;flex-direction:column;min-width:0}
@@ -673,6 +684,12 @@
 #luxo-spacing .change-group .folder{width:100%;font-size:12px;padding:4px 7px}
 #luxo-spacing .change-group .file-row{display:flex;gap:4px;align-items:center;padding:2px 4px;border-radius:4px}
 #luxo-spacing .change-group .file-row.selected{background:var(--chosen);box-shadow:inset 2px 0 var(--blue)}
+#luxo-spacing .file-row[data-drag] .path-button{cursor:grab;touch-action:none;user-select:none}
+#luxo-spacing .file-row .partial{color:var(--amber);font-size:11px;flex:none}
+#luxo-spacing .change-group.drop-ready{background:#1b2c31;box-shadow:inset 0 0 0 1px #367568}
+#luxo-spacing .change-group.drop-over{background:#1d3c3a;box-shadow:inset 0 0 0 2px var(--teal)}
+#luxo-spacing .file-row.dragging{opacity:.55}
+#luxo-spacing .file-carrying,#luxo-spacing .file-carrying *{cursor:grabbing!important;user-select:none}
 #luxo-spacing .file-row .path-button{display:flex;align-items:center;flex:1;gap:8px;text-align:left;padding:7px 4px}
 #luxo-spacing .path-button .letter{font:600 12px Consolas,monospace;min-width:13px;text-align:center}
 #luxo-spacing .file-row .path-button.nested{padding-left:22px}
@@ -693,7 +710,8 @@
   #luxo-spacing .desk.reviewing:not(.noinfo){grid-template-areas:"rail changes";grid-template-rows:auto}
   #luxo-spacing .changes{grid-template-columns:minmax(0,1fr) 286px}
   #luxo-spacing .change-bar .mono{display:none}
-  #luxo-spacing .change-view .diffline{grid-template-columns:27px 27px 20px minmax(0,1fr);padding-right:7px}
+  #luxo-spacing .change-view .diffline{grid-template-columns:27px 27px 20px minmax(0,1fr) 24px;padding-right:4px}
+  #luxo-spacing .hunk{padding-inline:7px;font-size:11.5px}
 }
 @container (max-width:660px){
   #luxo-spacing .changes{display:flex;flex-direction:column}
@@ -1518,12 +1536,81 @@
   const review=get(".changes"),historyPane=get(".graph");
   let pending=null,ordinary=null;
   const changeSet=()=>pending||ordinary;
-  const draftMessage=(files,summary="")=>({files,summary,description:"",active:0,folded:new Set()});
-  function reviewDiff(f){
-    const row=(i,j,sign,value,cl="")=>`<div class="diffline ${cl}"><span>${i}</span><span>${j}</span><span>${sign}</span>${esc(value)}</div>`;
-    return blocks(f.old,f.newText).map(({left,right,equal,i,j})=>left?
-      left.map((line,k)=>row(i+k+1,"","−",line,"del")).join("")+right.map((line,k)=>row("",j+k+1,"+",line,"add")).join(""):
-      row(i+1,j+1,"",equal)).join("");
+  const draftMessage=(files,summary="")=>({files,summary,description:"",active:0,indexSide:false,folded:new Set()});
+  // Store an intermediate snapshot only for a split path. An unchanged resolution
+  // can still require an explicit stage to mark the conflict as resolved.
+  const partial=f=>f.indexText!==undefined;
+  const inGroup=(f,indexSide)=>indexSide?!!f.staged||partial(f):!f.staged;
+  const indexed=f=>partial(f)?f.indexText:f.staged?f.newText:f.old;
+  const comparison=(f,indexSide)=>indexSide?file(f.path,f.old,indexed(f)):file(f.path,indexed(f),f.newText);
+  function putIndex(f,text){
+    delete f.indexText;
+    f.staged=text===f.newText;
+    if(!f.staged&&text!==f.old)f.indexText=text;
+  }
+  function diffRows(diff){
+    const rows=[];
+    for(const {left,right,equal,i,j} of blocks(diff.old,diff.newText)){
+      if(!left){rows.push({kind:"",value:equal,i:i+1,j:j+1});continue}
+      left.forEach((value,k)=>rows.push({kind:"del",value,i:i+k+1,j:""}));
+      right.forEach((value,k)=>rows.push({kind:"add",value,i:"",j:j+k+1}));
+    }
+    // Merge overlapping context, retaining absolute row IDs even for duplicate lines.
+    const hunks=[];
+    rows.forEach((row,k)=>{
+      if(!row.kind)return;
+      const start=Math.max(0,k-2),end=Math.min(rows.length,k+3);
+      if(hunks.length&&start<=hunks.at(-1).end)hunks.at(-1).end=end;
+      else hunks.push({start,end});
+    });
+    return {rows,hunks};
+  }
+  function reviewDiff(diff,indexSide){
+    const {rows,hunks}=diffRows(diff),verb=indexSide?"Unstage":"Stage";
+    const icon=`<svg class="move-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${indexSide?"M8 11V2m-4 4 4-4 4 4":"M8 2v9m-4-4 4 4 4-4"}M2 11v3h12v-3"/></svg>`;
+    function line(row,k){
+      const {kind,value,i,j}=row;
+      const sign=kind==="del"?"−":kind==="add"?"+":"";
+      const content=`<span>${i}</span><span>${j}</span><span>${sign}</span><code>${esc(value)}</code>`;
+      if(!kind)return '<div class="diffline">'+content+'</div>';
+      const label=verb+" "+(kind==="add"?"added":"removed")+" line "+(i||j);
+      return `<button type="button" class="diffline ${kind} cursor-interaction" data-act="line:${k}" aria-label="${label} · ${esc(value)}" data-tooltip="${label}">${content}${icon}</button>`;
+    }
+    if(!hunks.length)return '<p class="empty">The saved result matches the current file. Stage the file to confirm the resolution.</p>';
+    let oldCount=0,newCount=0,offset=0;
+    return hunks.map(({start,end},n)=>{
+      while(offset<start){oldCount++;newCount++;offset++}
+      const part=rows.slice(start,end);
+      const oldSize=part.filter(r=>r.kind!=="add").length,newSize=part.filter(r=>r.kind!=="del").length;
+      const range="@@ -"+(oldCount+(oldSize?1:0))+","+oldSize+" +"+(newCount+(newSize?1:0))+","+newSize+" @@";
+      oldCount+=oldSize;newCount+=newSize;offset=end;
+      return `<div class="hunk"><span>${range}</span>${btn("hunk:"+n,icon+verb+" hunk","space")}</div>`+
+        part.map((r,k)=>line(r,start+k)).join("");
+    }).join("");
+  }
+  function changePatch(kind,number){
+    const state=changeSet(),f=state.files[state.active],{indexSide}=state;
+    if(!f||f.conflict&&!f.draft)return;
+    const {rows,hunks}=diffRows(comparison(f,indexSide));
+    const {start,end}=kind==="hunk"?hunks[number]:{start:number,end:number+1};
+    // Start from the old side when staging and the new side when unstaging.
+    const next=rows.filter(({kind},i)=>{
+      if(!kind)return true;
+      const chosen=i>=start&&i<end;
+      return kind===(chosen!==indexSide?"add":"del");
+    }).map(r=>r.value).join(nl);
+    const y=get(".change-view .patch").scrollTop;
+    putIndex(f,next);
+    state.indexSide=inGroup(f,indexSide)?indexSide:!indexSide;
+    revealPath(state,f,!indexSide);
+    renderChanges();
+    const area=get(".change-view .patch");
+    if(state.indexSide===indexSide)area.scrollTop=y;
+    const control=area.querySelector('[data-act="'+kind+':'+number+'"]')||area.querySelector(".hunk button")||get(".selected .move");
+    control?.focus({preventScroll:true});
+  }
+  function revealPath(state,f,indexSide){
+    state.folded.delete((indexSide?"Staged/":"Unstaged/")+f.path.split("/").slice(0,-1).join("/"));
   }
   function showChanges(){
     hidePop();hideSettings();notice.hidden=true;smallRail=false;
@@ -1539,10 +1626,11 @@
     const tree=modeFiles==="tree",op=pending;
     if(!files[state.active])state.active=0;
     const selectedFile=files[state.active];
+    if(selectedFile&&!inGroup(selectedFile,state.indexSide))state.indexSide=!state.indexSide;
     const label=op?op.title:"Changes";
     const parents=op?.kind==="merge"?"Parents · "+op.b.id+" + "+op.a.id:op?.kind==="rebase"?"Step "+op.step+" of "+op.step:"";
     const renderGroup=staged=>{
-      const name=staged?"Staged":"Unstaged",entries=files.map((f,i)=>({f,i})).filter(({f})=>!!f.staged===staged);
+      const name=staged?"Staged":"Unstaged",entries=files.map((f,i)=>({f,i})).filter(({f})=>inGroup(f,staged));
       const dirs=new Map();
       for(const entry of entries){
         const dir=tree?entry.f.path.split("/").slice(0,-1).join("/"):"";
@@ -1559,24 +1647,26 @@
         for(const {f,i} of items){
           const blocked=f.conflict&&!f.draft;
           const action=blocked?"Resolve":staged?"Unstage":"Stage";
-          const symbol=blocked?"!":f.old?"M":"A";
+          const symbol=blocked?"!":comparison(f,staged).old?"M":"A";
           const title=tree?f.path.split("/").pop():f.path;
-          rows+='<div class="file-row'+(selectedFile===f?" selected":"")+'">'+
-            btn("review:"+i,'<span class="letter '+(f.old?"mod":"add")+'">'+symbol+'</span><span class="truncate">'+esc(title)+'</span>',"path-button"+(dir?" nested":""),f.path)+
+          const active=selectedFile===f&&state.indexSide===staged;
+          rows+='<div class="file-row'+(active?" selected":"")+'"'+(blocked?"":' data-drag="'+i+'"')+'>'+
+            btn("review:"+i,'<span class="letter '+(symbol==="A"?"add":"mod")+'">'+symbol+'</span><span class="truncate">'+esc(title)+'</span>'+(partial(f)?'<span class="partial">Partial</span>':""),"path-button"+(dir?" nested":""),f.path+(partial(f)?" · Partially staged":""))+
             btn((blocked?"resolve:":staged?"unstage:":"stage:")+i,action,"move"+(staged?"":" stage"),action+" "+f.path)+'</div>';
         }
       }
       const views=staged?"":btn("tree",icon("Tree"),"space"+(tree?" mark":""),"Tree")+btn("list",icon("List"),tree?"":"mark","List");
       const bulk=entries.length>1&&entries.every(({f})=>!f.conflict||f.draft)?
         btn(staged?"unstage-all":"stage-all",staged?"Unstage all":"Stage all",staged?"space":""):"";
-      return `<section class="change-group" aria-label="${name} files"><div class="heading"><strong>${name}</strong>${entries.length}${views}${bulk}</div>
-        ${rows||'<p class="empty">No '+name.toLowerCase()+' files</p>'}</section>`;
+      return `<section class="change-group" data-side="${staged?"index":"work"}" aria-label="${name} files"><div class="heading"><strong>${name}</strong>${entries.length}${views}${bulk}</div>
+        ${rows||'<p class="empty">'+(files.length?"Drop files here to "+(staged?"stage":"unstage"):"No "+name.toLowerCase()+" files")+'</p>'}</section>`;
     };
-    const f=selectedFile;
-    const diff=f?`<div class="heading"><strong class="truncate">${esc(f.path)}</strong>${f.draft?'<span class="add">✓ '+(f.staged?"Staged":"Saved")+'</span>':""}${stats(f)}
+    const f=selectedFile,indexSide=state.indexSide,shown=f&&comparison(f,indexSide);
+    const scopeLabel=indexSide?"Staged":f?.draft&&!partial(f)?"✓ Saved":"Unstaged";
+    const diff=f?`<div class="heading"><strong class="truncate">${esc(f.path)}</strong><span class="diff-scope${indexSide||f.draft?" index":""}">${scopeLabel}</span>${stats(shown)}
         ${f.conflict?btn("resolve:"+state.active,f.draft?"Edit result":"Resolve","subtle"):""}</div>
-      <div class="patch">${f.conflict&&!f.draft?'<div class="empty">Resolve this conflict to review the result.</div>':reviewDiff(f)}</div>`:
-      '<div class="empty"><h2>Working tree clean</h2>'+btn("pop","Open stashes","subtle")+'</div>';
+      <div class="patch">${f.conflict&&!f.draft?'<div class="empty">Resolve this conflict to review the result.</div>':reviewDiff(shown,indexSide)}</div>`:
+      '<div class="empty"><h2>Working tree clean</h2><div class="btnrow">'+btn("try-staging","Try partial staging","subtle")+btn("pop","Open stashes","subtle")+'</div></div>';
     const commitLabel=!op?"Commit":op.kind==="pick"?"Continue cherry-pick":op.kind==="rebase"?"Continue rebase":op.kind==="squash"?"Create squash commit":"Finish merge";
     review.innerHTML=`<div class="change-bar">
         <h2>${icon("Branch")}${esc(label)}</h2><span class="mono">${parents}</span>
@@ -1601,12 +1691,13 @@
   }
   function updateCommitState(){
     const {files,summary}=changeSet();
-    const staged=files.filter(f=>f.staged).length;
+    const staged=files.filter(f=>inGroup(f,true)).length;
+    const split=files.filter(partial).length;
     const unresolved=files.some(f=>f.conflict&&!f.draft);
     const remaining=files.filter(f=>!f.staged);
     const reason=unresolved?"Resolve all conflicts first.":pending&&remaining.length===1&&remaining[0].draft?"Stage the saved file to continue.":pending&&remaining.length?"Stage all files to continue.":
       !pending&&!staged?"Stage a file to commit.":!summary.trim()?"Enter a commit summary.":"";
-    get(".commit-fields output").textContent=reason||staged+" file"+(staged===1?"":"s")+" staged";
+    get(".commit-fields output").textContent=reason||staged+" file"+(staged===1?"":"s")+" staged"+(split?" · "+split+" partial":"");
     get('.commit-fields [data-act="finish"]').disabled=!!reason;
     return !reason;
   }
@@ -1614,24 +1705,26 @@
     const state=changeSet();
     state.files.forEach((f,i)=>{
       if((index===null||index===i)&&(!f.conflict||f.draft)){
+        delete f.indexText;
         f.staged=staged;
-        state.folded.delete((staged?"Staged/":"Unstaged/")+f.path.split("/").slice(0,-1).join("/"));
+        revealPath(state,f,staged);
       }
     });
     if(index!==null)state.active=index;
+    state.indexSide=staged;
     renderChanges();
     get(".selected .move")?.focus({preventScroll:true});
   }
   function finishReview(){
     if(!updateCommitState())return;
     const {files,summary,description}=changeSet();
-    const staged=files.filter(f=>f.staged).map(f=>file(f.path,f.old,f.newText));
+    const staged=files.filter(f=>inGroup(f,true)).map(f=>comparison(f,true));
     if(pending){pending.finish(staged,summary.trim(),description);return}
     checkpoint();
     const id=newCommit(summary.trim(),[headId()],staged);
     record(id).description=description;
     if(head)refs[head]=id;else detached=id;
-    working=working.filter(f=>!f.staged);ordinary=draftMessage(working);
+    working=working.filter(f=>!f.staged).map(f=>comparison(f,false));ordinary=draftMessage(working);
     scope="";showHistory();select(id);toast("Committed "+id+" · Simulation complete");
   }
   function abortReview(){
@@ -1641,6 +1734,37 @@
 
   const resolver=get(".resolver");
   let activeResolver=null;
+  function startSample(label,launch){
+    if(opUndo||working.length||ordinary.summary||ordinary.description){
+      dialog("Open "+label+"?","<p>This replaces the current Folio simulation, including its local changes and message. Layout settings stay in place.</p>",[cancel,["Start example",launch]]);
+    }else launch();
+  }
+  function tryStaging(){
+    startSample("partial staging",()=>{
+      closeDialog();resetSample();
+      const source=[
+        "fn toolbar(ui: &mut Toolbar) {",'    ui.add("Open");','    ui.add("Save");','    ui.add("Export");',
+        '    ui.add("Close");',"}","","fn shortcuts(keys: &mut Keymap) {",
+        '    keys.bind("Ctrl+O", "Open");','    keys.bind("Ctrl+S", "Save");',
+        '    keys.bind("Ctrl+W", "Close");',"}"
+      ];
+      const next=source.slice();
+      next.splice(10,0,'    keys.bind("Ctrl+P", "Print");','    keys.bind("Ctrl+Shift+S", "Share");');
+      next.splice(3,1,'    ui.add("Print");','    ui.add("Share");');
+      record(idAt(6)).files.push(file("src/toolbar.rs","",source.join(nl)));
+      working.push(file("src/toolbar.rs",source.join(nl),next.join(nl)),
+        file("theme/toolbar.css","",[".toolbar {","    gap: 8px;","}"].join(nl)),
+        {...file("docs/keys.md","Ctrl+S · Save","Ctrl+S · Save"+nl+"Ctrl+P · Print"),staged:true});
+      redraw();showChanges();
+    });
+  }
+  function tryCleanMerge(){
+    startSample("a clean merge",()=>{
+      closeDialog();resetSample();
+      refs["docs/export"]=newCommit("Document PDF export",[idAt(3)],[file("docs/export.md","","Choose Print, then Save as PDF.")],2);
+      redraw();plan("merge",ref("docs/export"),here());
+    });
+  }
   function tryResolver(){
     // The longer teaching fixture replaces only the simulated toolbar files.
     function launch(){
@@ -1653,8 +1777,7 @@
       }
       redraw();plan("merge",ref("feature/share"),ref("main"),0,true);
     }
-    if(opUndo)dialog("Open the practice merge?","<p>This starts a fresh Folio simulation with a longer toolbar file. Your layout settings stay in place.</p>",[cancel,["Start practice merge",launch]]);
-    else launch();
+    startSample("the practice merge",launch);
   }
   function openResolver(index){
     const {kind,verb,a,b,base,files:changes,step}=pending;
@@ -1858,7 +1981,7 @@
         case "combine":combine();break;
         case "abort":abort();break;
         case "save":{
-          if(!issue.draft||issue.newText!==box.value)issue.staged=false;
+          if(!issue.draft||issue.newText!==box.value){issue.staged=false;delete issue.indexText;pending.indexSide=false}
           issue.newText=box.value;issue.draft=draft;pending.active=index;pending.folded.clear();
           leave();showChanges();
           get(".selected .move")?.focus({preventScroll:true});
@@ -1887,7 +2010,7 @@
       <span class="muted">${r.parents.length>1?"Parents":r.parents.length?"Parent":"Initial commit"} </span>${r.parents.map(p=>btn("jump:"+p,p,"parent")).join(" ")}
       </div><div class="files"><div class="heading"><strong>${paths.length} file${paths.length===1?"":"s"} changed</strong>
       ${btn("tree",icon("Tree"),"space"+(isTree?" mark":""),"Tree") }${btn("list",icon("List"),isTree?"":"mark","List") }${btn("expand",icon("Expand"),"",expanded?"Restore workspace":"Expand files")}</div>
-      ${files}</div><div class="patch"><div class="heading"><strong class="truncate">${esc(activeFile.path)}</strong>${stats(activeFile)}</div>${patch(activeFile)}</div>`;
+      ${files}</div><div class="patch">${activeFile?`<div class="heading"><strong class="truncate">${esc(activeFile.path)}</strong>${stats(activeFile)}</div>${patch(activeFile)}`:'<div class="empty">No file changes</div>'}</div>`;
   }
   function shells(){
     const off=isSmall()?!smallRail:!sideOn;
@@ -1914,6 +2037,7 @@
     shells();draw();inspector();showTip(id);
   }
   function expandFiles(){
+    if(!record(focusId).files.length){toast("No file changes");return}
     expanded=true;
     const r=record(focusId),f=r.files[fileIndex]||r.files[0];
     dialog("Files · "+focusId,`<div class="btnrow">${btn("tree","Tree",modeFiles==="tree"?"primary":"choice")}${btn("list","List",modeFiles==="list"?"primary":"choice")}</div>`+
@@ -2091,7 +2215,7 @@
         const parents=pickOne||squash?[b.id]:[b.id,a.id];
         const answer=resolved.find(f=>f.path===issue?.path)?.newText;
         const folio=parents.length===2&&a.id===idAt(1)&&b.id===idAt(0)&&issue?.old===asToolbar(printLine)&&answer===asToolbar(bothLine);
-        result=newCommit(summary,parents,resolved.length?resolved:record(a.id).files,pickOne?record(a.id).author:0,folio&&summary===title&&!description?"9137715":"");
+        result=newCommit(summary,parents,resolved,pickOne?record(a.id).author:0,folio&&summary===title&&!description?"9137715":"");
       }
       if(pending){
         if(replay)record(result).subject=summary;
@@ -2102,7 +2226,7 @@
       toast(change.ref+" → "+result+" · Simulation complete");
     }
     function resolve(){
-      if(ff||!issue&&(replay||pickOne)){finish();return}
+      if(ff||(!issue&&!squash)){finish();return}
       const files=changes.map(f=>({...f,incoming:f.newText,staged:!f.conflict}));
       const subject=replay||pickOne?record(a.id).subject:title;
       pending={...draftMessage(files,subject),kind,verb,title,a,b,base,finish,step:incoming.length};
@@ -2110,6 +2234,10 @@
       else{closeDialog();showChanges()}
     }
     if(openEditor&&issue&&head===change.ref){resolve();return}
+    if(kind==="merge"&&!noop&&working.length){
+      dialog(title,"<p>Commit or stash your local changes before merging.</p>",[cancel,["View changes",()=>{closeDialog();showChanges()}]]);
+      return;
+    }
     const needsCheckout=head!==change.ref;
     let content=`<p>${esc(noop?"Already up to date. No commits would change.":intro)}</p>`;
     if(!noop)content+=`<p class="muted">${pickOne?"One commit":incoming.length+(replay?" to replay":" incoming")+" · "+other.length+" on "+esc(labelOf(b))+" only"}${base?" · Base "+base:""}</p>
@@ -2117,6 +2245,7 @@
       <hr><h3>${changes.length} changed file${changes.length===1?"":"s"}</h3>
       ${changes.map(f=>`<div class="mini"><span class="${f.conflict?"mod":"add"}">${f.conflict?"!":f.old?"M":"A"}</span>${esc(f.path)}${f.conflict?'<span class="mod space">Conflict</span>':""}</div>`).join("")}</div>
       ${issue?'<p class="warn">'+(conflicts.length===1?"One conflict":conflicts.length+" conflicts")+' to resolve before completing the '+verb+'.</p>':""}
+      ${!issue&&!ff&&kind==="merge"?'<p class="add">No conflicts. Starting the merge creates the commit immediately.</p>':""}
       ${needsCheckout?'<p>Check out <strong>'+esc(change.ref)+'</strong> first. You can review this plan again after switching.</p>':""}`;
     const primary=needsCheckout?["Checkout "+change.ref,()=>{checkout(change.ref);plan(kind,a,b,parentIndex)}]:
       [ff?"Fast-forward":issue?"Start "+verb:replay?"Start rebase":pickOne?"Cherry-pick":squash?"Start squash merge":"Start merge",resolve];
@@ -2173,7 +2302,20 @@
     const g=gesture;gesture=null;
     if(g.dragging){ignoreClick=true;setTimeout(()=>{ignoreClick=false},100)}
     if(panel.hasPointerCapture(g.pid))panel.releasePointerCapture(g.pid);
-    ghost.hidden=true;panel.classList.remove("carrying");removeHighlights();
+    ghost.hidden=true;panel.classList.remove("carrying","file-carrying");removeHighlights();
+    if(g.fileRow){
+      g.fileRow.classList.remove("dragging");
+      g.targetGroup.classList.remove("drop-ready","drop-over");
+    }
+  }
+  function followFile(){
+    const {x,y,targetGroup,fileRow,staging}=gesture;
+    const over=targetGroup.contains(document.elementFromPoint(x,y));
+    targetGroup.classList.toggle("drop-over",over);
+    ghost.textContent=(over?(staging?"Stage ":"Unstage "):"")+fileRow.querySelector(".truncate").textContent;
+    const bounds=panel.getBoundingClientRect();
+    ghost.style.left=Math.max(2,Math.min(x-bounds.left+12,panel.clientWidth-ghost.offsetWidth-5))+"px";
+    ghost.style.top=Math.max(2,Math.min(y-bounds.top+13,panel.clientHeight-ghost.offsetHeight-5))+"px";
   }
   function follow(){
     if(!gesture?.dragging)return;
@@ -2198,6 +2340,13 @@
       if(!controls.contains(e.target)&&!editor.contains(e.target)&&!e.target.closest(".lx-date-button,#lx-date-choices"))hideSettings();
     }
     if(!panel.contains(e.target)||e.button!==0||!e.isPrimary||!shade.hidden)return;
+    const fileRow=e.target.closest(".file-row[data-drag]");
+    if(fileRow&&!e.target.closest(".move")){
+      const staging=fileRow.closest(".change-group").dataset.side==="work";
+      const targetGroup=get(staging?'[data-side="index"]':'[data-side="work"]');
+      gesture={fileRow,targetGroup,staging,pid:e.pointerId,ox:e.clientX,oy:e.clientY,dragging:false};
+      return;
+    }
     const from=objectAt(e.target);if(!from)return;
     gesture={from,pid:e.pointerId,x:e.clientX,y:e.clientY,ox:e.clientX,oy:e.clientY,dragging:false};
     if(e.pointerType==="touch"){
@@ -2212,16 +2361,32 @@
   document.addEventListener("pointermove",e=>{
     if(!gesture||gesture.pid!==e.pointerId)return;
     const g=gesture;g.x=e.clientX;g.y=e.clientY;
-    if(g.dragging||Math.hypot(g.x-g.ox,g.y-g.oy)<5)return;
+    if(g.dragging){if(g.fileRow)followFile();return}
+    if(Math.hypot(g.x-g.ox,g.y-g.oy)<5)return;
     clearTimeout(g.press);g.dragging=true;lastTap=null;notice.hidden=true;
-    panel.setPointerCapture(g.pid);panel.classList.add("carrying");ghost.hidden=false;follow();
+    panel.setPointerCapture(g.pid);ghost.hidden=false;
+    if(g.fileRow){
+      panel.classList.add("file-carrying");
+      g.fileRow.classList.add("dragging");g.targetGroup.classList.add("drop-ready");
+      followFile();return;
+    }
+    panel.classList.add("carrying");follow();
   });
   document.addEventListener("pointerup",e=>{
     if(!gesture||gesture.pid!==e.pointerId)return;
-    const g=gesture,at={x:e.clientX,y:e.clientY},to=objectAt(document.elementFromPoint(at.x,at.y));
+    const g=gesture,at={x:e.clientX,y:e.clientY},point=document.elementFromPoint(at.x,at.y);
     cancelDrag();
-    if(g.dragging){e.preventDefault();if(to)pair(g.from,to,at)}
+    if(!g.dragging)return;
+    e.preventDefault();
+    if(g.fileRow){
+      if(g.fileRow.isConnected&&g.targetGroup.contains(point))moveFiles(Number(g.fileRow.dataset.drag),g.staging);
+      return;
+    }
+    const to=objectAt(point);if(to)pair(g.from,to,at);
   });
+  document.addEventListener("keydown",ev=>{
+    if(gesture?.fileRow&&ev.key==="Escape"){ev.preventDefault();cancelDrag()}
+  },true);
   panel.addEventListener("dragstart",e=>e.preventDefault());
   document.addEventListener("pointercancel",cancelDrag);
   window.addEventListener("blur",()=>{cancelDrag();hidePop()});
@@ -2295,7 +2460,7 @@
     const apply=drop=>{
       const n=Number(get("#stashlist").value),item=stashes[n];
       if(item.files.some(f=>working.some(w=>w.path===f.path))){error("That file already has local changes.");return}
-      checkpoint();working.push(...item.files.map(f=>({...f,staged:false})));if(drop)stashes.splice(n,1);
+      checkpoint();working.push(...item.files.map(f=>file(f.path,f.old,f.newText)));if(drop)stashes.splice(n,1);
       closeDialog();updateSidebar();renderChanges();toast((drop?"Popped":"Applied")+" stash on "+headText());
     };
     dialog("Pop onto "+headText(),`<p>Apply keeps a saved copy. Pop removes the entry after restoring its changes.</p><select aria-label="Saved stashes" id="stashlist">${options}</select>`,[cancel,["Apply",()=>apply(false)],["Pop stash",()=>apply(true)]]);
@@ -2369,7 +2534,9 @@
       case "fetch":toast("Fetched origin · No new commits in this sample");break;
       case "pull":case "push":sync(key==="push");break;
       case "changes":showChanges();break;
-      case "review":changeSet().active=Number(arg);renderChanges();get(".selected .path-button")?.focus({preventScroll:true});break;
+      case "try-staging":tryStaging();break;
+      case "review":changeSet().active=Number(arg);changeSet().indexSide=el.closest(".change-group").dataset.side==="index";renderChanges();get(".selected .path-button")?.focus({preventScroll:true});break;
+      case "hunk":case "line":changePatch(key,Number(arg));break;
       case "fold":{
         const {folded}=changeSet();
         if(folded.has(arg))folded.delete(arg);else folded.add(arg);
@@ -2382,7 +2549,8 @@
       case "abort-op":abortReview();break;
       case "more":showPopup("Folio",[
         ["New branch…",()=>makeBranch(focusId),"Branch"],["Merge…",()=>branchPicker("merge")],["Rebase…",()=>branchPicker("rebase")],["Compare…",()=>branchPicker("compare")],null,
-        ["Try conflict editor…",tryResolver,"Changes"],["Graph columns…",()=>toggle(true),"Layout"],["Find…",find,"Find"],null,
+        ["Try partial staging…",tryStaging,"Changes"],["Try clean merge…",tryCleanMerge,"Branch"],["Try conflict editor…",tryResolver,"Changes"],null,
+        ["Graph columns…",()=>toggle(true),"Layout"],["Find…",find,"Find"],null,
         !!opUndo&&["Undo last simulated action",undo],["Reset sample repository",resetRepo,"History"]
       ],el);break;
     }
@@ -2477,6 +2645,8 @@
   });
   resetSample();redraw();
   if(location.hash==="#resolve"||stage.hasAttribute("data-resolve"))tryResolver();
+  else if(location.hash==="#stage"||stage.hasAttribute("data-staging"))tryStaging();
+  else if(location.hash==="#clean")tryCleanMerge();
   const observer=new ResizeObserver(()=>{
     if(gesture?.dragging)return;
     shells();draw();

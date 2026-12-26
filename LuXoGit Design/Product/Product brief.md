@@ -11,7 +11,7 @@ A developer comes back to a branch after a few days. Another change has landed o
 ## Who should find this useful?
 
 - **A developer who thinks visually** can follow the graph from a feature tip back to the shared commit, even if three branch names point to the same place.
-- **A maintainer reviewing a merge** can check the direction, review every affected file and inspect the final staged patch before creating a merge commit.
+- **A maintainer reviewing a merge** can check the direction and incoming changes before confirming. Clean merges finish immediately. A conflict opens the editor and then the [[Commit panel]] for review.
 - **A developer who also uses the terminal** can return to LuXoGit after changing a file or finishing a Git operation elsewhere and see the actual state on disk.
 
 ## How it should feel

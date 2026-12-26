@@ -26,7 +26,7 @@ Evaluate the rows in order. The first matching row determines the available acti
 | --- | --- | --- |
 | Both tips equal or the source is already contained in the target | Already up to date | **Close** |
 | The target is an ancestor of the source | Move main to the source tip. No new commit. | **Fast-forward main** |
-| Both sides have unique commits and a shared base | Combine the changes, then review the result before recording a two-parent commit. | **Start merge** |
+| Both sides have unique commits and a shared base | Create a two-parent commit immediately if clean. Pause for conflicts. | **Start merge** |
 | No verified shared history | A shared ancestor could not be established. Explain incomplete history if detected. | **Compare only** |
 
 Multiple best bases require Git’s merge calculation. Hide the single-base file summary when it would be misleading. A failed or unsupported forecast reads **Conflict check unavailable**. Keep the comparison accessible and block starting from an incomplete plan in the first build.
@@ -41,7 +41,9 @@ Multiple best bases require Git’s merge calculation. Hide the single-base file
 
 **Fast-forward main** performs the approved branch movement immediately. Show the old and new IDs. There is no later commit step.
 
-**Start merge** updates the index and working tree. Keep `main` at its old tip while the user reviews. If Git reports unmerged entries, open [[Conflict editor]]. Saving returns to [[Commit panel|Changes]] with the saved path awaiting staging. A clean two-parent merge opens Changes directly with the merged files staged. The actual index takes precedence over the forecast.
+**Start merge** is the final confirmation for a clean two-parent merge. Show the proposed message and both tips before starting. On success, select the new commit immediately. Try [a clean merge](../Prototype/LuXoGit.html#clean) or choose **More → Try clean merge…**. The sample brings `docs/export` into `main`. A squash merge still needs its own single-parent commit.
+
+If Git reports unmerged entries, keep the target at its old tip and open [[Conflict editor]]. Saving returns to [[Commit panel|Changes]] with the saved path awaiting staging. The actual index takes precedence over the forecast. If a hook or signing step fails, show the error and preserve the pending work for [[Recovery and interruption|recovery]].
 
 **Finish merge** in the [[Commit panel]] records the reviewed message, target, two expected parents and staged snapshot. Require review of any unexpected path and block while unmerged entries, unsaved drafts or unexplained file changes remain. After success, focus the new commit and link to both parents.
 

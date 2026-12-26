@@ -77,10 +77,16 @@ A `MergePlan` holds the repository and worktree identities, checked-out ref, des
 
 Use the same Git settings and supported merge strategy for forecast and execution. If behavior depends on an unsupported driver, operation or configuration, explain the limit and offer inspection. Never assume a clean forecast guarantees the actual result.
 
+## Partial staging
+
+Pin the worktree, path, mode and compared versions when building the [[Commit panel]] diff. For ordinary text, apply selected edits from index to disk to the index only. For unstaging, reverse the selected edits from the HEAD-to-index comparison. Use the original bytes and positions, preserving line endings and the final newline. Validate the current index and file before writing. Refresh both comparisons afterward. The same text at another position must never be treated as the selected line. See [Git’s patch selection model](https://git-scm.com/docs/git-add).
+
+Keep unresolved index stages intact until the user approves a saved resolution. A partial selection on a saved conflict can be held as a preview until the entire path is resolved. Require the complete saved version before finishing a merge. Use whole-path actions for binary data and structural changes.
+
 ## Write boundaries
 
 1. **Confirm one plan.** Serialize LuXoGit writes that share a repository. Re-read the checked-out branch, both tips, active operation and file state immediately before execution. An internal queue cannot exclude a terminal or another client.
-2. **Constrain Git.** Pass validated arguments directly, use the pinned incoming commit, and keep paths literal. For a fast-forward request `--ff-only`. For diverged tips request `--no-ff --no-commit` so the user can review. Disable implicit autostash and refuse overwriting ignored files. See [git merge](https://git-scm.com/docs/git-merge).
+2. **Constrain Git.** Pass validated arguments directly, use the pinned incoming commit, and keep paths literal. For a fast-forward request `--ff-only`. For diverged tips use `--no-ff --commit` with the previewed message. Let Git complete clean merges and pause on conflicts. Disable implicit autostash and refuse overwriting ignored files. See [git merge](https://git-scm.com/docs/git-merge).
 3. **Observe again.** Refresh on success, error or interruption. If the observed state differs from the intended result, stop and show the discrepancy. Never automatically repeat a write.
 4. **Protect draft edits.** Compare a saved file fingerprint with the current disk version before replacement. Validate the path, file type and expected index inputs. Stage only the approved path. Recheck for unmerged entries and compare the staged content with the reviewed result.
 5. **Finish deliberately.** Verify the pending parents, message and reviewed index before committing. Respect hooks and signing settings. Refresh the actual parents, tips and status afterward. Route discrepancies to [[Recovery and interruption]].

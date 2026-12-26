@@ -36,6 +36,8 @@ tags:
 | D23 | Compare both full files side by side above an editable merged file. | In the [[Conflict editor]], each conflicting line toggles independently. Preserve manual edits across line choices. See M10 in [[Acceptance scenarios]]. |
 | D24 | Use the same checkmark for the checked-out branch in history and the sidebar. | Keep selection independent. In detached mode clear both checkmarks and show the commit ID in the picker. See [[Branch indicators]]. |
 | D25 | Close the conflict editor after a successful save. | Open the saved file in Changes and use the standard [[Commit panel]] to stage, review the message and finish. Keep the saved version available for editing. See M11 and M12 in [[Acceptance scenarios]]. |
+| D26 | Stage and unstage by dragging a file or choosing a hunk or line in the diff. | Show partially staged files in both lists in the [[Commit panel]]. Preserve unstaged edits when committing. |
+| D27 | Complete a clean merge on the initial confirmation. | Retain the [[Merge preview]] and skip the additional commit step for clean merges. A conflict still pauses for D25. |
 
 ## Proposed defaults
 
@@ -62,7 +64,6 @@ These are working choices for the first prototype. They can change independently
 1. **Which operating system ships first?** Choose the first test platform before settling packaging, input shortcuts and filesystem edge cases.
 2. **Which Rust UI toolkit fits the graph?** Compare a small native Rust prototype with another candidate using the same lane layout, text selection and accessibility test. Let the measurements drive the choice.
 3. **How should Pull handle divergence?** The current proposal shows a choice of merge or rebase. Test whether a per-repository default helps after the first explicit choice.
-4. **How far should merge automation go?** Test whether users prefer a review of clean merges every time. Keep confirmation for changes to a branch.
 
 ## How to record a change
 

@@ -70,7 +70,7 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | ID | Set up and act | Pass condition |
 | --- | --- | --- |
 | M1 | Merge an already contained tip, then try a descendant tip in a fresh fixture. | The first case is a no-op. The second moves only the target after confirmation and creates no commit. |
-| M2 | Merge two diverged branches with disjoint edits. | Review opens with both histories intact. The target moves only after a two-parent commit is confirmed. |
+| M2 | Merge two diverged branches with disjoint edits. | Confirm once in the preview. The target advances to a two-parent commit without opening the resolver or commit panel. The source stays fixed. |
 | M3 | Follow [[The Folio merge]]. Save the combined array, then stage it. | Save alone leaves index stages unresolved. Staging clears them. The final result contains each button once, both Rust files and the expected parent order. |
 | M4 | While editing a draft, modify the same file on disk. | Save pauses, the draft remains exportable and the external version is preserved. |
 | M5 | Abort the Folio merge immediately after the conflict. Retry after editing a resolution. | The first run returns to a clean target. The second explicitly warns about lost work before abort. |
@@ -81,6 +81,15 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | M10 | Toggle individual lines from both panes. Edit an included line and an unchanged line below. Toggle a different line. Undo, redo and save. | Source files stay aligned and unchanged. Selected lines appear once, the changed text survives and undo covers both kinds of edit. The saved file matches the draft, including blank lines. |
 | M11 | Try an invalid save, then save the combined Folio toolbar. Stage it in the [[Commit panel]], clear the summary, restore it and finish. | A failed save keeps the draft open. Success closes the editor and selects the unstaged file. Both Rust files are staged. Only the final action moves the target, with both parents and the reviewed message. |
 | M12 | Stage the saved file, edit the message, visit History and return to Changes. Reopen via **Edit result**. First discard a new edit, then reopen, change and save again. | Original inputs and line choices survive reopening. Discard preserves the saved version and staging. A changed save requires staging again. The message and other staged paths survive. |
+
+## Staging
+
+| ID | Set up and act | Pass condition |
+| --- | --- | --- |
+| S1 | Drag a file in either direction in Tree and List. Try an empty group, a same-group drop, Escape and a drop outside. | Only a drop into the opposite group changes the index. The working file stays intact. The file buttons produce the same result. |
+| S2 | Stage one addition from a replacement. Compare the two entries for the file. Unstage that line, then stage and unstage a hunk. | The staged view includes only the selected changes. The unstaged view includes the rest. Reversing the action restores the original diff. |
+| S3 | Commit a single line from a file with two hunks. Check the commit and reopen Changes. | Only the chosen line enters the commit. The remaining lines stay unstaged and the second hunk survives unchanged. |
+| S4 | Save a conflict resolution and stage only some of its lines. Stage the rest using a file drop. | Finishing is blocked until the complete resolution is staged. Reopening the editor restores all saved text. |
 
 ## Evidence to retain
 

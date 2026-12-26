@@ -30,6 +30,12 @@ Reversing the drag reverses the names throughout the menu. A drop never executes
 3. **Release.** Open the menu beside the pointer, within the window. Pin the full source and target IDs. If a ref moved during the gesture, cancel it and explain why. Validate those IDs again when choosing an action.
 4. **Choose or dismiss.** A choice opens the relevant preview. Escape, a click outside or losing focus dismisses the menu. Restore focus to the dragged branch and leave the repository unchanged.
 
+## Move files in Changes
+
+Drag a file from **Unstaged** to **Staged**, or back, in Tree or List. Highlight the destination group as the pointer enters it. On release apply the change directly and focus the file in its new group. A drop in the source group, a drop outside either list, Escape or lost focus cancels the gesture. Ignore folders and unresolved files until a result is saved. Use the adjacent button for keyboard access.
+
+For a partially staged file, dragging the unstaged copy stages the rest. Dragging the staged copy back removes all its staged changes and keeps the working file intact. To transfer less, use [[Commit panel#Stage a file, hunk or line|the diff controls]].
+
 ## Other drop targets
 
 | Drag | Destination | Result |
