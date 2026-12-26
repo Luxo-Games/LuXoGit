@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="686" viewBox="0 0 1200 686" role="img" aria-labelledby="title description">
+  <title id="title">LuXoGit · Folio · Resolve a toolbar conflict</title>
+  <desc id="description">The current branch adds Print, the incoming branch adds Share. The result combines both changes on a single line. Save it before staging the resolution.</desc>
+  <rect x="0" y="0" width="1200" height="686" rx="12" fill="#171a21"/>
+  <clipPath id="window"><rect width="1200" height="686" rx="12"/></clipPath>
+  <g clip-path="url(#window)">
+  <rect x="0" y="0" width="1200" height="56" rx="0" fill="#20252e"/>
+  <path d="M0 55.5 L1200 55.5" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <svg x="7" y="5" width="47" height="45" aria-label="LuXoGit cup" id="Layer_1" data-name="Layer 1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 638.64 600.72"><defs><style>.cls-1{fill:url(#linear-gradient);}.cls-2{fill:url(#linear-gradient-2);}.cls-3{fill:url(#linear-gradient-3);}.cls-4{fill:url(#linear-gradient-4);}.cls-5{fill:url(#linear-gradient-5);}.cls-6{fill:url(#linear-gradient-6);}.cls-7{fill:url(#linear-gradient-7);}.cls-8{fill:url(#linear-gradient-8);}.cls-9{fill:url(#linear-gradient-9);}.cls-10{fill:url(#linear-gradient-10);}</style><linearGradient id="linear-gradient" x1="319.32" y1="479.63" x2="319.32" y2="272.01" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#05ca03"/><stop offset="1" stop-color="#059bf4"/></linearGradient><linearGradient id="linear-gradient-2" x1="372.22" y1="128.43" x2="372.22" y2="301.7" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#a5ca03"/><stop offset="1" stop-color="#008500"/></linearGradient><linearGradient id="linear-gradient-3" x1="378.78" y1="216.88" x2="378.78" y2="284.17" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#004100" stop-opacity="0"/><stop offset="0.17" stop-color="#004300" stop-opacity="0.07"/><stop offset="0.41" stop-color="#004a00" stop-opacity="0.27"/><stop offset="0.7" stop-color="#005400" stop-opacity="0.59"/><stop offset="1" stop-color="#006100"/></linearGradient><linearGradient id="linear-gradient-4" x1="-1344.25" y1="383.36" x2="-1404.38" y2="360.43" gradientTransform="matrix(-1, 0, 0, 1, -1195.64, 0)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#02cb9d" stop-opacity="0"/><stop offset="0.42" stop-color="#019a72" stop-opacity="0.27"/><stop offset="1" stop-color="#001900"/></linearGradient><linearGradient id="linear-gradient-5" x1="-1648.99" y1="291.39" x2="-1781.98" y2="291.39" gradientTransform="matrix(-1, 0, 0, 1, -1195.64, 0)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#00004f" stop-opacity="0"/><stop offset="0.22" stop-color="#00004e" stop-opacity="0.1"/><stop offset="0.53" stop-color="#00004a" stop-opacity="0.39"/><stop offset="0.9" stop-color="#000145" stop-opacity="0.85"/><stop offset="1" stop-color="#000143"/></linearGradient><linearGradient id="linear-gradient-6" x1="-1346.45" y1="362.77" x2="-1273.22" y2="333.48" xlink:href="#linear-gradient-4"/><linearGradient id="linear-gradient-7" x1="-1462.32" y1="158.09" x2="-1458.99" y2="130.74" gradientTransform="matrix(-1, 0, 0, 1, -1195.64, 0)" xlink:href="#linear-gradient-3"/><linearGradient id="linear-gradient-8" x1="431.87" y1="195.77" x2="476.79" y2="166.91" xlink:href="#linear-gradient-3"/><linearGradient id="linear-gradient-9" x1="-1465.18" y1="366.37" x2="-1465.18" y2="259.38" xlink:href="#linear-gradient-5"/><linearGradient id="linear-gradient-10" x1="-1480.88" y1="238.63" x2="-1645.93" y2="528.77" xlink:href="#linear-gradient-4"/></defs><path class="cls-1" d="M545,270.42l-309.91-.19v19.19a110.46,110.46,0,0,0,6.27,36.73A108.32,108.32,0,0,0,249,343.61c2.32,3.76,4.53,7.33,7.14,10.89a102.66,102.66,0,0,0,14,16.4l.58.58a122.14,122.14,0,0,0,67.78,33,95.41,95.41,0,0,1-23-16.49,115.13,115.13,0,0,1-17.65-22,97,97,0,0,1-7-13.69,134.2,134.2,0,0,1-8.29-27.2c-1-4.24-1.64-8.48-2.22-12.72h242a123.07,123.07,0,0,1-4.14,18.51,106.89,106.89,0,0,1-3.76,11,145.35,145.35,0,0,1-35.58,53.62A160.9,160.9,0,0,1,413.74,433a171.5,171.5,0,0,1-44.84,6.07c-4.73,0-9.16-.19-13.69-.58A119.11,119.11,0,0,1,332,434.63c-4.15-.86-8-1.92-12-3.08a110.93,110.93,0,0,1-11.57-4.24,110,110,0,0,1-13.6-6.18h-.29a99.75,99.75,0,0,1-11-6.65,10.44,10.44,0,0,1-2.51-1.44,96.41,96.41,0,0,1-10.31-7.43,3.32,3.32,0,0,0-1.06-.68c-3.67-3.08-7-6.17-10.61-9.44a130.28,130.28,0,0,1-17.94-21c-.29-.19-.29-.19-.29-.48-1.06-1.15-1.92-2.6-3-4a105,105,0,0,1-5.89-9.26v-.29l-.29-.29A141.19,141.19,0,0,1,220.79,335c-1.45-4.44-2.61-8.88-3.67-13.6a167.42,167.42,0,0,1-2.5-17.07c-.39-4.14-.68-8.48-.68-12.92v-21H138.63c-32.88,0-62.48,24-65.66,56.8a63,63,0,0,0,57,69,27.77,27.77,0,0,0,4,.29,1.72,1.72,0,0,0,.67.09h70.78A177.79,177.79,0,0,0,230,425.86C265.72,460.09,314.9,481,368.9,481S472.27,460.09,508,425.86a190.38,190.38,0,0,0,42.33-60.27A185.2,185.2,0,0,0,566,291.44,21,21,0,0,0,545,270.42ZM135.74,354.7a28.06,28.06,0,0,1-2.89-.2v-.09A21,21,0,0,1,130.92,313c.09-.1.38-.1.48-.1a6.63,6.63,0,0,1,1.06-.29,4.26,4.26,0,0,1,1.06-.09,6,6,0,0,1,1.83-.19h37.9A162.35,162.35,0,0,0,178,336.28a174.71,174.71,0,0,0,5.6,18.42Z"/><path class="cls-2" d="M488.26,175.44v-.29a7.31,7.31,0,0,0-8.05-7.28l-11.9,1.21-3.67.57-2.12.29-5.59.77a66.33,66.33,0,0,0-19.67,6.37,49.42,49.42,0,0,0-6.66,3.76,45.54,45.54,0,0,0-9.45,6.46,78.32,78.32,0,0,0-14.08,14.75,132.81,132.81,0,0,0-8.39,13.7,91.83,91.83,0,0,0-3.76,8.48,19.47,19.47,0,0,0-1,2.8,136.51,136.51,0,0,0-5.59-18,134.68,134.68,0,0,0-11.67-25.07,142.68,142.68,0,0,0-29.89-36.36c-10-8.87-24.49-15-39-19.38a257.46,257.46,0,0,0-43.57-8.45,7.31,7.31,0,0,0-8.11,7.1v.58c-.2,5.88-.29,11.67,0,17.45,0,1.16,0,2.32.09,3.38l.1,1.15.87,11c.38,3.28.77,6.55,1.35,9.83,1.93,12.73,4.82,25.07,10.12,36.93,5.59,12.44,13,25,23.92,36.07a85,85,0,0,0,7.42,6.94l2.41,1.74a100.17,100.17,0,0,0,29.12,16.77,20,20,0,0,0,2.61.87,18.19,18.19,0,0,0,2.12.87H444.1c.1,0,.1-.1.19-.1A74.8,74.8,0,0,0,452.2,266q3.62-2.44,6.94-5.2a47.57,47.57,0,0,0,4.54-4.25c.77-.77,1.44-1.54,2.12-2.31a22,22,0,0,0,2-2.31,38.74,38.74,0,0,0,3-3.86c1-1.35,1.93-2.7,2.8-4.05a80.22,80.22,0,0,0,6.46-11.76,106.26,106.26,0,0,0,8.1-35.88c.19-2.7.29-5.2.29-7.42v-9.55ZM380.17,252.68v-.1l-13.5-13.21L363,235.8,356,229l-43.3-42.62c0,.57,33.27,48.21,33.27,48.21l.87,1.25,15.91,22.76c-1.26-.19-2.51-.48-3.76-.77a119.07,119.07,0,0,1-13.12-3.47,116.61,116.61,0,0,1-11.57-4.44c-1.54-.67-3.18-1.45-4.63-2.22-1.15-.58-2.31-1.15-3.47-1.83a41.62,41.62,0,0,1-4.05-2.41,79.34,79.34,0,0,1-10.51-7.62c-12.05-10.31-20.06-23-25.84-36a141.52,141.52,0,0,1-10.51-42.24c-.18-1.82-.28-3.64-.46-5.46,0-.44-.06-.9-.08-1.32s-.09-1.24-.14-2.09a11.28,11.28,0,0,1-.09-1.74c-.1-2.7-.29-5.78-.2-7.23-.09-.58,0-.87.1-.87H276c9.45.29,19.19,3.19,28.06,6.27a100.44,100.44,0,0,1,37.12,22.47c9.45,9.06,16.78,19.86,23,31.43a144.12,144.12,0,0,1,8.39,20.06c1.83,5.79,3.28,11.38,4.54,16.68.38,1.55.67,3.19,1,4.63.39,2.12.87,4.24,1.25,6.17.2,1.45.48,2.8.68,4.05v.2c0,.57.29,1.06.29,1.83ZM470,193.18c-.19,2.41-.29,4.92-.58,7.33a87.28,87.28,0,0,1-4.82,20.54c-4.72,12.54-12.73,23-23.82,30.08a40.37,40.37,0,0,1-4.91,2.9,16.83,16.83,0,0,1-2.22,1.06,14.89,14.89,0,0,1-1.83.77,8.43,8.43,0,0,1-2,.77,69.51,69.51,0,0,1-7.71,2.41L416,260.49h-.19l1.06-1.26.58-.67,3.95-5.59,3.38-5,1.93-3,6.46-9.16,2.7-3.85,10.41-14.76c-.29,0-12.63,12.06-12.63,12.06l-6.75,6.55-.1.1-3.47,3.37L418.45,244l-4.63,4.43-.86.87-.78.87-3.37,3.38-3.38,3.27v-.09c.1-.87.2-1.55.29-2.41.2-1.35.39-2.7.68-4,.19-1,.38-1.93.67-2.89.78-3.37,1.74-7,3-10.9a5,5,0,0,0,.29-.77,87.38,87.38,0,0,1,13.21-24.68c9.07-12,22.37-19.58,37-22.47.58-.19,6.46-1,8.68-1.25a2.32,2.32,0,0,1,.77-.1Z"/><path class="cls-3" d="M467.09,213.11c-.7,2.69-1.5,5.35-2.45,7.94-4.72,12.54-12.73,23-23.82,30.08a40.37,40.37,0,0,1-4.91,2.9,16.83,16.83,0,0,1-2.22,1.06,14.89,14.89,0,0,1-1.83.77,8.43,8.43,0,0,1-2,.77,69.51,69.51,0,0,1-7.71,2.41L416,260.49h-.19l1.06-1.26.58-.67,3.95-5.59,3.38-5,1.93-3,6.46-9.16,2.7-3.85,10.41-14.76c-.29,0-12.63,12.06-12.63,12.06l-6.75,6.55-.1.1-3.47,3.37L418.45,244l-4.63,4.43-.86.87-.78.87-3.37,3.38-3.38,3.27v-.09c.1-.87.2-1.55.29-2.41.2-1.35.39-2.7.68-4,.19-1,.38-1.93.67-2.89.78-3.37,1.74-7,3-10.9a5,5,0,0,0,.29-.77,87.73,87.73,0,0,1,11.81-22.69h-22c-.5.88-1,1.76-1.48,2.64a91.83,91.83,0,0,0-3.76,8.48,19.47,19.47,0,0,0-1,2.8,139.35,139.35,0,0,0-4.08-13.92H370.37c.77,2,1.51,4,2.18,6,1.83,5.79,3.28,11.38,4.54,16.68.38,1.55.67,3.19,1,4.63.39,2.12.87,4.24,1.25,6.17.2,1.45.48,2.8.68,4.05v.2c0,.57.29,1.06.29,1.83h-.1v-.1l-13.5-13.21L363,235.8,356,229l-16.1-15.85H331c7.71,11.1,14.93,21.44,14.93,21.44l.87,1.25,15.91,22.76c-1.26-.19-2.51-.48-3.76-.77a119.07,119.07,0,0,1-13.12-3.47,116.61,116.61,0,0,1-11.57-4.44c-1.54-.67-3.18-1.45-4.63-2.22-1.15-.58-2.31-1.15-3.47-1.83a41.62,41.62,0,0,1-4.05-2.41,79.34,79.34,0,0,1-10.51-7.62,92.18,92.18,0,0,1-18.95-22.69H271.54a117.12,117.12,0,0,0,21.08,30.12,85,85,0,0,0,7.42,6.94l2.41,1.74a100.17,100.17,0,0,0,29.12,16.77,20,20,0,0,0,2.61.87,18.19,18.19,0,0,0,2.12.87H444.1c.1,0,.1-.1.19-.1A74.8,74.8,0,0,0,452.2,266q3.62-2.44,6.94-5.2a47.57,47.57,0,0,0,4.54-4.25c.77-.77,1.44-1.54,2.12-2.31a22,22,0,0,0,2-2.31,38.74,38.74,0,0,0,3-3.86c1-1.35,1.93-2.7,2.8-4.05a80.22,80.22,0,0,0,6.46-11.76A104,104,0,0,0,486,213.11Z"/><path class="cls-4" d="M132.84,354.41a18.51,18.51,0,0,0,2.91.29h47.84a187.18,187.18,0,0,0,21.71,42H135.75c-1,0-1.93-.19-2.91-.24Z"/><path class="cls-5" d="M449.7,270.42v41.95h72.61a113.14,113.14,0,0,0,4.05-29.13,12.47,12.47,0,0,0-7.9-11.86,12.2,12.2,0,0,0-4.92-1Z"/><path class="cls-6" d="M93.27,354.58a42.12,42.12,0,0,0,41.28,42.07h1.18a42.2,42.2,0,0,0,41.8-41.93h-41.8A21.11,21.11,0,0,1,130.88,313a.78.78,0,0,1,.52-.13,14.59,14.59,0,0,1,2.1-.39A42,42,0,0,0,93.27,354.58Z"/><path class="cls-7" d="M256,145.45l.29,2.8.1,1.15.87,11,.86,9.83h.49l14.85,1h3.66c-.87-4.73-1.54-9.36-1.93-13.5q-.44-4.77-.58-9a11.28,11.28,0,0,1-.09-1.74c-.1-2.7-.1-5.11-.1-7.32v-.78c-2.22-.19-5.5-.38-9-.48a9.39,9.39,0,0,0-9.25,6.46C256.08,145.07,256.08,145.26,256,145.45Z"/><path class="cls-8" d="M470,187.27c0-2.22-.13-5.5-.4-8.91a.49.49,0,0,0,0-.12c-.53-5.06-5.45-8.49-10.49-7.79l-2.21.31a67.9,67.9,0,0,0-16.84,5c-.94.43-1.9.84-2.81,1.31h0a49.42,49.42,0,0,0-6.66,3.76,45.54,45.54,0,0,0-9.45,6.46,62,62,0,0,0-5.17,4.57c3.83,4.88,8.59,8.86,13.1,13.09a62,62,0,0,1,31.51-16.31c.58-.19,6.46-1,8.68-1.25a1.6,1.6,0,0,1,.55-.07v0Zm-11.67,1.48c-.58.09-1.13.16-1.72.26C457.23,188.91,457.78,188.84,458.36,188.75Zm5.43-.77-2.29.29Zm2.16-.27,3.81-.41Z"/><path class="cls-9" d="M241.33,326.15A108.32,108.32,0,0,0,249,343.61c2.32,3.76,4.53,7.33,7.14,10.89a102.66,102.66,0,0,0,14,16.4c17.36,13.4,25.07,1.35,27.67-4.92a97,97,0,0,1-7-13.69,134.2,134.2,0,0,1-8.29-27.2c-1-4.24-1.64-8.48-2.22-12.72H253.57A12.36,12.36,0,0,0,241.33,326.15Z"/><path class="cls-10" d="M174,296.84a173.17,173.17,0,0,0,340.39,45,145.35,145.35,0,0,1-35.58,53.62A160.9,160.9,0,0,1,413.74,433a171.5,171.5,0,0,1-44.84,6.07c-4.73,0-9.16-.19-13.69-.58A119.11,119.11,0,0,1,332,434.63c-4.15-.86-8-1.92-12-3.08a110.93,110.93,0,0,1-11.57-4.24,110,110,0,0,1-13.6-6.18h-.29a99.75,99.75,0,0,1-11-6.65,10.44,10.44,0,0,1-2.51-1.44,96.41,96.41,0,0,1-10.31-7.43,3.12,3.12,0,0,0-1.06-.67c-3.67-3.09-7-6.18-10.61-9.45a130.28,130.28,0,0,1-17.94-21c-.29-.19-.29-.19-.29-.48-1.06-1.15-1.92-2.6-3-4a105,105,0,0,1-5.89-9.26v-.29l-.29-.29A141.19,141.19,0,0,1,220.79,335c-1.45-4.44-2.61-8.88-3.67-13.6a167.42,167.42,0,0,1-2.5-17.07c-.39-4.14-.68-8.48-.68-12.92v-21H176.05A171.31,171.31,0,0,0,174,296.84Z"/></svg>
+  <text x="74" y="34" fill="#f2f5fa" font-family="'Segoe UI', Arial, sans-serif" font-size="17" font-weight="600" text-anchor="start">Folio</text>
+  <path d="M122 27 l4 4 4 -4" stroke="#98a3b4" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M149 17 L149 39" stroke="#3b434f" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <g role="img" aria-label="Branch" transform="translate(177 28) scale(0.93)">
+  <path d="M-5 -5 V6 M-5 3 C-5 -3 6 4 6 -5" stroke="#98a3b4" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <circle cx="-5" cy="-6" r="2.1" fill="#20252e" stroke="#98a3b4" stroke-width="1.5"/>
+  <circle cx="-5" cy="6" r="2.1" fill="#20252e" stroke="#98a3b4" stroke-width="1.5"/>
+  <circle cx="6" cy="-6" r="2.1" fill="#20252e" stroke="#98a3b4" stroke-width="1.5"/>
+  </g>
+  <text x="197" y="34" fill="#c8cfd9" font-family="'Segoe UI', Arial, sans-serif" font-size="16" font-weight="500" text-anchor="start">main</text>
+  <path d="M246 27 l4 4 4 -4" stroke="#98a3b4" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <g role="img" aria-label="Fetch" transform="translate(386 28) scale(1)">
+  <path d="M-6 5 H-7 a4.5 4.5 0 0 1 -1 -9 a7 7 0 0 1 13 -1 a5 5 0 0 1 2 10 H5 M0 -1 V8 M-3.5 5 L0 8 3.5 5" stroke="#7a8595" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+  <text x="404" y="33.5" fill="#7a8595" font-family="'Segoe UI', Arial, sans-serif" font-size="15.5" font-weight="500" text-anchor="start">Fetch</text>
+  <g role="img" aria-label="Pull" transform="translate(482 28) scale(1)">
+  <path d="M0 -8 V6 M-6 0 L0 6 6 0" stroke="#7a8595" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+  <text x="500" y="33.5" fill="#7a8595" font-family="'Segoe UI', Arial, sans-serif" font-size="15.5" font-weight="500" text-anchor="start">Pull</text>
+  <g role="img" aria-label="Push" transform="translate(562 28) scale(1)">
+  <path d="M0 7 V-7 M-6 -1 L0 -7 6 -1" stroke="#7a8595" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+  <text x="580" y="33.5" fill="#7a8595" font-family="'Segoe UI', Arial, sans-serif" font-size="15.5" font-weight="500" text-anchor="start">Push</text>
+  <path d="M638 18 L638 38" stroke="#3d4350" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <g role="img" aria-label="Stash" transform="translate(672 28) scale(1)">
+  <path d="M-6 -2 L-9 4 V8 H9 V4 L6 -2 M-9 4 H-4 L-2 6 H2 L4 4 H9 M0 -9 V1 M-3.5 -2.5 L0 1 3.5 -2.5" stroke="#7a8595" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+  <text x="690" y="33.5" fill="#7a8595" font-family="'Segoe UI', Arial, sans-serif" font-size="15.5" font-weight="500" text-anchor="start">Stash</text>
+  <g role="img" aria-label="Pop" transform="translate(761 28) scale(1)">
+  <path d="M-6 0 L-9 4 V8 H9 V4 L6 0 M-9 4 H-4 L-2 6 H2 L4 4 H9 M0 1 V-9 M-3.5 -5.5 L0 -9 3.5 -5.5" stroke="#7a8595" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+  <text x="779" y="33.5" fill="#7a8595" font-family="'Segoe UI', Arial, sans-serif" font-size="15.5" font-weight="500" text-anchor="start">Pop</text>
+  <path d="M814 27 l4 4 4 -4" stroke="#98a3b4" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <circle cx="888" cy="28" r="3.8" fill="#edbc78"/>
+  <text x="902" y="33.5" fill="#edbc78" font-family="'Segoe UI', Arial, sans-serif" font-size="14.5" font-weight="500" text-anchor="start">Merge in progress</text>
+  <g role="img" aria-label="Find" transform="translate(1087 28) scale(1)">
+  <circle cx="-1" cy="-1" r="6.6" fill="none" stroke="#c8cfd9" stroke-width="1.65"/>
+  <path d="M4 4 L9 9" stroke="#c8cfd9" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+  <g role="img" aria-label="Layout" transform="translate(1130 28) scale(1)">
+  <path d="M-9 -7 H9 V7 H-9 Z M2 -7 V7" stroke="#c8cfd9" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+  <g role="img" aria-label="More" transform="translate(1173 28) scale(1)">
+  <circle cx="-6" cy="0" r="1.5" fill="#c8cfd9"/>
+  <circle cx="0" cy="0" r="1.5" fill="#c8cfd9"/>
+  <circle cx="6" cy="0" r="1.5" fill="#c8cfd9"/>
+  </g>
+  <rect x="0" y="56" width="252" height="630" rx="0" fill="#15181e"/>
+  <path d="M252 56 L252 686" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="24" y="105" fill="#f2f5fa" font-family="'Segoe UI', Arial, sans-serif" font-size="20" font-weight="600" text-anchor="start">Merge files</text>
+  <g role="img" aria-label="Tree" transform="translate(179 98) scale(1)">
+  <path d="M-6 -7 V6 H-2 M-6 -3 H-2 M1 -5 H7 V-1 H1 Z M1 4 H7 V8 H1 Z" stroke="#98a3b4" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+  <g role="img" aria-label="List" transform="translate(213 98) scale(1)">
+  <path d="M-7 -6 H-5 M-7 0 H-5 M-7 6 H-5 M-1 -6 H8 M-1 0 H8 M-1 6 H8" stroke="#f2f5fa" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </g>
+  <path d="M203 114 L223 114" stroke="#42d7b6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="24" y="170" fill="#98a3b4" font-family="'Segoe UI', Arial, sans-serif" font-size="15.3" font-weight="600" text-anchor="start">Draft</text>
+  <rect x="9" y="188" width="234" height="43" rx="4" fill="#20374c"/>
+  <path d="M31 199 l11 19 h-22 Z" stroke="#edbc78" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M31 206 L31 210" stroke="#edbc78" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <circle cx="31" cy="214" r="1.2" fill="#edbc78"/>
+  <text x="53" y="215" fill="#f2f5fa" font-family="'Segoe UI', Arial, sans-serif" font-size="16.6" font-weight="500" text-anchor="start">config/toolbar.toml</text>
+  <text x="24" y="290" fill="#98a3b4" font-family="'Segoe UI', Arial, sans-serif" font-size="15.3" font-weight="600" text-anchor="start">Auto-merged</text>
+  <path d="M25 330.5 l4 4 8 -9" stroke="#6bdfa6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="53" y="337" fill="#c8cfd9" font-family="'Segoe UI', Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start">src/share.rs</text>
+  <path d="M25 370.5 l4 4 8 -9" stroke="#6bdfa6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="53" y="377" fill="#c8cfd9" font-family="'Segoe UI', Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start">src/targets.rs</text>
+  <text x="24" y="649" fill="#98a3b4" font-family="'Segoe UI', Arial, sans-serif" font-size="15.5" font-weight="500" text-anchor="start">Abort merge…</text>
+  <text x="281" y="106" fill="#f2f5fa" font-family="'Segoe UI', Arial, sans-serif" font-size="21.5" font-weight="600" text-anchor="start">config/toolbar.toml</text>
+  <text x="1169" y="105" fill="#c8cfd9" font-family="'Segoe UI', Arial, sans-serif" font-size="15.5" font-weight="400" text-anchor="end">1 unresolved file</text>
+  <path d="M252 138 L1200 138" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <rect x="253" y="139" width="947" height="80" rx="0" fill="#1c2028"/>
+  <text x="281" y="184" fill="#98a3b4" font-family="'Segoe UI', Arial, sans-serif" font-size="16" font-weight="550" text-anchor="start">Base</text>
+  <text x="334" y="184" fill="#98a3b4" font-family="Consolas, 'Courier New', monospace" font-size="15" font-weight="400" text-anchor="start">8157287</text>
+  <text x="461" y="185" fill="#c8cfd9" font-family="Consolas, 'Courier New', monospace" font-size="17" font-weight="400" text-anchor="start">items = [&quot;Open&quot;, &quot;Save&quot;]</text>
+  <text x="1169" y="185" fill="#98a3b4" font-family="'Segoe UI', Arial, sans-serif" font-size="15.5" font-weight="500" text-anchor="end">Use base</text>
+  <path d="M252 219 L1200 219" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="281" y="266" fill="#f2f5fa" font-family="'Segoe UI', Arial, sans-serif" font-size="16.3" font-weight="600" text-anchor="start">Current</text>
+  <text x="359" y="266" fill="#6bdfa6" font-family="'Segoe UI', Arial, sans-serif" font-size="16" font-weight="500" text-anchor="start">main</text>
+  <text x="698" y="266" fill="#c8cfd9" font-family="'Segoe UI', Arial, sans-serif" font-size="15.6" font-weight="500" text-anchor="end">Use current</text>
+  <rect x="253" y="291" width="473" height="46" rx="0" fill="#1d3632"/>
+  <text x="281" y="320" fill="#f2f5fa" font-family="Consolas, 'Courier New', monospace" font-size="17.5" font-weight="400" text-anchor="start">items = [&quot;Open&quot;, &quot;Save&quot;, &quot;Print&quot;]</text>
+  <text x="755" y="266" fill="#f2f5fa" font-family="'Segoe UI', Arial, sans-serif" font-size="16.3" font-weight="600" text-anchor="start">Incoming</text>
+  <text x="846" y="266" fill="#74c5ff" font-family="'Segoe UI', Arial, sans-serif" font-size="16" font-weight="500" text-anchor="start">feature/share</text>
+  <text x="1172" y="266" fill="#c8cfd9" font-family="'Segoe UI', Arial, sans-serif" font-size="15.6" font-weight="500" text-anchor="end">Use incoming</text>
+  <rect x="727" y="291" width="473" height="46" rx="0" fill="#1c3246"/>
+  <text x="755" y="320" fill="#f2f5fa" font-family="Consolas, 'Courier New', monospace" font-size="17.5" font-weight="400" text-anchor="start">items = [&quot;Open&quot;, &quot;Save&quot;, &quot;Share&quot;]</text>
+  <path d="M726 219 L726 368" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <rect x="253" y="368" width="947" height="61" rx="0" fill="#1c2028"/>
+  <path d="M252 368 L1200 368" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="281" y="406" fill="#f2f5fa" font-family="'Segoe UI', Arial, sans-serif" font-size="18" font-weight="600" text-anchor="start">Result</text>
+  <circle cx="365" cy="400" r="3.8" fill="#edbc78"/>
+  <text x="379" y="406" fill="#edbc78" font-family="'Segoe UI', Arial, sans-serif" font-size="15.5" font-weight="500" text-anchor="start">Unsaved</text>
+  <path d="M1025 399.5 l4 4 8 -9" stroke="#6bdfa6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="1049" y="406" fill="#c8cfd9" font-family="'Segoe UI', Arial, sans-serif" font-size="15.6" font-weight="400" text-anchor="start">Region reviewed</text>
+  <path d="M252 429 L1200 429" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <rect x="253" y="490" width="947" height="40" rx="0" fill="#1e2a38"/>
+  <text x="282" y="476" fill="#98a3b4" font-family="Consolas, 'Courier New', monospace" font-size="16" font-weight="400" text-anchor="start">1</text>
+  <text x="282" y="516" fill="#98a3b4" font-family="Consolas, 'Courier New', monospace" font-size="16" font-weight="400" text-anchor="start">2</text>
+  <text x="282" y="556" fill="#98a3b4" font-family="Consolas, 'Courier New', monospace" font-size="16" font-weight="400" text-anchor="start">3</text>
+  <text x="330" y="476" fill="#c8cfd9" font-family="Consolas, 'Courier New', monospace" font-size="18" font-weight="400" text-anchor="start">[toolbar]</text>
+  <text x="330" y="516" font-family="Consolas, 'Courier New', monospace" font-size="18" fill="#f2f5fa" xml:space="preserve">items = ["Open", "Save", <tspan fill="#6bdfa6">"Print"</tspan>, <tspan fill="#74c5ff">"Share"</tspan>]</text>
+  <text x="330" y="556" fill="#c8cfd9" font-family="Consolas, 'Courier New', monospace" font-size="18" font-weight="400" text-anchor="start">compact = false</text>
+  <path d="M252 601 L1200 601" stroke="#303641" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <text x="281" y="648" fill="#98a3b4" font-family="'Segoe UI', Arial, sans-serif" font-size="16" font-weight="400" text-anchor="start">Save the file before staging.</text>
+  <rect x="823" y="621" width="152" height="42" rx="6" fill="#42d7b6"/>
+  <text x="899" y="648" fill="#0e231d" font-family="'Segoe UI', Arial, sans-serif" font-size="17" font-weight="600" text-anchor="middle">Save result</text>
+  <rect x="990" y="621" width="181" height="42" rx="6" fill="#272b34"/>
+  <text x="1080.5" y="648" fill="#7e90a7" font-family="'Segoe UI', Arial, sans-serif" font-size="17" font-weight="600" text-anchor="middle">Stage resolution</text>
+  </g>
+  <rect x="0.5" y="0.5" width="1199" height="685" rx="11.5" fill="none" stroke="#303641" stroke-width="1"/>
+</svg>

@@ -1,0 +1,105 @@
+---
+tags:
+  - luxogit/experience
+  - design
+---
+[[Start Here]]  /  [[History and files]]  /  [[Visual identity]]
+
+# Workspace layouts
+
+Open a repository to see its branches and history. Select a commit to see what changed. Select a file to read its diff.
+
+## Try the mockup
+
+Open [LuXoGit.html](../Prototype/LuXoGit.html) in a browser. This offline mockup simulates Git actions using the fictional Folio history. It never reads or changes a repository.
+
+1. Drag **feature/share** onto the **main** label in history or the sidebar. Choose **Merge feature/share into main…**. Dropping on the commit subject instead compares the two snapshots.
+2. Check the two incoming commits and three changed files. Choose **Start merge → Keep both → Finish merge**. Read the new commit’s two parents and the combined toolbar diff.
+3. Use **More (⋯) → Reset sample repository** to start again. Repeat the drop and choose **Rebase**. This time the preview asks to check out `feature/share` before replaying its two commits on `main`.
+4. Double-click a branch to check it out, or right-click a commit to see the actions for that revision. For keyboard access, focus a branch, press **Shift+F10** and choose **Branch actions with…**.
+
+The sample resets on reload. The standalone preview keeps graph preferences in browser storage when available. The file contents, conflict choices and remote responses are illustrative. See [[The Folio merge]] for the corresponding Git exercise.
+
+## Browse history
+
+![[Browse history.svg]]
+
+The default **Compact** view fits 24 commits beside the sidebar at this window size. Change the spacing under [[Workspace layouts#Commit row height|Layout → Commit row height]]. **Find** opens search on demand. **All branches** changes the scope of the graph.
+
+- Single-click a branch to locate its tip and show its files. Double-click the label to [[Checkout|check it out]]. Right-click a commit for checkout options.
+- The **Date** column defaults to [[Graph columns#Hybrid dates|Hybrid]]. It uses relative time for seven days, then `dd.mm.yyyy HH:mm`.
+- The **Author** column pairs a portrait with a name. Open **Layout → [[Graph columns]]** or right-click a heading to reorder, resize or hide columns.
+- The [[Branch indicators|laptop and owner avatar]] sit beside branch names. Drop one label onto another to open the [[Drag and drop|branch actions menu]].
+- Keep Fetch, Pull, Push, Stash and Pop in one row. The [[Top toolbar|More menu]] holds branch commands. Show progress or a problem only while it needs attention.
+
+## Lane spacing
+
+**Layout → Lane spacing** changes the horizontal distance between the centers of neighboring lanes. Drag the slider or enter a whole number. The prototype starts at **29 px**, matching the full desktop mockup, and offers **14–56 px**. Select **Default · 29 px** to restore the original spacing.
+
+Follow the fork at **Merge shortcut guide** as you move the slider. The main lane stays anchored. At 40 px the next two lanes sit 40 and 80 px from the first. The same spacing applies to [[Workspace layouts#Graph curves|both curve styles]]. Row height, selected commit, parent relationships and branch targets stay intact. The subject column takes the remaining width.
+
+## Graph curves
+
+**Rounded 90° is the default.** Open **Layout → Graph curves** to change how the lines connect commits across lanes.
+
+- **Rounded 90°** follows the lane vertically, turns across the gap between rows, then bends into the next lane. The corners get smaller in dense rows. See [[Workspace layouts#Browse history|Browse history]] above.
+- **S-shaped Bézier** follows a continuous curve between lanes, as shown below.
+
+![[Graph curves.svg]]
+
+Follow the blue line from **Add share targets** to **Merge shortcut guide** in both views. The two commits stay in place as the line changes shape. The same rule applies to the teal and lime lanes that meet at **Parse heading levels**.
+
+Use the arrow keys to preview a style and Enter to keep it, or click a style directly. Escape restores the previous style. Save the choice across repositories and layouts. Keep the current row height, scroll position, selection, column settings and branch drop targets in place.
+
+## Beside the graph
+
+![[Full workspace.svg]]
+
+With the sidebar and inspector open, the full workspace shows 24 compact rows, rounded turns and all four default data columns. Select `feature/share` to inspect Leo Rossi’s commit, then choose `config/toolbar.toml` to see where he added **Share**. The green **HEAD** label stays on `main`.
+
+[[Full workspace.svg|Open the full layout]]　·　[[Full workspace 2x.png|View the high-resolution PNG]]
+
+### Narrower window
+
+![[History.svg]]
+
+At this width the repository sidebar folds into an icon strip to leave room for the graph. The inspector shows the selected commit ID, `afef898`, so the narrow graph can omit that column and keep the author visible. The graph still shows 24 rows. The selected commit stays in the same vertical position.
+
+Choose **Expand files** to give the paths and diff the entire workspace. Close details to recover the previous sidebar width and graph position.
+
+## Below the graph
+
+![[History below.svg]]
+
+Choose **Layout → Below** for a wide diff. At the same 24 px spacing, 12 commits fit above the diff. Drag the divider to adjust how much history remains visible.
+
+This example also switches to the [[File list|flat file list]]. The twelve visible commits are all under seven days old, so Hybrid shows relative dates throughout. Both curve styles work in either split. Moving the inspector preserves the date format, file view, selection, filter, diff line and keyboard focus.
+
+## Commit row height
+
+Open **Layout → Commit row height**. Choose a preset or enter a whole number from **20 to 56 px**. Dragging the slider previews the spacing on the graph. Use the arrow keys to adjust it by one pixel. The count shows how many complete rows fit in the current pane.
+
+![[Commit row height.svg]]
+
+| Setting | Height | Full graph · 576 px | Above diff · 288 px |
+| --- | ---: | ---: | ---: |
+| Dense | 20 px | 28 | 14 |
+| Compact · default | 24 px | 24 | 12 |
+| Comfortable | 32 px | 18 | 9 |
+| Custom example | 27 px | 21 | 10 |
+
+**Apply** saves one preference across repositories and layouts. **Cancel** or Escape restores the previous spacing and scroll position. Choose Compact to return to the default. Changing the height affects only commit rows. The sidebar, file list, diff and menu targets keep their size.
+
+Keep the selected commit in place where possible. If there is no visible selection, anchor the first visible commit. Preserve the lane order, branch names and selection. Large text may require taller rows. Show the effective height if it exceeds the requested value.
+
+The extra rows below `origin/stable` are sample commits added to show the effect of row spacing. The [[The Folio merge|Folio example]] describes the Git operations tested separately.
+
+## What stays in place
+
+- **Layout** sits between Find and More. Choose **Beside**, **Below** or **Hide details** and toggle the sidebar independently. Remember the preferred split, sidebar state and pane sizes per repository.
+- **Small windows** fold the sidebar first, then hide optional columns. If neither split leaves a readable diff, open details in a drawer. Escape returns focus to the selected commit.
+- **Conflict resolution** replaces the graph and inspector with the [[Conflict editor]]. Restore the saved arrangement after review or abort.
+
+## Layout references
+
+[GitKraken’s interface guide](https://help.gitkraken.com/gitkraken-desktop/interface/) inspired the branch navigation and right-hand inspector. [SourceGit](https://github.com/sourcegit-org/sourcegit) inspired the compact history and lower review pane. Both arrangements use LuXoGit’s [[Visual identity|cup and branch colors]].

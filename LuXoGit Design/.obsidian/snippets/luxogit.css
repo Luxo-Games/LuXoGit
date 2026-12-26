@@ -1,0 +1,59 @@
+/* Use the cup palette in this vault. Keep the diagrams and tables readable. */
+body {
+  --file-line-width: 960px;
+  --luxogit-rim: #059bf4;
+  --luxogit-handle: #02cb9d;
+  --luxogit-cup: #05ca03;
+  --luxogit-leaf: #a5ca03;
+}
+
+.theme-dark {
+  --luxogit-current: #70e67b;
+  --luxogit-incoming: #68c6ff;
+  --luxogit-heading: #55dbba;
+  --luxogit-marker: var(--luxogit-leaf);
+}
+
+.theme-light {
+  --luxogit-current: #16742a;
+  --luxogit-incoming: #0069a6;
+  --luxogit-heading: #006d58;
+  --luxogit-marker: #637800;
+}
+
+.markdown-reading-view {
+  --link-color: var(--luxogit-incoming);
+  --link-color-hover: var(--luxogit-current);
+  --h1-size: 2em;
+  --h2-size: 1.35em;
+  --h2-color: var(--luxogit-heading);
+  --list-marker-color: var(--luxogit-marker);
+  --table-header-background: var(--background-secondary);
+  --table-row-alt-background: var(--background-secondary-alt);
+  --table-cell-padding-x: 0.8em;
+  --table-cell-padding-y: 0.5em;
+}
+
+.markdown-reading-view h1 .image-embed,
+.markdown-reading-view h1 .image-embed img {
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.markdown-reading-view h1:has(.image-embed) {
+  border-bottom: 3px solid transparent;
+  border-image: linear-gradient(90deg, var(--luxogit-rim), var(--luxogit-handle), var(--luxogit-cup), var(--luxogit-leaf)) 1;
+  padding-bottom: 0.3em;
+}
+
+.markdown-reading-view .markdown-rendered table {
+  width: 100%;
+}
+
+.markdown-reading-view .markdown-rendered :is(p, li) {
+  line-height: 1.62;
+}
+
+.markdown-reading-view .markdown-rendered :is(th, td) {
+  vertical-align: top;
+}

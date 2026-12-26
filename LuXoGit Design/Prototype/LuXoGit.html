@@ -1,0 +1,1905 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LuXoGit · Folio playground</title><style>body{margin:0;background:#11141a}#luxo-spacing{min-height:100vh;--workspace-height:max(576px,calc(100dvh - 106px))}button,select{cursor:pointer}</style></head><body>
+<!-- layout-start -->
+<div id="luxo-spacing">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+<symbol id="lx-portrait-0" viewBox="-10 -10 20 20"><circle cx="0" cy="0" r="10" fill="#93c4d2"/>
+  <path d="M-7 6 Q-9 -9 0 -9 Q9 -9 7 6 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#332836"/>
+  <path d="M-7.35 6.7 Q-5.5 3.3 0 3 Q5.5 3.3 7.35 6.7 A10 10 0 0 1 -7.35 6.7" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#394e75"/>
+  <rect x="-1.85" y="1.7" width="3.7" height="4.4" rx="1.8" fill="#ffcf9f"/>
+  <circle cx="-4.3" cy="-1" r="1.25" fill="#ffcf9f"/>
+  <circle cx="4.3" cy="-1" r="1.25" fill="#ffcf9f"/>
+  <path d="M-4.75 -3 C-4.75 -8 4.75 -8 4.75 -3 V-.3 C4.75 5.3 -4.75 5.3 -4.75 -.3 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#ffcf9f"/>
+  <path d="M-5.3 -.5 L-5.7 -5 Q-2 -10 3 -6 L5 -4 V-.5 Q2.5 -1 1 -5 Q-.4 -2 -5.3 -.5" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#332836"/>
+  <circle cx="-1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <circle cx="1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <path d="M-1 1.7 Q0 2.45 1 1.7" stroke="#913f39" stroke-width="0.59" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="lx-portrait-1" viewBox="-10 -10 20 20"><circle cx="0" cy="0" r="10" fill="#dbb88d"/>
+  <path d="M-7.35 6.7 Q-5.5 3.3 0 3 Q5.5 3.3 7.35 6.7 A10 10 0 0 1 -7.35 6.7" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#456180"/>
+  <rect x="-1.85" y="1.7" width="3.7" height="4.4" rx="1.8" fill="#ffcb9c"/>
+  <circle cx="-4.3" cy="-1" r="1.25" fill="#ffcb9c"/>
+  <circle cx="4.3" cy="-1" r="1.25" fill="#ffcb9c"/>
+  <path d="M-4.75 -3 C-4.75 -8 4.75 -8 4.75 -3 V-.3 C4.75 5.3 -4.75 5.3 -4.75 -.3 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#ffcb9c"/>
+  <path d="M-5 -.4 Q-7 -7 -3 -7 Q-2 -10 4 -8 L6 -8 Q6 -6 5 -5 V-.8 L3.7 -4.4 Q0 -3 -3.7 -4.7 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#7e422d"/>
+  <path d="M-4.6 -.4 Q-3.5 1 -2 1.5 Q0 0 2 1.5 Q3.7 1 4.5 -.5 C4 6 -4 6 -4.6 -.4" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#7e422d"/>
+  <circle cx="-1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <circle cx="1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <path d="M-1 1.7 Q0 2.45 1 1.7" stroke="#ffdab5" stroke-width="0.59" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="lx-portrait-2" viewBox="-10 -10 20 20"><circle cx="0" cy="0" r="10" fill="#c8afde"/>
+  <circle cx="0" cy="-2.5" r="6.7" fill="#362630"/>
+  <circle cx="-4" cy="-0.5" r="4.2" fill="#362630"/>
+  <circle cx="4" cy="-0.5" r="4.2" fill="#362630"/>
+  <circle cx="-2.2" cy="-6.3" r="3.4" fill="#362630"/>
+  <path d="M-7.35 6.7 Q-5.5 3.3 0 3 Q5.5 3.3 7.35 6.7 A10 10 0 0 1 -7.35 6.7" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#924a65"/>
+  <rect x="-1.85" y="1.7" width="3.7" height="4.4" rx="1.8" fill="#ba7054"/>
+  <circle cx="-4.3" cy="-1" r="1.25" fill="#ba7054"/>
+  <circle cx="4.3" cy="-1" r="1.25" fill="#ba7054"/>
+  <path d="M-4.75 -3 C-4.75 -8 4.75 -8 4.75 -3 V-.3 C4.75 5.3 -4.75 5.3 -4.75 -.3 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#ba7054"/>
+  <path d="M-5 -1 Q-6 -9 1 -7 Q5 -7 5 -2 Q1 -2 0 -5 Q-3 -1 -5 -1" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#362630"/>
+  <circle cx="-5" cy="0.9" r="0.82" fill="#f9cd7e"/>
+  <circle cx="5" cy="0.9" r="0.82" fill="#f9cd7e"/>
+  <circle cx="-1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <circle cx="1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <path d="M-1 1.7 Q0 2.45 1 1.7" stroke="#913f39" stroke-width="0.59" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="lx-portrait-3" viewBox="-10 -10 20 20"><circle cx="0" cy="0" r="10" fill="#83c2b9"/>
+  <path d="M-7.35 6.7 Q-5.5 3.3 0 3 Q5.5 3.3 7.35 6.7 A10 10 0 0 1 -7.35 6.7" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#254b4d"/>
+  <rect x="-1.85" y="1.7" width="3.7" height="4.4" rx="1.8" fill="#d89867"/>
+  <circle cx="-4.3" cy="-1" r="1.25" fill="#d89867"/>
+  <circle cx="4.3" cy="-1" r="1.25" fill="#d89867"/>
+  <path d="M-4.75 -3 C-4.75 -8 4.75 -8 4.75 -3 V-.3 C4.75 5.3 -4.75 5.3 -4.75 -.3 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#d89867"/>
+  <path d="M-5 -.3 Q-7 -7 -3 -7 Q1 -10 5 -6 L5 -1 L3.6 -4 Q1 -2 -4 -3.3 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#372f35"/>
+  <path d="M-4.5 -2 H-1 V0 Q-3 1 -4.5 0 Z M1 -2 H4.5 V0 Q3 1 1 0 Z M-1 -1 H1" stroke="#372f35" stroke-width="0.73" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <circle cx="-1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <circle cx="1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <path d="M-1 1.7 Q0 2.45 1 1.7" stroke="#913f39" stroke-width="0.59" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="lx-portrait-4" viewBox="-10 -10 20 20"><circle cx="0" cy="0" r="10" fill="#424f6c"/>
+  <text x="0" y="3.8" fill="#e3e7fc" font-family="'Segoe UI', Arial, sans-serif" font-size="10.2" font-weight="650" text-anchor="middle">AP</text></symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Fetch">
+  <path d="M-6 5 H-7 a4.5 4.5 0 0 1 -1 -9 a7 7 0 0 1 13 -1 a5 5 0 0 1 2 10 H5 M0 -1 V8 M-3.5 5 L0 8 3.5 5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Pull">
+  <path d="M0 -8 V6 M-6 0 L0 6 6 0" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Push">
+  <path d="M0 7 V-7 M-6 -1 L0 -7 6 -1" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Stash">
+  <path d="M-6 -2 L-9 4 V8 H9 V4 L6 -2 M-9 4 H-4 L-2 6 H2 L4 4 H9 M0 -9 V1 M-3.5 -2.5 L0 1 3.5 -2.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Pop">
+  <path d="M-6 0 L-9 4 V8 H9 V4 L6 0 M-9 4 H-4 L-2 6 H2 L4 4 H9 M0 1 V-9 M-3.5 -5.5 L0 -9 3.5 -5.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Find">
+  <circle cx="-1" cy="-1" r="6.6" fill="none" stroke="currentColor" stroke-width="1.65"/>
+  <path d="M4 4 L9 9" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Layout">
+  <path d="M-9 -7 H9 V7 H-9 Z M2 -7 V7" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-More">
+  <circle cx="-6" cy="0" r="1.5" fill="currentColor"/>
+  <circle cx="0" cy="0" r="1.5" fill="currentColor"/>
+  <circle cx="6" cy="0" r="1.5" fill="currentColor"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Branch">
+  <path d="M-5 -5 V6 M-5 3 C-5 -3 6 4 6 -5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <circle cx="-5" cy="-6" r="2.1" fill="currentColor" stroke="currentColor" stroke-width="1.5"/>
+  <circle cx="-5" cy="6" r="2.1" fill="currentColor" stroke="currentColor" stroke-width="1.5"/>
+  <circle cx="6" cy="-6" r="2.1" fill="currentColor" stroke="currentColor" stroke-width="1.5"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-History">
+  <path d="M-8 -3 A8 8 0 1 1 -8 3 M-9 -8 V-2 H-3 M0 -4 V0 L3 2" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Changes">
+  <path d="M-6 -9 H2 L7 -4 V9 H-6 Z M2 -9 V-4 H7 M-2 0 H3 M-2 4 H2" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Tools">
+  <path d="M-8 -5 H-5 M0 -5 H8 M-8 5 H0 M5 5 H8 M-5 -8 V-2 H-1 V-8 Z M1 2 V8 H5 V2 Z" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Close">
+  <path d="M-5 -5 L5 5 M-5 5 L5 -5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Copy">
+  <path d="M-4 -4 H7 V8 H-4 Z M-7 4 V-7 H3" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Tree">
+  <path d="M-6 -7 V6 H-2 M-6 -3 H-2 M1 -5 H7 V-1 H1 Z M1 4 H7 V8 H1 Z" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-List">
+  <path d="M-7 -6 H-5 M-7 0 H-5 M-7 6 H-5 M-1 -6 H8 M-1 0 H8 M-1 6 H8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Expand">
+  <path d="M-7 -2 V-7 H-2 M2 -7 H7 V-2 M-7 2 V7 H-2 M2 7 H7 V2" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Folder">
+  <path d="M-9 -6 H-2 L0 -3 H9 V7 H-9 Z" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Filter">
+  <path d="M-9 -5 H9 M-5 0 H5 M-2 5 H2" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+    </defs>
+  </svg>
+<section class="lx-panel" aria-label="LuXoGit · Folio demo">
+<div class="topbar"><div class="brand">
+<svg class="cup" aria-label="LuXoGit" role="img" id="Layer_1" data-name="Layer 1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 638.64 600.72"><defs><style>.cls-1{fill:url(#linear-gradient);}.cls-2{fill:url(#linear-gradient-2);}.cls-3{fill:url(#linear-gradient-3);}.cls-4{fill:url(#linear-gradient-4);}.cls-5{fill:url(#linear-gradient-5);}.cls-6{fill:url(#linear-gradient-6);}.cls-7{fill:url(#linear-gradient-7);}.cls-8{fill:url(#linear-gradient-8);}.cls-9{fill:url(#linear-gradient-9);}.cls-10{fill:url(#linear-gradient-10);}</style><linearGradient id="linear-gradient" x1="319.32" y1="479.63" x2="319.32" y2="272.01" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#05ca03"/><stop offset="1" stop-color="#059bf4"/></linearGradient><linearGradient id="linear-gradient-2" x1="372.22" y1="128.43" x2="372.22" y2="301.7" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#a5ca03"/><stop offset="1" stop-color="#008500"/></linearGradient><linearGradient id="linear-gradient-3" x1="378.78" y1="216.88" x2="378.78" y2="284.17" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#004100" stop-opacity="0"/><stop offset="0.17" stop-color="#004300" stop-opacity="0.07"/><stop offset="0.41" stop-color="#004a00" stop-opacity="0.27"/><stop offset="0.7" stop-color="#005400" stop-opacity="0.59"/><stop offset="1" stop-color="#006100"/></linearGradient><linearGradient id="linear-gradient-4" x1="-1344.25" y1="383.36" x2="-1404.38" y2="360.43" gradientTransform="matrix(-1, 0, 0, 1, -1195.64, 0)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#02cb9d" stop-opacity="0"/><stop offset="0.42" stop-color="#019a72" stop-opacity="0.27"/><stop offset="1" stop-color="#001900"/></linearGradient><linearGradient id="linear-gradient-5" x1="-1648.99" y1="291.39" x2="-1781.98" y2="291.39" gradientTransform="matrix(-1, 0, 0, 1, -1195.64, 0)" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#00004f" stop-opacity="0"/><stop offset="0.22" stop-color="#00004e" stop-opacity="0.1"/><stop offset="0.53" stop-color="#00004a" stop-opacity="0.39"/><stop offset="0.9" stop-color="#000145" stop-opacity="0.85"/><stop offset="1" stop-color="#000143"/></linearGradient><linearGradient id="linear-gradient-6" x1="-1346.45" y1="362.77" x2="-1273.22" y2="333.48" xlink:href="#linear-gradient-4"/><linearGradient id="linear-gradient-7" x1="-1462.32" y1="158.09" x2="-1458.99" y2="130.74" gradientTransform="matrix(-1, 0, 0, 1, -1195.64, 0)" xlink:href="#linear-gradient-3"/><linearGradient id="linear-gradient-8" x1="431.87" y1="195.77" x2="476.79" y2="166.91" xlink:href="#linear-gradient-3"/><linearGradient id="linear-gradient-9" x1="-1465.18" y1="366.37" x2="-1465.18" y2="259.38" xlink:href="#linear-gradient-5"/><linearGradient id="linear-gradient-10" x1="-1480.88" y1="238.63" x2="-1645.93" y2="528.77" xlink:href="#linear-gradient-4"/></defs><path class="cls-1" d="M545,270.42l-309.91-.19v19.19a110.46,110.46,0,0,0,6.27,36.73A108.32,108.32,0,0,0,249,343.61c2.32,3.76,4.53,7.33,7.14,10.89a102.66,102.66,0,0,0,14,16.4l.58.58a122.14,122.14,0,0,0,67.78,33,95.41,95.41,0,0,1-23-16.49,115.13,115.13,0,0,1-17.65-22,97,97,0,0,1-7-13.69,134.2,134.2,0,0,1-8.29-27.2c-1-4.24-1.64-8.48-2.22-12.72h242a123.07,123.07,0,0,1-4.14,18.51,106.89,106.89,0,0,1-3.76,11,145.35,145.35,0,0,1-35.58,53.62A160.9,160.9,0,0,1,413.74,433a171.5,171.5,0,0,1-44.84,6.07c-4.73,0-9.16-.19-13.69-.58A119.11,119.11,0,0,1,332,434.63c-4.15-.86-8-1.92-12-3.08a110.93,110.93,0,0,1-11.57-4.24,110,110,0,0,1-13.6-6.18h-.29a99.75,99.75,0,0,1-11-6.65,10.44,10.44,0,0,1-2.51-1.44,96.41,96.41,0,0,1-10.31-7.43,3.32,3.32,0,0,0-1.06-.68c-3.67-3.08-7-6.17-10.61-9.44a130.28,130.28,0,0,1-17.94-21c-.29-.19-.29-.19-.29-.48-1.06-1.15-1.92-2.6-3-4a105,105,0,0,1-5.89-9.26v-.29l-.29-.29A141.19,141.19,0,0,1,220.79,335c-1.45-4.44-2.61-8.88-3.67-13.6a167.42,167.42,0,0,1-2.5-17.07c-.39-4.14-.68-8.48-.68-12.92v-21H138.63c-32.88,0-62.48,24-65.66,56.8a63,63,0,0,0,57,69,27.77,27.77,0,0,0,4,.29,1.72,1.72,0,0,0,.67.09h70.78A177.79,177.79,0,0,0,230,425.86C265.72,460.09,314.9,481,368.9,481S472.27,460.09,508,425.86a190.38,190.38,0,0,0,42.33-60.27A185.2,185.2,0,0,0,566,291.44,21,21,0,0,0,545,270.42ZM135.74,354.7a28.06,28.06,0,0,1-2.89-.2v-.09A21,21,0,0,1,130.92,313c.09-.1.38-.1.48-.1a6.63,6.63,0,0,1,1.06-.29,4.26,4.26,0,0,1,1.06-.09,6,6,0,0,1,1.83-.19h37.9A162.35,162.35,0,0,0,178,336.28a174.71,174.71,0,0,0,5.6,18.42Z"/><path class="cls-2" d="M488.26,175.44v-.29a7.31,7.31,0,0,0-8.05-7.28l-11.9,1.21-3.67.57-2.12.29-5.59.77a66.33,66.33,0,0,0-19.67,6.37,49.42,49.42,0,0,0-6.66,3.76,45.54,45.54,0,0,0-9.45,6.46,78.32,78.32,0,0,0-14.08,14.75,132.81,132.81,0,0,0-8.39,13.7,91.83,91.83,0,0,0-3.76,8.48,19.47,19.47,0,0,0-1,2.8,136.51,136.51,0,0,0-5.59-18,134.68,134.68,0,0,0-11.67-25.07,142.68,142.68,0,0,0-29.89-36.36c-10-8.87-24.49-15-39-19.38a257.46,257.46,0,0,0-43.57-8.45,7.31,7.31,0,0,0-8.11,7.1v.58c-.2,5.88-.29,11.67,0,17.45,0,1.16,0,2.32.09,3.38l.1,1.15.87,11c.38,3.28.77,6.55,1.35,9.83,1.93,12.73,4.82,25.07,10.12,36.93,5.59,12.44,13,25,23.92,36.07a85,85,0,0,0,7.42,6.94l2.41,1.74a100.17,100.17,0,0,0,29.12,16.77,20,20,0,0,0,2.61.87,18.19,18.19,0,0,0,2.12.87H444.1c.1,0,.1-.1.19-.1A74.8,74.8,0,0,0,452.2,266q3.62-2.44,6.94-5.2a47.57,47.57,0,0,0,4.54-4.25c.77-.77,1.44-1.54,2.12-2.31a22,22,0,0,0,2-2.31,38.74,38.74,0,0,0,3-3.86c1-1.35,1.93-2.7,2.8-4.05a80.22,80.22,0,0,0,6.46-11.76,106.26,106.26,0,0,0,8.1-35.88c.19-2.7.29-5.2.29-7.42v-9.55ZM380.17,252.68v-.1l-13.5-13.21L363,235.8,356,229l-43.3-42.62c0,.57,33.27,48.21,33.27,48.21l.87,1.25,15.91,22.76c-1.26-.19-2.51-.48-3.76-.77a119.07,119.07,0,0,1-13.12-3.47,116.61,116.61,0,0,1-11.57-4.44c-1.54-.67-3.18-1.45-4.63-2.22-1.15-.58-2.31-1.15-3.47-1.83a41.62,41.62,0,0,1-4.05-2.41,79.34,79.34,0,0,1-10.51-7.62c-12.05-10.31-20.06-23-25.84-36a141.52,141.52,0,0,1-10.51-42.24c-.18-1.82-.28-3.64-.46-5.46,0-.44-.06-.9-.08-1.32s-.09-1.24-.14-2.09a11.28,11.28,0,0,1-.09-1.74c-.1-2.7-.29-5.78-.2-7.23-.09-.58,0-.87.1-.87H276c9.45.29,19.19,3.19,28.06,6.27a100.44,100.44,0,0,1,37.12,22.47c9.45,9.06,16.78,19.86,23,31.43a144.12,144.12,0,0,1,8.39,20.06c1.83,5.79,3.28,11.38,4.54,16.68.38,1.55.67,3.19,1,4.63.39,2.12.87,4.24,1.25,6.17.2,1.45.48,2.8.68,4.05v.2c0,.57.29,1.06.29,1.83ZM470,193.18c-.19,2.41-.29,4.92-.58,7.33a87.28,87.28,0,0,1-4.82,20.54c-4.72,12.54-12.73,23-23.82,30.08a40.37,40.37,0,0,1-4.91,2.9,16.83,16.83,0,0,1-2.22,1.06,14.89,14.89,0,0,1-1.83.77,8.43,8.43,0,0,1-2,.77,69.51,69.51,0,0,1-7.71,2.41L416,260.49h-.19l1.06-1.26.58-.67,3.95-5.59,3.38-5,1.93-3,6.46-9.16,2.7-3.85,10.41-14.76c-.29,0-12.63,12.06-12.63,12.06l-6.75,6.55-.1.1-3.47,3.37L418.45,244l-4.63,4.43-.86.87-.78.87-3.37,3.38-3.38,3.27v-.09c.1-.87.2-1.55.29-2.41.2-1.35.39-2.7.68-4,.19-1,.38-1.93.67-2.89.78-3.37,1.74-7,3-10.9a5,5,0,0,0,.29-.77,87.38,87.38,0,0,1,13.21-24.68c9.07-12,22.37-19.58,37-22.47.58-.19,6.46-1,8.68-1.25a2.32,2.32,0,0,1,.77-.1Z"/><path class="cls-3" d="M467.09,213.11c-.7,2.69-1.5,5.35-2.45,7.94-4.72,12.54-12.73,23-23.82,30.08a40.37,40.37,0,0,1-4.91,2.9,16.83,16.83,0,0,1-2.22,1.06,14.89,14.89,0,0,1-1.83.77,8.43,8.43,0,0,1-2,.77,69.51,69.51,0,0,1-7.71,2.41L416,260.49h-.19l1.06-1.26.58-.67,3.95-5.59,3.38-5,1.93-3,6.46-9.16,2.7-3.85,10.41-14.76c-.29,0-12.63,12.06-12.63,12.06l-6.75,6.55-.1.1-3.47,3.37L418.45,244l-4.63,4.43-.86.87-.78.87-3.37,3.38-3.38,3.27v-.09c.1-.87.2-1.55.29-2.41.2-1.35.39-2.7.68-4,.19-1,.38-1.93.67-2.89.78-3.37,1.74-7,3-10.9a5,5,0,0,0,.29-.77,87.73,87.73,0,0,1,11.81-22.69h-22c-.5.88-1,1.76-1.48,2.64a91.83,91.83,0,0,0-3.76,8.48,19.47,19.47,0,0,0-1,2.8,139.35,139.35,0,0,0-4.08-13.92H370.37c.77,2,1.51,4,2.18,6,1.83,5.79,3.28,11.38,4.54,16.68.38,1.55.67,3.19,1,4.63.39,2.12.87,4.24,1.25,6.17.2,1.45.48,2.8.68,4.05v.2c0,.57.29,1.06.29,1.83h-.1v-.1l-13.5-13.21L363,235.8,356,229l-16.1-15.85H331c7.71,11.1,14.93,21.44,14.93,21.44l.87,1.25,15.91,22.76c-1.26-.19-2.51-.48-3.76-.77a119.07,119.07,0,0,1-13.12-3.47,116.61,116.61,0,0,1-11.57-4.44c-1.54-.67-3.18-1.45-4.63-2.22-1.15-.58-2.31-1.15-3.47-1.83a41.62,41.62,0,0,1-4.05-2.41,79.34,79.34,0,0,1-10.51-7.62,92.18,92.18,0,0,1-18.95-22.69H271.54a117.12,117.12,0,0,0,21.08,30.12,85,85,0,0,0,7.42,6.94l2.41,1.74a100.17,100.17,0,0,0,29.12,16.77,20,20,0,0,0,2.61.87,18.19,18.19,0,0,0,2.12.87H444.1c.1,0,.1-.1.19-.1A74.8,74.8,0,0,0,452.2,266q3.62-2.44,6.94-5.2a47.57,47.57,0,0,0,4.54-4.25c.77-.77,1.44-1.54,2.12-2.31a22,22,0,0,0,2-2.31,38.74,38.74,0,0,0,3-3.86c1-1.35,1.93-2.7,2.8-4.05a80.22,80.22,0,0,0,6.46-11.76A104,104,0,0,0,486,213.11Z"/><path class="cls-4" d="M132.84,354.41a18.51,18.51,0,0,0,2.91.29h47.84a187.18,187.18,0,0,0,21.71,42H135.75c-1,0-1.93-.19-2.91-.24Z"/><path class="cls-5" d="M449.7,270.42v41.95h72.61a113.14,113.14,0,0,0,4.05-29.13,12.47,12.47,0,0,0-7.9-11.86,12.2,12.2,0,0,0-4.92-1Z"/><path class="cls-6" d="M93.27,354.58a42.12,42.12,0,0,0,41.28,42.07h1.18a42.2,42.2,0,0,0,41.8-41.93h-41.8A21.11,21.11,0,0,1,130.88,313a.78.78,0,0,1,.52-.13,14.59,14.59,0,0,1,2.1-.39A42,42,0,0,0,93.27,354.58Z"/><path class="cls-7" d="M256,145.45l.29,2.8.1,1.15.87,11,.86,9.83h.49l14.85,1h3.66c-.87-4.73-1.54-9.36-1.93-13.5q-.44-4.77-.58-9a11.28,11.28,0,0,1-.09-1.74c-.1-2.7-.1-5.11-.1-7.32v-.78c-2.22-.19-5.5-.38-9-.48a9.39,9.39,0,0,0-9.25,6.46C256.08,145.07,256.08,145.26,256,145.45Z"/><path class="cls-8" d="M470,187.27c0-2.22-.13-5.5-.4-8.91a.49.49,0,0,0,0-.12c-.53-5.06-5.45-8.49-10.49-7.79l-2.21.31a67.9,67.9,0,0,0-16.84,5c-.94.43-1.9.84-2.81,1.31h0a49.42,49.42,0,0,0-6.66,3.76,45.54,45.54,0,0,0-9.45,6.46,62,62,0,0,0-5.17,4.57c3.83,4.88,8.59,8.86,13.1,13.09a62,62,0,0,1,31.51-16.31c.58-.19,6.46-1,8.68-1.25a1.6,1.6,0,0,1,.55-.07v0Zm-11.67,1.48c-.58.09-1.13.16-1.72.26C457.23,188.91,457.78,188.84,458.36,188.75Zm5.43-.77-2.29.29Zm2.16-.27,3.81-.41Z"/><path class="cls-9" d="M241.33,326.15A108.32,108.32,0,0,0,249,343.61c2.32,3.76,4.53,7.33,7.14,10.89a102.66,102.66,0,0,0,14,16.4c17.36,13.4,25.07,1.35,27.67-4.92a97,97,0,0,1-7-13.69,134.2,134.2,0,0,1-8.29-27.2c-1-4.24-1.64-8.48-2.22-12.72H253.57A12.36,12.36,0,0,0,241.33,326.15Z"/><path class="cls-10" d="M174,296.84a173.17,173.17,0,0,0,340.39,45,145.35,145.35,0,0,1-35.58,53.62A160.9,160.9,0,0,1,413.74,433a171.5,171.5,0,0,1-44.84,6.07c-4.73,0-9.16-.19-13.69-.58A119.11,119.11,0,0,1,332,434.63c-4.15-.86-8-1.92-12-3.08a110.93,110.93,0,0,1-11.57-4.24,110,110,0,0,1-13.6-6.18h-.29a99.75,99.75,0,0,1-11-6.65,10.44,10.44,0,0,1-2.51-1.44,96.41,96.41,0,0,1-10.31-7.43,3.12,3.12,0,0,0-1.06-.67c-3.67-3.09-7-6.18-10.61-9.45a130.28,130.28,0,0,1-17.94-21c-.29-.19-.29-.19-.29-.48-1.06-1.15-1.92-2.6-3-4a105,105,0,0,1-5.89-9.26v-.29l-.29-.29A141.19,141.19,0,0,1,220.79,335c-1.45-4.44-2.61-8.88-3.67-13.6a167.42,167.42,0,0,1-2.5-17.07c-.39-4.14-.68-8.48-.68-12.92v-21H176.05A171.31,171.31,0,0,0,174,296.84Z"/></svg>
+</div>
+<button type="button" class="repo cursor-interaction" data-act="repo">Folio <span>⌄</span></button>
+<button type="button" class="branchpick cursor-interaction" data-act="branches"></button>
+<div class="sync" role="group" aria-label="Repository actions"></div>
+<div class="tools" role="group" aria-label="Workspace tools"></div>
+</div>
+<div class="desk">
+<nav class="rail" aria-label="Repository"></nav>
+<main class="graph" aria-label="History">
+    <div class="lx-headers" role="group" aria-label="Graph headings"></div>
+    <span class="lx-announcement" aria-live="polite"></span>
+    <div class="lx-history" aria-label="Folio commit history">
+      <svg class="lx-lines" aria-hidden="true" width="70" height="576"></svg>
+      <div class="lx-rows" role="list"></div>
+    </div>
+</main><aside class="inspector" aria-label="Commit details"></aside></div>
+<section class="settings" aria-label="Layout" hidden>
+<div class="flex"><h2>Layout</h2><button class="dismiss cursor-interaction" data-act="layout" aria-label="Close layout">×</button></div>
+<div class="flex"><label><input id="railcheck" type="checkbox" class="cursor-interaction" checked> Sidebar</label>
+<select id="panelpos" aria-label="Commit inspector position" class="cursor-interaction"><option value="beside">Details beside</option><option value="below">Details below</option><option value="hidden">Hide details</option></select></div>
+<div class="flex"><label for="lane">Lane spacing</label><label><input type="number" min="14" max="56" step="1" value="29" required id="laneval" aria-label="Lane spacing in pixels"> px</label></div>
+<input type="range" min="14" max="56" step="1" value="29" id="lane" class="cursor-interaction">
+<div class="distance"><span>14</span><button class="cursor-interaction" data-act="spacing">Default · 29 px</button><span>56</span></div>
+<div class="flex"><strong>Graph curves</strong>
+        <button type="button" class="lx-open cursor-interaction" aria-expanded="false" aria-controls="lx-columns"><svg width="17" height="17" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45" aria-hidden="true"><rect x="1.5" y="2.5" width="15" height="13" rx="2"/><path d="M7 3V15 M12 3V15"/></svg>Columns <span aria-hidden="true">⌄</span></button>
+        </div><div class="lx-curves" role="group" aria-label="Graph curves">
+          <button type="button" class="cursor-interaction" data-curve="rounded" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 22 18"><path d="M3 2V6A3 3 0 0 0 6 9H16A3 3 0 0 1 19 12V16"/></svg>Rounded 90°</button>
+          <button type="button" class="cursor-interaction" data-curve="bezier" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 22 18"><path d="M3 2C3 15 19 3 19 16"/></svg>S-shaped Bézier</button>
+        </div>
+        <div class="flex"><label for="lx-range">Row height</label><output aria-live="polite" id="lx-count"></output></div>
+      <div class="lx-controls">
+        <div class="lx-presets" role="group" aria-label="Row height presets">
+          <button type="button" class="cursor-interaction" data-size="20">Dense</button>
+          <button type="button" class="cursor-interaction" data-size="24">Compact</button>
+          <button type="button" class="cursor-interaction" data-size="32">Comfortable</button>
+        </div>
+        <div class="lx-adjust">
+          <input id="lx-range" aria-label="Commit row height in pixels" type="range" min="20" max="56" step="1" value="24" class="cursor-interaction">
+          <label><input id="lx-px" type="number" aria-label="Custom row height in pixels" min="20" max="56" step="1" value="24" required> px</label>
+        </div>
+      </div>
+      <div id="lx-error" hidden role="alert">Enter a whole number from 20 to 56.</div>
+</section>
+    <div id="lx-date-choices" role="group" aria-label="Date format" hidden>
+      <div class="lx-format-heading">Date format</div>
+      <button type="button" class="cursor-interaction" data-format="relative"><span>Relative</span><small>30 min ago</small></button>
+      <button type="button" class="cursor-interaction" data-format="absolute"><span>Date and time</span><small id="lx-when">10.01.2026 10:07</small></button>
+      <button type="button" class="cursor-interaction" data-format="hybrid"><span>Hybrid…</span><small id="lx-age-caption">Relative for 7 days</small></button>
+      <button type="button" class="cursor-interaction" id="lx-customize"><span>Customize…</span><small aria-hidden="true">›</small></button>
+    </div>
+    <div id="lx-columns" role="group" aria-label="Graph columns" hidden>
+      <div class="lx-config-title"><strong>Graph columns</strong><span>Width in px</span></div>
+      <div class="lx-settings"></div>
+      <div class="lx-appearance">
+        <label for="lx-mode">Author</label>
+        <select id="lx-mode" class="cursor-interaction">
+          <option value="both">Avatar and name</option>
+          <option value="name">Name only</option>
+          <option value="avatar">Avatar only</option>
+        </select>
+      </div>
+      <div class="lx-appearance">
+        <label for="lx-format">Date format</label>
+        <select id="lx-format" class="cursor-interaction">
+          <option value="relative">Relative</option>
+          <option value="absolute">Date and time</option>
+          <option value="hybrid">Hybrid</option>
+        </select>
+      </div>
+      <div class="lx-appearance" id="lx-cutoff-row" hidden>
+        <label for="lx-panel-days">Relative for</label>
+        <label><input type="number" id="lx-panel-days" min="1" step="1" value="7" required aria-label="Relative for this many days" aria-describedby="lx-panel-error"> <span>days</span></label>
+      </div>
+      <div id="lx-panel-error" role="alert" hidden>Enter a whole number of days, starting at 1.</div>
+      <div class="lx-appearance">
+        <label for="lx-edit-pattern">Pattern</label>
+        <button type="button" id="lx-edit-pattern" class="cursor-interaction"></button>
+      </div>
+      <div class="lx-actions">
+        <button type="button" class="lx-reset cursor-interaction">Reset columns</button>
+        <button type="button" class="lx-cancel cursor-interaction">Cancel</button>
+        <button type="button" class="lx-apply cursor-interaction">Apply</button>
+      </div>
+    </div>
+    <div id="lx-pattern-editor" role="group" aria-label="Custom date and time" hidden>
+      <div id="lx-age-row" hidden>
+        <strong>Hybrid dates</strong>
+        <label for="lx-days">Relative for <input id="lx-days" type="number" value="7" min="1" step="1" required aria-label="Relative for this many days" aria-describedby="lx-format-error"> <span>days</span></label>
+      </div>
+      <div class="lx-pattern-row">
+        <label for="lx-pattern" id="lx-pattern-title">Date and time pattern</label>
+        <select id="lx-presets" aria-label="Date and time presets" class="cursor-interaction">
+          <option value="">Presets</option>
+          <option value="dd.mm.yyyy HH:mm">10.01.2026 10:07</option>
+          <option value="yyyy-MM-dd HH:mm:ss">2026-01-10 10:07:00</option>
+          <option value="MM/dd/yyyy hh:mm A">01/10/2026 10:07 AM</option>
+          <option value="ddd, d MMM yyyy 'at' H:mm">Sat, 10 Jan 2026 at 10:07</option>
+          <option value="dd/MM/yy HH:mm Z">10/01/26 10:07 +00:00</option>
+        </select>
+      </div>
+      <div class="lx-edit-line">
+        <input id="lx-pattern" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="lx-format-error lx-tip" value="dd.mm.yyyy HH:mm">
+        <span class="lx-example">Preview <output id="lx-preview" aria-live="polite"></output></span>
+      </div>
+      <div id="lx-format-error" role="alert" hidden></div>
+      <div class="lx-pattern-row">
+        <button type="button" class="cursor-interaction" id="lx-tokens" aria-expanded="false" aria-controls="lx-help">Format help</button>
+        <button type="button" class="cursor-interaction" id="lx-discard">Cancel</button>
+        <button type="button" class="cursor-interaction" id="lx-confirm">Apply</button>
+      </div>
+      <div id="lx-help" hidden>
+        <div id="lx-tip">Lowercase <code>mm</code> means minutes after hours or before seconds. Elsewhere it means month. <code>MM</code> always means month.</div>
+        <dl>
+          <dt>Day and weekday</dt><dd>d · dd · ddd · dddd</dd>
+          <dt>Month</dt><dd>M · MM · MMM · MMMM</dd>
+          <dt>Year</dt><dd>yy · yyyy</dd>
+          <dt>24-hour / 12-hour</dt><dd>H · HH / h · hh</dd>
+          <dt>Minute / second</dt><dd>m · mm / s · ss</dd>
+          <dt>am / AM / offset</dt><dd>a · A · Z</dd>
+          <dt>Literal text</dt><dd>'at'</dd>
+        </dl>
+      </div>
+    </div>
+<div class="popup" role="menu" hidden></div>
+<div class="shade" hidden><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="modalName"></div></div>
+<div class="ghost" hidden></div><div class="notice" role="status" hidden></div>
+  </section>
+</div>
+<style>
+#luxo-spacing .lx-panel {
+  --surface: light-dark(#fcfdff,#171a21);
+  --bar: light-dark(#f2f5f8,#20252e);
+  --edge: light-dark(#d1dae4,#363d48);
+  --ink: light-dark(#242e3d,#f2f5fa);
+  --text: light-dark(#344153,#d2d8e1);
+  --soft: light-dark(#506075,#a0acbc);
+  --green: light-dark(#04734d,#54d791);
+  --blue: light-dark(#0867a8,#55b5ff);
+  --lime: light-dark(#59721b,#b5d663);
+  --teal: light-dark(#007363,#42d7b6);
+    --refs: 134px; --lanes: 70px; --gap: 10px;
+  background:var(--surface); color:var(--text); border:1px solid var(--edge);
+  border-radius:11px; overflow:hidden; font:14px/1.2 "Segoe UI",system-ui,sans-serif;
+}
+#luxo-spacing .lx-panel * {box-sizing:border-box}
+#luxo-spacing header {background:var(--bar); padding:15px 16px; border-bottom:1px solid var(--edge)}
+#luxo-spacing .lx-heading, #luxo-spacing .lx-controls, #luxo-spacing .lx-adjust {display:flex; align-items:center; gap:12px}
+#luxo-spacing .lx-heading {justify-content:space-between; margin-bottom:13px; flex-wrap:wrap; gap:6px; padding-right:68px}
+#luxo-spacing h2 {margin:0; color:var(--ink); font:600 16px/1.35 "Segoe UI",system-ui,sans-serif}
+#luxo-spacing output {font-size:13px; color:var(--soft); font-variant-numeric:tabular-nums}
+#luxo-spacing .lx-controls {flex-wrap:wrap; gap:10px 24px}
+#luxo-spacing .lx-presets,#luxo-spacing .lx-curves {display:flex; gap:2px; padding:3px; border-radius:7px; background:var(--surface)}
+#luxo-spacing .lx-curves button {display:flex;align-items:center;justify-content:center;gap:6px;padding:7px 9px}
+#luxo-spacing .lx-curves svg {width:20px;height:17px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;flex:none}
+@container (max-width:710px) {
+  #luxo-spacing .lx-panel .lx-heading {padding-right:0}
+  #luxo-spacing .lx-curves {order:3;flex:1 1 100%}
+  #luxo-spacing .lx-curves button {flex:1 1 auto;font-size:12px;padding:7px 3px;gap:5px}
+}
+#luxo-spacing button {color:var(--text); font:500 13px/1.2 "Segoe UI",system-ui,sans-serif; padding:8px 12px; background:transparent; border:0; border-radius:5px}
+#luxo-spacing button[aria-pressed=true] {background:color-mix(in srgb,var(--teal) 14%,var(--surface)); color:var(--teal); box-shadow:inset 0 -2px var(--teal)}
+#luxo-spacing button:hover {background:color-mix(in srgb,var(--teal) 9%,var(--surface))}
+#luxo-spacing .lx-adjust {flex:1 1 200px; min-width:0}
+#luxo-spacing input[type=range] {flex:1; min-width:48px; margin:0; accent-color:var(--teal)}
+#luxo-spacing label {color:var(--soft); display:flex; align-items:center; gap:6px}
+#luxo-spacing input[type=number] {background:var(--surface);color:var(--ink);font:500 14px "Segoe UI",system-ui,sans-serif; border:1px solid var(--edge); border-radius:5px; width:62px; height:32px; text-align:center}
+#luxo-spacing #lx-error {margin-top:8px; color:light-dark(#a03020,#ffa798); font-size:13px}
+#luxo-spacing .lx-history {height:576px; position:relative; overflow:hidden; font-variant-numeric:tabular-nums}
+#luxo-spacing .lx-lines {position:absolute; left:calc(var(--gap) + var(--refs)); top:0; pointer-events:none; height:576px; width:var(--lanes)}
+#luxo-spacing .lx-row {display:grid; grid-template-columns:var(--refs) var(--lanes) minmax(0,1fr) 78px 66px; padding-inline:var(--gap); height:var(--pitch); align-items:center; white-space:nowrap}
+#luxo-spacing .lx-row:hover {background:var(--bar)}
+#luxo-spacing .lx-subject {grid-column:3; overflow:hidden; text-overflow:ellipsis; padding-right:5px; font-size:14px}
+#luxo-spacing .lx-hash, #luxo-spacing .lx-time {color:var(--soft); text-align:right; font-size:12px}
+#luxo-spacing .lx-hash {font-family:Consolas,ui-monospace,monospace}
+#luxo-spacing .lx-name {display:flex; align-items:center; justify-self:end; gap:5px; border-radius:4px; background:color-mix(in srgb,currentColor 11%,var(--surface)); height:min(21px,calc(var(--pitch) - 2px)); padding:0 7px; font-size:12px; font-weight:500; color:var(--ident); line-height:1}
+#luxo-spacing .lx-name svg {width:15px;height:15px; flex:none}
+#luxo-spacing .lx-head {font-size:10px; font-weight:650; padding-left:6px; border-left:1px solid currentColor}
+#luxo-spacing .lx-heading {justify-content:flex-start; gap:12px}
+#luxo-spacing .lx-heading output {margin-left:auto}
+#luxo-spacing .lx-open {display:flex;align-items:center;gap:6px;border-radius:6px;background:var(--surface);padding:7px 10px}
+#luxo-spacing .lx-open[aria-expanded=true] {color:var(--teal)}
+#luxo-spacing .lx-open span {line-height:1;transform:translateY(-2px)}
+#luxo-spacing .lx-row,#luxo-spacing .lx-headers {display:grid;grid-template-columns:var(--grid);padding:0 var(--gap);align-items:center}
+#luxo-spacing .lx-row {font-size:13px}
+#luxo-spacing .lx-row .lx-subject {grid-column:auto; font-size:13.6px}
+#luxo-spacing .lx-refbox {display:flex;align-items:center; justify-content:flex-end; padding-right:var(--lanes)}
+#luxo-spacing .lx-headers {min-height:36px;border-bottom:1px solid var(--edge);background:var(--surface);user-select:none}
+#luxo-spacing .lx-col {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:0 6px}
+#luxo-spacing .lx-thead {position:relative;font-size:12px; font-weight:500; color:var(--soft); cursor:grab; min-width:0;padding:9px 0;touch-action:none}
+#luxo-spacing .lx-thead .lx-col {display:block}
+#luxo-spacing .lx-thead.lx-target {background:color-mix(in srgb,var(--teal) 12%,var(--surface));box-shadow:inset 2px 0 var(--teal)}
+#luxo-spacing .lx-grab {display:block;position:absolute;top:3px;bottom:3px;width:10px;cursor:col-resize;touch-action:none;z-index:2}
+#luxo-spacing .lx-grab::before {content:"";position:absolute;left:5px;top:7px;bottom:7px;width:1px;background:var(--edge)}
+#luxo-spacing .lx-grab:hover::before {background:var(--teal);width:2px}
+#luxo-spacing .lx-graph-label {font-size:12px;color:var(--soft);padding-left:6px;font-weight:500}
+#luxo-spacing .lx-who {display:flex;align-items:center;gap:6px;font-size:12.8px;color:var(--text)}
+#luxo-spacing .lx-who span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#luxo-spacing .lx-face {height:min(18px,calc(var(--pitch) - 4px));width:min(18px,calc(var(--pitch) - 4px));flex:none}
+#luxo-spacing .lx-id {color:var(--soft);font-size:12px;font-family:Consolas,ui-monospace,monospace}
+#luxo-spacing .lx-date {color:var(--soft);font-size:12px;text-align:right}
+#luxo-spacing #lx-columns {padding:8px 18px 12px;border-bottom:1px solid var(--edge);background:var(--bar)}
+#luxo-spacing .lx-config-title,#luxo-spacing .lx-setting,#luxo-spacing .lx-appearance,#luxo-spacing .lx-actions {display:flex;align-items:center;gap:8px;padding:4px 0;min-height:34px}
+#luxo-spacing .lx-config-title,#luxo-spacing .lx-appearance {justify-content:space-between}
+#luxo-spacing .lx-config-title span,#luxo-spacing .lx-fill {font-size:12px;color:var(--soft)}
+#luxo-spacing .lx-fill {width:62px;text-align:center}
+#luxo-spacing .lx-setting label {flex:1; gap:9px;font-size:13px; color:var(--text)}
+#luxo-spacing .lx-setting input[type=checkbox] {margin:0;accent-color:var(--teal);width:16px;height:16px}
+#luxo-spacing .lx-setting input[type=number] {height:29px;font-size:13px}
+#luxo-spacing .lx-setting button {background:var(--surface); padding:6px 10px; font-size:14px}
+#luxo-spacing .lx-setting button:hover {color:var(--teal)}
+#luxo-spacing .lx-panel :disabled {opacity:.55}
+#luxo-spacing .lx-panel input:invalid {border-color:light-dark(#a03020,#ffa798)}
+#luxo-spacing .lx-appearance {padding:9px 0;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge);margin-top:5px}
+#luxo-spacing .lx-appearance select {color:var(--text);background:var(--surface);padding:6px 10px;border:1px solid var(--edge);border-radius:5px;font:inherit}
+#luxo-spacing .lx-actions {padding:11px 0 0}
+#luxo-spacing .lx-actions .lx-reset {margin-right:auto; color:var(--blue)}
+#luxo-spacing .lx-actions .lx-apply {background:var(--teal);color:var(--surface);font-weight:600}
+@container (max-width:620px){
+  #luxo-spacing .lx-panel {--refs:119px;--lanes:59px;--gap:6px}
+  #luxo-spacing .lx-heading .lx-open,#luxo-spacing #lx-columns button {flex:none}
+  #luxo-spacing .lx-heading {gap:8px}
+  #luxo-spacing .lx-row .lx-subject,#luxo-spacing .lx-who {font-size:12px}
+  #luxo-spacing .lx-name {padding:0 5px;gap:3px;font-size:11.5px}
+  #luxo-spacing #lx-columns {padding-inline:10px}
+}
+@container (max-width:470px){
+  #luxo-spacing .lx-panel {--refs:104px;--lanes:48px;--gap:4px}
+  #luxo-spacing .lx-name {padding:0 3px; gap:2px; font-size:11px}
+  #luxo-spacing .lx-heading output {font-size:12px}
+  #luxo-spacing .lx-heading .lx-open {font-size:12px; padding:6px 7px}
+  #luxo-spacing .lx-col {padding:0 3px}
+  #luxo-spacing .lx-thead {font-size:11px}
+  #luxo-spacing .lx-setting {gap:4px}
+  #luxo-spacing .lx-setting input[type=number] {width:53px}
+  #luxo-spacing .lx-setting label {gap:6px;font-size:12px}
+  #luxo-spacing .lx-fill {width:53px}
+  #luxo-spacing .lx-setting button {padding:6px}
+}
+@media(pointer:coarse){
+  #luxo-spacing .lx-setting button {min-width:40px}
+  #luxo-spacing .lx-appearance select {height:44px;font-size:16px}
+  #luxo-spacing .lx-setting input[type=number] {font-size:16px}
+}
+#luxo-spacing .lx-panel {position:relative}
+#luxo-spacing .lx-announcement {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#luxo-spacing .lx-appearance+.lx-appearance {margin-top:0;border-top:0}
+#luxo-spacing .lx-thead[data-key=date] {text-align:right;padding-block:0}
+#luxo-spacing .lx-panel .lx-date-button {display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:7px 6px;font-size:12px;color:var(--text);font-weight:500;line-height:1.2}
+#luxo-spacing .lx-date-button[aria-expanded=true] {background:color-mix(in srgb,var(--teal) 12%,var(--surface));color:var(--teal)}
+#luxo-spacing #lx-date-choices {position:absolute;width:min(315px,calc(100% - 12px));padding:6px;border:1px solid var(--edge);background:var(--bar);color:var(--ink);border-radius:8px;z-index:5;box-shadow:0 6px 24px light-dark(#10253022,#0000004a)}
+#luxo-spacing .lx-format-heading {font-size:12px;color:var(--soft);font-weight:500;padding:7px 10px 9px}
+#luxo-spacing #lx-date-choices button {display:flex;align-items:center;gap:7px;width:100%;padding:11px 9px;text-align:left;background:transparent;color:var(--text);box-shadow:none}
+#luxo-spacing #lx-date-choices button::before {content:"";width:13px;font-size:14px;flex-shrink:0}
+#luxo-spacing #lx-date-choices button[aria-pressed=true]::before {content:"✓";color:var(--teal)}
+#luxo-spacing #lx-date-choices button[aria-pressed=true] {background:color-mix(in srgb,var(--blue) 14%,var(--bar));color:var(--ink)}
+#luxo-spacing #lx-date-choices button:hover {background:color-mix(in srgb,var(--blue) 19%,var(--bar))}
+#luxo-spacing #lx-date-choices small {margin-left:auto;font-size:12px;color:var(--text);font-variant-numeric:tabular-nums}
+#luxo-spacing .lx-date {font-variant-numeric:tabular-nums}
+
+@container (max-width:445px){
+  #luxo-spacing .lx-graph-label {font-size:11px;padding-left:1px}
+  #luxo-spacing .lx-date {font-size:11.5px}
+  #luxo-spacing .lx-appearance select {max-width:60%}
+}
+#luxo-spacing #lx-when,#luxo-spacing #lx-edit-pattern {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;max-width:57%}
+#luxo-spacing #lx-edit-pattern {font-family:Consolas,monospace;text-align:right}
+#luxo-spacing #lx-customize {border-top:1px solid var(--edge);margin-top:4px}
+#luxo-spacing #lx-customize small {font-size:17px}
+#luxo-spacing .lx-editing .lx-controls,#luxo-spacing .lx-editing #lx-columns {display:none}
+#luxo-spacing .lx-editing .lx-heading {margin-bottom:0}
+#luxo-spacing #lx-pattern-editor {padding:10px 16px 12px;background:var(--bar);border-bottom:1px solid var(--edge)}
+#luxo-spacing .lx-pattern-row,#luxo-spacing .lx-edit-line {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#luxo-spacing .lx-pattern-row label {font-size:14px;font-weight:600;color:var(--ink);margin-right:auto}
+#luxo-spacing #lx-presets {width:101px;background:var(--surface);border:1px solid var(--edge);border-radius:5px;color:var(--text);font:inherit;font-size:13px;padding:6px 8px}
+#luxo-spacing .lx-edit-line {margin:9px 0 11px;gap:9px 20px}
+#luxo-spacing #lx-pattern {background:var(--surface);color:var(--ink);font:15px/1.3 Consolas,monospace;padding:9px 11px;border:1px solid var(--teal);border-radius:5px;flex:1 1 270px;min-width:0}
+#luxo-spacing #lx-pattern[aria-invalid=true] {border-color:light-dark(#a03020,#ffa798)}
+#luxo-spacing .lx-example {display:flex;gap:8px;color:var(--soft);font-size:13px;align-items:center;flex-wrap:wrap;justify-content:space-between;flex:1 1 242px;min-width:0}
+#luxo-spacing #lx-preview {font:500 15px/1.35 Consolas,monospace;color:var(--ink);overflow-wrap:anywhere;white-space:pre-wrap;min-width:0}
+#luxo-spacing #lx-format-error {color:light-dark(#973923,#ffb292);font-size:13px;margin:6px 0 12px;overflow-wrap:anywhere}
+#luxo-spacing #lx-tokens {color:var(--blue);padding-inline:0;margin-right:auto}
+#luxo-spacing #lx-confirm {background:var(--teal);color:var(--surface);font-weight:600;padding-inline:16px}
+#luxo-spacing .lx-pattern-row button {flex:none}
+#luxo-spacing #lx-help {margin-top:9px;border-top:1px solid var(--edge);padding-top:10px;font-size:13px;line-height:1.55}
+#luxo-spacing #lx-help dl {display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:9px 0 0}
+#luxo-spacing #lx-help dd,#luxo-spacing #lx-help code {font-family:Consolas,monospace;color:var(--ink);margin:0}
+#luxo-spacing .lx-editing .lx-thead {cursor:default}
+#luxo-spacing .lx-editing .lx-grab {display:none}
+@container (max-width:470px){
+  #luxo-spacing #lx-pattern-editor {padding:9px}
+  #luxo-spacing #lx-help dl {grid-template-columns:1fr}
+  #luxo-spacing #lx-tokens,#luxo-spacing #lx-discard {font-size:12px}
+  #luxo-spacing #lx-when {max-width:48%}
+}
+@media(pointer:coarse){
+  #luxo-spacing #lx-pattern,#luxo-spacing #lx-presets {font-size:16px;min-height:44px}
+}
+#luxo-spacing #lx-age-row:not([hidden]) {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+#luxo-spacing #lx-age-row strong {color:var(--ink);font-weight:600;font-size:15px}
+#luxo-spacing #lx-age-row label,#luxo-spacing #lx-cutoff-row label {font-size:14px;gap:8px;color:var(--text)}
+#luxo-spacing #lx-age-row input,#luxo-spacing #lx-cutoff-row input {width:75px;border-color:var(--teal)}
+#luxo-spacing #lx-age-row input[aria-invalid=true],#luxo-spacing #lx-panel-days[aria-invalid=true] {border-color:light-dark(#a03020,#ffa798)}
+#luxo-spacing #lx-cutoff-row[hidden] {display:none}
+#luxo-spacing #lx-panel-error {color:light-dark(#973923,#ffb292);font-size:13px;margin:6px 0}
+#luxo-spacing #lx-age-row:not([hidden]) + .lx-pattern-row label {color:var(--text);font-weight:500}
+#luxo-spacing #lx-age-caption {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@container (max-width:380px){
+  #luxo-spacing #lx-age-row:not([hidden]) {gap:3px}
+  #luxo-spacing #lx-age-row strong {font-size:13px}
+  #luxo-spacing #lx-age-row label {gap:5px;font-size:12px}
+  #luxo-spacing #lx-age-row input {width:60px}
+}
+#luxo-spacing {
+  container-type:inline-size; color-scheme:dark; --deskH:var(--workspace-height,576px);
+  --side:clamp(154px,14cqw,208px); --details:clamp(248px,24cqw,400px);
+  --thin:#303641; --hint:#9eabbc; --chosen:#20374c; --menu:#242a34; --sheet:#1c2028;
+  --red:#ff9f9e; --amber:#f4c27a; --shadow:0 12px 40px #0609117d,0 1px 5px #090e1660;
+}
+#luxo-spacing [hidden]{display:none!important}
+#luxo-spacing .lx-panel{--edge:#303641;--text:#c8cfd9;--soft:#a4aebd;--ink:#f2f5fa;--surface:#171a21;--bar:#20252e;border-radius:10px;font-size:13px;line-height:1.35;isolation:isolate}
+#luxo-spacing .lx-panel :is(button,input,select,textarea){margin:0;box-sizing:border-box}
+#luxo-spacing button{font-weight:400;min-width:0}
+#luxo-spacing .icon,#luxo-spacing .rail svg{display:inline-block;width:19px;height:19px;vertical-align:middle;flex:none}
+#luxo-spacing .flex,#luxo-spacing .topbar,#luxo-spacing .sync,#luxo-spacing .tools,#luxo-spacing .brand,#luxo-spacing .btnrow{display:flex;align-items:center}
+#luxo-spacing .flex{justify-content:space-between;gap:8px;min-width:0}
+#luxo-spacing .topbar{background:var(--bar);min-height:54px;padding:5px 9px;border-bottom:1px solid var(--thin);gap:5px;user-select:none;position:relative;z-index:3}
+#luxo-spacing .cup{width:44px;height:42px}
+#luxo-spacing .topbar button,#luxo-spacing .rail button,#luxo-spacing .heading button,#luxo-spacing .file,#luxo-spacing .folder,#luxo-spacing .menuitem{display:flex;align-items:center;gap:7px;white-space:nowrap;line-height:1.4;padding:8px 9px;text-align:left}
+#luxo-spacing .topbar button{font-size:14px}
+#luxo-spacing button:hover:not(:disabled){background:#303b48;color:var(--ink)}
+#luxo-spacing .topbar .repo{color:var(--ink);font-weight:600;font-size:16px;gap:11px}
+#luxo-spacing .topbar .branchpick{max-width:22%;overflow:hidden;touch-action:none}
+#luxo-spacing .truncate,#luxo-spacing .lx-name .reftext{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#luxo-spacing .sync{position:absolute;left:50%;transform:translateX(-50%);gap:clamp(1px,1.4cqw,24px)}
+#luxo-spacing .sync .sep,#luxo-spacing .repo:after{width:1px;height:21px;background:#3a424e;content:""}
+#luxo-spacing .repo:after{margin:0 -4px 0 6px}
+#luxo-spacing .tools{margin-left:auto;gap:3px}
+#luxo-spacing .tools .layout{font-weight:500;gap:5px}
+#luxo-spacing .desk{display:grid;grid-template-columns:var(--side) minmax(0,1fr) var(--details);grid-template-areas:"rail graph inspect";align-items:stretch}
+#luxo-spacing .desk.noside{--side:0px}
+#luxo-spacing .desk.noinfo{--details:0px}
+#luxo-spacing .desk.below{--details:0px;grid-template-areas:"rail graph ." "rail inspect .";grid-template-rows:auto auto}
+#luxo-spacing .rail{grid-area:rail;background:#15181e;border-right:1px solid var(--thin);display:flex;flex-direction:column;gap:2px;min-width:0;padding:16px 8px 11px;overflow:auto;max-height:calc(var(--deskH) + 52px);scrollbar-width:thin}
+#luxo-spacing .rail button{font-size:13.5px;gap:9px;min-height:34px;padding:8px 9px;flex-shrink:0;width:100%}
+#luxo-spacing .rail .current{color:var(--ink);font-weight:600;background:#24323e}
+#luxo-spacing .rail .current svg,#luxo-spacing .tick{color:var(--teal)}
+#luxo-spacing .rail .group{margin-top:15px;color:var(--soft);font-weight:550;font-size:12px}
+#luxo-spacing .rail .item{padding-left:12px;touch-action:none}
+#luxo-spacing .rail .item.ishead{color:var(--ink);font-weight:600}
+#luxo-spacing .tick{margin-left:auto}
+#luxo-spacing .rail .settingslink{margin-top:auto;color:var(--soft)}
+#luxo-spacing .graph{grid-area:graph;min-width:0;position:relative}
+#luxo-spacing .lx-headers{height:50px;min-height:0;font-size:13px}
+#luxo-spacing .lx-headers .lx-thead{color:var(--hint)}
+#luxo-spacing .lx-graph-label{max-width:100%;width:fit-content;font-size:13px;display:flex;align-items:center;gap:9px;padding:6px;overflow:hidden;white-space:nowrap}
+#luxo-spacing .lx-graph-label span{font-size:14px}
+#luxo-spacing .lx-history{height:var(--deskH);overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;scrollbar-color:#374050 transparent;overscroll-behavior:contain}
+#luxo-spacing .below .lx-history{height:calc(var(--deskH) - 232px)}
+#luxo-spacing .lx-lines{z-index:2;overflow:hidden}
+#luxo-spacing .lx-row{position:relative;user-select:none;min-width:0}
+#luxo-spacing .lx-row .lx-name{font-size:var(--graph-font);font-weight:550}
+#luxo-spacing .lx-row .lx-name svg{width:16px;height:16px}
+#luxo-spacing .lx-col.lx-date{font-size:var(--graph-font)}
+#luxo-spacing .lx-row .lx-who{font-size:var(--graph-font)}
+#luxo-spacing .topbar :is(.branchpick,.sync,.repo,.tools) .icon{width:21px;height:21px}
+#luxo-spacing .lx-panel .topbar .tools .layout{font-weight:500}
+#luxo-spacing .lx-row .lx-date,#luxo-spacing .lx-who{color:#afbac9}
+#luxo-spacing .lx-row.picked{background:var(--chosen);box-shadow:inset 2px 0 var(--blue)}
+#luxo-spacing .lx-row.picked .lx-subject{font-weight:600;color:var(--ink)}
+#luxo-spacing button.lx-subject{text-align:left;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;border-radius:0;font-weight:400}
+#luxo-spacing button.lx-subject:hover{background:transparent}
+#luxo-spacing .lx-name{min-width:0;max-width:100%;overflow:hidden;touch-action:none;cursor:grab;position:relative;z-index:1;flex-shrink:1;white-space:nowrap}
+#luxo-spacing .lx-name:hover{color:var(--ident);background:color-mix(in srgb,currentColor 20%,var(--surface))}
+#luxo-spacing .lx-refbox{min-width:0;gap:3px}
+#luxo-spacing .more-ref{padding:1px 3px;color:var(--soft);font-size:11px;flex:none}
+#luxo-spacing .lx-row .linkline{position:absolute;height:1px;opacity:.34;pointer-events:none}
+#luxo-spacing [data-ref].source,#luxo-spacing .lx-row.source{box-shadow:inset 0 0 0 1px var(--blue);color:var(--blue)}
+#luxo-spacing [data-ref].target,#luxo-spacing .lx-row.target{box-shadow:inset 0 0 0 2px var(--teal);background:#21473e;color:#a6f7e6}
+#luxo-spacing .carrying [data-ref]:not(.source):not(.target){box-shadow:inset 0 0 0 1px #5c7e85}
+#luxo-spacing .ghost,#luxo-spacing .notice{position:absolute;pointer-events:none;z-index:30;background:#243849;border:1px solid #47708f;box-shadow:var(--shadow);color:var(--ink);padding:8px 12px;max-width:94%;font-weight:500;border-radius:6px;overflow-wrap:anywhere}
+#luxo-spacing .notice{background:#233535;border-color:#396459;left:50%;transform:translateX(-50%);top:61px;width:max-content}
+#luxo-spacing .inspector{grid-area:inspect;background:var(--sheet);border-left:1px solid var(--thin);min-width:0;overflow-wrap:anywhere}
+#luxo-spacing .inspector>div{padding:16px clamp(12px,1.3cqw,22px);border-bottom:1px solid var(--thin);min-width:0}
+#luxo-spacing .inspector>div:last-child{border:0}
+#luxo-spacing .heading{display:flex;align-items:center;gap:5px;min-height:31px;color:var(--soft)}
+#luxo-spacing .heading button{padding:5px;gap:5px;border-radius:4px}
+#luxo-spacing .heading button svg{width:17px;height:17px}
+#luxo-spacing .heading strong{color:var(--ink);font-weight:600}
+#luxo-spacing .heading .mark{box-shadow:inset 0 -2px var(--teal);color:var(--ink)}
+#luxo-spacing .space,#luxo-spacing .lx-panel button.space{margin-left:auto}
+#luxo-spacing .inspector h2{margin:14px 0 10px;font-size:clamp(16px,1.35cqw,21px)}
+#luxo-spacing .byline{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12px;margin:9px 0}
+#luxo-spacing .byline time{color:var(--soft);font-variant-numeric:tabular-nums;margin-left:auto}
+#luxo-spacing .muted,#luxo-spacing .folder{color:var(--soft)}
+#luxo-spacing .parent{padding:5px 4px;color:#b9daf4}
+#luxo-spacing .mono,#luxo-spacing .parent,#luxo-spacing .patch,#luxo-spacing .sheet pre{font-family:Consolas,ui-monospace,monospace}
+#luxo-spacing .inspector .files{padding-inline:10px}
+#luxo-spacing .files .heading{margin:0 3px 11px}
+#luxo-spacing .file,#luxo-spacing .folder{width:100%;padding:8px;min-height:35px;font-size:13px}
+#luxo-spacing .file.nested{padding-left:27px}
+#luxo-spacing .file.mark{background:#283440;color:var(--ink)}
+#luxo-spacing .file .icon,#luxo-spacing .folder .icon{color:var(--soft);width:16px;height:16px}
+#luxo-spacing .add{color:#74dfae}
+#luxo-spacing .del{color:var(--red)}
+#luxo-spacing .mod{color:var(--amber)}
+#luxo-spacing .inspector .patch{padding:6px 0 10px;font-size:clamp(11.5px,1cqw,15px)}
+#luxo-spacing .patch .heading{font:500 13px "Segoe UI",sans-serif;gap:7px;margin:7px 12px 10px}
+#luxo-spacing .diffline{display:grid;grid-template-columns:24px minmax(0,1fr);padding:6px 8px;white-space:pre-wrap;line-height:1.5;overflow-wrap:anywhere}
+#luxo-spacing .diffline.add{background:#1b3430}
+#luxo-spacing .diffline.del{background:#36272f}
+#luxo-spacing .diffline span{text-align:center;margin-right:6px;user-select:none;opacity:.85}
+#luxo-spacing .below .inspector{display:grid;grid-template-columns:31% 29% 40%;border:0;border-top:1px solid var(--edge);min-height:232px}
+#luxo-spacing .below .inspector>div{border:0;border-right:1px solid var(--edge)}
+#luxo-spacing .popup,#luxo-spacing .sheet,#luxo-spacing .settings,#luxo-spacing #lx-columns,#luxo-spacing #lx-pattern-editor{position:absolute;z-index:12;padding:6px;border-radius:9px;background:var(--menu);border:1px solid #404955;box-shadow:var(--shadow);max-width:calc(100% - 12px);overflow-wrap:anywhere}
+#luxo-spacing .settings,#luxo-spacing #lx-columns,#luxo-spacing #lx-pattern-editor{top:52px;right:9px;width:365px;padding:15px}
+#luxo-spacing #lx-columns,#luxo-spacing #lx-pattern-editor{width:420px;z-index:14}
+#luxo-spacing #lx-pattern-editor{width:480px;z-index:15}
+#luxo-spacing .settings .flex{margin-bottom:10px}
+#luxo-spacing .settings .flex:nth-child(2){border-bottom:1px solid #414954;padding-bottom:12px}
+#luxo-spacing .settings .lx-presets,#luxo-spacing .settings .lx-curves{width:100%;margin-bottom:12px}
+#luxo-spacing .settings .lx-presets button,#luxo-spacing .settings .lx-curves button{flex:1 1 auto;padding:7px 4px;font-size:12px}
+#luxo-spacing .settings .lx-controls{gap:0}
+#luxo-spacing .settings .lx-open{font-size:12px}
+#luxo-spacing .settings :is(select,label,strong){font-size:13px;font-weight:500;color:var(--ink)}
+#luxo-spacing .settings select,#luxo-spacing .sheet :is(select,input,textarea){font:inherit;color:var(--ink);background:var(--surface);border:1px solid #424e5c;padding:7px 8px;border-radius:5px;min-width:0;max-width:100%}
+#luxo-spacing input{accent-color:var(--teal)}
+#luxo-spacing #lane{width:100%;display:block}
+#luxo-spacing .distance{display:flex;justify-content:space-between;align-items:center;color:var(--soft);font-size:11px;margin:1px 0 7px}
+#luxo-spacing .distance button{font-size:12px;padding:6px 10px;color:var(--teal)}
+#luxo-spacing .popup{width:max-content;max-width:min(420px,calc(100% - 12px));min-width:min(222px,90%);overflow-y:auto;scrollbar-width:thin}
+#luxo-spacing .popup .menuitem{width:100%;min-height:32px;gap:10px;white-space:normal;padding:8px 12px;overflow-wrap:anywhere}
+#luxo-spacing .menuitem svg{width:17px;height:17px}
+#luxo-spacing .menuitem:hover,#luxo-spacing .menuitem:focus-visible{background:#314458}
+#luxo-spacing .menutitle{color:#aab8ca;font-weight:500;font-size:12px;padding:7px 12px 9px}
+#luxo-spacing .popup hr,#luxo-spacing .sheet hr{border:0;border-top:1px solid #3b4451;margin:5px 2px}
+#luxo-spacing .shade{position:absolute;inset:0;background:#080e187a;z-index:18}
+#luxo-spacing .sheet{background:#20252e;position:relative;top:24px;margin:auto;width:492px;padding:19px;max-height:calc(100% - 48px);overflow:auto;scrollbar-width:thin}
+#luxo-spacing .sheet h2{font-size:17px;overflow-wrap:anywhere;line-height:1.35}
+#luxo-spacing .sheet h3{margin:16px 0 6px;font-weight:600;font-size:13px;color:var(--ink)}
+#luxo-spacing .sheet p{margin:10px 0;line-height:1.5}
+#luxo-spacing .sheet label{justify-content:space-between;margin-block:8px}
+#luxo-spacing .sheet pre{overflow-wrap:anywhere;white-space:pre-wrap;font-size:13px;line-height:1.5;padding:10px;margin:8px 0;background:#171b22;border-radius:5px}
+#luxo-spacing .sheet input:not([type=checkbox]),#luxo-spacing .sheet textarea{width:100%}
+#luxo-spacing .sheet textarea{font:13px/1.5 Consolas,monospace;resize:vertical}
+#luxo-spacing .sheet .choice{padding:8px 5px;background:#2c3540;flex:1}
+#luxo-spacing .sheet .mini{padding:8px 4px;display:flex;text-align:left;gap:12px;align-items:center;min-width:0}
+#luxo-spacing .sheet button.mini{width:100%}
+#luxo-spacing .btnrow{gap:6px;flex-wrap:wrap}
+#luxo-spacing .bottom{border-top:1px solid var(--edge);margin-top:16px;padding-top:13px;justify-content:flex-end}
+#luxo-spacing button.primary{font-weight:600;color:#112d2b;background:#57d3b6;padding:9px 14px}
+#luxo-spacing button.primary:hover:not(:disabled){background:#75e8cc;color:#061a18}
+#luxo-spacing button:disabled{opacity:.5}
+#luxo-spacing .dismiss{font-size:21px;color:var(--soft);padding:2px 8px}
+#luxo-spacing .sheet .badge{color:var(--teal);font-size:11.5px;font-weight:600;letter-spacing:.04em;margin-bottom:5px}
+#luxo-spacing .sheet .warn{border-left:2px solid var(--amber);background:#342d24;padding:8px 10px;color:#f9d697}
+#luxo-spacing .sheet .error{color:var(--red);margin-top:6px}
+#luxo-spacing .sheet .results{max-height:294px;overflow:auto}
+@container (min-width:1320px){
+  #luxo-spacing .rail button,#luxo-spacing .rail .group,#luxo-spacing .lx-headers .lx-thead,#luxo-spacing .lx-date-button,#luxo-spacing .lx-graph-label,#luxo-spacing .lx-name,#luxo-spacing .lx-who,#luxo-spacing .lx-date,#luxo-spacing .inspector,#luxo-spacing .folder,#luxo-spacing .file{font-size:14px}
+  #luxo-spacing .lx-row button.lx-subject,#luxo-spacing .topbar button{font-size:15px}
+  #luxo-spacing .rail{gap:5px}
+  #luxo-spacing .rail .group{margin-top:25px}
+  #luxo-spacing .lx-id{font-size:13.5px}
+  #luxo-spacing .inspector>div{padding-block:22px}
+  #luxo-spacing .files button{min-height:38px}
+  #luxo-spacing .byline{font-size:13.5px}
+}
+@container (max-width:1140px){
+  #luxo-spacing .sync{gap:2px;position:static;transform:none;margin-inline:auto}
+  #luxo-spacing .topbar button{font-size:13px;padding:7px}
+  #luxo-spacing .topbar .tools{margin-left:0}
+  #luxo-spacing .rail .item{font-size:12px;padding-inline:5px;gap:5px}
+  #luxo-spacing .topbar .branchpick{max-width:16%}
+}
+@container (max-width:940px){
+  #luxo-spacing .desk:not(.noinfo){--details:0px;grid-template-areas:"rail graph ." "rail inspect .";grid-template-rows:auto auto}
+  #luxo-spacing .desk:not(.noinfo) .inspector{display:grid;grid-template-columns:32% 32% 36%;min-height:0;border-top:1px solid var(--edge)}
+  #luxo-spacing .inspector>div{padding:10px;border-right:1px solid var(--edge)}
+  #luxo-spacing .desk:not(.noinfo) .lx-history{height:390px}
+  #luxo-spacing .rail .item{font-size:12px;padding-inline:5px}
+  #luxo-spacing .sync button{padding:6px;gap:4px}
+  #luxo-spacing .topbar .cup{width:33px;height:34px}
+  #luxo-spacing .topbar .repo{padding:2px;gap:5px}
+  #luxo-spacing .topbar .tools{gap:1px}
+  #luxo-spacing .topbar .tools button{padding:6px 4px}
+}
+@container (max-width:835px){
+  #luxo-spacing .desk:not(.noside){--side:0px}
+  #luxo-spacing .rail{position:absolute;top:54px;left:0;bottom:0;z-index:6;width:194px;box-shadow:var(--shadow)}
+  #luxo-spacing .topbar{flex-wrap:wrap;gap:1px;padding:3px 6px}
+  #luxo-spacing .tools{margin-left:auto!important}
+  #luxo-spacing .sync{order:5;flex:1 0 100%;justify-content:space-around;gap:0;border-top:1px solid var(--edge)}
+  #luxo-spacing .topbar .branchpick{max-width:36%}
+  #luxo-spacing .topbar .sync button{padding:6px 3px}
+  #luxo-spacing .topbar .sync .icon{width:16px;height:16px}
+  #luxo-spacing .settings,#luxo-spacing .rail,#luxo-spacing #lx-columns,#luxo-spacing #lx-pattern-editor{top:76px}
+}
+@container (max-width:655px){
+  #luxo-spacing .desk:not(.noinfo) .inspector{grid-template-columns:1fr 1fr}
+  #luxo-spacing .desk .inspector .metadata{grid-column:1/-1}
+  #luxo-spacing .inspector h2{margin-block:5px}
+  #luxo-spacing .inspector .byline{margin:5px 0}
+}
+@container (max-width:480px){
+  #luxo-spacing .desk:not(.noinfo) .inspector{display:block}
+  #luxo-spacing .topbar .sync .sep,#luxo-spacing .topbar .repo span,#luxo-spacing .topbar .repo:after,#luxo-spacing .topbar .branchpick svg{display:none}
+  #luxo-spacing .topbar .branchpick{max-width:28%;padding:6px 4px}
+  #luxo-spacing .topbar .sync button{font-size:12px;gap:3px}
+  #luxo-spacing .topbar .repo{font-size:13px}
+  #luxo-spacing .topbar .tools .layout{font-size:12px}
+  #luxo-spacing .topbar .tools .layout .icon{display:none}
+  #luxo-spacing .topbar .sync .icon{width:14px;height:14px}
+  #luxo-spacing .settings,#luxo-spacing #lx-columns{padding:10px;right:5px}
+  #luxo-spacing .topbar .sync button:last-child span{display:none}
+  #luxo-spacing .sheet{padding:13px}
+}
+@container (max-width:400px){
+  #luxo-spacing .lx-refbox .lx-name{font-size:11px;gap:3px;padding:0 3px}
+  #luxo-spacing .lx-refbox .lx-name svg{width:13px;height:13px}
+  #luxo-spacing .lx-refbox .lx-head{font-size:9px}
+  #luxo-spacing .lx-row .lx-subject{font-size:12px;padding:0 2px}
+}
+</style>
+<script>
+(()=>{
+  const stage=document.getElementById("luxo-spacing");
+  const get=selector=>stage.querySelector(selector);
+  const slider=get("#lx-range"), field=get("#lx-px"), list=get(".lx-rows"), lines=get(".lx-lines");
+  const presets=Array.from(stage.querySelectorAll("button[data-size]"));
+  const names=["Maya Chen","Leo Rossi","Nia Brooks","Sam Rivera","Alex Park"];
+  const authors=[0,1,1,0,2,2,0,3,0,4,3,4,4,1,0,2,1,3,2,3,2,0,1,0,0,3,1,0];
+  const data=[
+    ["main","Add Print to the toolbar","d590822","2026-01-10 10:08"],
+    ["feature/share","Show Share in the toolbar","afef898","2026-01-10 10:07"],
+    ["","Add share targets","33c6ccd","2026-01-10 10:06"],
+    ["","Merge shortcut guide","8157287","2026-01-10 10:05"],
+    ["docs/keys","Document keyboard shortcuts","09cbef8","2026-01-10 10:04"],
+    ["","Show full file names","b2945b4","2026-01-10 10:03"],
+    ["origin/stable","Load toolbar settings","04af2cd","2026-01-10 10:02"],
+    ["","Restore the last open file","612bf53","2026-01-10 08:34"],
+    ["","Merge page search","a12bcf7","2026-01-09 21:44"],
+    ["origin/search","Highlight the active match","915adce","2026-01-09 10:37"],
+    ["","Keep the sidebar width on restart","c40652c","2026-01-08 09:33"],
+    ["","Jump to the next result","4ed8c3a","2026-01-07 09:28"],
+    ["","Index headings on save","3b7dc29","2026-01-05 09:20"],
+    ["","Remember the cursor position","fb0e842","2026-01-03 10:38"],
+    ["","Merge the outline panel","80afe42","2026-01-03 10:37"],
+    ["origin/outline","Indent nested headings","b7e5d60","2026-01-03 10:36"],
+    ["","Save view settings per document","729ac26","2026-01-02 08:51"],
+    ["origin/theme","Adjust contrast in dark mode","5f8c261","2025-12-30 08:47"],
+    ["","Follow the active section","273db39","2025-12-27 08:39"],
+    ["","Add a dark palette","d1a9445","2025-12-25 08:34"],
+    ["","Load a document outline","f112c33","2025-12-23 08:22"],
+    ["","Parse heading levels","b4fc8a1","2025-12-16 08:15"],
+    ["","Merge recent files","42d610a","2025-12-10 08:09"],
+    ["","Prune missing paths on launch","34916a2","2025-12-09 08:02"],
+    ["","Open recent documents","687c5b9","2025-11-26 07:54"],
+    ["","Read paths from the command line","793fd22","2025-11-20 07:46"],
+    ["","Create the editor window","ea0bd3c","2025-11-16 07:40"],
+    ["","Start Folio","01ecf8a","2025-11-15 07:35"]
+  ];
+  const laptop='<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="10" rx="1"/><path d="M1 15h18l-2 2H3Z"/></svg>';
+  const owner='<svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="10" fill="#116aab"/><path d="M4 5L9 7.5V16L4 13.5Z" fill="#94ebdc"/><path d="M11 7.5L16 5V13.5L11 16Z" fill="#eefbff"/></svg>';
+  const valid=n=>Number.isInteger(n)&&n>=20&&n<=56;
+  let stored=window.openai?.widgetState;
+  if(!window.openai)try{stored=JSON.parse(localStorage.getItem("luxogit-layout-v1"))}catch{}
+  const isSpacing=n=>Number.isInteger(n)&&n>=14&&n<=56;
+  const readSpacing=s=>isSpacing(s?.modelContent?.laneSpacing)?s.modelContent.laneSpacing:29;
+  const read=s=>valid(s?.modelContent?.commitRowHeight)?s.modelContent.commitRowHeight:24;
+  const readCurve=s=>s?.modelContent?.graphCurve==="bezier"?"bezier":"rounded";
+  const view={height:read(stored),curve:readCurve(stored),spacing:readSpacing(stored)};
+  const curves=Array.from(stage.querySelectorAll("button[data-curve]"));
+  let previewCurve=null;
+  const panel=get(".lx-panel"), controls=get("#lx-columns"), bar=get(".lx-headers"), mode=get("#lx-mode"), open=get(".lx-open");
+  const keys=["subject","author","id","date","committer"];
+  const labels={subject:"Subject",author:"Author",id:"Commit ID",date:"Date",committer:"Committer"};
+  const dateChoice=get("#lx-format"), menu=get("#lx-date-choices");
+  const formats={relative:"Relative",absolute:"Date and time",hybrid:"Hybrid"};
+  const daysField=get("#lx-days"),panelDays=get("#lx-panel-days"),ageRow=get("#lx-age-row");
+  const isDays=value=>Number.isSafeInteger(value)&&value>=1;
+  const defaultDays=7;
+  let editingHybrid=false,draftDays=defaultDays;
+  const limits={author:[84,260],committer:[84,240],id:[76,155],date:[88,240]};
+  const defaultPattern="dd.mm.yyyy HH:mm";
+  const editor=get("#lx-pattern-editor"), patternField=get("#lx-pattern"), choosePreset=get("#lx-presets"), example=get("#lx-preview");
+  const patternError=get("#lx-format-error"), accept=get("#lx-confirm"), help=get("#lx-help"), toggleHelp=get("#lx-tokens");
+  const initial=()=>({order:keys.slice(),visible:["subject","author","id","date"],widths:{author:121,id:80,date:92,committer:100},mode:"both",dateFormat:"hybrid",pattern:defaultPattern,hybridDays:defaultDays});
+  const sampleClock=Date.parse("2026-01-10T10:37:00Z");
+  const sampleTime=data[1][3];
+  const measure=document.createElement("canvas").getContext("2d");
+  const fields=new Set(["d","dd","ddd","dddd","M","MM","MMM","MMMM","yy","yyyy","H","HH","h","hh","m","mm","s","ss","a","A","Z"]);
+  function parsePattern(text){
+    if(typeof text!=="string"||!text.trim())throw Error("Enter a date or time pattern.");
+    const parts=[], fieldsOnly=[];
+    for(let i=0;i<text.length;){
+      const start=i, ch=text[i++];
+      if(ch==="'"){
+        if(text[i]==="'"){i++;parts.push({literal:"'"});continue}
+        let literal="",done=false;
+        while(i<text.length){
+          const c=text[i++];
+          if(c!=="'"){literal+=c;continue}
+          if(text[i]==="'"){literal+="'";i++;continue}
+          done=true;break;
+        }
+        if(!done)throw Error("Close the single quote starting at character "+(start+1)+".");
+        parts.push({literal});continue;
+      }
+      if(!/[a-zA-Z]/.test(ch)){parts.push({literal:ch});continue}
+      while(text[i]===ch)i++;
+      const token=text.slice(start,i);
+      if(!fields.has(token))throw Error("Unknown field “"+token+"” at character "+(start+1)+". Put literal words in single quotes.");
+      const item={token};
+      fieldsOnly.push(item);parts.push(item);
+    }
+    if(!fieldsOnly.length)throw Error("Add at least one field, such as dd or HH.");
+    fieldsOnly.forEach((f,i)=>{
+      if(f.token!=="mm"&&f.token!=="m")return;
+      const previous=fieldsOnly[i-1]?.token||"", next=fieldsOnly[i+1]?.token||"";
+      if(!["h","hh","H","HH"].includes(previous)&&!["s","ss"].includes(next))f.token=f.token.toUpperCase();
+    });
+    return parts;
+  }
+  const two=n=>String(n).padStart(2,"0");
+  const weekdays=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+  const months=["January","February","March","April","May","June","July","August","September","October","November","December"];
+  function formatInstant(when,parts){
+    const d=when.getUTCDate(),weekday=weekdays[when.getUTCDay()],month=months[when.getUTCMonth()];
+    const M=when.getUTCMonth()+1,yyyy=when.getUTCFullYear(),H=when.getUTCHours(),h=H%12||12,m=when.getUTCMinutes(),s=when.getUTCSeconds();
+    const values={d,dd:two(d),ddd:weekday.slice(0,3),dddd:weekday,M,MM:two(M),MMM:month.slice(0,3),MMMM:month,
+      yy:two(yyyy%100),yyyy:String(yyyy).padStart(4,"0"),H,HH:two(H),h,hh:two(h),m,mm:two(m),s,ss:two(s),a:H<12?"am":"pm",A:H<12?"AM":"PM",Z:"+00:00"};
+    return parts.map(part=>part.literal??values[part.token]).join("");
+  }
+  let parsed=parsePattern(defaultPattern),currentPattern=defaultPattern,patternEdited=false;
+  function usePattern(pattern){
+    if(pattern===currentPattern)return;
+    parsed=parsePattern(pattern);
+    currentPattern=pattern;
+  }
+  const isoTime=time=>time.replace(" ","T")+":00Z";
+  const absoluteTime=time=>formatInstant(new Date(isoTime(time)),parsed);
+  const displayMode=()=>editor.hidden?prefs.dateFormat:editingHybrid?"hybrid":"absolute";
+  const wholeDays=time=>Math.floor((sampleClock-Date.parse(isoTime(time)))/86400000);
+  const calendarMode=()=>displayMode()!=="relative";
+  const isExact=time=>displayMode()==="absolute"||(displayMode()==="hybrid"&&wholeDays(time)>=(editor.hidden?prefs.hybridDays:draftDays));
+  function commitTime(time){
+    const iso=isoTime(time);
+    const elapsed=Math.floor((sampleClock-Date.parse(iso))/60000);
+    const mins=Math.abs(elapsed),hours=Math.floor(mins/60),days=Math.floor(hours/24);
+    const span=days?days+(days===1?" day":" days"):hours?hours+(hours===1?" hour":" hours"):mins+" min";
+    const relative=elapsed<0?"in "+span:elapsed===0?"just now":span+" ago";
+    const exact=time+":00 UTC";
+    const display=isExact(time)?absoluteTime(time):relative;
+    const value=display.replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+    return '<time datetime="'+iso+'" class="lx-col lx-date" data-tooltip="'+exact+'" aria-label="'+exact+'">'+value+'</time>';
+  }
+  const copy=obj=>JSON.parse(JSON.stringify(obj));
+  function restore(state){
+    const saved=state?.modelContent?.graphColumns, c=initial();
+    if(!saved)return c;
+    if(Array.isArray(saved.order)&&saved.order.length===keys.length&&keys.every(k=>saved.order.includes(k)))c.order=saved.order.slice();
+    if(Array.isArray(saved.visible))c.visible=keys.filter(k=>k==="subject"||saved.visible.includes(k));
+    if(["both","name","avatar"].includes(saved.mode))c.mode=saved.mode;
+    if(["relative","absolute","hybrid"].includes(saved.dateFormat))c.dateFormat=saved.dateFormat;
+    if(isDays(saved.hybridDays))c.hybridDays=saved.hybridDays;
+    if(typeof saved.pattern==="string"){
+      try{parsePattern(saved.pattern);c.pattern=saved.pattern}catch{}
+    }
+    for(const [k,[a,b]] of Object.entries(limits)){
+      const n=saved.widths?.[k];
+      if(Number.isInteger(n)&&n>=a&&n<=b)c.widths[k]=n;
+    }
+    return c;
+  }
+  let selected=restore(stored), prefs=copy(selected), dragged=null, resizing=null,lastGrip=null;
+  function arrange(){
+    const s=getComputedStyle(panel);
+    const gap=parseFloat(s.getPropertyValue("--gap")), refs=parseFloat(s.getPropertyValue("--refs")), lanes=parseFloat(s.getPropertyValue("--lanes"));
+    const available=graphWidth()-refs-lanes-2*gap;
+    let active=prefs.order.filter(k=>prefs.visible.includes(k)), style=prefs.mode;
+    const widths={...prefs.widths};
+    const minSubject=available<255?78:available<355?96:available<420?112:142;
+    if(editor.hidden)usePattern(prefs.pattern);
+    const wide=graphWidth()>=840;
+    if(wide){
+      if(widths.author===121)widths.author=154;
+      if(widths.id===80)widths.id=102;
+      if(widths.date===92)widths.date=155;
+    }
+    if(!wide&&widths.author===121)widths.author=108;
+    measure.font=(wide?"14":"12")+'px "Segoe UI",system-ui,sans-serif';
+    const measured=calendarMode()?Math.max(...data.map(row=>measure.measureText(absoluteTime(row[3])).width)):0;
+    const dateMin=Math.max(88,Math.min(Math.ceil(measured)+20,Math.max(108,available-minSubject-(active.includes("author")?34:0))));
+    widths.date=Math.max(dateMin,widths.date);
+    if(style==="avatar")widths.author=40;
+    const remaining=()=>available-active.reduce((total,k)=>total+(widths[k]||0),0);
+    for(const k of ["committer","id"]){
+      if(remaining()>=minSubject)break;
+      active=active.filter(key=>key!==k);
+    }
+    if(remaining()<minSubject&&active.includes("date")){
+      widths.date=Math.max(dateMin,Math.min(widths.date,available-minSubject-(active.includes("author")?34:0)));
+    }
+    if(remaining()<minSubject&&active.includes("author")){
+      if(style!=="name"){style="avatar";widths.author=34}
+      else widths.author=Math.max(54,Math.min(widths.author,available-minSubject-(active.includes("date")?widths.date:0)));
+    }
+    if(remaining()<66)active=active.filter(key=>key!=="date");
+    if(remaining()<54)active=active.filter(key=>key!=="author");
+    const template=[(refs+lanes)+"px",...active.map(k=>k==="subject"?"minmax(0,1fr)":widths[k]+"px")];
+    panel.style.setProperty("--grid",template.join(" "));
+    bar.innerHTML='<button class="lx-graph-label cursor-interaction" data-act="scope">'+esc(scope||'All branches')+' <span aria-hidden="true">⌄</span></button>'+active.map((k,i)=>{
+      const right=i<active.indexOf("subject");
+      const grip=k==="subject"||(k==="author"&&style==="avatar")?"":'<span class="lx-grab" data-width="'+k+'" data-sign="'+(right?1:-1)+'" style="'+(right?"right":"left")+':-5px"></span>';
+      const heading=k==="author"&&style==="avatar"?'<svg aria-label="Author" width="17" height="14" viewBox="0 0 16 16" stroke="currentColor" fill="none" stroke-width="1.5"><circle cx="8" cy="5" r="3"/><path d="M2 15a6 5 0 0 1 12 0"/></svg>':labels[k];
+      if(k==="date")return '<div class="lx-thead" data-key="date"><button type="button" class="lx-date-button cursor-interaction" aria-label="Date format, '+formats[displayMode()]+'" aria-controls="lx-date-choices" aria-expanded="'+(!menu.hidden)+'">Date<svg aria-hidden="true" width="10" height="6" viewBox="0 0 10 6"><path d="M1 1L5 5L9 1" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></button>'+grip+'</div>';
+      return '<div class="lx-thead" data-key="'+k+'" data-tooltip="'+labels[k]+'"><span class="lx-col">'+heading+'</span>'+grip+'</div>';
+    }).join("");
+    if(!menu.hidden)placeMenu();
+    get("#lx-when").textContent=absoluteTime(sampleTime);
+    get("#lx-age-caption").textContent="Relative for "+prefs.hybridDays+(prefs.hybridDays===1?" day":" days");
+    get("#lx-edit-pattern").textContent=prefs.pattern;
+    get("#lx-edit-pattern").disabled=!prefs.visible.includes("date");
+    return {active,style};
+  }
+  function checkPanel(){
+    const invalid=!panelDays.disabled&&!isDays(panelDays.valueAsNumber);
+    panelDays.setAttribute("aria-invalid",String(invalid));
+    get("#lx-panel-error").hidden=!invalid;
+    get(".lx-apply").disabled=invalid||!!controls.querySelector("input:invalid");
+    panelDays.nextElementSibling.textContent=panelDays.valueAsNumber===1?"day":"days";
+    return !invalid;
+  }
+  function syncCutoff(){
+    const show=prefs.dateFormat==="hybrid"&&prefs.visible.includes("date");
+    get("#lx-cutoff-row").hidden=!show;
+    panelDays.disabled=!show;
+    panelDays.value=String(prefs.hybridDays);
+    checkPanel();
+  }
+  function options(){
+    get(".lx-settings").innerHTML=prefs.order.map((k,i)=>{
+      const checked=prefs.visible.includes(k), required=k==="subject";
+      const box='<label class="cursor-interaction"><input type="checkbox" data-show="'+k+'"'+(checked?" checked":"")+(required?" disabled":"")+'>'+labels[k]+'</label>';
+      const move=(dir,txt,glyph,lock)=>'<button type="button" class="cursor-interaction" aria-label="Move '+labels[k]+' '+txt+'" data-dir="'+dir+'" data-move="'+k+'"'+(lock?" disabled":"")+'>'+glyph+'</button>';
+      const width=required?'<span class="lx-fill">Fill</span>':'<input type="number" required min="'+limits[k][0]+'" max="'+limits[k][1]+'" data-set="'+k+'" aria-label="'+labels[k]+' width in pixels" value="'+prefs.widths[k]+'"'+(!checked||(k==="author"&&prefs.mode==="avatar")?" disabled":"")+'>';
+      return '<div class="lx-setting">'+box+move(-1,"earlier","↑",i===0)+move(1,"later","↓",i===prefs.order.length-1)+width+'</div>';
+    }).join("");
+    mode.value=prefs.mode;
+    mode.disabled=!prefs.visible.includes("author");
+    dateChoice.value=prefs.dateFormat;
+    dateChoice.disabled=!prefs.visible.includes("date");
+    syncCutoff();
+  }
+  function toggle(on,commit=false){
+    closeMenu(false);
+    if(!on&&commit){selected=copy(prefs);save()}
+    prefs=copy(selected);
+    controls.hidden=!on;open.setAttribute("aria-expanded",String(on));
+    if(on)options();else get('[data-act="layout"]').focus({preventScroll:true});
+    draw();
+  }
+  function changeOrder(key,index){
+    const from=prefs.order.indexOf(key);
+    if(from<0||index<0||index>=keys.length)return;
+    prefs.order.splice(from,1);prefs.order.splice(index,0,key);
+    draw();
+    if(controls.hidden){selected=copy(prefs);save()}else options();
+  }
+  open.addEventListener("click",()=>{
+    settings.hidden=true;
+    if(!editor.hidden){endPattern(false,false);if(!controls.hidden)return}
+    toggle(controls.hidden);
+  });
+  get(".lx-reset").addEventListener("click",()=>{prefs=initial();options();draw()});
+  get(".lx-cancel").addEventListener("click",()=>toggle(false));
+  get(".lx-apply").addEventListener("click",()=>toggle(false,true));
+  function previewPattern(){
+    const days=daysField.valueAsNumber;
+    daysField.nextElementSibling.textContent=days===1?"day":"days";
+    const bad=editingHybrid&&!isDays(days);
+    daysField.setAttribute("aria-invalid",String(bad));
+    if(bad){
+      accept.disabled=true;
+      patternError.textContent="Enter a whole number of days, starting at 1.";
+      patternError.hidden=false;
+      return;
+    }
+    try{
+      usePattern(patternField.value);
+      if(editingHybrid)draftDays=days;
+      const sample=editingHybrid?(data.find(row=>isExact(row[3]))||data[data.length-1])[3]:sampleTime;
+      example.textContent=absoluteTime(sample);
+      patternField.setAttribute("aria-invalid","false");
+      accept.disabled=false;patternError.hidden=true;
+      patternError.textContent="";
+      draw();
+    }catch(error){
+      patternField.setAttribute("aria-invalid","true");
+      patternError.textContent=error.message;
+      patternError.hidden=false;accept.disabled=true;
+    }
+  }
+  function startPattern(focus=true,hybrid=prefs.dateFormat==="hybrid"){
+    closeMenu(false);
+    panel.classList.add("lx-editing");editor.hidden=false;
+    editingHybrid=hybrid;
+    ageRow.hidden=!hybrid;
+    daysField.disabled=!hybrid;
+    draftDays=prefs.hybridDays;
+    daysField.value=String(draftDays);
+    get("#lx-pattern-title").textContent=hybrid?"Then use":"Date and time pattern";
+    editor.setAttribute("aria-label",hybrid?"Hybrid dates":"Custom date and time");
+    patternEdited=false;
+    choosePreset.value="";patternField.value=prefs.pattern;
+    help.hidden=true;toggleHelp.setAttribute("aria-expanded","false");
+    previewPattern();
+    if(focus){
+      const target=hybrid?daysField:patternField;
+      target.focus({preventScroll:true});target.select();
+    }
+  }
+  function endPattern(commit,focus=true){
+    if(commit&&accept.disabled)return;
+    if(commit){
+      prefs.pattern=patternField.value;
+      prefs.dateFormat=editingHybrid?"hybrid":"absolute";
+      if(editingHybrid)prefs.hybridDays=draftDays;
+      if(controls.hidden){selected=copy(prefs);save()}
+      else {dateChoice.value=prefs.dateFormat;syncCutoff()}
+    }
+    panel.classList.remove("lx-editing");editor.hidden=true;
+    draw();
+    if(focus)(controls.hidden?get(".lx-date-button"):get("#lx-edit-pattern"))?.focus({preventScroll:true});
+    if(commit)get(".lx-announcement").textContent=editingHybrid?"Hybrid dates, relative for "+draftDays+" days, then "+prefs.pattern:"Saved pattern "+prefs.pattern;
+  }
+  daysField.addEventListener("input",()=>{patternEdited=true;previewPattern()});
+  daysField.addEventListener("keydown",event=>{
+    if(event.key==="Enter"&&!event.isComposing){event.preventDefault();endPattern(true)}
+  });
+  patternField.addEventListener("input",()=>{patternEdited=true;previewPattern()});
+  patternField.addEventListener("keydown",event=>{
+    if(event.key==="Enter"&&!event.isComposing){event.preventDefault();endPattern(true)}
+  });
+  choosePreset.addEventListener("change",()=>{
+    if(!choosePreset.value)return;
+    patternEdited=true;patternField.value=choosePreset.value;choosePreset.value="";
+    previewPattern();patternField.focus({preventScroll:true});
+  });
+  toggleHelp.addEventListener("click",()=>{
+    help.hidden=!help.hidden;
+    toggleHelp.setAttribute("aria-expanded",String(!help.hidden));
+  });
+  get("#lx-customize").addEventListener("click",()=>startPattern());
+  get("#lx-edit-pattern").addEventListener("click",()=>startPattern());
+  get("#lx-discard").addEventListener("click",()=>endPattern(false));
+  accept.addEventListener("click",()=>endPattern(true));
+  function placeMenu(){
+    const btn=get(".lx-date-button");
+    if(!btn){menu.hidden=true;return}
+    const anchor=btn.getBoundingClientRect(), rect=panel.getBoundingClientRect();
+    menu.style.top=Math.round(anchor.bottom-rect.top+2)+"px";
+    menu.style.left=Math.max(5,Math.min(panel.clientWidth-menu.offsetWidth-5,anchor.right-rect.left-menu.offsetWidth))+"px";
+  }
+  function closeMenu(focus=true){
+    menu.hidden=true;
+    const btn=get(".lx-date-button");
+    btn?.setAttribute("aria-expanded","false");
+    if(focus)btn?.focus({preventScroll:true});
+  }
+  function showMenu(){
+    if(!editor.hidden)endPattern(false,false);
+    if(!menu.hidden){closeMenu();return}
+    menu.hidden=false;
+    get(".lx-date-button").setAttribute("aria-expanded","true");
+    for(const b of menu.querySelectorAll("[data-format]"))b.setAttribute("aria-pressed",String(b.dataset.format===prefs.dateFormat));
+    placeMenu();
+    menu.querySelector('[aria-pressed="true"]').focus({preventScroll:true});
+  }
+  function announceDate(){
+    get(".lx-announcement").textContent="Date format: "+formats[prefs.dateFormat];
+  }
+  bar.addEventListener("click",event=>{if(event.target.closest(".lx-date-button"))showMenu()});
+  menu.addEventListener("click",e=>{
+    const choice=e.target.closest("[data-format]");
+    if(!choice)return;
+    if(choice.dataset.format==="hybrid"){startPattern(true,true);return}
+    prefs.dateFormat=choice.dataset.format;
+    closeMenu(false);
+    if(controls.hidden){selected=copy(prefs);save()}
+    else {dateChoice.value=prefs.dateFormat;syncCutoff()}
+    draw();announceDate();
+    get(".lx-date-button")?.focus({preventScroll:true});
+  });
+  document.addEventListener("pointerdown",e=>{
+    if(!menu.hidden&&!menu.contains(e.target)&&!e.target.closest(".lx-date-button"))closeMenu(false);
+  });
+  menu.addEventListener("focusout",e=>{if(e.relatedTarget&&!menu.contains(e.relatedTarget)&&!e.relatedTarget.closest(".lx-date-button"))closeMenu(false)});
+  stage.addEventListener("keydown",event=>{
+    if(event.key==="Escape"){
+      if(!editor.hidden){event.preventDefault();endPattern(false)}
+      else if(!menu.hidden){event.preventDefault();closeMenu()}
+      else if(!controls.hidden){event.preventDefault();toggle(false)}
+    }else if(event.key==="ArrowUp"||event.key==="ArrowDown"){
+      if(menu.contains(event.target)){
+        event.preventDefault();
+        const items=Array.from(menu.querySelectorAll("button"));
+        items[(items.indexOf(event.target)+(event.key==="ArrowDown"?1:-1)+items.length)%items.length].focus({preventScroll:true});
+      }else if(event.target.closest(".lx-date-button")){event.preventDefault();showMenu()}
+    }
+  });
+  controls.addEventListener("click",e=>{
+    const key=e.target.dataset.move;
+    if(!key)return;
+    const dir=Number(e.target.dataset.dir);
+    changeOrder(key,prefs.order.indexOf(key)+dir);
+    const buttons=[...controls.querySelectorAll('[data-move="'+key+'"]')];
+    (buttons.find(b=>!b.disabled&&Number(b.dataset.dir)===dir)||buttons.find(b=>!b.disabled))?.focus({preventScroll:true});
+  });
+  controls.addEventListener("change",e=>{
+    if(e.target===dateChoice){
+      prefs.dateFormat=dateChoice.value;
+      syncCutoff();
+      draw();announceDate();return;
+    }
+    const key=e.target.dataset.show;
+    if(!key&&e.target!==mode)return;
+    if(key)prefs.visible=keys.filter(k=>k===key?e.target.checked:prefs.visible.includes(k));
+    else prefs.mode=mode.value;
+    options();draw();
+    (key?get('[data-show="'+key+'"]'):mode).focus({preventScroll:true});
+  });
+  controls.addEventListener("input",e=>{
+    if(e.target===panelDays){
+      if(checkPanel()){prefs.hybridDays=panelDays.valueAsNumber;draw()}
+      return;
+    }
+    const key=e.target.dataset.set;
+    if(!key)return;
+    checkPanel();
+    if(e.target.validity.valid){prefs.widths[key]=e.target.valueAsNumber;draw()}
+  });
+  bar.addEventListener("contextmenu",e=>{e.preventDefault();if(!editor.hidden)endPattern(false,false);if(controls.hidden)toggle(true)});
+  const hit=event=>Array.from(bar.querySelectorAll(".lx-thead")).find(el=>{
+    const box=el.getBoundingClientRect();
+    return event.clientX>=box.left&&event.clientX<box.right&&event.clientY>=box.top-12&&event.clientY<=box.bottom+12;
+  });
+  bar.addEventListener("pointerdown",e=>{
+    if(!editor.hidden||e.button!==0||e.target.closest(".lx-date-button"))return;
+    const key=e.target.dataset.width;
+    lastGrip=key;
+    const origin=e.target.closest("[data-key]");
+    if(!origin)return;
+    e.preventDefault();
+    if(key)resizing={key,sign:Number(e.target.dataset.sign),x:e.clientX,base:prefs.widths[key]};
+    else dragged=origin.dataset.key;
+    bar.setPointerCapture(e.pointerId);
+  });
+  bar.addEventListener("pointermove",e=>{
+    if(dragged){
+      const target=hit(e);
+      bar.querySelectorAll(".lx-thead").forEach(el=>el.classList.toggle("lx-target",el===target&&el.dataset.key!==dragged));
+    }
+    if(!resizing)return;
+    const {key,sign,x,base}=resizing, [min,max]=limits[key];
+    prefs.widths[key]=Math.max(min,Math.min(max,Math.round(base+sign*(e.clientX-x))));
+    draw();
+  });
+  bar.addEventListener("pointerup",e=>{
+    if(!dragged)return;
+    const target=hit(e);
+    if(target&&target.dataset.key!==dragged)changeOrder(dragged,prefs.order.indexOf(target.dataset.key));
+    dragged=null;
+  });
+  bar.addEventListener("pointercancel",()=>{
+    if(resizing)prefs.widths[resizing.key]=resizing.base;
+    resizing=null;dragged=null;draw();
+  });
+  bar.addEventListener("lostpointercapture",()=>{
+    dragged=null;
+    bar.querySelectorAll(".lx-target").forEach(el=>el.classList.remove("lx-target"));
+    if(!resizing)return;
+    const changed=prefs.widths[resizing.key]!==resizing.base;
+    resizing=null;
+    if(!changed)return;
+    if(controls.hidden){selected=copy(prefs);save()}else options();
+  });
+  bar.addEventListener("dblclick",e=>{
+    if(!editor.hidden||e.target.closest(".lx-date-button"))return;
+    const key=e.target.dataset.width||lastGrip;
+    if(!key)return;
+    const length=[...list.querySelectorAll(".lx-row")].map(row=>row.children[1+[...bar.querySelectorAll(".lx-thead")].findIndex(x=>x.dataset.key===key)]);
+    const [min,max]=limits[key];
+    const widths=length.map(el=>{
+      const clone=el.cloneNode(true);
+      clone.style.cssText="position:absolute;visibility:hidden;width:max-content;max-width:none";
+      el.parentElement.append(clone);
+      const w=clone.scrollWidth;
+      clone.remove();
+      return w;
+    });
+    prefs.widths[key]=Math.max(min,Math.min(max,Math.max(...widths)+7));
+    draw();
+    if(controls.hidden){selected=copy(prefs);save()}else options();
+  });
+  const all=s=>Array.from(stage.querySelectorAll(s));
+  const esc=v=>String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#39;");
+  const icon=n=>`<svg aria-hidden="true" class="icon"><use href="#ic-${n}"/></svg>`;
+  const btn=(act,html,cl="",label="")=>`<button type="button" class="cursor-interaction ${cl}" data-act="${esc(act)}"${label?' aria-label="'+esc(label)+'" data-tooltip="'+esc(label)+'"':""}>${html}</button>`;
+  const photo=a=>`<svg class="lx-face" aria-hidden="true"><use href="#lx-portrait-${a}"/></svg>`;
+  const area=get(".lx-history"),rail=get(".rail"),detail=get(".inspector"),desk=get(".desk"),settings=get(".settings"),lane=get("#lane"),laneInput=get("#laneval"),pick=get(".branchpick"),pop=get(".popup"),shade=get(".shade"),sheet=get(".sheet"),ghost=get(".ghost"),notice=get(".notice");
+  const graphWidth=()=>area.clientWidth;
+  const idAt=i=>data[i]?.[2], nl=String.fromCharCode(10);
+  const defs={0:[3],3:[6,4],8:[10,9],9:[11],10:[13],14:[16,15],15:[18],16:[21],17:[19],18:[20],19:[21],22:[25,23],27:[]};
+  const baseLine='items = ["Open", "Save"]', printLine='items = ["Open", "Save", "Print"]', shareLine='items = ["Open", "Save", "Share"]', bothLine='items = ["Open", "Save", "Print", "Share"]';
+  const file=(path,old,newText,context=false)=>({path,old,newText,context});
+  const toolbar=(a,b)=>file("config/toolbar.toml",a,b,true);
+  const shareFile=file("src/share.rs","","pub fn share() {}"),targetFile=file("src/targets.rs","","pub const TARGETS: &[&str] = &[\u0022Link\u0022];");
+  const examples=[
+    [toolbar(baseLine,printLine)], [toolbar(baseLine,shareLine),shareFile], [targetFile],
+    [file("docs/keys.md","","Ctrl+S · Save")],[file("docs/keys.md","","Ctrl+S · Save")],
+    [file("src/files.rs","show(name);","show(full_path);")],[file("config/toolbar.toml","",baseLine,true)],
+    [file("src/session.rs","open(home);","open(last_file);")],[file("src/search.rs","","pub fn search() {}")],
+    [file("src/search.rs","highlight(hit);","highlight(active_hit);")],[file("src/session.rs","save(path);","save(path, width);")],
+    [file("src/search.rs","select(hit);","select(next_hit);")],[file("src/index.rs","","index(headings);")],
+    [file("src/session.rs","restore(path);","restore(path, cursor);")],[file("src/outline.rs","","pub fn outline() {}")],
+    [file("src/outline.rs","indent(0);","indent(level);")],[file("src/view.rs","state.save();","state.save_for(doc);")],
+    [file("theme/dark.toml","contrast = 1.0","contrast = 1.2")],[file("src/outline.rs","select(first);","select(section);")],
+    [file("theme/dark.toml","","contrast = 1.0")],[file("src/outline.rs","","load(headings);")],[file("src/parser.rs","","parse_levels(input);")],
+    [file("src/recent.rs","","pub fn recent() {}")],[file("src/recent.rs","open(paths);","open(existing_paths);")],
+    [file("src/recent.rs","","open(paths);")],[file("src/main.rs","open();","open(args);")],
+    [file("src/main.rs","fn main() {}","fn main() { open(); }")],[file("src/main.rs","","fn main() {}")]
+  ];
+  let commits,refs,head,detached,focusId,fileIndex,closed,stashes,working,seq,scope="",modeFiles="tree",position="beside",sideOn=true,smallRail=false,expanded=false;
+  let sections={local:true,remotes:true,tags:false,stashes:false},historyRows=[],lastNotice,dialogActions=[],menuActions=[],restoreFocus,gesture=null,opUndo=null;
+  const tags=new Set(["v0.1.0"]);
+  const remote=n=>n?.startsWith("origin/");
+  const local=n=>!!n&&!remote(n)&&!tags.has(n);
+  const entries=()=>Object.keys(refs);
+  const record=id=>commits.find(r=>r.id===id);
+  const headId=()=>head?refs[head]:detached;
+  const isSmall=()=>panel.clientWidth<835;
+  const headText=()=>head||"Detached HEAD · "+detached;
+  const labelOf=o=>o.ref||o.id;
+  const ref=n=>({ref:n,id:refs[n]});
+  const row=id=>({id,ref:null});
+  const here=()=>head?ref(head):row(detached);
+  function resetSample(){
+    commits=data.map(([,subject,id,time],i)=>({id,subject,time,author:authors[i],files:examples[i],parents:(defs[i]||[i+1]).map(idAt),seed:i}));
+    refs=Object.create(null);
+    data.forEach(([n,,id])=>{if(n)refs[n]=id});
+    refs["origin/main"]=idAt(0);refs["v0.1.0"]=idAt(6);
+    head="main";detached=null;scope="";seq=0;focusId=idAt(1);closed=new Set();fileIndex=0;
+    stashes=[{msg:"Adjust toolbar spacing",on:"main"},{msg:"Draft sharing labels",on:"feature/share"}];
+    working=[];opUndo=null;expanded=false;area.scrollTop=0;
+  }
+  function ancestry(id){
+    const found=new Set(),pending=[id];
+    while(pending.length){
+      const k=pending.pop(),node=record(k);
+      if(!node||found.has(k))continue;
+      found.add(k);pending.push(...node.parents);
+    }
+    return found;
+  }
+  function layoutRows(){
+    const keep=new Set();
+    for(const id of (scope&&refs[scope]?[refs[scope]]:[...Object.values(refs),headId()]))for(const k of ancestry(id))keep.add(k);
+    const pending=[],out=[];
+    const reserve=id=>{let i=pending.indexOf(null);if(i<0)i=pending.length;pending[i]=id;return i};
+    for(const node of commits){
+      if(!keep.has(node.id))continue;
+      let laneNo=pending.indexOf(node.id);
+      if(laneNo<0)laneNo=reserve(node.id);
+      pending[laneNo]=null;
+      node.parents.forEach((p,k)=>{
+        if(pending.includes(p))return;
+        if(!k)pending[laneNo]=p;else reserve(p);
+      });
+      const n=node.seed;
+      const color=laneNo===0?"green":[4,5,17,19].includes(n)?"lime":[15,18,20].includes(n)?"teal":"blue";
+      out.push({...node,lane:laneNo,color});
+    }
+    return out;
+  }
+  function draw(){
+    const w=graphWidth();if(!w)return;
+    historyRows=layoutRows();
+    const h=view.height,wide=w>=840,spacing=view.spacing,refWidth=w<390?110:w<570?130:wide?176:138,gap=w<480?4:wide?14:7;
+    const maxLane=Math.max(1,...historyRows.map(r=>r.lane)),left=wide?19:14;
+    const lanes=left+spacing*maxLane+(wide?20:11);
+    panel.style.setProperty("--refs",refWidth+"px");
+    panel.style.setProperty("--gap",gap+"px");
+    panel.style.setProperty("--lanes",lanes+"px");
+    panel.style.setProperty("--pitch",h+"px");
+    panel.style.setProperty("--graph-font",wide?"14px":"12px");
+    bar.style.paddingRight=(gap+area.offsetWidth-w)+"px";
+    const {active,style}=arrange();
+    const rounded=(previewCurve||view.curve)==="rounded";
+    curves.forEach(el=>el.setAttribute("aria-pressed",String(el.dataset.curve===(previewCurve||view.curve))));
+    presets.forEach(el=>el.setAttribute("aria-pressed",String(Number(el.dataset.size)===h)));
+    if(field.valueAsNumber!==h)field.value=String(h);
+    if(laneInput.valueAsNumber!==spacing)laneInput.value=String(spacing);
+    slider.value=String(h);lane.value=String(spacing);
+    slider.setAttribute("aria-valuetext",h+" pixels");lane.setAttribute("aria-valuetext",spacing+" pixels");
+    get("#lx-error").hidden=true;
+    get("#lx-count").textContent=Math.min(historyRows.length,Math.floor(area.clientHeight/h))+" commits in view";
+    const nodes=new Map(historyRows.map((n,i)=>[n.id,{...n,x:left+n.lane*spacing,y:(i+.5)*h}]));
+    const pieces=[],dots=[],html=[];
+    for(const [id,r] of nodes){
+      const {x,y,color,author}=r;
+      for(const parent of r.parents){
+        const q=nodes.get(parent);if(!q)continue;
+        const b=q.x,v=q.y,dir=Math.sign(b-x),dist=Math.abs(b-x);
+        const rad=Math.min(5,h/5,dist/4),arc=` A${rad} ${rad} 0 0 `;
+        let d=`M${x} ${y}`;
+        if(!dir)d+=" V"+v;
+        else if(dist>spacing&&v-y>h){
+          d+=rounded?` V${v-rad}${arc}${dir<0?1:0} ${x+dir*rad} ${v} H${b}`:` C${x} ${v} ${b-dir*spacing} ${v} ${b} ${v}`;
+        }else{
+          const fork=r.parents.length>1&&parent!==r.parents[0],mid=fork?y+h/2:v-h/2;
+          const sy=mid-h/2,ey=mid+h/2;
+          d+=` V${sy}`;
+          if(rounded)d+=` V${mid-rad}${arc}${dir>0?0:1} ${x+dir*rad} ${mid} H${b-dir*rad}${arc}${dir>0?1:0} ${b} ${mid+rad}`;
+          else d+=` C${x} ${mid} ${b} ${mid} ${b} ${ey}`;
+          d+=" V"+v;
+        }
+        pieces.push(`<path data-child="${id}" data-parent="${parent}" d="${d}" stroke="var(--${dir>0?q.color:color})" fill="none" stroke-width="2" stroke-linecap="round"/>`);
+      }
+      const picked=id===focusId,isHead=id===headId(),fill=picked?"var(--chosen)":"var(--surface)",stroke="var(--"+color+")";
+      if(isHead||picked)dots.push(`<circle cx="${x}" cy="${y}" r="7" stroke="${stroke}" stroke-width="1.5" fill="${fill}"/>`);
+      dots.push(`<circle data-node="${id}" cx="${x}" cy="${y}" r="4.3" stroke="${r.parents.length>1?stroke:fill}" stroke-width="${r.parents.length>1?2:1.2}" fill="${r.parents.length>1?fill:stroke}"/>`);
+      const labels=entries().filter(n=>refs[n]===id&&!tags.has(n)&&!(remote(n)&&refs[n.slice(7)]===id));
+      if(!head&&isHead)labels.unshift("HEAD");
+      if(isHead&&head)labels.sort((a,b)=>(a===head?-1:b===head?1:0));
+      const n=labels[0],paired=n&&refs["origin/"+n]===id;
+      const refColor=n&&remote(n)?"text":color;
+      const more=labels.length>1?btn("others:"+id,"+"+(labels.length-1),"more-ref","All refs at "+id):"";
+      const tag=n?`${more}<button class="lx-name cursor-interaction" style="--ident:var(--${refColor})" data-ref="${esc(n)}" aria-label="${esc(n)}" data-tooltip="${esc(n)} · ${id}">${n==="HEAD"?"":remote(n)?owner:laptop+(paired?owner:"")}<span class="reftext">${esc(n)}</span>${isHead&&n!=="HEAD"?'<span class="lx-head">HEAD</span>':""}</button><i class="linkline" style="left:${refWidth+gap+2}px;width:${Math.max(x-10,0)}px;background:var(--${color})"></i>`:"";
+      const person=names[author],who=`<span class="lx-col lx-who" aria-label="Author ${person}" data-tooltip="${person}">${style==="name"?"":photo(author)}${style==="avatar"?"":"<span>"+person+"</span>"}</span>`;
+      const cells={subject:`<button class="lx-col lx-subject cursor-interaction" data-tooltip="${esc(r.subject)}">${esc(r.subject)}</button>`,author:who,id:`<span class="lx-col lx-id">${id}</span>`,date:commitTime(r.time),committer:`<span class="lx-col lx-who">${names[[1,8,11,15,20].includes(r.seed)?0:author]}</span>`};
+      html.push(`<div role="listitem" class="lx-row cursor-interaction${picked?" picked":""}" data-id="${id}"><div class="lx-refbox">${tag}</div>${active.map(k=>cells[k]).join("")}</div>`);
+    }
+    const focus=document.activeElement;
+    const refKey=list.contains(focus)&&focus.dataset.ref, rowKey=list.contains(focus)&&focus.closest("[data-id]")?.dataset.id;
+    lines.style.height=historyRows.length*h+"px";lines.setAttribute("width",lanes);lines.setAttribute("height",historyRows.length*h);
+    lines.innerHTML=pieces.concat(dots).join("");list.innerHTML=html.join("");
+    if(rowKey)(refKey?refButton(refKey):get('[data-id="'+rowKey+'"] .lx-subject'))?.focus({preventScroll:true});
+  }
+  const refButton=n=>all(".lx-name").find(el=>el.dataset.ref===n)||all(".rail [data-ref]").find(el=>el.dataset.ref===n);
+  function showTip(id){
+    const i=historyRows.findIndex(r=>r.id===id),h=view.height;
+    if(i<0)return;
+    if(i*h<area.scrollTop)area.scrollTop=i*h;
+    if((i+1)*h>area.scrollTop+area.clientHeight)area.scrollTop=(i+1)*h-area.clientHeight;
+  }
+  function toast(msg){
+    notice.textContent=msg;notice.hidden=false;clearTimeout(lastNotice);
+    lastNotice=setTimeout(()=>{notice.hidden=true},2600);
+  }
+  function updateSidebar(){
+    const group=(key,label)=>btn("group:"+key,(sections[key]?"⌄":"›")+" &nbsp;"+label,"group");
+    const branch=n=>`<button class="item cursor-interaction${n===head?" ishead":""}" data-ref="${esc(n)}" aria-label="${esc(n)}">${local(n)?laptop:remote(n)?owner:"◇"}<span class="truncate">${esc(n)}</span>${n===head?'<span class="tick">✓</span>':""}</button>`;
+    rail.innerHTML=btn("history",icon("History")+"History","current")+btn("changes",icon("Changes")+"Changes"+(working.length?" · "+working.length:""))+
+      group("local","Local branches")+(sections.local?entries().filter(local).map(branch).join(""):"")+
+      group("remotes","Remotes")+(sections.remotes?btn("remote",owner+"origin <span class='space'>"+(sections.origin?"⌄":"›")+"</span>","item")+(sections.origin?entries().filter(remote).map(branch).join(""):""):"")+
+      group("tags","Tags")+(sections.tags?Array.from(tags).map(branch).join(""):"")+
+      group("stashes","Stashes")+(sections.stashes?(stashes.map((a,i)=>btn("stashpick:"+i,icon("Stash")+'<span class="truncate">'+esc(a.msg)+'</span>',"item")).join("")||btn("pop","No saved stashes")):"")+
+      btn("layout",icon("Tools")+"Settings","settingslink");
+    pick.innerHTML=icon("Branch")+'<span class="truncate">'+esc(headText())+'</span>⌄';
+    pick.dataset.ref=head||"HEAD";pick.setAttribute("aria-label",headText());pick.dataset.tooltip=headText();
+  }
+  function patch(f){
+    const line=(n,value,kind="")=>`<div class="diffline ${kind}"><span>${n}</span>${esc(value)}</div>`;
+    return (f.context?line(1,"[toolbar]"):"")+
+      (f.old?line("−",f.old,"del"):"")+(f.newText?line("+",f.newText,"add"):"")+(f.context?line(3,"compact = false"):"");
+  }
+  function inspector(){
+    const r=record(focusId);if(!r)return;
+    const paths=r.files,activeFile=paths[fileIndex]||paths[0],isTree=modeFiles==="tree";
+    let files="",folder="";
+    paths.forEach((f,i)=>{
+      const dir=f.path.split("/")[0];
+      if(isTree&&dir!==folder){
+        folder=dir;files+=btn("folder:"+dir,(closed.has(dir)?"›":"⌄")+icon("Folder")+esc(dir),"folder");
+      }
+      if(isTree&&closed.has(dir))return;
+      files+=btn("file:"+i,icon("Changes")+'<span class="truncate">'+esc(isTree?f.path.split("/").pop():f.path)+'</span><span class="space '+(f.old?"mod":"add")+'">'+(f.old?"M":"A")+'</span>',"file"+(isTree?" nested":"")+(i===fileIndex?" mark":""),f.path);
+    });
+    detail.innerHTML=`<div class="metadata">
+      <div class="heading">Commit<span class="mono">${r.id}</span>${btn("copy:"+r.id,icon("Copy"),"","Copy short ID")}${btn("actions:"+r.id,icon("More"),"space","Commit actions")}${btn("close-inspect",icon("Close"),"","Close details")}</div>
+      <h2>${esc(r.subject)}</h2><div class="byline">${photo(r.author)}${names[r.author]} <time>${r.time}:00 UTC</time></div>
+      <span class="muted">${r.parents.length>1?"Parents":r.parents.length?"Parent":"Initial commit"} </span>${r.parents.map(p=>btn("jump:"+p,p,"parent")).join(" ")}
+      </div><div class="files"><div class="heading"><strong>${paths.length} file${paths.length===1?"":"s"} changed</strong>
+      ${btn("tree",icon("Tree"),"space"+(isTree?" mark":""),"Tree") }${btn("list",icon("List"),isTree?"":"mark","List") }${btn("expand",icon("Expand"),"",expanded?"Restore workspace":"Expand files")}</div>
+      ${files}</div><div class="patch"><div class="heading"><strong class="truncate">${esc(activeFile.path)}</strong><span class="space add">+1</span><span class="del">−${activeFile.old?1:0}</span></div>${patch(activeFile)}</div>`;
+  }
+  function shells(){
+    const off=isSmall()?!smallRail:!sideOn;
+    rail.hidden=off;detail.hidden=position==="hidden";
+    desk.classList.toggle("noside",off);desk.classList.toggle("noinfo",detail.hidden);
+    desk.classList.toggle("below",position==="below");
+    get("#railcheck").checked=!off;get("#panelpos").value=position;
+    const active=record(focusId);
+    if(expanded&&active)expandFiles();
+  }
+  function redraw(){
+    updateSidebar();inspector();shells();draw();
+  }
+  function select(id,show=true){
+    if(!record(id))return;
+    if(scope&&!ancestry(refs[scope]).has(id))scope="";
+    if(focusId!==id){fileIndex=0;closed.clear()}
+    focusId=id;if(show&&position==="hidden")position="beside";
+    if(isSmall())smallRail=false;
+    shells();draw();inspector();showTip(id);
+  }
+  function expandFiles(){
+    expanded=true;
+    const r=record(focusId),f=r.files[fileIndex]||r.files[0];
+    dialog("Files · "+focusId,`<div class="btnrow">${btn("tree","Tree",modeFiles==="tree"?"primary":"choice")}${btn("list","List",modeFiles==="list"?"primary":"choice")}</div>`+
+      r.files.map((v,i)=>btn("file:"+i,icon("Changes")+esc(modeFiles==="list"?v.path:v.path.replace("/","  ›  ")),"mini"+(i===fileIndex?" add":""))).join("")+`<hr><h3>${esc(f.path)}</h3><div class="patch">${patch(f)}</div>`,[["Done",closeDialog]]);
+  }
+  function hideSettings(){
+    settings.hidden=true;
+    if(!editor.hidden)endPattern(false,false);
+    if(!controls.hidden)toggle(false);
+    closeMenu(false);
+  }
+  function showLayout(){
+    const willOpen=settings.hidden;
+    hideSettings();settings.hidden=!willOpen;
+    if(willOpen){draw();lane.focus({preventScroll:true})}
+  }
+  function spacing(v){
+    if(!isSpacing(v))return;
+    view.spacing=v;draw();
+  }
+  for(const field of [lane,laneInput]){
+    field.addEventListener("input",()=>spacing(field.valueAsNumber));
+    field.addEventListener("change",()=>{if(isSpacing(field.valueAsNumber))save();else draw()});
+    field.addEventListener("keydown",ev=>{if(ev.key==="Enter")field.blur()});
+  }
+  get("#panelpos").onchange=e=>{position=e.target.value;shells();draw()};
+  get("#railcheck").onchange=e=>{if(isSmall())smallRail=e.target.checked;else sideOn=e.target.checked;shells();draw()};
+  function removeHighlights(){all(".source,.target").forEach(el=>el.classList.remove("source","target"))}
+  function mark(o,cl){
+    if(!o)return;
+    if(o.ref)all("[data-ref]").filter(el=>el.dataset.ref===o.ref).forEach(el=>el.classList.add(cl));
+    else get('[data-id="'+o.id+'"]')?.classList.add(cl);
+  }
+  function hidePop(focus=false){
+    pop.hidden=true;removeHighlights();
+    if(focus&&restoreFocus?.isConnected)restoreFocus.focus({preventScroll:true});
+  }
+  function showPopup(title,choices,at,source,target){
+    notice.hidden=true;hidePop();hideSettings();
+    if(at?.getBoundingClientRect){const box=at.getBoundingClientRect();at={x:box.left,y:box.bottom+3}}
+    const frame=panel.getBoundingClientRect();
+    menuActions=[];
+    pop.innerHTML='<div class="menutitle">'+esc(title)+'</div>'+choices.filter(c=>c!==false).map(c=>{
+      if(!c)return "<hr>";
+      const [text,fn,glyph]=c;
+      menuActions.push(fn);
+      return `<button type="button" class="menuitem cursor-interaction" role="menuitem" data-menu="${menuActions.length-1}">${glyph?icon(glyph):""}<span>${esc(text)}</span></button>`;
+    }).join("");
+    pop.hidden=false;pop.style.maxHeight=(Math.min(panel.clientHeight,window.innerHeight)-18)+"px";
+    const bottom=Math.min(panel.clientHeight,window.innerHeight-frame.top),top=Math.max(0,-frame.top);
+    const end=target?.ref&&refButton(target.ref)?.getBoundingClientRect()?.right;
+    const anchor=end&&end+pop.offsetWidth+18<frame.right?end+12:at.x;
+    pop.style.left=Math.max(5,Math.min(anchor-frame.left,panel.clientWidth-pop.offsetWidth-6))+"px";
+    const below=at.y-frame.top;
+    pop.style.top=Math.max(top+5,Math.min(below,bottom-pop.offsetHeight-7))+"px";
+    mark(source,"source");mark(target,"target");
+    restoreFocus=(source?.ref&&refButton(source.ref))||(source&&get('[data-id="'+source.id+'"] .lx-subject'))||document.activeElement;
+    pop.querySelector("button")?.focus({preventScroll:true});
+  }
+  function closeDialog(){
+    shade.hidden=true;expanded=false;sheet.innerHTML="";
+    get('[data-id="'+focusId+'"] .lx-subject')?.focus({preventScroll:true});
+  }
+  function dialog(title,content,actions=[],kicker="Folio · Simulation"){
+    hidePop();hideSettings();notice.hidden=true;
+    shade.hidden=false;dialogActions=actions.map(a=>a[1]);
+    sheet.innerHTML=`<div class="badge">${esc(kicker)}</div><div class="flex"><h2 id="modalName">${esc(title)}</h2>${btn("dismiss","×","dismiss","Close")}</div>
+      ${content}<div class="error" role="alert"></div>
+      <div class="bottom btnrow">${actions.map(([label,fn,cl],i)=>btn("dialog:"+i,esc(label),cl??(i===actions.length-1?"primary":""))).join("")}</div>`;
+    sheet.scrollTop=0;
+    const top=panel.getBoundingClientRect().top;
+    sheet.style.maxHeight=(Math.min(panel.clientHeight,window.innerHeight)-40)+"px";
+    sheet.style.top=Math.max(10,Math.min(panel.clientHeight-sheet.offsetHeight-10,Math.max(0,-top)+Math.min(75,(Math.min(panel.clientHeight,window.innerHeight)-sheet.offsetHeight)/2)))+"px";
+    (sheet.querySelector("input,select,textarea")||sheet.querySelector(".bottom button")||sheet.querySelector(".dismiss")).focus({preventScroll:true});
+  }
+  const cancel=["Cancel",closeDialog];
+  function error(txt){get(".sheet .error").textContent=txt}
+  function checkpoint(){
+    opUndo=copy({commits,refs,head,detached,focusId,working,stashes,seq});
+  }
+  function undo(){
+    if(!opUndo)return;
+    ({commits,refs,head,detached,focusId,working,stashes,seq}=opUndo);
+    refs=Object.assign(Object.create(null),refs);scope="";fileIndex=0;opUndo=null;redraw();showTip(focusId);toast("Last simulated action undone");
+  }
+  function checkout(n,id,remember=true){
+    if(remember)checkpoint();
+    head=n;detached=n?null:id;scope="";
+    closeDialog();updateSidebar();select(n?refs[n]:id);toast(head?"Checked out "+head:"Detached HEAD · "+id);
+  }
+  function makeBranch(id,suggest="",tracking=false){
+    dialog(tracking?"Track "+suggest:"New branch at "+id,
+      `<p>Starting point <span class="mono">${id}</span> · ${esc(record(id).subject)}</p><input id="newref" aria-label="Branch name" placeholder="feature/…" value="${esc(suggest.replace(/^origin\//,""))}"><label style="justify-content:flex-start"><input type="checkbox" id="switchto" checked> Check out after creation</label>`,
+      [cancel,["Create branch",()=>{
+        const n=get("#newref").value.trim();
+        if(!/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(n)||n.includes("..")||n.includes("//")||n.endsWith("/")||n.endsWith(".")||remote(n)||refs[n]||n==="HEAD"||n.length>60){error("Enter a new local branch name, for example feature/demo.");return}
+        checkpoint();refs[n]=id;sections.local=true;
+        if(get("#switchto").checked)checkout(n,id,false);
+        else{closeDialog();redraw();toast("Created "+n)}
+      }]]);
+  }
+  function detachedPrompt(id){
+    dialog("Checkout commit "+id+"?",`<p>${esc(record(id).subject)}</p><p>This leaves HEAD detached. Create a branch here to keep new work on a named branch.</p>`,[cancel,["New branch here…",()=>makeBranch(id)],["Checkout commit",()=>checkout(null,id)]]);
+  }
+  function activate(n){
+    if(n==="HEAD")return makeBranch(headId());
+    if(remote(n)){
+      const name=n.slice(7);
+      if(!refs[name])return makeBranch(refs[n],n,true);
+      dialog("Checkout "+name+"?",`<p>Local branch ${esc(name)} already tracks ${esc(n)}.</p>`,[cancel,["Checkout "+name,()=>checkout(name)]]);
+    }else if(tags.has(n))detachedPrompt(refs[n]);else checkout(n);
+  }
+  function snapshot(id){
+    const files=new Map();
+    const chain=[];let n=record(id);
+    while(n){chain.push(n);n=record(n.parents[0])}
+    for(const c of chain.reverse())for(const f of c.files)files.set(f.path,f.newText);
+    return files;
+  }
+  function compare(a,b){
+    const left=snapshot(a.id),right=snapshot(b.id);
+    const diff=[];
+    for(const path of new Set([...left.keys(),...right.keys()])){
+      if(left.get(path)===right.get(path))continue;
+      diff.push(file(path,left.get(path)||"",right.get(path)||"",path==="config/toolbar.toml"));
+    }
+    dialog("Compare "+labelOf(a)+" → "+labelOf(b),
+      `<p class="muted">${a.id} → ${b.id} · ${diff.length} changed file${diff.length===1?"":"s"}</p><div class="results">${diff.map(f=>'<h3>'+esc(f.path)+'</h3>'+patch(f)).join("")||"<p>These snapshots match.</p>"}</div>`,
+      [["Swap sides",()=>compare(b,a)],["Done",closeDialog]],"Folio · Read only");
+  }
+  function newCommit(subject,parents,files,author=0,special=""){
+    const id=special&&!record(special)?special:(0xe517a01+seq++).toString(16);
+    commits.unshift({subject,id,time:"2026-01-10 10:37",author,parents,files,seed:-1});return id;
+  }
+  const opName=(kind,a,b)=>kind==="rebase"?"Rebase "+labelOf(a)+" onto "+labelOf(b):kind==="pick"?"Cherry-pick "+a.id+" onto "+labelOf(b):(kind==="squash"?"Squash merge ":"Merge ")+labelOf(a)+" into "+labelOf(b);
+  function plan(kind,a,b,parentIndex=0){
+    const title=opName(kind,a,b),replay=kind==="rebase",pickOne=kind==="pick",squash=kind==="squash";
+    const change=replay?a:b;
+    if(!local(change.ref)||refs[change.ref]!==change.id){toast("Choose a local branch to update");return}
+    const aa=ancestry(a.id),bb=ancestry(b.id),common=commits.find(r=>aa.has(r.id)&&bb.has(r.id));
+    if(pickOne&&record(a.id).parents.length>1&&parentIndex===0){
+      dialog("Choose a mainline parent",`<p>Replay the changes in ${a.id} relative to one parent.</p>`,[cancel,...record(a.id).parents.map((p,i)=>["Parent "+(i+1)+" · "+p,()=>plan(kind,a,b,i+1)])]);return;
+    }
+    const incoming=pickOne?[record(a.id)]:commits.filter(r=>aa.has(r.id)&&!bb.has(r.id)).reverse();
+    const other=commits.filter(r=>bb.has(r.id)&&!aa.has(r.id));
+    const base=pickOne?record(a.id).parents[Math.max(0,parentIndex-1)]:common?.id;
+    const before=snapshot(base),dest=snapshot(b.id),origin=snapshot(a.id);
+    const changes=[];
+    for(const [path,value] of origin){
+      const old=before.get(path)||"",existing=dest.get(path)||"";
+      if(value===old||value===existing)continue;
+      changes.push({...file(path,existing,value,path==="config/toolbar.toml"),conflict:existing!==old,base:old});
+    }
+    const issue=changes.find(f=>f.conflict);
+    const ff=!pickOne&&!squash&&(replay?bb.has(a.id):aa.has(b.id));
+    const noop=pickOne?!changes.length:replay?aa.has(b.id):bb.has(a.id)||squash&&!changes.length;
+    const verb=pickOne?"cherry-pick":kind==="squash"?"squash merge":kind;
+    const intro=replay?"Replay "+a.ref+" on "+b.ref+". "+b.ref+" stays at "+b.id+".":pickOne?"Replay one change on "+b.ref+".":squash?"Combine the incoming changes into one commit on "+b.ref+".":ff?"Fast-forward "+b.ref+" to "+a.id+".":"Create a merge commit on "+b.ref+". "+labelOf(a)+" stays at "+a.id+".";
+    function finish(answer){
+      if(a.ref&&refs[a.ref]!==a.id||b.ref&&refs[b.ref]!==b.id||head!==change.ref){closeDialog();toast("The branch changed. Open a new preview.");return}
+      checkpoint();
+      const resolved=changes.map(f=>({...f,newText:f.conflict?answer:f.newText}));
+      let result;
+      if(ff)result=replay?b.id:a.id;
+      else if(replay){
+        result=b.id;
+        const seen=new Set();
+        for(const c of incoming){
+          const files=c.files.map(f=>resolved.find(x=>x.path===f.path)).filter(f=>f&&!seen.has(f.path));
+          files.forEach(f=>seen.add(f.path));
+          if(files.length)result=newCommit(c.subject,[result],files,c.author);
+        }
+      }else{
+        const parents=pickOne||squash?[b.id]:[b.id,a.id];
+        const folio=parents.length===2&&a.id===idAt(1)&&b.id===idAt(0)&&answer===bothLine;
+        result=newCommit(pickOne?record(a.id).subject:title,parents,resolved.length?resolved:record(a.id).files,pickOne?record(a.id).author:0,folio?"9137715":"");
+      }
+      refs[change.ref]=result;scope="";closeDialog();redraw();select(result);
+      toast(change.ref+" → "+result+" · Simulation complete");
+    }
+    function resolve(){
+      if(!issue){finish();return}
+      const both=issue.context?bothLine:issue.old+" "+issue.newText;
+      dialog("Resolve "+issue.path,`<p class="muted">${esc(title)}</p>
+      <h3>Base · ${base||"empty"}</h3><pre>${esc(issue.base)||"No previous line"}</pre>
+      <h3 class="add">${esc(labelOf(b))} · ${b.id}</h3><pre>${esc(issue.old)}</pre>
+      <h3>${esc(labelOf(a))} · ${a.id}</h3><pre>${esc(issue.newText)}</pre>
+      <div class="btnrow">${btn("ours","Use "+esc(labelOf(b)),"choice") }${btn("theirs","Use "+esc(labelOf(a)),"choice") }${btn("both","Keep both","choice")}</div>
+      <h3>Result</h3><textarea aria-label="Resolution" rows="2" placeholder="Choose a version or type the result"></textarea>`,
+        [["Abort",closeDialog],["Finish "+verb,()=>{
+          const answer=get(".sheet textarea").value.trim();
+          if(!answer){error("Choose or enter a result first.");return}
+          finish(answer);
+        }]],"Folio · Simulated conflict");
+      for(const [id,value] of [["ours",issue.old],["theirs",issue.newText],["both",both]]){
+        get('[data-act="'+id+'"]').onclick=()=>{get(".sheet textarea").value=value;error("")};
+      }
+    }
+    const needsCheckout=head!==change.ref;
+    let content=`<p>${esc(noop?"Already up to date. No commits would change.":intro)}</p>`;
+    if(!noop)content+=`<p class="muted">${pickOne?"One commit":incoming.length+(replay?" to replay":" incoming")+" · "+other.length+" on "+esc(labelOf(b))+" only"}${base?" · Base "+base:""}</p>
+      <div class="results">${incoming.map(r=>`<div class="mini"><span class="mono muted">${r.id}</span> ${esc(r.subject)}</div>`).join("")}
+      <hr><h3>${changes.length} changed file${changes.length===1?"":"s"}</h3>
+      ${changes.map(f=>`<div class="mini"><span class="${f.conflict?"mod":"add"}">${f.conflict?"!":f.old?"M":"A"}</span>${esc(f.path)}${f.conflict?'<span class="mod space">Conflict</span>':""}</div>`).join("")}</div>
+      ${issue?'<p class="warn">One conflict to resolve before completing the '+verb+'.</p>':""}
+      ${needsCheckout?'<p>Check out <strong>'+esc(change.ref)+'</strong> first. You can review this plan again after switching.</p>':""}`;
+    const primary=needsCheckout?["Checkout "+change.ref,()=>{checkout(change.ref);plan(kind,a,b,parentIndex)}]:
+      [ff?"Fast-forward":issue?"Start "+verb:replay?"Start rebase":pickOne?"Cherry-pick":squash?"Create squash commit":"Start merge",resolve];
+    dialog(title,content,noop?[["Close",closeDialog]]:[cancel,primary],"Folio · Preview only");
+  }
+  function pair(a,b,point){
+    if(!a||!b||a.ref&&a.ref===b.ref||!a.ref&&!b.ref&&a.id===b.id){removeHighlights();return}
+    const cmp=()=>compare(a,b);
+    const option=kind=>[opName(kind,a,b)+"…",()=>plan(kind,a,b),"Branch"];
+    if(!local(b.ref)){cmp();return}
+    if(!a.ref)showPopup(a.id+" → "+b.ref,[option("pick"),["Compare",cmp]],point,a,b);
+    else showPopup(a.ref+" → "+b.ref,[option("merge"),local(a.ref)&&option("rebase"),local(a.ref)&&option("squash"),null,["Compare branches",cmp,"History"]],point,a,b);
+  }
+  function targets(o,point){
+    showPopup(labelOf(o)+" · Choose a target",entries().filter(n=>n!==o.ref&&!tags.has(n)).map(n=>[n,()=>pair(o,ref(n),point),remote(n)?"Fetch":"Branch"]),point,o);
+  }
+  function context(o,point){
+    const n=o.ref,id=o.id,localNames=entries().filter(k=>refs[k]===id&&local(k));
+    const checkoutItems=n?[[remote(n)?"Track "+n+"…":tags.has(n)?"Checkout tag "+n+"…":"Checkout "+n,()=>activate(n),"Branch"]]:
+      localNames.map(k=>["Checkout "+k,()=>activate(k),"Branch"]);
+    const menuItems=[...checkoutItems,["Checkout commit…",()=>detachedPrompt(id),"History"],["New branch here…",()=>makeBranch(id),"Branch"],null];
+    if(n){
+      menuItems.push(["Branch actions with…",()=>targets(o,point),"Branch"]);
+      if(head&&n!==head&&!tags.has(n)){
+        menuItems.push([opName("merge",o,here())+"…",()=>plan("merge",o,here())]);
+        if(local(n))menuItems.push([opName("rebase",o,here())+"…",()=>plan("rebase",o,here())]);
+      }
+    }else{
+      if(head&&id!==headId())menuItems.push(["Cherry-pick "+id+" onto "+head+"…",()=>plan("pick",o,here())]);
+      menuItems.push(["Commit actions with…",()=>targets(o,point)]);
+    }
+    if(id!==headId())menuItems.push(["Compare with "+headText(),()=>compare(here(),o)]);
+    menuItems.push(null,["Copy short ID",()=>copyId(id),"Copy"]);
+    showPopup(n?n+" · "+id:"Commit · "+id,menuItems,point,o);
+  }
+  function copyId(id){
+    if(!navigator.clipboard?.writeText){manual();return}
+    navigator.clipboard.writeText(id).then(()=>toast("Copied "+id)).catch(manual);
+    function manual(){dialog("Commit ID",'<input aria-label="Short ID" readonly value="'+id+'">',[["Done",closeDialog]]);get(".sheet input").select()}
+  }
+  function objectAt(el){
+    if(!el||!panel.contains(el)||el.closest(".popup,.shade,.settings,.more-ref"))return null;
+    const branch=el.closest("[data-ref]")?.dataset.ref;
+    if(branch)return branch==="HEAD"?row(headId()):ref(branch);
+    const id=el.closest(".lx-row")?.dataset.id;return id?row(id):null;
+  }
+  const pointFor=el=>{const r=el.getBoundingClientRect();return {x:r.left+Math.min(18,r.width/2),y:r.bottom}};
+  let scrollLoop=0,ignoreClick=false,lastTap=null;
+  function cancelDrag(){
+    if(!gesture)return;
+    cancelAnimationFrame(scrollLoop);clearTimeout(gesture.press);
+    const g=gesture;gesture=null;
+    if(g.dragging){ignoreClick=true;setTimeout(()=>{ignoreClick=false},100)}
+    if(panel.hasPointerCapture(g.pid))panel.releasePointerCapture(g.pid);
+    ghost.hidden=true;panel.classList.remove("carrying");removeHighlights();
+  }
+  function follow(){
+    if(!gesture?.dragging)return;
+    const {x,y,from}=gesture,rect=area.getBoundingClientRect(),frame=panel.getBoundingClientRect();
+    const el=document.elementFromPoint(x,y),dest=objectAt(el);
+    removeHighlights();mark(from,"source");
+    if(dest&&labelOf(dest)!==labelOf(from))mark(dest,"target");
+    const text=dest&&labelOf(dest)!==labelOf(from)?labelOf(from)+" → "+labelOf(dest):(from.ref?"Branch · ":"Commit · ")+labelOf(from);
+    ghost.textContent=text;
+    ghost.style.left=Math.max(2,Math.min(x-frame.left+13,panel.clientWidth-ghost.offsetWidth-5))+"px";
+    ghost.style.top=Math.max(2,Math.min(y-frame.top+18,panel.clientHeight-ghost.offsetHeight-5))+"px";
+    if(x>rect.left&&x<rect.right&&y>=rect.top&&y<=rect.bottom){
+      if(y<rect.top+9)area.scrollTop-=3;
+      if(y>rect.bottom-12)area.scrollTop+=3;
+    }
+    scrollLoop=requestAnimationFrame(follow);
+  }
+  document.addEventListener("pointerdown",e=>{
+    if(!pop.hidden&&!pop.contains(e.target))hidePop();
+    if(!settings.hidden&&!settings.contains(e.target)&&!e.target.closest('[data-act="layout"]'))settings.hidden=true;
+    if(!controls.hidden||!editor.hidden){
+      if(!controls.contains(e.target)&&!editor.contains(e.target)&&!e.target.closest(".lx-date-button,#lx-date-choices"))hideSettings();
+    }
+    if(!panel.contains(e.target)||e.button!==0||!e.isPrimary||!shade.hidden)return;
+    const from=objectAt(e.target);if(!from)return;
+    gesture={from,pid:e.pointerId,x:e.clientX,y:e.clientY,ox:e.clientX,oy:e.clientY,dragging:false};
+    if(e.pointerType==="touch"){
+      gesture.press=setTimeout(()=>{
+        if(gesture&&!gesture.dragging){
+          const {x,y}=gesture;cancelDrag();ignoreClick=true;
+          context(from,{x,y});setTimeout(()=>{ignoreClick=false},400);
+        }
+      },540);
+    }
+  });
+  document.addEventListener("pointermove",e=>{
+    if(!gesture||gesture.pid!==e.pointerId)return;
+    const g=gesture;g.x=e.clientX;g.y=e.clientY;
+    if(g.dragging||Math.hypot(g.x-g.ox,g.y-g.oy)<5)return;
+    clearTimeout(g.press);g.dragging=true;lastTap=null;notice.hidden=true;
+    panel.setPointerCapture(g.pid);panel.classList.add("carrying");ghost.hidden=false;follow();
+  });
+  document.addEventListener("pointerup",e=>{
+    if(!gesture||gesture.pid!==e.pointerId)return;
+    const g=gesture,at={x:e.clientX,y:e.clientY},to=objectAt(document.elementFromPoint(at.x,at.y));
+    cancelDrag();
+    if(g.dragging){e.preventDefault();if(to)pair(g.from,to,at)}
+  });
+  panel.addEventListener("dragstart",e=>e.preventDefault());
+  document.addEventListener("pointercancel",cancelDrag);
+  window.addEventListener("blur",()=>{cancelDrag();hidePop()});
+  stage.addEventListener("contextmenu",e=>{
+    const o=objectAt(e.target);if(!o)return;
+    e.preventDefault();cancelDrag();lastTap=null;
+    context(o,e.clientX||e.clientY?{x:e.clientX,y:e.clientY}:pointFor(e.target));
+  });
+  stage.addEventListener("dblclick",e=>{
+    const o=objectAt(e.target);
+    if(o?.ref&&!e.target.closest(".branchpick")&&lastTap)activate(o.ref);
+    lastTap=null;
+  });
+  stage.addEventListener("keydown",ev=>{
+    if(ev.defaultPrevented)return;
+    const o=objectAt(ev.target);
+    if(ev.key==="Escape"){
+      ev.preventDefault();lastTap=null;
+      if(gesture)cancelDrag();
+      else if(!shade.hidden)closeDialog();
+      else if(!pop.hidden)hidePop(true);
+      else if(!settings.hidden)showLayout();
+      else if(position!=="hidden"){position="hidden";shells();draw()}
+      return;
+    }
+    if(!shade.hidden){
+      if(ev.key==="Tab"){
+        const controls=Array.from(sheet.querySelectorAll("button:not(:disabled),input,textarea,select")).filter(n=>n.getClientRects().length);
+        if(ev.shiftKey&&ev.target===controls[0]){ev.preventDefault();controls.at(-1)?.focus()}
+        if(!ev.shiftKey&&ev.target===controls.at(-1)){ev.preventDefault();controls[0]?.focus()}
+      }
+      if(ev.key==="Enter"&&ev.target.matches("input")&&!ev.target.matches("#findterm")){
+        ev.preventDefault();sheet.querySelector(".bottom button:last-child")?.click();
+      }
+      return;
+    }
+    if(!pop.hidden){
+      const items=all(".menuitem"),i=items.indexOf(ev.target);
+      if(["ArrowDown","ArrowUp","Home","End"].includes(ev.key)){
+        ev.preventDefault();items[ev.key==="Home"?0:ev.key==="End"?items.length-1:(i+(ev.key==="ArrowDown"?1:-1)+items.length)%items.length].focus({preventScroll:true});
+      }else if(ev.key==="Tab")hidePop();
+      return;
+    }
+    if(o&&(ev.key==="ContextMenu"||ev.shiftKey&&ev.key==="F10")){
+      ev.preventDefault();context(o,pointFor(ev.target));return;
+    }
+    if(o&&["ArrowUp","ArrowDown"].includes(ev.key)&&list.contains(ev.target)){
+      ev.preventDefault();const next=historyRows[historyRows.findIndex(r=>r.id===o.id)+(ev.key==="ArrowUp"?-1:1)];
+      if(next){select(next.id);get('[data-id="'+next.id+'"] .lx-subject')?.focus({preventScroll:true})}
+    }
+    if(ev.key==="Enter"&&o?.ref&&!ev.target.closest(".branchpick")){ev.preventDefault();activate(o.ref)}
+    if((ev.ctrlKey||ev.metaKey)&&ev.key==="f"){ev.preventDefault();find()}
+  });
+  function find(){
+    dialog("Find in history",'<input type="search" id="findterm" placeholder="Subject, branch, author or ID" aria-label="Search history"><div class="results" id="matches"></div>',[["Done",closeDialog]]);
+    const term=get("#findterm");
+    term.oninput=()=>{
+      const q=term.value.trim().toLowerCase();
+      get("#matches").innerHTML=commits.filter(r=>(r.subject+" "+r.id+" "+names[r.author]+" "+entries().filter(n=>refs[n]===r.id).join(" ")).toLowerCase().includes(q)).map(r=>btn("matches:"+r.id,'<span class="mono muted">'+r.id+'</span>'+esc(r.subject),"mini")).join("")||"<p>No matching commits</p>";
+    };
+    term.onkeydown=e=>{if(e.key==="Enter"){e.preventDefault();get("#matches button")?.click()}};term.oninput();
+  }
+  function stashPicker(i=0){
+    if(!stashes.length){toast("No saved stashes");return}
+    const options=stashes.map((a,j)=>`<option value="${j}" ${j===i?"selected":""}>${j} · ${esc(a.msg)} · ${esc(a.on)}</option>`).join("");
+    const apply=drop=>{
+      const n=Number(get("#stashlist").value),item=stashes[n];
+      checkpoint();working.push(item.msg);if(drop)stashes.splice(n,1);
+      closeDialog();updateSidebar();toast((drop?"Popped":"Applied")+" stash on "+headText());
+    };
+    dialog("Pop onto "+headText(),`<p>Apply keeps a saved copy. Pop removes the entry after restoring its changes.</p><select aria-label="Saved stashes" id="stashlist">${options}</select>`,[cancel,["Apply",()=>apply(false)],["Pop stash",()=>apply(true)]]);
+  }
+  function stash(){
+    if(!working.length){dialog("Stash changes","<p>The working tree is clean. Pop a sample stash to try setting changes aside.</p>",[cancel,["Open stashes",()=>stashPicker()]]);return}
+    dialog("Stash changes",`<p>${working.map(esc).join(" · ")}</p><input id="stashmsg" aria-label="Stash message" value="${esc(working.join(", "))}">`,[cancel,["Stash",()=>{
+      checkpoint();stashes.unshift({msg:get("#stashmsg").value||working.join(", "),on:headText()});working=[];closeDialog();updateSidebar();toast("Changes stashed");
+    }]]);
+  }
+  function sync(push){
+    if(!head){dialog("Detached HEAD","<p>Create a local branch to sync your work.</p>",[cancel,["Create branch…",()=>makeBranch(detached)]]);return}
+    const target="origin/"+head,remoteId=refs[target];
+    if(!remoteId&&!push){dialog("No upstream for "+head,"<p>Publish this branch to the sample remote first.</p>",[cancel,["Push…",()=>sync(true)]]);return}
+    const actions=[cancel];
+    let message=remoteId===headId()?"Already up to date.":push?"Publish the current local tip to "+target+".":"Review changes before integrating.";
+    if(remoteId&&remoteId!==headId())actions.push(["Compare",()=>compare(ref(target),here())]);
+    if(remoteId!==headId()){
+      if(push){
+        if(!remoteId||ancestry(headId()).has(remoteId))actions.push(["Push",()=>{checkpoint();refs[target]=headId();redraw();closeDialog();toast("Sample remote updated")}]);
+        else message="Push rejected. Integrate the remote changes first.";
+      }else if(!ancestry(headId()).has(remoteId)){
+        actions.push(["Merge…",()=>plan("merge",ref(target),here())],["Rebase…",()=>plan("rebase",here(),ref(target))]);
+      }else message="No incoming commits.";
+    }
+    dialog(push?"Push "+head+" → "+target:"Pull "+target+" → "+head,"<p>"+esc(message)+"</p>",actions);
+  }
+  function branchPicker(kind){
+    const choices=entries().filter(local);
+    const selectBox=(id,val)=>`<select id="${id}" aria-label="${id}">${choices.map(n=>`<option ${n===val?"selected":""}>${esc(n)}</option>`).join("")}</select>`;
+    const dest=head||"main",from=choices.find(n=>n!==dest);
+    dialog(kind==="merge"?"Merge branches":kind==="rebase"?"Rebase branch":"Compare branches",
+      `<label>Source ${selectBox("source",from)}</label><label>${kind==="rebase"?"New base":"Target"} ${selectBox("target",dest)}</label>`,[cancel,["Preview",()=>{
+        const a=get("#source").value,b=get("#target").value;
+        if(a===b){error("Choose two different branches.");return}
+        if(kind==="compare")compare(ref(a),ref(b));else plan(kind,ref(a),ref(b));
+      }]]);
+  }
+  const quick=n=>btn(n.toLowerCase(),icon(n)+n+(n==="Pop"?" <span>⌄</span>":""));
+  get(".sync").innerHTML=["Fetch","Pull","Push"].map(quick).join("")+'<span class="sep"></span>'+quick("Stash")+quick("Pop");
+  get(".tools").innerHTML=btn("find",icon("Find"),"","Find")+btn("layout",icon("Layout")+"Layout","layout")+btn("more",icon("More"),"","More");
+  function handle(act,el){
+    const [key,arg]=act.split(":");
+    switch(key){
+      case "repo":showPopup("Folio · Sample repository",[
+        ["Find a commit…",find,"Find"],["Reset sample repository",resetRepo,"History"]],el);break;
+      case "branches":showPopup("Checkout a branch",[...entries().filter(local).map(n=>[(n===head?"✓ ":"")+n,()=>activate(n),"Branch"]),null,["Create branch here…",()=>makeBranch(headId())]],el);break;
+      case "group":sections[arg]=!sections[arg];updateSidebar();break;
+      case "remote":sections.origin=!sections.origin;updateSidebar();break;
+      case "layout":showLayout();break;
+      case "spacing":spacing(29);save();break;
+      case "actions":context(row(arg),pointFor(el));break;
+      case "copy":copyId(arg);break;
+      case "history":scope="";select(headId(),false);break;
+      case "matches":closeDialog();select(arg);break;
+      case "jump":select(arg);break;
+      case "folder":closed.has(arg)?closed.delete(arg):closed.add(arg);inspector();break;
+      case "list":case "tree":modeFiles=key;inspector();if(expanded)expandFiles();break;
+      case "file":fileIndex=Number(arg);inspector();if(expanded)expandFiles();break;
+      case "expand":expandFiles();break;
+      case "close-inspect":position="hidden";shells();draw();break;
+      case "others":showPopup("Refs at "+arg,entries().filter(n=>refs[n]===arg).map(n=>[n,()=>context(ref(n),pointFor(el))]),el);break;
+      case "scope":showPopup("History",["",...entries().filter(local)].map(n=>[(scope===n?"✓ ":"")+(n||"All branches"),()=>{scope=n;draw();select(n?refs[n]:headId(),false)}]),el);break;
+      case "dialog":dialogActions[Number(arg)]?.();break;
+      case "dismiss":closeDialog();break;
+      case "find":find();break;
+      case "stashpick":stashPicker(Number(arg));break;
+      case "pop":stashPicker();break;
+      case "stash":stash();break;
+      case "fetch":toast("Fetched origin · No new commits in this sample");break;
+      case "pull":case "push":sync(key==="push");break;
+      case "changes":dialog("Working tree · "+headText(),"<p>"+(working.length?working.map(esc).join(" · "):"No uncommitted changes.")+"</p>",[cancel,working.length?["Stash…",stash]:["Open stashes",()=>stashPicker()]]);break;
+      case "more":showPopup("Folio",[
+        ["New branch…",()=>makeBranch(focusId),"Branch"],["Merge…",()=>branchPicker("merge")],["Rebase…",()=>branchPicker("rebase")],["Compare…",()=>branchPicker("compare")],null,
+        ["Graph columns…",()=>toggle(true),"Layout"],["Find…",find,"Find"],null,
+        !!opUndo&&["Undo last simulated action",undo],["Reset sample repository",resetRepo,"History"]
+      ],el);break;
+    }
+  }
+  function resetRepo(){
+    resetSample();position="beside";sideOn=true;smallRail=false;sections={local:true,remotes:true,tags:false,stashes:false};
+    redraw();toast("Folio restored · Layout preferences kept");
+  }
+  stage.addEventListener("click",ev=>{
+    if(ignoreClick)return;
+    const choice=ev.target.closest("[data-menu]");
+    if(choice){
+      const fn=menuActions[Number(choice.dataset.menu)];hidePop();fn?.();return;
+    }
+    if(ev.target===shade){closeDialog();return}
+    const el=ev.target.closest("[data-act]");
+    if(el){lastTap=null;handle(el.dataset.act,el);return}
+    const o=objectAt(ev.target);if(!o||!shade.hidden||!pop.hidden)return;
+    const now=performance.now();
+    if(o.ref&&lastTap?.ref===o.ref&&now-lastTap.when<460&&lastTap.side===!!ev.target.closest(".rail")){
+      lastTap=null;activate(o.ref);return;
+    }
+    lastTap=o.ref?{ref:o.ref,when:now,side:!!ev.target.closest(".rail")}:null;
+    select(o.id);
+  });
+  function save(){
+    const state={modelContent:{commitRowHeight:view.height,graphCurve:view.curve,laneSpacing:view.spacing,graphColumns:copy(selected)},privateContent:null};
+    if(window.openai)window.openai.setWidgetState?.(state)?.catch(()=>{});
+    else try{localStorage.setItem("luxogit-layout-v1",JSON.stringify(state))}catch{}
+  }
+  curves.forEach((b,i)=>{
+    b.addEventListener("click",()=>{
+      view.curve=b.dataset.curve;
+      previewCurve=null;
+      draw();
+      save();
+    });
+    b.addEventListener("keydown",event=>{
+      if(event.key==="Escape"&&previewCurve){
+        event.preventDefault();
+        event.stopPropagation();
+        previewCurve=null;
+        curves.find(el=>el.dataset.curve===view.curve).focus();
+        draw();
+      }else if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(event.key)){
+        event.preventDefault();
+        const next=curves[1-i];
+        previewCurve=next.dataset.curve;
+        next.focus();
+        draw();
+      }
+    });
+  });
+  get(".lx-curves").addEventListener("focusout",event=>{
+    if(previewCurve&&!event.currentTarget.contains(event.relatedTarget)){
+      previewCurve=null;
+      draw();
+    }
+  });
+  function setHeight(h){
+    if(!valid(h))return;
+    view.height=h;
+    draw();
+  }
+  presets.forEach(b=>b.addEventListener("click",()=>{setHeight(Number(b.dataset.size));save()}));
+  slider.addEventListener("input",()=>setHeight(slider.valueAsNumber));
+  slider.addEventListener("change",save);
+  field.addEventListener("input",()=>{if(valid(field.valueAsNumber))setHeight(field.valueAsNumber)});
+  field.addEventListener("change",()=>{
+    if(valid(field.valueAsNumber))save();
+    else get("#lx-error").hidden=false;
+  });
+  field.addEventListener("keydown",event=>{
+    if(event.key==="Enter")field.blur();
+    if(event.key==="Escape")draw();
+  });
+  window.addEventListener("openai:set_globals",e=>{
+    const globals=e.detail?.globals;
+    if(globals&&"widgetState" in globals){
+      selected=restore(globals.widgetState);
+      if(controls.hidden)prefs=copy(selected);
+      if(!editor.hidden&&controls.hidden&&!patternEdited&&(patternField.value!==prefs.pattern||draftDays!==prefs.hybridDays)){
+        patternField.value=prefs.pattern;
+        daysField.value=String(prefs.hybridDays);
+        previewPattern();
+      }
+      view.curve=readCurve(globals.widgetState);
+      view.spacing=readSpacing(globals.widgetState);
+      previewCurve=null;
+      setHeight(read(globals.widgetState));
+    }
+  });
+  resetSample();redraw();
+  const observer=new ResizeObserver(()=>{
+    if(gesture?.dragging)return;
+    shells();draw();
+  });
+  observer.observe(panel);observer.observe(area);
+  if(!window.openai)stage.addEventListener("pointerover",e=>{
+    const t=e.target.closest("[data-tooltip]");
+    if(t&&t.title!==t.dataset.tooltip)t.title=t.dataset.tooltip;
+  });
+  if(globalThis.Tweak){
+    const tweak=new Tweak({container:get(".lx-panel"),onChange:draw});
+    tweak.addSlider(view,"height",{label:"Commit row height",min:20,max:56,step:1,unit:"px"});
+    tweak.addSlider(view,"spacing",{label:"Lane spacing",min:14,max:56,step:1,unit:"px"});
+    tweak.addSelect(view,"curve",{label:"Graph curves",options:[{label:"Rounded 90°",value:"rounded"},{label:"S-shaped Bézier",value:"bezier"}]});
+  }
+})();
+</script>
+<!-- layout-end -->
+</body></html>

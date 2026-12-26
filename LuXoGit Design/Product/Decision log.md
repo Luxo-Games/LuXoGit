@@ -1,0 +1,66 @@
+---
+tags:
+  - luxogit/product
+  - decisions
+---
+[[Start Here]]  /  [[Product brief]]
+
+# Decision log
+
+## Confirmed direction
+
+| ID | Choice | Effect |
+| --- | --- | --- |
+| D01 | LuXoGit is a Git client implemented in Rust. | Rust owns the application logic and the Git integration. |
+| D02 | The primary tree is commit history with branch lanes. Changed files have a separate tree. | Keep the graph and inspector together as shown in [[History and files]]. |
+| D03 | Drag and drop is a core interaction. | Pair each gesture in [[Drag and drop]] with menu and keyboard access. |
+| D04 | Merging and resolving conflicts are central features. | Design two dedicated views, [[Merge preview]] and [[Conflict editor]]. |
+| D05 | Include a flat file list as an alternative view. | Offer [[File list]] alongside the folder tree for the same set of changed files. |
+| D06 | The supplied cup is the LuXoGit logo. Its colors guide the design. | Use the transparent cup and its blue, teal, green and lime palette throughout the [[Visual identity]]. |
+| D07 | Use GitKraken and SourceGit as layout references. | Explore both arrangements in [[Workspace layouts]] while retaining LuXoGit’s branding. |
+| D08 | Put Pull, Push, Stash and Pop at the top. | Keep these actions visible with icon and text in the [[Top toolbar]]. |
+| D09 | Double-click a branch label to check out the branch. Right-click a commit to choose checkout. | Distinguish branch checkout and detached commit checkout in [[Checkout]]. |
+| D10 | Drop a branch on another branch to open an operation menu. | Choose Merge, Rebase or another action through [[Drag and drop]]. This supersedes P02. |
+| D11 | Use a laptop for local branches and the repository owner’s avatar for remotes. | Keep [[Branch indicators]] consistent across the graph, sidebar and open branch picker. |
+| D12 | Reduce visual clutter and give the history graph priority. | Keep common actions visible and bring up details as the user selects a commit or file. See [[Workspace layouts]]. |
+| D13 | Make commit rows more compact and let the user adjust their height. | Use the same control in all [[Workspace layouts]]. |
+| D14 | Show an avatar and name for the author of each commit. | Keep the author in a dedicated column, distinct from [[Branch indicators]]. |
+| D15 | Let people customize the graph columns. | Expose visibility, order, width and author display in [[Graph columns]]. |
+| D16 | Switch the Date column between relative time and the actual date and time. | Offer both formats in the Date heading and [[Graph columns]]. |
+| D17 | Let the user edit the date and time pattern, including `dd.mm.yyyy HH:mm`. | Preview the selected commit in [[Graph columns]] and keep the pattern when switching to relative time. |
+| D18 | Keep recent dates relative and use the custom pattern for older commits after a configurable number of days. | Add Hybrid to the Date menu and [[Graph columns]]. |
+| D19 | Default to Hybrid with a seven-day cutoff and `dd.mm.yyyy HH:mm` for older commits. | Use these values on first launch and when resetting [[Graph columns]]. |
+| D20 | Make graph connections customizable between S-shaped Bézier and rounded 90° turns. | Offer both under [[Workspace layouts#Graph curves]] while keeping the lanes and commits in place. |
+| D21 | Use Rounded 90° by default. | Start with rounded turns in every layout. Honor a saved S-shaped Bézier preference on reopen. See G24 in [[Acceptance scenarios]]. |
+| D22 | Make the horizontal distance between branch lanes adjustable. | Expose [[Workspace layouts#Lane spacing]] independently of curve style and row height. See G26 in [[Acceptance scenarios]]. |
+
+## Proposed defaults
+
+These are working choices for the first prototype. They can change independently.
+
+| ID | Proposal | Reason to try it | Revisit if… |
+| --- | --- | --- | --- |
+| P01 | Desktop, local repositories first | Real worktrees make merge behavior testable early. | The first use case starts with cloning or remote reviews. |
+| P02 | Superseded by D10. The initial prototype opened a merge preview directly. | The new menu lets the same gesture lead to merge, rebase or comparison. | Keep the prior choice here for context. |
+| P03 | A commit dropped on a branch offers Compare or Cherry-pick. | A commit can be inspected before copying it. | Users confuse rows with branch labels. |
+| P04 | Require a clean worktree for an app-started merge. | Keeps unrelated edits out of the result and makes abort easier to explain. | Dirty worktrees block routine use. Design a user-controlled save and restore flow first. |
+| P05 | Use installed Git behind a Rust adapter. | A disposable repository can exercise the same operations as the terminal. | Packaging, latency or the minimum Git version makes that impractical. |
+| P06 | Open with the inspector closed. Show it on the right after selection, with an option to move it below history. | The graph gets the available width until a commit needs review. | Opening the pane disrupts navigation or readers prefer a persistent split. |
+| P07 | Keep five labeled toolbar actions and put branch commands under More and in context menus. | Pull, Push, Stash and Pop stay easy to find. | Reviewers have trouble finding Merge and Rebase without dragging. |
+| P08 | Default to 24 px rows with Dense, Compact, Comfortable and a 20–56 px custom range. Save the choice across repositories. | The full mockup shows 24 commits while keeping named branch targets. | People miss drag targets or need different spacing between projects. |
+| P09 | Pin the graph at the left and let Subject fill the available space. Share the saved column settings across repositories. | Keep the history connected while allowing author-first review. | Different projects call for different sets of columns. |
+| P10 | D19 supersedes the earlier Relative default. Keep the committer timestamp as the basis for all three modes. | The same instant stays comparable in every mode. | Reviewers need the original author date. |
+| P11 | D19 confirms seven days. Count each day as 24 elapsed hours. | The same instant crosses the cutoff everywhere, regardless of local midnight. | People expect dates to switch at the start of a calendar day. |
+| P12 | Superseded by D21. The first mockups used S-shaped Bézier curves. | The design review favored rounded turns. | Keep Bézier available under [[Workspace layouts#Graph curves]]. |
+| P13 | Start at 29 px between lane centers and allow 14–56 px. | The initial gap matches the desktop mockup. Smaller gaps leave more room for commit subjects. | Adjacent nodes become hard to distinguish or wider forks need more room. |
+
+## Decisions to make next
+
+1. **Which operating system ships first?** Choose the first test platform before settling packaging, input shortcuts and filesystem edge cases.
+2. **Which Rust UI toolkit fits the graph?** Compare a small native Rust prototype with another candidate using the same lane layout, text selection and accessibility test. Let the measurements drive the choice.
+3. **How should Pull handle divergence?** The current proposal shows a choice of merge or rebase. Test whether a per-repository default helps after the first explicit choice.
+4. **How far should merge automation go?** Test whether users prefer a review of clean merges every time. Keep confirmation for changes to a branch.
+
+## How to record a change
+
+Give the decision an ID and date, state the choice and the evidence, and link to the affected note and test. Preserve the previous choice as superseded when its rationale will matter later.

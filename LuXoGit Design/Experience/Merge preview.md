@@ -1,0 +1,48 @@
+---
+tags:
+  - luxogit/experience
+---
+[[Start Here]]  /  [[Drag and drop]]  /  [[Conflict editor]]
+
+# Merge preview
+
+Drop one branch on another and choose **Merge** from the [[Drag and drop|context menu]], or choose **More → Merge…** on the [[Top toolbar]]. Both paths show which branch moves, what files may change and whether a new commit will be created.
+
+![[Merge preview.svg]]
+
+## Read the direction first
+
+Use **Merge feature/share into main** as the title. Pin the source, destination and both short IDs. Spell out that `feature/share` stays where it is. Show the unique commits on each side and a small drawing of the expected history. Use a dashed line for the proposed result.
+
+If the destination is inactive, offer **Checkout main** and rebuild the preview after the explicit switch. Starting the merge requires its own confirmation. If the destination is already checked out, go straight to review.
+
+The **Incoming files** menu starts with the three paths from the common ancestor `8157287` to `afef898`. Let the user switch to **Current changes** to see Print on `main`. Keep a predicted conflict count separate from the file count. A side-by-side comparison of the tips alone cannot tell the user what the merge will produce.
+
+## Choose a path from the history
+
+Evaluate the rows in order. The first matching row determines the available action.
+
+| History | What the preview says | Primary action |
+| --- | --- | --- |
+| Both tips equal or the source is already contained in the target | Already up to date | **Close** |
+| The target is an ancestor of the source | Move main to the source tip. No new commit. | **Fast-forward main** |
+| Both sides have unique commits and a shared base | Combine the changes, then review the result before recording a two-parent commit. | **Start merge** |
+| No verified shared history | A shared ancestor could not be established. Explain incomplete history if detected. | **Compare only** |
+
+Multiple best bases require Git’s merge calculation. Hide the single-base file summary when it would be misleading. A failed or unsupported forecast reads **Conflict check unavailable**. Keep the comparison accessible and block starting from an incomplete plan in the first build.
+
+## Before enabling a write
+
+- Verify an ordinary local checkout with the same destination, refs and tips as the preview. Require a clean index and working tree, including no untracked files under the proposed first-build policy.
+- Report active operations, missing objects, unsupported Git capabilities and ignored paths that would be overwritten. Offer **Refresh preview** or **View local changes** as appropriate. Never stash, switch branches or delete files as a side effect.
+- Recheck on confirmation. When anything material changed, replace the action with **Refresh preview** and explain why. Require a new confirmation after refresh.
+
+## After confirmation
+
+**Fast-forward main** performs the approved branch movement immediately. Show the old and new IDs. There is no later commit step.
+
+**Start merge** updates the index and working tree. Keep `main` at its old tip while the user reviews. If Git reports unmerged entries, open [[Conflict editor]]. Otherwise, go straight to **Review staged result**. The actual index takes precedence over the forecast.
+
+**Create merge commit** shows the message, target, two expected parents and complete staged diff. Require review of any unexpected path and block while unmerged entries, unsaved drafts or unexplained file changes remain. After success, focus the new commit and link to both parents.
+
+**Cancel** closes an untouched preview. After a merge has begun use [[Recovery and interruption#Abort an active merge|Abort merge]] with an explicit warning. Completed operations have their own recovery rules.

@@ -1,0 +1,44 @@
+---
+tags:
+  - luxogit/product
+---
+[[Start Here]]  /  [[Decision log]]  /  [[Acceptance scenarios]]
+
+# Delivery plan
+
+Build one complete local merge workflow before expanding the command set. Each milestone ends with a demonstration in a disposable repository. These are proposed milestones, with no release dates or completed implementation implied.
+
+## 1 · Read a repository
+
+Open a local checkout, traverse a paged commit graph and inspect a revision in either the changed-file tree or the [[File list]]. Compare both parents of a merge. Include empty history, detached HEAD and external refresh.
+
+**Exit check** — A reviewer can locate the Folio split, distinguish local and remote tips, select Share, adjust lane spacing, move the inspector, switch from Tree to List without losing the diff and return to HEAD without switching branches. Run [[Acceptance scenarios#Graph and inspection|G1–G26]]. Select a UI toolkit using the [[Rust architecture#Prototype questions|prototype questions]].
+
+## 2 · Try the toolbar and branch gestures
+
+Show the [[Top toolbar]] above both layouts. Distinguish single-click selection, double-click branch checkout and the [[Checkout|commit context menu]]. Branch drops open the [[Drag and drop|operation menu]]. Wire up previews, cancellation, stale-state checks and keyboard access before enabling writes.
+
+**Exit check** — The same branch pair produces opposite update directions for Merge and Rebase. Run [[Acceptance scenarios#Gestures and planning|P1–P8]] and the toolbar layout check T1.
+
+## 3 · Switch branches and complete a merge
+
+Enable local and detached checkout, fast-forwards and reviewable two-parent merges. Include text resolution, explicit save, staging, final review and recovery. Establish the trust policy before running repository-configured tools in unfamiliar checkouts.
+
+**Exit check** — Complete [[The Folio merge]], abort a separate attempt and recover a saved result after restarting. Run [[Acceptance scenarios#Toolbar and checkout|T2–T4]] and [[Acceptance scenarios#Merge and recovery|M1–M8]].
+
+## 4 · Set work aside, replay and sync
+
+Enable Stash, Apply and Pop with conflict handling. Add the [[Rebase preview|replay workflow]] with Continue, Skip and Abort. Connect Fetch, Pull and Push with credential support, progress and rejection handling. Use a disposable local remote before testing a hosted remote.
+
+**Exit check** — The same work survives a conflicted Pop, an aborted rebase and a rejected push in separate fixtures. Run [[Acceptance scenarios#Toolbar and checkout|T5–T7]] and [[Acceptance scenarios#Merge and recovery|M9]].
+
+## What comes afterwards
+
+| Candidate | What it enables | Decision needed first |
+| --- | --- | --- |
+| Staging, partial hunks, regular commits and new branch creation | Finish day-to-day local work in LuXoGit | How to handle unsaved and partially staged work |
+| Clone and hosting integrations | Start from a remote repository | Which providers and authentication paths to support |
+| Structural conflict tools | Resolve renames, deletions and binary choices inside the client | How to preserve both content and path intent |
+| Cherry-pick, squash merge and revert | Copy a patch, combine work or undo a published merge | Explicit source and parent selection plus operation-specific recovery |
+
+Keep unsupported menu choices visibly disabled with an explanation. Keep forced updates and destructive resets outside drag gestures.

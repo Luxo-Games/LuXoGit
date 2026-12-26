@@ -1,0 +1,30 @@
+---
+tags:
+  - luxogit
+  - index
+---
+# ![[LuXoGit cup.svg|60]] LuXoGit
+
+This vault describes the design of LuXoGit, a Git client built in Rust. Follow branch history, select a commit to inspect its files, or drop one branch on another to choose a merge or rebase.
+
+![[Full workspace.svg]]
+
+The blue row shows the selected commit on `feature/share`. The green **HEAD** label marks `main`, the branch still checked out. [[Workspace layouts#Browse history|Hide the inspector]] to give the graph more room.
+
+[[Workspace layouts|Explore layouts]]　·　[[Workspace layouts#Graph curves|Choose graph curves]]　·　[[Workspace layouts#Commit row height|Adjust row height]]　·　[[Merge walkthrough.canvas|Walk through a merge]]　·　[[The Folio merge|Read the example]]
+
+**[Open the interactive mockup](Prototype/LuXoGit.html)** · [[Workspace layouts#Try the mockup|Try a merge]] · [[Workspace layouts#Lane spacing|Adjust lane spacing]]
+
+## Design notes
+
+**History**　[[History and files]] · [[Graph columns]] · [[Branch indicators]] · [[File list]]
+
+**Actions**　[[Top toolbar]] · [[Checkout]] · [[Drag and drop]]
+
+**Integration**　[[Merge preview]] · [[Rebase preview]] · [[Conflict editor]] · [[Recovery and interruption]]
+
+**Product**　[[Product brief]] · [[Visual identity]] · [[Decision log]]
+
+**Engineering**　[[Rust architecture]] · [[Delivery plan]] · [[Acceptance scenarios]] · [[Git glossary]]
+
+The screens are design mockups. The [[Decision log#Confirmed direction|decision log]] separates confirmed requests from proposed defaults.

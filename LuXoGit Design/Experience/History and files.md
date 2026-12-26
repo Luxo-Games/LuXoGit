@@ -1,0 +1,58 @@
+---
+tags:
+  - luxogit/experience
+---
+[[Start Here]]  /  [[Drag and drop]]  /  [[The Folio merge]]
+
+# History and files
+
+Select a commit to inspect one change. Right-click it for [[Checkout|checkout options]]. Drag a branch label onto another and choose **Merge** to inspect what the whole branch would bring in. Those two selections can have different file lists.
+
+![[History.svg]]
+
+## A stable place to read
+
+Open in [[Workspace layouts#Browse history|History]] with the full graph beside the sidebar. Selecting a commit opens the inspector on the right. It lists changed files until you choose one to read. The [[Workspace layouts#Below the graph|bottom inspector]] gives the diff more width. Closing details returns focus to the same commit.
+
+Use **Layout → [[Workspace layouts#Commit row height|Commit row height]]** to adjust the graph. Keep subjects on a single line. Align the branch label and commit subject with the center of the node. The branch target extends through the height of its row, with no overlap into the next row. Use the full row highlight for selection without changing its height.
+
+> [!tip] Two ways to browse changed files
+> Choose **Tree** to explore folders or **List** for a [[File list|sortable list of paths]]. **Expand files** gives either layout the whole workspace. Switching layouts preserves the selected path, filters and diff position.
+
+- **Branch label** — A pill attached to a tip. Single-click to select, double-click to check out, or drag to a second label to choose a branch action. The checked-out branch has a distinct ring and a visible `HEAD` label. A selected row has a tinted background.
+- **Commit** — A dot connected to each parent. Use a hollow dot where two parent lines meet. Keep subjects aligned. The default [[Graph columns|column layout]] pairs each subject with the author’s avatar and name, short ID and date. Use [[Graph columns#Date format|Date ▾]] for relative or exact dates. The default [[Graph columns#Hybrid dates|Hybrid]] mode switches to `dd.mm.yyyy HH:mm` when a commit reaches seven days old. Choose [[Graph columns#Custom date and time|Customize…]] to change the pattern. Details show the selected ID, author, exact timestamp and parents, with the full ID available to copy.
+- **Lanes** — Start the checked-out line at the left. Continue along first parents. Allocate another lane for a second parent and reuse its space only after the join. Connect lanes with **Rounded 90°** turns by default. Choose **S-shaped Bézier** under [[Workspace layouts#Graph curves|Layout → Graph curves]]. Keep a line running to the edge of a history page when its parent is still loading.
+- **Branch crowding** — Keep the current branch and one other name visible. A `+3` button lists any remaining refs. Names in the list support the same actions as visible labels.
+
+Use cup green for the checked-out line, rim blue for the incoming line and leaf lime for another lane. Follow the [[Visual identity|cup palette]] across the preview and conflict editor. Pair each color with text, a symbol or a line style. Keep a separate focus outline. When motion is reduced, update the graph in place without animated transitions.
+
+## Reading the author column
+
+**Leo Rossi** appears beside “Show Share in the toolbar” and in its inspector. The portrait follows the author even when several people commit to the same branch. **AP** shows how Alex Park appears without a cached image. Open [[Graph columns]] to change the author display or move this column next to the lanes.
+
+## Local and remote tips
+
+The [[Branch indicators|laptop and owner avatar]] identify the two kinds of branch. In Folio, `main` has both icons because it matches `origin/main`. The laptop on `feature/share` marks a local branch. The book avatar on `origin/stable` stands for the example repository owner. When tracked tips separate, each icon follows its own commit.
+
+## The inspector always names its comparison
+
+| Selection | Inspector heading | Show changes between |
+| --- | --- | --- |
+| Ordinary commit | Commit ID and parent ID | Parent and selected commit |
+| First commit | Initial files | Empty tree and selected commit |
+| Merge commit | Compared with parent 1 | Selected parent and merge result. Offer the other parents by ID. |
+| Two commits | Compare A → B | The two snapshots in the displayed order. Allow Swap. |
+| Local changes | Working tree | HEAD and index for Staged, index and disk for Unstaged. List untracked files separately. |
+
+Show folder counts when a directory contains multiple changes. Collapse single-child folders while preserving the full path in the accessible name. Use A, M, D and R for added, modified, deleted and renamed entries. Give the full status on focus and hover, in the accessible name and in the expanded list. Show both names for a rename. Keep the tree usable while a large diff loads. Binary files show size and type.
+
+In Folio, selecting `afef898` shows **two files**. The [[Merge preview|branch preview]] also includes `src/targets.rs` from an earlier commit. The heading and comparison IDs change when that happens.
+
+## Navigation and unusual states
+
+- **Up / Down** selects rows. **Right** enters the inspector. **Left** returns to the graph. **Enter** opens details and **Escape** closes the current overlay. All controls also participate in normal focus traversal.
+- **Find** jumps to a matching subject, ID or ref in context. Keep connecting rows visible. Clicking a parent ID follows that edge. **Back** restores the previous selection and scroll position.
+- An empty repository shows its path and “No commits yet.” With a detached HEAD, pin the commit and explain why dropping onto it cannot update a branch.
+- If a refresh removes the selected commit from view, retain its ID in a notice and offer **Find commit** or **Go to HEAD**. Avoid quietly choosing a different revision.
+
+See [[Acceptance scenarios#Graph and inspection|graph checks]] for the cases that tend to break lane continuity.

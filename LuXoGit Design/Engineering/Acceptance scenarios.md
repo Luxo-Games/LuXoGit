@@ -1,0 +1,84 @@
+---
+tags:
+  - luxogit/engineering
+  - testing
+---
+[[Start Here]]  /  [[Delivery plan]]  /  [[The Folio merge]]
+
+# Acceptance scenarios
+
+These are proposed checks for the future Rust client. Run write scenarios in independent, disposable repositories. Capture the source and destination tips, symbolic HEAD, status, index entries and relevant file contents before each action. Compare Git’s state directly with what the interface claims.
+
+## Graph and inspection
+
+| ID | Set up and act | Pass condition |
+| --- | --- | --- |
+| G1 | Open an empty repository. Then create its first commit externally and refresh. | The empty state becomes a single root. Selecting it reveals all initial files. |
+| G2 | Open Folio. Select `afef898` and then `config/toolbar.toml`. Close details and select `8157287`. | The graph starts without a details pane. The first click shows two files, the second reveals a diff. The merge offers both parents. HEAD stays on `main`. |
+| G3 | Put a fork on the final row of one page and its parents on the next. Scroll back and refresh. | Each edge reaches its own parent. Selection stays on the same ID. |
+| G4 | Load a fixture with 100,000 commits and many refs. Select two commits quickly while loading. | The newest selection wins. Scrolling and cancellation remain available. Record first paint, input delay and memory on the test machine. |
+| G5 | Inspect a rename, a filename with spaces, a Unicode name and a binary file. | Both rename paths survive, each path is selectable and the binary file stays out of the text editor. |
+| G6 | Select the toolbar in Tree, filter by path, switch to List, expand Files and return to History. | The comparison, path, filter, diff line and graph position survive. With the filter cleared both layouts show the same two paths. |
+| G7 | Add two files with the same name in different folders and a partially staged path. Sort, filter and reopen the repository. | Full paths disambiguate the names. The staged and unstaged diffs remain separate. The chosen layout and sort return on reopen. |
+| G8 | Move the inspector from right to bottom in both Tree and List. Resize the panes, then reopen. | Each layout remembers its sizes. Moving the inspector preserves the selected ID, file, filter, diff line and keyboard focus. HEAD stays put. |
+| G9 | Read the Folio graph and conflict editor in grayscale and with increased text size. | The HEAD badge, selected row, named merge sides and warning symbols still identify each role. The cup and text stay separate at both widths. |
+| G10 | Compare local-only, remote-only, matching and diverged refs. Repeat with no avatar and with two remotes sharing a tip. | The laptop stays on the local tip. The avatar represents the repository owner. Only a matching tracked pair combines. The globe and remote name work offline. |
+| G11 | With a long history at normal text size and the first row aligned, switch between Dense, Compact and Comfortable. Try 27 px. | A 576 px graph shows 28, 24, 18 and 21 full commits respectively. A 288 px graph shows 14, 12, 9 and 10. Only the graph rows resize. |
+| G12 | Select a commit halfway down a long history. Preview 20 px, cancel, then apply 27 px. Switch layouts, repositories and restart. | The commit stays anchored while previewing. Cancel restores the old scroll and height. The applied value persists everywhere. Invalid input cannot be applied. |
+| G13 | At minimum spacing double-click a label, drag to the adjacent branch, and right-click a commit. Repeat with enlarged text. | Targets track the visible rows. Each gesture acts on the intended ref or commit. Large text raises the effective height as needed and leaves the saved preference intact. |
+| G14 | Open a commit with different author, committer and remote owner. Show Committer, then turn off avatar access. | Author and Committer show the correct names. Author uses initials offline when no picture is cached. The owner icon stays in the branch label. |
+| G15 | Move Author before Subject, change its width and hide Commit ID. Cancel, repeat and apply. Switch repositories, resize, then reset columns. | Cancel restores the original arrangement. Applied settings persist. Temporary hiding reverses on widening. Reset preserves the row height, selected commit, lane order and diff. |
+| G16 | At 20 px try each author display mode. Scroll quickly while portraits load. Use the keyboard to move a column and activate an avatar. | Avatars fit, stay with the right author and never displace a row. A full name is accessible in avatar-only mode. The avatar selects the commit and cannot trigger a branch action. |
+| G17 | Set the clock to 10 January 2026 at 10:37 UTC. Set `dd.mm.yyyy HH:mm`. Give a commit a different author date and a committer time of 08:34 UTC. Switch the Date header from Relative to Date and time and back. | “2 hours ago” and “10.01.2026 08:34” identify the same instant. Focus and details show seconds and zone. The graph order, row height, scroll and selection stay fixed. |
+| G18 | Preview a date change in Graph columns. Cancel, repeat and apply. Hide Date, reopen in another repository and show Date. Advance the clock, then change time zones. | Cancel restores the old format. The applied format survives hiding, restart and layout changes. Relative labels refresh without a Git read. Local dates reflect the new zone and the elapsed duration stays correct. |
+| G19 | At 23:07:05 UTC on 5 November 2026, try `dd.mm.yyyy HH:mm` and `MM/dd/yyyy hh:mm:ss A` on the same commit. Apply, switch to Relative and back, then reopen. | The preview and row show `05.11.2026 23:07` and `11/05/2026 11:07:05 PM` respectively. The saved pattern survives both changes. |
+| G20 | Preview a different pattern, then try a blank, an unknown field and an unfinished quote. Cancel. Repeat in Graph columns and cancel the outer panel. | Invalid edits explain the issue and cannot be applied. Both cancellation paths restore the saved mode, pattern, selection and row height. |
+| G21 | Freeze time at 10 January 2026, 10:37 UTC. Apply Hybrid with seven days and `dd.mm.yyyy HH:mm`. Compare commits from 3 January at 10:38, 10:37 and 10:36 UTC. Advance one minute. | The first shows “6 days ago”. The next two show their calendar timestamps. After one minute the first becomes `03.01.2026 10:38` without scrolling, reloading or moving other columns. |
+| G22 | Preview one day and a different pattern. Cancel. Try zero, negative, fractional and blank cutoffs. Apply a valid three-day cutoff and a new pattern. Switch modes, reopen and change time zones. | Invalid settings cannot be applied. Cancel restores both values. The saved pattern and cutoff survive mode changes and restart. Time zones affect calendar text while elapsed age decides the format. |
+| G23 | Open a fresh profile with the G21 clock. Customize the cutoff and pattern, then reopen. Preview Reset columns, cancel and repeat with Apply. | First launch and confirmed reset select Hybrid, 7 days and `dd.mm.yyyy HH:mm`. Reopening and cancelling respect saved values. Reset leaves row height and curves intact. |
+| G24 | Open a fresh profile and select a commit. Preview S-shaped Bézier with the arrow keys, press Escape, then select it by mouse. Restart and open another repository. | Rounded 90° is selected on first launch and restored by Escape. The saved Bézier choice survives the restart and repository change. Only the paths change. Parents, nodes, selection, dates and drop targets stay in place. |
+| G25 | Trace the Folio fork and the two connections into Parse heading levels at 20, 24 and 56 px. Move the inspector and scroll across a page boundary. | The Bézier path stays smooth. Rounded turns have a straight crosspiece and distinct corners. No line changes parent, hides an adjacent node or breaks at the page boundary. |
+| G26 | Set lane spacing to 14, 29 and 56 px with each curve style. Change row height and reopen. Drop feature/share on main, then on its subject. | Adjacent lane centers stay the chosen distance apart. The first lane stays fixed. Switching curves or resetting columns keeps the spacing. The label opens branch actions and the subject opens comparison. |
+
+## Gestures and planning
+
+| ID | Set up and act | Pass condition |
+| --- | --- | --- |
+| P1 | Drop `feature/share` onto the `main` pill. Dismiss the menu. Repeat and choose Merge, then repeat by keyboard. | The drop alone opens a menu and writes nothing. Both Merge previews name main as the target and show two incoming commits, three paths and one predicted conflict. |
+| P2 | Release over a commit row, a remote ref or empty space. Try Escape mid-drag. | Only comparisons or cancellation are possible. No branch moves. |
+| P3 | Advance the source in a terminal after preview. In a separate run edit a working file. | The old confirmation is refused in both cases. Refresh explains what changed. |
+| P4 | Try a detached checkout, an active rebase, a staged file and an untracked file separately. | Each blocker is named. Browsing remains available. No implicit switch or stash occurs. |
+| P5 | Repeat P1 with the keyboard and high-contrast settings. | Focus, direction, conflict count and disabled reasons are identifiable without color or a pointer. |
+| P6 | Drop `feature/share` onto `main`, choose Rebase, then reverse the drag. | The dragged branch is always the branch to replay. Name both refs. Checkout is separate when required. Revalidate after switching. |
+| P7 | Drop one local branch on another while a third is checked out. Change one tip externally with the menu open. | The operation choices remain discoverable for inactive destinations. A stale selection cannot start or switch branches. |
+| P8 | Drop a commit row on a local branch, then drop a branch label on that same branch. | The commit offers Cherry-pick or Compare. The branch offers Merge, Rebase, Squash merge and Compare. Neither gesture performs an immediate write. |
+
+## Toolbar and checkout
+
+| ID | Set up and act | Pass condition |
+| --- | --- | --- |
+| T1 | Browse, inspect beside and below, expand files, then narrow the window. Open More with the keyboard. | Pull, Push, Stash and Pop remain visible at the top with labels and focus states. More offers New branch, Merge and Rebase. |
+| T2 | Single-click a local branch. Double-click it in the graph and repeat in the sidebar. Try a drag during the double-click interval. | A single click selects. The label stays under the pointer until the gesture resolves. A double-click switches exactly once. Dragging only opens the drop menu on a valid target. |
+| T3 | Right-click a different commit from the selected one. Try checkout of its branch and checkout of the exact ID separately. | The menu follows the clicked commit. Branch checkout attaches HEAD. Commit checkout requires a detached-HEAD choice. Cancelling preserves the old HEAD. |
+| T4 | Attempt checkout with conflicting local edits or a branch held by another worktree. | Show the obstruction. No forced switch, discarded edit or automatic stash. |
+| T5 | Stash tracked edits and opt in to an untracked file. Insert another stash externally while the picker is open. | Preview lists the saved paths. A stale selector never pops a different entry. Apply retains the entry. A successful Pop removes the selected entry. |
+| T6 | Pop a stash onto conflicting changes in a test fixture. | The stash is retained, conflicts are visible, and the next step offers resolution without repeating Pop. |
+| T7 | With a disposable local remote, try a fast-forward Pull, a diverged Pull and a rejected Push. Select a different branch in the graph first. | Show the actual branch pair. Divergence requires a decision. A rejected push offers comparison and never retries with force. |
+
+## Merge and recovery
+
+| ID | Set up and act | Pass condition |
+| --- | --- | --- |
+| M1 | Merge an already contained tip, then try a descendant tip in a fresh fixture. | The first case is a no-op. The second moves only the target after confirmation and creates no commit. |
+| M2 | Merge two diverged branches with disjoint edits. | Review opens with both histories intact. The target moves only after a two-parent commit is confirmed. |
+| M3 | Follow [[The Folio merge]]. Save the combined array, then stage it. | Save alone leaves index stages unresolved. Staging clears them. The final result contains each button once, both Rust files and the expected parent order. |
+| M4 | While editing a draft, modify the same file on disk. | Save pauses, the draft remains exportable and the external version is preserved. |
+| M5 | Abort the Folio merge immediately after the conflict. Retry after editing a resolution. | The first run returns to a clean target. The second explicitly warns about lost work before abort. |
+| M6 | Close after saving a partial resolution. Reopen, stage it and simulate a rejected commit. | The saved work survives reopening. A failed commit leaves the observed Git state visible and the message available to edit. |
+| M7 | Open add/add, modify/delete, binary and rename conflicts. | Missing inputs are identified. Unsupported cases offer inspection and external resolution without staging a guessed result. |
+| M8 | Make the forecast unavailable, then test an ignored file that the merge would overwrite. | The first case cannot be presented as clean. The second preserves the ignored file and reports the obstruction. |
+| M9 | Rebase the two Folio commits onto main. Resolve the second step, then repeat from a fresh fixture and abort. | The result includes both buttons. Main stays fixed. The successful run rewrites the feature commits. Abort restores the old feature tip. |
+
+## Evidence to retain
+
+Record the build, Git version, platform, fixture, before and after IDs, unexpected paths and the first screen where the user’s expectation diverged from Git. Attach a redacted screenshot only if it explains a layout or wording problem.

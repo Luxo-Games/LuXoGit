@@ -1,0 +1,8 @@
+# Share the notebook layout and links. Keep individual sessions local.
+.obsidian/*
+!.obsidian/app.json
+!.obsidian/appearance.json
+!.obsidian/snippets/
+.obsidian/snippets/*
+!.obsidian/snippets/luxogit.css
+.trash/

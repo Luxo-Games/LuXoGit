@@ -1,0 +1,7 @@
+{
+  "showRibbon": true,
+  "accentColor": "#059bf4",
+  "enabledCssSnippets": [
+    "luxogit"
+  ]
+}

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" color="#059bf4" role="img"><title>Local branch</title>
+  <g aria-label="Local branch" transform="translate(12 12) scale(1)">
+  <rect x="-8.5" y="-7" width="17" height="11.8" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.8"/>
+  <path d="M-11 5 H-3 L-2 6 H2 L3 5 H11 L9 8 H-9 Z" stroke="currentColor" stroke-width="0.7" stroke-linecap="round" stroke-linejoin="round" fill="currentColor"/>
+  </g>
+</svg>

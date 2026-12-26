@@ -1,0 +1,22 @@
+{
+	"nodes":[
+		{"id":"overview","type":"text","text":"# LuXoGit   /   One toolbar, two edits\nFolio needs both Print and Share. Follow the merge from left to right. Zoom in to inspect each screen.","x":0,"y":0,"width":1240,"height":94},
+		{"id":"nav","type":"text","text":"**Design notebook**\n\n[[Start Here]]   ·   [[The Folio merge|Text walkthrough]]   ·   [[Workspace layouts|Layouts]]   ·   [[Visual identity|Palette]]","x":1360,"y":0,"width":560,"height":94},
+		{"id":"history-lead","type":"text","text":"## 01    Choose Merge\n\nDrag `feature/share` onto `main`. Choose **Merge feature/share into main…** from the drop menu. Rebase would move the other branch.","x":0,"y":130,"width":560,"height":143,"color":"#059bf4"},
+		{"id":"history","type":"file","file":"Figures/Branch actions.svg","x":0,"y":340,"width":560,"height":320},
+		{"id":"history-detail","type":"text","text":"### Why does the count change?\n\nTree and List show the same two files. The branch preview adds `src/targets.rs` from the earlier commit.\n\n[[History and files]]   ·   [[File list]]   ·   [[Drag and drop]]","x":0,"y":726,"width":560,"height":190,"color":"#059bf4"},
+		{"id":"preview-lead","type":"text","text":"## 02    Check the destination\n\nTwo commits bring three files into `main`. Check the predicted conflict and choose **Start merge**. `feature/share` stays in place.","x":680,"y":130,"width":560,"height":143,"color":"#02cb9d"},
+		{"id":"preview","type":"file","file":"Figures/Merge preview.svg","x":680,"y":340,"width":560,"height":320},
+		{"id":"preview-detail","type":"text","text":"### Where can I turn back?\n\n**Cancel** closes the preview. After **Start merge**, Git has written files. Aborting then needs its own warning and a check for edits.\n\n[[Merge preview]]   ·   [[Recovery and interruption]]","x":680,"y":726,"width":560,"height":190,"color":"#02cb9d"},
+		{"id":"resolve-lead","type":"text","text":"## 03    Keep both actions\n\nEdit the array once. Keep Print from `main`, then add Share from `feature/share`. Review the line, save it and stage the file.","x":1360,"y":130,"width":560,"height":143,"color":"#05ca03"},
+		{"id":"resolve","type":"file","file":"Figures/Conflict editor.svg","x":1360,"y":340,"width":560,"height":320},
+		{"id":"resolve-detail","type":"text","text":"### What does success look like?\n\nThe toolbar lists **Open, Save, Print, Share**. After final review, `main` advances to a two-parent commit. Each original tip is still reachable.\n\n[[Conflict editor]]   ·   [[Acceptance scenarios]]","x":1360,"y":726,"width":560,"height":190,"color":"#05ca03"}
+	],
+	"edges":[
+		{"id":"history-down","fromNode":"history","fromSide":"bottom","toNode":"history-detail","toSide":"top","color":"#059bf4"},
+		{"id":"preview-down","fromNode":"preview","fromSide":"bottom","toNode":"preview-detail","toSide":"top","color":"#02cb9d"},
+		{"id":"resolve-down","fromNode":"resolve","fromSide":"bottom","toNode":"resolve-detail","toSide":"top","color":"#05ca03"},
+		{"id":"drop","fromNode":"history","fromSide":"right","toNode":"preview","toSide":"left","color":"#059bf4"},
+		{"id":"confirm","fromNode":"preview","fromSide":"right","toNode":"resolve","toSide":"left","color":"#02cb9d"}
+	]
+}
