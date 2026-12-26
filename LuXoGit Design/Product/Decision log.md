@@ -34,6 +34,7 @@ tags:
 | D21 | Use Rounded 90° by default. | Start with rounded turns in every layout. Honor a saved S-shaped Bézier preference on reopen. See G24 in [[Acceptance scenarios]]. |
 | D22 | Make the horizontal distance between branch lanes adjustable. | Expose [[Workspace layouts#Lane spacing]] independently of curve style and row height. See G26 in [[Acceptance scenarios]]. |
 | D23 | Compare both full files side by side above an editable merged file. | In the [[Conflict editor]], each conflicting line toggles independently. Preserve manual edits across line choices. See M10 in [[Acceptance scenarios]]. |
+| D24 | Use the same checkmark for the checked-out branch in history and the sidebar. | Keep selection independent. In detached mode clear both checkmarks and show the commit ID in the picker. See [[Branch indicators]]. |
 
 ## Proposed defaults
 

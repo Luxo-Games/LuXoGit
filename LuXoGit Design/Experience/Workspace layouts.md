@@ -55,7 +55,7 @@ Use the arrow keys to preview a style and Enter to keep it, or click a style dir
 
 ![[Full workspace.svg]]
 
-With the sidebar and inspector open, the full workspace shows 24 compact rows, rounded turns and all four default data columns. Select `feature/share` to inspect Leo Rossi’s commit, then choose `config/toolbar.toml` to see where he added **Share**. The green **HEAD** label stays on `main`.
+With the sidebar and inspector open, the full workspace shows 24 compact rows, rounded turns and all four default data columns. Select `feature/share` to inspect Leo Rossi’s commit, then choose `config/toolbar.toml` to see where he added **Share**. The green checkmark stays on `main`.
 
 [[Full workspace.svg|Open the full layout]]　·　[[Full workspace 2x.png|View the high-resolution PNG]]
 

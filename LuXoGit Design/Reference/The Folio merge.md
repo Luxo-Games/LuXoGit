@@ -12,7 +12,7 @@ Folio is a fictional editor. Its toolbar already has **Open** and **Save**. Two 
 ## 1 · Find where the work split
 
 ```text
-●   d590822  main · HEAD      Add Print to the toolbar
+●   d590822  main ✓           Add Print to the toolbar
 │ ● afef898  feature/share    Show Share in the toolbar
 │ ● 33c6ccd                   Add share targets
 ├─╯

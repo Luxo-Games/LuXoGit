@@ -7,7 +7,7 @@ tags:
 
 # Branch indicators
 
-A **laptop** identifies a local branch. An **avatar inside a branch label** identifies the owner of the remote repository. The portrait in the [[Graph columns|Author column]] identifies the person who wrote that commit. When a branch and its configured upstream point to the same commit, show both icons beside one name. Keep the **HEAD** badge independent so it always identifies the checked-out branch.
+A **laptop** identifies a local branch. An **avatar inside a branch label** identifies the owner of the remote repository. The portrait in the [[Graph columns|Author column]] identifies the person who wrote that commit. When a branch and its configured upstream point to the same commit, show both icons beside one name. Show a green **✓** after the checked-out branch name in both the sidebar and the graph. The checkmark moves on checkout and stays put when selecting a different commit. Announce “checked out” with the branch name. A detached checkout has no checked branch.
 
 ![[Branch indicators.svg]]
 

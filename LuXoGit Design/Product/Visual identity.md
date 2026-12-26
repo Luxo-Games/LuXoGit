@@ -25,7 +25,7 @@ The swatches come from the artwork. The dark interface uses lighter, softer vers
 | --- | --- | --- |
 | Rim blue `#059BF4` | Selected row edge and incoming branch line | Highlighted row and source name |
 | Handle teal `#02CB9D` | Primary action, active navigation item and file view | Verb on the button, icon and underline |
-| Cup green `#05CA03` | Checked-out branch and current side of a merge | HEAD label, ring and current branch name |
+| Cup green `#05CA03` | Checked-out branch and current side of a merge | Checkmark, ring and current branch name |
 | Leaf lime `#A5CA03` | Additional branch lanes, such as `docs/keys` | Named ref and a continuous path to its parent |
 
 In [[The Folio merge]], **Print** stays green and **Share** stays blue from the branch comparison through the [[Conflict editor|editable result]]. In a file diff, plus and minus signs mark additions and removals. Use amber for warnings and modified files, and coral for removals so neither can be mistaken for a branch instruction.
@@ -40,4 +40,4 @@ The mockups use charcoal `#171A21` for history, `#1C2028` for details and `#2025
 
 The graph uses `#54D791` for the checked-out line, `#55B5FF` for incoming work and `#B5D663` for the extra lane. Use teal `#42D7B6` with dark text for the primary action. Keep gradients in the cup. A light theme can darken text and strokes while preserving the original artwork.
 
-The selected revision and the checked-out revision may differ. Test the screen in grayscale by finding **HEAD**, reading the selected ID and identifying the merge destination without relying on color.
+The selected revision and the checked-out revision may differ. Test the screen in grayscale by finding the checked branch, reading the selected ID and identifying the merge destination without relying on color.

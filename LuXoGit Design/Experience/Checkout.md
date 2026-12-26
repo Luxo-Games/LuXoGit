@@ -17,7 +17,7 @@ In Folio, `feature/share` points at `afef898`. Checking out the branch keeps HEA
 | Gesture | Result |
 | --- | --- |
 | Single-click a local branch label in the graph or sidebar | Select its tip and show the files. HEAD stays put. |
-| Double-click the same label | Check out that local branch once. Update the header, HEAD marker, graph and Changes view. |
+| Double-click the same label | Check out that local branch once. Update the header, the checkmarks in the sidebar and graph, and the Changes view. |
 | Right-click a commit row | Open the menu for the clicked ID, even if a different row was selected. |
 | Choose **Checkout feature/share** | Check out that named local branch. If several local branches share a tip, list them by name. |
 | Choose **Checkout commit…** | Show the short ID, explain detached HEAD and offer **Checkout commit** or **New branch here…**. |
@@ -32,7 +32,7 @@ Use the platform double-click interval and drag threshold. Capture the ref under
 
 For a clean, available local branch, double-click goes straight to checkout. If switching would overwrite work, or an unfinished operation blocks checkout, explain the reason. Offer **View changes**, **Stash…** when applicable and **Cancel**. If another worktree holds the branch, identify it. Never force checkout or silently stash.
 
-A detached checkout replaces the branch picker label with **Detached HEAD · afef898**. Keep **Create branch here** visible. Before leaving previously unreferenced commits, offer to name a branch so the user can return.
+A detached checkout clears both checkmarks and replaces the branch picker label with **Detached HEAD · afef898**. Keep **Create branch here** visible. Before leaving previously unreferenced commits, offer to name a branch so the user can return.
 
 ## Keyboard
 

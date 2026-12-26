@@ -299,7 +299,7 @@
 #luxo-spacing .lx-hash {font-family:Consolas,ui-monospace,monospace}
 #luxo-spacing .lx-name {display:flex; align-items:center; justify-self:end; gap:5px; border-radius:4px; background:color-mix(in srgb,currentColor 11%,var(--surface)); height:min(21px,calc(var(--pitch) - 2px)); padding:0 7px; font-size:12px; font-weight:500; color:var(--ident); line-height:1}
 #luxo-spacing .lx-name svg {width:15px;height:15px; flex:none}
-#luxo-spacing .lx-head {font-size:10px; font-weight:650; padding-left:6px; border-left:1px solid currentColor}
+#luxo-spacing .lx-name .tick {font-size:13px;font-weight:600;flex:none;margin-left:2px}
 #luxo-spacing .lx-heading {justify-content:flex-start; gap:12px}
 #luxo-spacing .lx-heading output {margin-left:auto}
 #luxo-spacing .lx-open {display:flex;align-items:center;gap:6px;border-radius:6px;background:var(--surface);padding:7px 10px}
@@ -642,7 +642,6 @@
 @container (max-width:400px){
   #luxo-spacing .lx-refbox .lx-name{font-size:11px;gap:3px;padding:0 3px}
   #luxo-spacing .lx-refbox .lx-name svg{width:13px;height:13px}
-  #luxo-spacing .lx-refbox .lx-head{font-size:9px}
   #luxo-spacing .lx-row .lx-subject{font-size:12px;padding:0 2px}
 }
 #luxo-spacing .busy{pointer-events:none}
@@ -1312,6 +1311,8 @@
     }
     return out;
   }
+  const checkedBadge='<span class="tick" aria-hidden="true">✓</span>';
+  const branchStatus=n=>n===head?' aria-current="true" aria-label="'+esc(n)+', checked out"':' aria-label="'+esc(n==="HEAD"?"Detached HEAD":n)+'"';
   function draw(){
     const w=graphWidth();if(!w)return;
     historyRows=layoutRows();
@@ -1365,7 +1366,7 @@
       const n=labels[0],paired=n&&refs["origin/"+n]===id;
       const refColor=n&&remote(n)?"text":color;
       const more=labels.length>1?btn("others:"+id,"+"+(labels.length-1),"more-ref","All refs at "+id):"";
-      const tag=n?`${more}<button class="lx-name cursor-interaction" style="--ident:var(--${refColor})" data-ref="${esc(n)}" aria-label="${esc(n)}" data-tooltip="${esc(n)} · ${id}">${n==="HEAD"?"":remote(n)?owner:laptop+(paired?owner:"")}<span class="reftext">${esc(n)}</span>${isHead&&n!=="HEAD"?'<span class="lx-head">HEAD</span>':""}</button><i class="linkline" style="left:${refWidth+gap+2}px;width:${Math.max(x-10,0)}px;background:var(--${color})"></i>`:"";
+      const tag=n?`${more}<button class="lx-name cursor-interaction" style="--ident:var(--${refColor})" data-ref="${esc(n)}"${branchStatus(n)} data-tooltip="${esc(n==="HEAD"?"Detached HEAD":n)}${head===n?" · Checked out":""} · ${id}">${n==="HEAD"?"":remote(n)?owner:laptop+(paired?owner:"")}<span class="reftext">${esc(n==="HEAD"?"Detached":n)}</span>${n===head?checkedBadge:""}</button><i class="linkline" style="left:${refWidth+gap+2}px;width:${Math.max(x-10,0)}px;background:var(--${color})"></i>`:"";
       const person=names[author],who=`<span class="lx-col lx-who" aria-label="Author ${person}" data-tooltip="${person}">${style==="name"?"":photo(author)}${style==="avatar"?"":"<span>"+person+"</span>"}</span>`;
       const cells={subject:`<button class="lx-col lx-subject cursor-interaction" data-tooltip="${esc(r.subject)}">${esc(r.subject)}</button>`,author:who,id:`<span class="lx-col lx-id">${id}</span>`,date:commitTime(r.time),committer:`<span class="lx-col lx-who">${names[[1,8,11,15,20].includes(r.seed)?0:author]}</span>`};
       html.push(`<div role="listitem" class="lx-row cursor-interaction${picked?" picked":""}" data-id="${id}"><div class="lx-refbox">${tag}</div>${active.map(k=>cells[k]).join("")}</div>`);
@@ -1389,7 +1390,7 @@
   }
   function updateSidebar(){
     const group=(key,label)=>btn("group:"+key,(sections[key]?"⌄":"›")+" &nbsp;"+label,"group");
-    const branch=n=>`<button class="item cursor-interaction${n===head?" ishead":""}" data-ref="${esc(n)}" aria-label="${esc(n)}">${local(n)?laptop:remote(n)?owner:"◇"}<span class="truncate">${esc(n)}</span>${n===head?'<span class="tick">✓</span>':""}</button>`;
+    const branch=n=>`<button class="item cursor-interaction${n===head?" ishead":""}" data-ref="${esc(n)}"${branchStatus(n)}>${local(n)?laptop:remote(n)?owner:"◇"}<span class="truncate">${esc(n)}</span>${n===head?checkedBadge:""}</button>`;
     rail.innerHTML=btn("history",icon("History")+"History","current")+btn("changes",icon("Changes")+"Changes"+(working.length?" · "+working.length:""))+
       group("local","Local branches")+(sections.local?entries().filter(local).map(branch).join(""):"")+
       group("remotes","Remotes")+(sections.remotes?btn("remote",owner+"origin <span class='space'>"+(sections.origin?"⌄":"›")+"</span>","item")+(sections.origin?entries().filter(remote).map(branch).join(""):""):"")+
