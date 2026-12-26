@@ -18,6 +18,21 @@ Select `toolbar.rs` to replace the graph with its diff. Choose **← Graph** or 
 
 Double-click an **Unstaged** file to edit the full working copy in the [[History and files#File viewer|file viewer]]. Double-click **Staged** to inspect the exact contents prepared for the commit.
 
+## Commit or Commit & Push
+
+The arrow beside **Commit** lets you choose an action for this draft. Choosing an item changes the button. Click the main part of the button to run it. You can inspect the options before typing a summary. The action requires a summary and at least one staged change.
+
+![[Commit and push.png]]
+
+- **Commit** is the default. Record the staged snapshot on the current checkout and leave the remote untouched.
+- **Commit & Push** shows the checked-out branch and the complete [[Top toolbar#Push destination|push destination]] in both the menu and the button. In Folio, `main → origin/main` sends the new commit and any earlier unpushed commits on `main`. Unstaged edits stay local.
+
+With no upstream, select the remote branch and choose **Use destination** before committing. Cancelling leaves the draft unchanged. A successful first push sets the upstream. On a detached checkout, create or check out a branch to enable **Commit & Push**.
+
+Switching tabs preserves the choice for that draft. A new commit or a branch change resets the button to **Commit**. Merge, rebase and cherry-pick keep their existing completion actions.
+
+If the commit fails, stop before pushing. If the push fails, show the local commit ID and the rejected destination. Review the remote changes and retry with **Push**. The local commit already exists.
+
 ## Stage a file, hunk or line
 
 Open the [partial staging example](../Prototype/LuXoGit.html#stage) or choose **More → Try partial staging…**. The first file contains two changes to the toolbar and its shortcuts. The documentation is already staged.
@@ -54,7 +69,7 @@ Context lines stay read-only. Keep the diff near the edited hunk and switch grou
 
 | Context | Final action |
 | --- | --- |
-| Ordinary edits | **Commit** records only staged files. Other edits stay in the working tree. |
+| Ordinary edits | **Commit** records staged changes locally. **Commit & Push** then publishes the branch to the displayed destination. |
 | Merge paused by a conflict | **Finish merge** creates the reviewed merge commit. A clean merge skips this panel. See [[Merge preview]]. |
 | Squash merge | **Create squash commit** records the combined changes with one parent. |
 | [[Rebase preview]] or cherry-pick | **Continue rebase** or **Continue cherry-pick** resumes the active operation. Another conflict can follow. |

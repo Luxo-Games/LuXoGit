@@ -22,6 +22,8 @@ Keep **Pull**, **Push**, **Stash** and **Pop** visible at the top. Each has an i
 
 ## Push destination
 
+[[Commit panel#Commit or Commit & Push|Commit & Push]] uses the same destination and rejection rules. The split button shows the route before creating the commit.
+
 The branch picker below the [[Workspace layouts#Repository tabs|repository tabs]] names the source. **Push** shows the remote and branch in teal. In Folio, selecting `feature/share` in history leaves the route `main → origin/main` intact. Checking out a branch or switching tabs updates the route. The button’s accessible name includes both ends.
 
 - **Known destination** — One click sends the checked-out branch’s commits. Show the completed route or “Already up to date” beside the destination. Working files and staged changes stay local.

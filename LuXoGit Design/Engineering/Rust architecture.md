@@ -63,6 +63,8 @@ A branch drop produces a pair of full refs and pinned tip IDs. Only a menu choic
 
 For [[Top toolbar#Push destination|Push]], resolve the configured push remote and destination ref for the checked-out branch. Bind the displayed route to the worktree, source ref and object ID, remote, destination ref and observed remote state. Recheck that binding before sending. Allow a single normal update immediately when the displayed destination is complete and unambiguous. If the binding changes, refresh the route and require a new action. Reject implicit multi-ref updates and forced retries.
 
+For [[Commit panel#Commit or Commit & Push|Commit & Push]], validate the staged snapshot and the chosen route before committing. Capture the resulting commit ID. Push only if the same worktree and branch still point to that ID and the remote destination still matches the choice. Report the two outcomes separately. On a failed or interrupted push, keep the local commit and follow [[Recovery and interruption]] before trying Push again.
+
 Keep fetch separate from integration. For Pop, pin the stash object and verify the current selector before applying. Refresh the stash list and index even on conflict. Never reuse a merge abort for a stash operation.
 
 ## Planning a merge

@@ -95,6 +95,9 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | S5 | Open Folio and select Working Changes. Move a file to Staged, switch Tree to List, write a summary and switch repositories. | The row sits above the checked-out tip. The graph stays visible beside the panel. No file is preselected. The count changes from 3 files and 1 staged to 3 files and 2 staged. The summary survives the round trip. |
 | S6 | Select a file, stage a line, then use Back to graph. Press Escape and reopen the row with Enter. Repeat on a narrow window. | Only a file selection replaces the graph with a diff. The panel retains the summary and partial staging. The split path counts once. On small screens the panel sits below the graph. |
 | S7 | Commit a subset from the graph. Stage and commit the remaining edits. Pop a stash and stash it again. | The row follows the new tip after a partial commit, disappears when clean, returns on Pop and disappears after Stash. It has no commit ID and offers no checkout or branch actions. |
+| S8 | Open the commit menu before entering a summary. Choose Commit & Push, enter a summary, switch tabs and return. Then click the main button. | Choosing an action alone creates no commit. The menu and button show the full route. Only staged work enters the commit. The remote advances to the new tip. The next draft defaults to Commit. |
+| S9 | On a branch with no upstream, cancel the picker, then choose a diverged remote branch and commit. | Cancel leaves the index and draft intact. Rejection reports the local commit ID and remote branch. The local commit remains and no force push occurs. |
+| S10 | Choose Commit & Push on a branch tracking a differently named remote branch. Narrow the window, change branches and then detach the checkout. | The entire actual destination stays readable. Changing branches resets the choice. A detached checkout permits a local commit and explains why publishing is disabled. |
 
 ## Repository tabs
 
@@ -107,6 +110,8 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | R5 | Drag an inactive tab past two neighbors. Move the active tab with Shift+Left. Cancel a drag with Escape and another by dropping outside the strip. | The order changes only on a valid drop or keyboard move. The active repository and its drafts stay in place. |
 | R6 | Select Folio commit `afef898`. Double-click `toolbar.toml`, edit the working copy and switch tabs. Return and press Escape. Repeat using Enter in List. | The read-only commit shows Share. The editable file on main starts with Print. The draft survives switching tabs. Closing offers save, discard or continued editing. |
 | R7 | Partially stage a file. Open it from Unstaged and save an edit. Open it from Staged, then choose Edit working copy. | The staged snapshot is byte-for-byte unchanged. Only the working copy includes the new edit. The commit message and selection survive. |
+| R8 | Use + to open a sample folder, then open the same folder again. Close all tabs and reopen it from the chooser. | The existing tab receives focus. The reopened tab restores its session without duplicating it. |
+| R9 | Try cloning Beacon into Folio’s folder. Choose a free folder, clone, then close and reopen the new tab. | A collision preserves the existing checkout. The sample clone opens on main tracking origin/main. The original tab retains its draft. No network or disk operation occurs in the mockup. |
 
 ## Evidence to retain
 

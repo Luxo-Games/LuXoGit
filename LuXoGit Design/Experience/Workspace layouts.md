@@ -29,12 +29,25 @@ The strip above the [[Top toolbar]] shows one tab for each open repository. The 
 
 - **Switch** by clicking a tab. With a tab focused, use Left and Right to cycle or Home and End to jump to the first or last tab. The selected tab stays visible as the strip narrows.
 - **Reorder** by dragging a tab left or right. Neighboring tabs move aside to show where it will land. Hold at an edge to scroll. Release in the strip to keep the new order, or press Escape or drop outside to cancel. **Shift+Left** and **Shift+Right** move a focused tab one place. Moving an inactive tab keeps the current repository active.
-- **Open** with **+**. The prototype starts with Folio and Atlas and also offers Lumen and Orbit. Choosing an open repository focuses its tab. In the Rust client the picker should also offer local folders and recent worktrees. Show enough of the parent path to distinguish matching names.
+- **Open or clone** with **+**. The prototype starts with Folio and Atlas and also offers Lumen and Orbit. Choose a repository name for quick access or use the [[Workspace layouts#Open or clone a repository|two repository actions]].
 - **Close** with **×**, a middle click or Delete on a focused tab. Closing the active tab selects its neighbor. Closing the last one opens the repository chooser. Closing a tab must never abort a merge, discard a draft or change a branch. Reopen a closed sample with **+** to resume it until the mockup reloads.
 
 Try [partial staging in Folio](../Prototype/LuXoGit.html#stage). Stage one line, enter a summary and switch to Atlas. Check out `feature/pins` there and return to Folio. The selected file, its two diffs and the summary are still in place. A draft in the [[Conflict editor]] also retains its text, line choices and undo history.
 
 Keep the checked-out branch, selected commit, history position, Tree or List choice, [[History and files#File viewer|open file and draft]], [[Commit panel]] and pending operation independent per worktree. Share graph columns, date format, curves, row height and lane spacing across tabs.
+
+## Open or clone a repository
+
+Choose **+** beside the repository tabs. Both actions are also available when you close the last tab.
+
+- **Open repository…** uses a Git folder you already have. Select the folder and choose **Open**. If the same worktree is already open, **Switch to tab** takes you there with its draft intact.
+- **Clone repository…** starts with a remote URL. Choose the destination, check the full local path and select **Clone & open**. A successful clone opens in its own tab. If the folder already exists, open it or choose another name.
+
+![[Clone repository.png]]
+
+In the [offline mockup](../Prototype/LuXoGit.html), choose the HTTPS or SSH example for Beacon and try the folder name `Beacon-2`. The new tab starts on `main`, tracking `origin/main`. Close it and use **+ → Open repository…** to reopen `C:/Projects/Beacon-2`. All folders, remote addresses and Git actions are simulated. Reloading clears the sample clones.
+
+For the desktop client, use a native folder picker for local worktrees and allow a pasted remote URL and a chosen parent directory for cloning. Show the resolved destination, progress and cancellation. Keep the current tab open on errors. Real cloning and authentication remain future work in the [[Delivery plan]].
 
 ## Browse history
 
