@@ -1274,7 +1274,7 @@
   const row=id=>({id,ref:null});
   const here=()=>head?ref(head):row(detached);
   function resetSample(){
-    commits=data.map(([,subject,id,time],i)=>({id,subject,time,author:authors[i],files:examples[i],parents:(defs[i]||[i+1]).map(idAt),seed:i}));
+    commits=data.map(([,subject,id,time],i)=>({id,subject,time,author:authors[i],files:examples[i].map(f=>({...f})),parents:(defs[i]||[i+1]).map(idAt),seed:i}));
     refs=Object.create(null);
     data.forEach(([n,,id])=>{if(n)refs[n]=id});
     refs["origin/main"]=idAt(0);refs["v0.1.0"]=idAt(6);
