@@ -456,7 +456,13 @@
 #luxo-spacing .flex{justify-content:space-between;gap:8px;min-width:0}
 #luxo-spacing .repo-strip{background:#13161c;display:flex;align-items:center;gap:3px;padding:0 6px;min-height:36px;border-bottom:1px solid var(--thin);user-select:none}
 #luxo-spacing .cup{width:34px;height:34px;margin-right:4px}
-#luxo-spacing .repo-tabs{display:flex;align-items:stretch;min-width:0;gap:2px;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#435363 transparent}
+#luxo-spacing .repo-tabs{position:relative;display:flex;align-items:stretch;min-width:0;gap:2px;overflow-x:auto;scrollbar-width:thin;scrollbar-color:#435363 transparent}
+#luxo-spacing .repo-tabs .repo-tab [role="tab"]{cursor:grab;touch-action:none}
+#luxo-spacing .repo-tabs .repo-tab.moving{background:#263443;box-shadow:inset 0 2px var(--teal),0 0 10px #080f1c99;z-index:1}
+#luxo-spacing .tab-carrying,#luxo-spacing .tab-carrying *{user-select:none;cursor:grabbing!important}
+@media (prefers-reduced-motion:no-preference){
+  #luxo-spacing .tab-carrying .repo-tab:not(.moving){transition:transform 110ms ease-out}
+}
 #luxo-spacing .repo-tab{display:flex;align-items:center;flex:none;gap:2px;min-width:128px;max-width:215px;padding-right:6px;border-right:1px solid #2d343e;color:var(--soft)}
 #luxo-spacing .repo-tab.active{background:var(--bar);box-shadow:inset 0 2px var(--teal);color:var(--ink);border-color:transparent}
 #luxo-spacing .repo-tab [role="tab"]{display:flex;align-items:center;gap:8px;flex:1;min-height:36px;text-align:left;padding:7px 8px 7px 12px;color:inherit;font-weight:500;outline-offset:-3px}
@@ -676,6 +682,61 @@
 #luxo-spacing .changes .subtle{font-size:12px;border:1px solid #404c59;padding:7px 10px}
 #luxo-spacing .change-bar .cancel-op{color:#ffb6ac}
 #luxo-spacing .change-view{min-width:0;display:flex;flex-direction:column}
+#luxo-spacing .reading-file{position:relative;min-height:315px}
+#luxo-spacing .reading-file>[inert]{visibility:hidden}
+#luxo-spacing .file-view{
+  position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;
+  background:#161920;min-width:0;--line-size:23px;--paper-font:14px;
+}
+#luxo-spacing .file-title,#luxo-spacing .file-foot{display:flex;align-items:center;gap:9px;min-width:0;background:var(--sheet);flex-wrap:wrap}
+#luxo-spacing .file-title{padding:9px 12px;border-bottom:1px solid var(--thin);min-height:50px}
+#luxo-spacing .file-title h2{flex:1 1 125px;font-size:14px;min-width:0;display:flex;align-items:center;gap:7px}
+#luxo-spacing .file-title h2 svg{color:var(--blue);width:17px}
+#luxo-spacing .file-title .file-tools{display:flex;gap:4px;align-items:center;margin-left:auto}
+#luxo-spacing .file-title button{font-size:12px;padding:7px 10px}
+#luxo-spacing .file-title .write-copy{color:var(--teal);border:1px solid #41675f}
+#luxo-spacing .file-title .exit-file{padding:5px}
+#luxo-spacing .file-title .exit-file svg{width:17px;height:17px}
+#luxo-spacing .file-revision{display:flex;gap:7px;align-items:center;font-size:12px;color:var(--soft);min-width:0;max-width:100%}
+#luxo-spacing .file-revision .mono{color:#bbd7ec}
+#luxo-spacing .file-revision .on-branch{color:var(--teal);max-width:145px}
+#luxo-spacing .file-foot{border-top:1px solid var(--thin);padding:7px 13px;color:var(--soft);font-size:12px;gap:13px;font-variant-numeric:tabular-nums}
+#luxo-spacing .file-foot output{font-size:12px;color:var(--teal)}
+#luxo-spacing .file-foot output.unsaved{color:var(--amber)}
+#luxo-spacing .file-content{position:relative;flex:1;min-height:0;display:grid;grid-template-columns:52px minmax(0,1fr)}
+#luxo-spacing .file-numbers,#luxo-spacing .file-code{min-width:0;position:relative;overflow:hidden}
+#luxo-spacing .file-numbers{color:#8493a6;background:#171c24;border-right:1px solid var(--thin);user-select:none;padding-block:12px}
+#luxo-spacing .file-numbers div{font:12px/var(--line-size) Consolas,monospace;text-align:right;padding-right:12px;border-left:3px solid transparent}
+#luxo-spacing .file-numbers .edited{border-color:var(--green)}
+#luxo-spacing .file-numbers .at-line{color:var(--ink);background:#253141}
+#luxo-spacing .file-code pre,#luxo-spacing .file-code textarea{
+  position:absolute;inset:0;margin:0;padding:12px 15px;display:block;width:100%;height:100%;
+  font:var(--paper-font)/var(--line-size) Consolas,"Courier New",monospace;font-variant-ligatures:none;
+  tab-size:4;white-space:pre;letter-spacing:normal;word-spacing:normal;
+  border:0;border-radius:0;resize:none;background:transparent;overflow:auto;scrollbar-width:thin;
+}
+#luxo-spacing .file-code pre{overflow:hidden;pointer-events:none;color:#dae2ee}
+#luxo-spacing .file-code pre span{font:inherit}
+#luxo-spacing .file-code .kw{color:#73bdff}
+#luxo-spacing .file-code .str{color:#9edcb7}
+#luxo-spacing .file-code .num{color:#f2c583}
+#luxo-spacing .file-code .note{color:#879aaf}
+#luxo-spacing .file-code .fn{color:#dbbdff}
+#luxo-spacing .file-code textarea{color:transparent;caret-color:#e2edef;outline-offset:-1px;cursor:text}
+#luxo-spacing .file-code textarea::selection{background:#5298d357;color:transparent}
+#luxo-spacing .file-code textarea:focus-visible{outline:1px solid #48748a}
+@media (forced-colors:active){
+  #luxo-spacing .file-code pre{display:none}
+  #luxo-spacing .file-code textarea{color:CanvasText}
+}
+@container (max-width:760px){
+  #luxo-spacing .file-view{--paper-font:13px;--line-size:22px}
+  #luxo-spacing .file-title{padding:8px;gap:6px}
+  #luxo-spacing .file-content{grid-template-columns:37px minmax(0,1fr)}
+  #luxo-spacing .file-code pre,#luxo-spacing .file-code textarea{padding-inline:9px}
+  #luxo-spacing .file-foot{padding:6px 9px;gap:6px}
+  #luxo-spacing .file-foot .encoding{display:none}
+}
 #luxo-spacing .change-view .heading{padding:10px 15px;gap:9px;min-height:50px;border-bottom:1px solid var(--thin);flex-wrap:wrap}
 #luxo-spacing .change-view .patch{overflow:auto;max-height:calc(var(--deskH) - 62px);padding:0 0 10px;font:clamp(13px,1cqw,15px)/1.6 Consolas,monospace;scrollbar-width:thin}
 #luxo-spacing .change-view .diffline{grid-template-columns:38px 38px 26px minmax(0,1fr) 32px;width:100%;padding:2px 6px 2px 4px;font:inherit;line-height:1.55;border-radius:0;text-align:left;min-height:26px;align-items:start}
@@ -1421,7 +1482,8 @@
     review.hidden=true;review.innerHTML="";
   }
   function repoStatus(name){
-    const s=name===repoName?{pending,working}:sessions.get(name);
+    const s=name===repoName?{pending,working,viewer}:sessions.get(name);
+    if(s?.viewer?.editing&&s.viewer.box.value!==s.viewer.saved)return "Unsaved file";
     if(s?.pending)return s.pending.verb+" in progress";
     if(s?.working.length)return s.working.length+" changed file"+(s.working.length===1?"":"s");
     return "";
@@ -1436,7 +1498,7 @@
       const badge=status?'<span class="repo-status" aria-hidden="true">'+(status.endsWith("in progress")?"◆":"●")+'</span>':"";
       const menu=active&&!pending?btn("repo","⌄","repo","Repository menu"):"";
       return `<div class="repo-tab${active?" active":""}" role="presentation">
-        <button type="button" class="cursor-interaction" role="tab" data-act="tab:${name}" aria-selected="${active}" aria-label="${name}" data-tooltip="${label}" aria-description="${status}">${repoIcon}<span class="truncate">${name}</span>${badge}</button>
+        <button type="button" class="cursor-interaction" role="tab" data-act="tab:${name}" aria-selected="${active}" aria-label="${name}" data-tooltip="${label} · Drag to reorder" aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight" aria-description="${status}">${repoIcon}<span class="truncate">${name}</span>${badge}</button>
         ${menu}${btn("close-tab:"+name,"×","close-repo","Close "+name)}
       </div>`;
     }).join("");
@@ -1455,7 +1517,7 @@
   }
   function captureRepo(){
     sessions.set(repoName,{commits,refs,head,detached,focusId,fileIndex,closed,stashes,working,seq,scope,modeFiles,position,sideOn,sections,opUndo,
-      ordinary,pending,resolver,activeResolver,changes:!review.hidden,historyY:area.scrollTop,sidebarY:rail.scrollTop,
+      ordinary,pending,resolver,activeResolver,viewer,changes:!review.hidden,historyY:area.scrollTop,sidebarY:rail.scrollTop,
       diffY:get(".change-view .patch")?.scrollTop||0,editorY:get(".result-text")?.scrollTop||0,sourceY:get(".sourcecode")?.scrollTop||0});
   }
   function switchRepo(name){
@@ -1463,7 +1525,9 @@
     if(name&&!Object.hasOwn(repositories,name))return;
     if(!shade.hidden)return;
     cancelDrag();hideSettings();hidePop();lastTap=null;notice.hidden=true;clearTimeout(lastNotice);
+    parkViewer();
     if(repoName)captureRepo();
+    viewer=null;
     repoName=name;
     const saved=sessions.get(name);
     if(name&&!tabs.includes(name))tabs.push(name);
@@ -1493,6 +1557,7 @@
     if(saved){
       const patch=get(".change-view .patch"),editor=get(".result-text");
       if(patch)patch.scrollTop=saved.diffY;
+      if(saved.viewer){viewer=saved.viewer;mountViewer()}
       if(editor){editor.scrollTop=saved.editorY;all(".sourcecode").forEach(el=>el.scrollTop=saved.sourceY)}
     }
     renderTabs(true);
@@ -1508,9 +1573,45 @@
       n+(tabs.includes(n)?" · Open":sessions.has(n)?" · Resume":""),()=>switchRepo(n),"Folder"
     ]),el);
   }
+  function reorderTab(name,slot,keyboard=false){
+    const from=tabs.indexOf(name);
+    if(from<0||slot<0||slot>=tabs.length||slot===from)return;
+    tabs.splice(from,1);tabs.splice(slot,0,name);
+    renderTabs();
+    if(keyboard)get('[data-act="tab:'+name+'"]').focus();
+    get(".lx-announcement").textContent=name+" moved to position "+(slot+1)+" of "+tabs.length;
+  }
+  function positionTab(g){
+    const strip=tabList.getBoundingClientRect();
+    if(g.y<strip.top||g.y>strip.bottom||g.x<strip.left||g.x>strip.right){
+      g.slot=-1;
+      for(const tab of tabList.children)tab.style.transform="";
+      return;
+    }
+    if(g.x<strip.left+24)tabList.scrollLeft-=6;
+    if(g.x>strip.right-24)tabList.scrollLeft+=6;
+    const x=g.x-strip.left+tabList.scrollLeft;
+    const delta=x-g.start;
+    const width=g.tab.offsetWidth+parseFloat(getComputedStyle(tabList).columnGap);
+    const from=tabs.indexOf(g.name),items=Array.from(tabList.children);
+    // Measure the unchanged layout so displaced tabs cannot trigger a second swap.
+    g.slot=items.filter((t,i)=>i!==from&&x>t.offsetLeft+t.firstElementChild.offsetWidth/2+(i<from?12:-12)).length;
+    items.forEach((tab,i)=>{
+      const shift=i===from?delta:i<from&&i>=g.slot?width:i>from&&i<=g.slot?-width:0;
+      tab.style.transform="translateX("+shift+"px)";
+    });
+  }
+  function followTab(){
+    if(!gesture?.tab||!gesture.dragging)return;
+    positionTab(gesture);
+    scrollLoop=requestAnimationFrame(followTab);
+  }
   tabList.addEventListener("keydown",ev=>{
     if(!ev.target.matches('[role="tab"]'))return;
     const name=ev.target.getAttribute("aria-label"),i=tabs.indexOf(name);
+    if(ev.shiftKey&&["ArrowRight","ArrowLeft"].includes(ev.key)){
+      ev.preventDefault();reorderTab(name,i+(ev.key==="ArrowRight"?1:-1),true);return;
+    }
     if(ev.key==="Delete"){ev.preventDefault();closeRepo(name);return}
     if(!["ArrowRight","ArrowLeft","Home","End"].includes(ev.key))return;
     ev.preventDefault();
@@ -1745,6 +1846,13 @@
         part.map((r,k)=>line(r,start+k)).join("");
     }).join("");
   }
+  function pruneCleanFiles(){
+    if(pending)return;
+    for(let i=working.length-1;i>=0;i--){
+      const f=working[i];
+      if(f.old===f.newText&&!partial(f))working.splice(i,1);
+    }
+  }
   function changePatch(kind,number){
     const state=changeSet(),f=state.files[state.active],{indexSide}=state;
     if(!f||f.conflict&&!f.draft)return;
@@ -1758,6 +1866,7 @@
     }).map(r=>r.value).join(nl);
     const y=get(".change-view .patch").scrollTop;
     putIndex(f,next);
+    if(!pending&&f.old===f.newText&&!partial(f)){pruneCleanFiles();showChanges();return}
     state.indexSide=inGroup(f,indexSide)?indexSide:!indexSide;
     revealPath(state,f,!indexSide);
     renderChanges();
@@ -1777,7 +1886,7 @@
     review.hidden=true;review.innerHTML="";smallRail=false;
     updateSidebar();shells();draw();
   }
-  function renderChanges(){
+  function renderChanges(diffOnly=false){
     if(review.hidden)return;
     const state=changeSet(),{files,summary,description}=state;
     const tree=modeFiles==="tree",op=pending;
@@ -1808,7 +1917,7 @@
           const title=tree?f.path.split("/").pop():f.path;
           const active=selectedFile===f&&state.indexSide===staged;
           rows+='<div class="file-row'+(active?" selected":"")+'"'+(blocked?"":' data-drag="'+i+'"')+'>'+
-            btn("review:"+i,'<span class="letter '+(symbol==="A"?"add":"mod")+'">'+symbol+'</span><span class="truncate">'+esc(title)+'</span>'+(partial(f)?'<span class="partial">Partial</span>':""),"path-button"+(dir?" nested":""),f.path+(partial(f)?" · Partially staged":""))+
+            btn("review:"+i,'<span class="letter '+(symbol==="A"?"add":"mod")+'">'+symbol+'</span><span class="truncate">'+esc(title)+'</span>'+(partial(f)?'<span class="partial">Partial</span>':""),"path-button"+(dir?" nested":""),f.path+(partial(f)?" · Partially staged":"")+" · Double-click or press Enter to open")+
             btn((blocked?"resolve:":staged?"unstage:":"stage:")+i,action,"move"+(staged?"":" stage"),action+" "+f.path)+'</div>';
         }
       }
@@ -1824,6 +1933,14 @@
         ${f.conflict?btn("resolve:"+state.active,f.draft?"Edit result":"Resolve","subtle"):""}</div>
       <div class="patch">${f.conflict&&!f.draft?'<div class="empty">Resolve this conflict to review the result.</div>':reviewDiff(shown,indexSide)}</div>`:
       '<div class="empty"><h2>Working tree clean</h2><div class="btnrow">'+(repoName==="Folio"?btn("try-staging","Try partial staging","subtle"):"")+btn("pop","Open stashes","subtle")+'</div></div>';
+    if(diffOnly){
+      get(".change-view").innerHTML=diff;
+      for(const row of all(".change-group .file-row")){
+        const side=row.closest(".change-group").dataset.side==="index";
+        row.classList.toggle("selected",side===indexSide&&row.querySelector(".path-button").dataset.act==="review:"+state.active);
+      }
+      return;
+    }
     const commitLabel=!op?"Commit":op.kind==="pick"?"Continue cherry-pick":op.kind==="rebase"?"Continue rebase":op.kind==="squash"?"Create squash commit":"Finish merge";
     review.innerHTML=`<div class="change-bar">
         <h2>${icon("Branch")}${esc(label)}</h2><span class="mono">${parents}</span>
@@ -1869,6 +1986,9 @@
     });
     if(index!==null)state.active=index;
     state.indexSide=staged;
+    const count=working.length;
+    pruneCleanFiles();
+    if(count!==working.length)updateSidebar();
     renderChanges();
     get(".selected .move")?.focus({preventScroll:true});
   }
@@ -2150,6 +2270,164 @@
     setDraft(original.slice(),{start:0,end:0});
     get(".pick-line")?.focus({preventScroll:true});
   }
+  // A file viewer belongs to its repository. Switching tabs parks the live editor
+  // so its native selection and undo stack survive the round trip.
+  let viewer=null;
+  const fileDirty=()=>!!viewer&&viewer.editing&&viewer.box.value!==viewer.saved;
+  const fileButtons='.inspector [data-act^="file:"],.sheet [data-act^="file:"],.file-row .path-button';
+  function mountViewer(){
+    if(!viewer)return;
+    const host=viewer.history?historyPane:get(".change-view");
+    if(!host)return;
+    host.classList.add("reading-file");
+    for(const child of host.children)if(child!==viewer.el)child.inert=true;
+    host.append(viewer.el);
+    viewer.box.scrollTop=viewer.y;viewer.box.scrollLeft=viewer.x;
+    viewer.refresh();
+  }
+  function parkViewer(){
+    if(!viewer)return;
+    const host=viewer.el.parentElement;
+    viewer.y=viewer.box.scrollTop;viewer.x=viewer.box.scrollLeft;
+    viewer.el.remove();
+    if(host){
+      host.classList.remove("reading-file");
+      for(const child of host.children)child.inert=false;
+    }
+  }
+  function exitFile(restore=true){
+    if(!viewer)return;
+    const {history}=viewer;
+    parkViewer();viewer=null;renderTabs();
+    if(restore)get(history?'.inspector .file.mark':'.change-group .selected .path-button')?.focus({preventScroll:true});
+  }
+  function requestFileClose(){
+    if(!fileDirty()){exitFile();return}
+    const current=viewer;
+    dialog("Save changes to "+current.path+"?",
+      "<p>The working copy on "+esc(headText())+" has unsaved edits. Saving keeps your staged changes intact.</p>",
+      [["Keep editing",()=>{closeDialog();current.box.focus()}],
+       ["Discard edits",()=>{closeDialog();exitFile()}],
+       ["Save and close",()=>{closeDialog();if(saveFile())exitFile()}]]);
+  }
+  function fileText(path){
+    const changed=working.find(f=>f.path===path);
+    return changed?changed.newText:snapshot(headId()).get(path);
+  }
+  function saveFile(){
+    if(!viewer?.editing||pending)return false;
+    const {path,box,base,original}=viewer;
+    if(base!==headId()||fileText(path)!==original){
+      dialog("Working copy changed","<p>Keep this draft open and copy your edits before reloading the file.</p>",[["Keep editing",closeDialog]]);
+      return false;
+    }
+    if(!fileDirty())return true;
+    const current=working.find(f=>f.path===path);
+    const f=current||file(path,original??"",box.value);
+    const stagedText=indexed(f);
+    checkpoint();
+    f.newText=box.value;
+    putIndex(f,stagedText);
+    if(!current)working.push(f);
+    pruneCleanFiles();
+    ordinary.active=Math.max(0,working.indexOf(f));ordinary.indexSide=false;
+    revealPath(ordinary,f,false);
+    viewer.original=fileText(path);
+    viewer.saved=box.value;
+    parkViewer();updateSidebar();renderChanges();mountViewer();
+    viewer.box.focus({preventScroll:true});
+    viewer.status.textContent="Saved to working copy";
+    return true;
+  }
+  function colorText(text){
+    const pattern=/(\/\/[^\r\n]*|#[^\r\n]*)|("(?:[^"\\\r\n]|\\.)*"|'[^'\r\n]*')|\b(fn|pub|mod|mut|struct|impl|const|let|use|if|else|match|return|for|in|true|false|self|as|enum|type|async|await)\b|\b(\d+(?:\.\d+)?)\b|(\b[a-zA-Z_]\w*)(?=\()/g;
+    let html="",end=0;
+    for(const m of text.matchAll(pattern)){
+      const style=m[1]?"note":m[2]?"str":m[3]?"kw":m[4]?"num":"fn";
+      html+=esc(text.slice(end,m.index))+'<span class="'+style+'">'+esc(m[0])+"</span>";
+      end=m.index+m[0].length;
+    }
+    return html+esc(text.slice(end));
+  }
+  function openFile(history,editing=false){
+    const state=changeSet(),f=history?record(focusId).files[fileIndex]:state.files[state.active];
+    if(!f)return;
+    if(!history&&f.conflict&&!f.draft){openResolver(state.active);return}
+    if(viewer)exitFile(false);
+    hideSettings();hidePop();notice.hidden=true;lastTap=null;
+    const {path}=f,indexView=!history&&state.indexSide;
+    const original=fileText(path),fresh=original===undefined;
+    const canEdit=!pending;
+    editing=canEdit&&(editing||(!history&&!indexView));
+    const value=editing?(original??f.newText):indexView?indexed(f):f.newText;
+    const el=document.createElement("section");el.className="file-view";el.setAttribute("aria-label","File viewer");
+    const language=({rs:"Rust",css:"CSS",toml:"TOML",md:"Markdown"})[path.split(".").pop()]||"Text";
+    const source=editing?'<span class="truncate on-branch">'+esc(headText())+'</span> · Working copy':
+      history?'Commit <span class="mono">'+focusId+'</span>':indexView?"Staged snapshot":"Saved result";
+    const editAction=editing?btn("save-file","Save","primary"):
+      canEdit?btn("edit-file",fresh?"Create working copy":"Edit working copy","write-copy"):
+      !history&&f.conflict?btn("resolve:"+state.active,"Edit result","write-copy"):"";
+    el.innerHTML='<div class="file-title"><h2>'+icon("Changes")+'<span class="truncate" data-tooltip="'+esc(path)+'">'+esc(path)+'</span></h2>'+
+      '<span class="file-revision">'+source+'</span><div class="file-tools">'+editAction+btn("exit-file",icon("Close"),"exit-file","Close file")+'</div></div>'+
+      '<div class="file-content"><div class="file-numbers" aria-hidden="true"></div><div class="file-code"><pre aria-hidden="true"></pre>'+
+      '<textarea aria-label="File contents" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="off"></textarea></div></div>'+
+      '<div class="file-foot"><output aria-live="polite"></output><span class="space caret"></span><span class="encoding">UTF-8 · LF</span><span>'+language+'</span></div>';
+    const part=s=>el.querySelector(s),box=part("textarea"),ink=part("pre"),nums=part(".file-numbers"),status=part("output");
+    const saveButton=part('[data-act="save-file"]');
+    box.readOnly=!editing;box.value=value;
+    let activeLine=null;
+    function scroll(){
+      nums.scrollTop=box.scrollTop;ink.scrollTop=box.scrollTop;ink.scrollLeft=box.scrollLeft;
+    }
+    function cursor(){
+      const left=box.value.slice(0,box.selectionDirection==="backward"?box.selectionStart:box.selectionEnd);
+      const n=left.split(nl).length;
+      activeLine?.classList.remove("at-line");activeLine=nums.children[n-1];activeLine?.classList.add("at-line");
+      part(".caret").textContent="Ln "+n+", Col "+(left.length-left.lastIndexOf(nl));
+    }
+    function refresh(){
+      if(viewer?.el!==el)return;
+      const dirty=fileDirty(),rows=box.value.split(nl);
+      if(saveButton)saveButton.disabled=!dirty;
+      status.classList.toggle("unsaved",dirty);
+      status.textContent=dirty?"Unsaved changes":editing?"Working copy":"Read only";
+      ink.innerHTML=colorText(box.value)+nl;
+      const same=dirty?new Set(matches(viewer.saved.split(nl),rows).map(pair=>pair[1])):null;
+      nums.innerHTML=rows.map((r,i)=>'<div class="'+(!same||same.has(i)?"":"edited")+'">'+(i+1)+'</div>').join("");
+      cursor();scroll();
+    }
+    viewer={el,box,history,editing,path,saved:editing&&fresh?"":value,base:headId(),original,status,refresh,x:0,y:0};
+    box.oninput=()=>{const wasDirty=status.classList.contains("unsaved");refresh();if(wasDirty!==fileDirty())renderTabs()};
+    box.onscroll=scroll;
+    for(const event of ["click","keyup","select","selectionchange"])box.addEventListener(event,cursor);
+    mountViewer();box.setSelectionRange(0,0);box.focus({preventScroll:true});renderTabs();
+  }
+  function openFileRow(button){
+    if(fileDirty()){requestFileClose();return}
+    const index=Number(button.dataset.act.split(":")[1]);
+    if(button.classList.contains("path-button")){
+      changeSet().active=index;changeSet().indexSide=button.closest(".change-group").dataset.side==="index";
+      openFile(false);
+    }else{
+      fileIndex=index;
+      if(expanded)closeDialog();
+      openFile(true);
+    }
+  }
+  const filePatch=f=>'<div class="heading"><strong class="truncate">'+esc(f.path)+'</strong>'+stats(f)+'</div>'+patch(f);
+  function previewFile(index){
+    fileIndex=index;
+    const f=record(focusId).files[index];
+    for(const row of all('.inspector .file,.sheet [data-act^="file:"]')){
+      row.classList.toggle(row.closest(".sheet")?"add":"mark",row.dataset.act==="file:"+index);
+    }
+    const pane=get(".inspector .patch");
+    pane.innerHTML=filePatch(f);pane.scrollTop=0;
+    if(expanded){
+      get(".sheet h3").textContent=f.path;
+      get(".sheet .patch").innerHTML=patch(f);get(".sheet .patch").scrollTop=0;
+    }
+  }
   function inspector(){
     const r=record(focusId);if(!r)return;
     const paths=r.files,activeFile=paths[fileIndex]||paths[0],isTree=modeFiles==="tree";
@@ -2160,7 +2438,7 @@
         folder=dir;files+=btn("folder:"+dir,(closed.has(dir)?"›":"⌄")+icon("Folder")+esc(dir),"folder");
       }
       if(isTree&&closed.has(dir))return;
-      files+=btn("file:"+i,icon("Changes")+'<span class="truncate">'+esc(isTree?f.path.split("/").pop():f.path)+'</span><span class="space '+(f.old?"mod":"add")+'">'+(f.old?"M":"A")+'</span>',"file"+(isTree?" nested":"")+(i===fileIndex?" mark":""),f.path);
+      files+=btn("file:"+i,icon("Changes")+'<span class="truncate">'+esc(isTree?f.path.split("/").pop():f.path)+'</span><span class="space '+(f.old?"mod":"add")+'">'+(f.old?"M":"A")+'</span>',"file"+(isTree?" nested":"")+(i===fileIndex?" mark":""),f.path+" · Double-click or press Enter to open");
     });
     detail.innerHTML=`<div class="metadata">
       <div class="heading">Commit<span class="mono">${r.id}</span>${btn("copy:"+r.id,icon("Copy"),"","Copy short ID")}${btn("actions:"+r.id,icon("More"),"space","Commit actions")}${btn("close-inspect",icon("Close"),"","Close details")}</div>
@@ -2168,7 +2446,7 @@
       <span class="muted">${r.parents.length>1?"Parents":r.parents.length?"Parent":"Initial commit"} </span>${r.parents.map(p=>btn("jump:"+p,p,"parent")).join(" ")}
       </div><div class="files"><div class="heading"><strong>${paths.length} file${paths.length===1?"":"s"} changed</strong>
       ${btn("tree",icon("Tree"),"space"+(isTree?" mark":""),"Tree") }${btn("list",icon("List"),isTree?"":"mark","List") }${btn("expand",icon("Expand"),"",expanded?"Restore workspace":"Expand files")}</div>
-      ${files}</div><div class="patch">${activeFile?`<div class="heading"><strong class="truncate">${esc(activeFile.path)}</strong>${stats(activeFile)}</div>${patch(activeFile)}`:'<div class="empty">No file changes</div>'}</div>`;
+      ${files}</div><div class="patch">${activeFile?filePatch(activeFile):'<div class="empty">No file changes</div>'}</div>`;
   }
   function shells(){
     const off=isSmall()?!smallRail:!sideOn;
@@ -2257,7 +2535,7 @@
   }
   function closeDialog(){
     shade.hidden=true;expanded=false;sheet.innerHTML="";
-    get('[data-id="'+focusId+'"] .lx-subject')?.focus({preventScroll:true});
+    (viewer?.box||get('[data-id="'+focusId+'"] .lx-subject'))?.focus({preventScroll:true});
   }
   function dialog(title,content,actions=[],kicker=repoName+" · Simulation"){
     hidePop();hideSettings();notice.hidden=true;
@@ -2461,6 +2739,11 @@
     if(g.dragging){ignoreClick=true;setTimeout(()=>{ignoreClick=false},100)}
     if(panel.hasPointerCapture(g.pid))panel.releasePointerCapture(g.pid);
     ghost.hidden=true;panel.classList.remove("carrying","file-carrying");removeHighlights();
+    if(g.tab){
+      panel.classList.remove("tab-carrying");
+      g.tab.classList.remove("moving");
+      for(const tab of tabList.children)tab.style.transform="";
+    }
     if(g.fileRow){
       g.fileRow.classList.remove("dragging");
       g.targetGroup.classList.remove("drop-ready","drop-over");
@@ -2498,6 +2781,13 @@
       if(!controls.contains(e.target)&&!editor.contains(e.target)&&!e.target.closest(".lx-date-button,#lx-date-choices"))hideSettings();
     }
     if(!panel.contains(e.target)||e.button!==0||!e.isPrimary||!shade.hidden)return;
+    const tabButton=e.target.closest('.repo-tab [role="tab"]');
+    if(tabButton&&tabs.length>1){
+      gesture={tab:tabButton.parentElement,name:tabButton.getAttribute("aria-label"),pid:e.pointerId,
+        start:e.clientX-tabList.getBoundingClientRect().left+tabList.scrollLeft,ox:e.clientX,oy:e.clientY,dragging:false};
+      return;
+    }
+    if(viewer)return;
     const fileRow=e.target.closest(".file-row[data-drag]");
     if(fileRow&&!e.target.closest(".move")){
       const staging=fileRow.closest(".change-group").dataset.side==="work";
@@ -2522,7 +2812,12 @@
     if(g.dragging){if(g.fileRow)followFile();return}
     if(Math.hypot(g.x-g.ox,g.y-g.oy)<5)return;
     clearTimeout(g.press);g.dragging=true;lastTap=null;notice.hidden=true;
-    panel.setPointerCapture(g.pid);ghost.hidden=false;
+    panel.setPointerCapture(g.pid);
+    if(g.tab){
+      panel.classList.add("tab-carrying");g.tab.classList.add("moving");
+      followTab();return;
+    }
+    ghost.hidden=false;
     if(g.fileRow){
       panel.classList.add("file-carrying");
       g.fileRow.classList.add("dragging");g.targetGroup.classList.add("drop-ready");
@@ -2533,6 +2828,10 @@
   document.addEventListener("pointerup",e=>{
     if(!gesture||gesture.pid!==e.pointerId)return;
     const g=gesture,at={x:e.clientX,y:e.clientY},point=document.elementFromPoint(at.x,at.y);
+    if(g.tab&&g.dragging){
+      e.preventDefault();g.x=e.clientX;g.y=e.clientY;positionTab(g);
+      cancelDrag();reorderTab(g.name,g.slot);return;
+    }
     cancelDrag();
     if(!g.dragging)return;
     e.preventDefault();
@@ -2543,7 +2842,7 @@
     const to=objectAt(point);if(to)pair(g.from,to,at);
   });
   document.addEventListener("keydown",ev=>{
-    if(gesture?.fileRow&&ev.key==="Escape"){ev.preventDefault();cancelDrag()}
+    if((gesture?.fileRow||gesture?.tab)&&ev.key==="Escape"){ev.preventDefault();cancelDrag()}
   },true);
   panel.addEventListener("dragstart",e=>e.preventDefault());
   document.addEventListener("pointercancel",cancelDrag);
@@ -2551,15 +2850,29 @@
   stage.addEventListener("contextmenu",e=>{
     const o=objectAt(e.target);if(!o)return;
     e.preventDefault();cancelDrag();lastTap=null;
+    if(fileDirty()){requestFileClose();return}
+    if(viewer)exitFile(false);
     context(o,e.clientX||e.clientY?{x:e.clientX,y:e.clientY}:pointFor(e.target));
   });
   stage.addEventListener("dblclick",e=>{
+    const button=e.target.closest(fileButtons);
+    if(button&&(shade.hidden||button.closest(".sheet"))){
+      e.preventDefault();openFileRow(button);return;
+    }
     const o=objectAt(e.target);
     if(o?.ref&&!e.target.closest(".branchpick")&&lastTap)activate(o.ref);
     lastTap=null;
   });
   stage.addEventListener("keydown",ev=>{
     if(ev.defaultPrevented)return;
+    if(viewer&&shade.hidden&&(ev.ctrlKey||ev.metaKey)&&ev.key.toLowerCase()==="s"){
+      ev.preventDefault();if(viewer.editing)saveFile();return;
+    }
+    if(ev.key==="Enter"&&ev.target.matches(fileButtons)&&(shade.hidden||ev.target.closest(".sheet"))){
+      ev.preventDefault();
+      if(fileDirty()){requestFileClose();return}
+      ev.target.click();openFileRow(ev.target);return;
+    }
     if(activeResolver&&shade.hidden&&pop.hidden){
       if(ev.target.closest(".repo-strip"))return;
       if(ev.key==="Escape"){ev.preventDefault();activeResolver.abort()}
@@ -2572,6 +2885,7 @@
       else if(!shade.hidden)closeDialog();
       else if(!pop.hidden)hidePop(true);
       else if(!settings.hidden)showLayout();
+      else if(viewer)requestFileClose();
       else if(!review.hidden)showHistory();
       else if(repoName&&position!=="hidden"){position="hidden";shells();draw()}
       return;
@@ -2593,6 +2907,11 @@
         ev.preventDefault();items[ev.key==="Home"?0:ev.key==="End"?items.length-1:(i+(ev.key==="ArrowDown"?1:-1)+items.length)%items.length].focus({preventScroll:true});
       }else if(ev.key==="Tab")hidePop();
       return;
+    }
+    if(viewer){
+      if(!o||!["Enter","ContextMenu","F10"].includes(ev.key))return;
+      if(fileDirty()){ev.preventDefault();requestFileClose();return}
+      exitFile(false);
     }
     if(o&&(ev.key==="ContextMenu"||ev.shiftKey&&ev.key==="F10")){
       ev.preventDefault();context(o,pointFor(ev.target));return;
@@ -2682,7 +3001,10 @@
       case "jump":select(arg);break;
       case "folder":closed.has(arg)?closed.delete(arg):closed.add(arg);inspector();break;
       case "list":case "tree":modeFiles=key;inspector();renderChanges();if(expanded)expandFiles();break;
-      case "file":fileIndex=Number(arg);inspector();if(expanded)expandFiles();break;
+      case "file":previewFile(Number(arg));break;
+      case "edit-file":openFile(viewer.history,true);break;
+      case "save-file":saveFile();break;
+      case "exit-file":requestFileClose();break;
       case "expand":expandFiles();break;
       case "close-inspect":position="hidden";shells();draw();break;
       case "others":showPopup("Refs at "+arg,entries().filter(n=>refs[n]===arg).map(n=>[n,()=>context(ref(n),pointFor(el))]),el);break;
@@ -2697,14 +3019,14 @@
       case "pull":case "push":sync(key==="push");break;
       case "changes":showChanges();break;
       case "try-staging":tryStaging();break;
-      case "review":changeSet().active=Number(arg);changeSet().indexSide=el.closest(".change-group").dataset.side==="index";renderChanges();get(".selected .path-button")?.focus({preventScroll:true});break;
+      case "review":changeSet().active=Number(arg);changeSet().indexSide=el.closest(".change-group").dataset.side==="index";renderChanges(true);get(".selected .path-button")?.focus({preventScroll:true});break;
       case "hunk":case "line":changePatch(key,Number(arg));break;
       case "fold":{
         const {folded}=changeSet();
         if(folded.has(arg))folded.delete(arg);else folded.add(arg);
         renderChanges();break;
       }
-      case "resolve":openResolver(Number(arg));break;
+      case "resolve":exitFile(false);openResolver(Number(arg));break;
       case "stage":case "unstage":moveFiles(Number(arg),key==="stage");break;
       case "stage-all":case "unstage-all":moveFiles(null,key==="stage-all");break;
       case "finish":finishReview();break;
@@ -2729,6 +3051,11 @@
     }
     if(ev.target===shade){closeDialog();return}
     const el=ev.target.closest("[data-act]");
+    if(viewer&&shade.hidden&&(el||objectAt(ev.target))&&!ev.target.closest(".file-view")&&
+       (!ev.target.closest(".repo-strip")||el?.dataset.act==="repo")){
+      if(fileDirty()){requestFileClose();return}
+      exitFile(false);
+    }
     if(el){lastTap=null;handle(el.dataset.act,el);return}
     const o=objectAt(ev.target);if(!o||!shade.hidden||!pop.hidden)return;
     const now=performance.now();

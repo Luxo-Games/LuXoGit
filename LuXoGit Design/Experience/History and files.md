@@ -26,6 +26,21 @@ Use **Layout → [[Workspace layouts#Commit row height|Commit row height]]** to 
 
 Use cup green for the checked-out line, rim blue for the incoming line and leaf lime for another lane. Follow the [[Visual identity|cup palette]] across the preview and conflict editor. Pair each color with text, a symbol or a line style. Keep a separate focus outline. When motion is reduced, update the graph in place without animated transitions.
 
+## File viewer
+
+Single-click a file for its diff. **Double-click the filename** or press **Enter** to read the entire file over the graph. This works in Tree, List and expanded files. The sidebar and inspector stay available. Close with **×** or **Escape** to reveal the same commit and scroll position.
+
+Try [Folio](../Prototype/LuXoGit.html). Double-click `toolbar.toml` in the right pane. Commit `afef898` contains **Share**. Choose **Edit working copy** and the header switches to `main`, where the file contains **Print**. The selected commit stays intact. If the file is absent on the current branch, **Create working copy** starts a draft from the selected version.
+
+| Opened from | File shown | How to edit |
+| --- | --- | --- |
+| History | Snapshot at the selected commit | Choose **Edit working copy** on the checked-out branch. |
+| Staged | Snapshot in the index, including partial selections | Choose **Edit working copy** to see the file with all local edits. |
+| Unstaged | Current working copy | Start typing directly. |
+| Unresolved conflict | Both inputs and the editable result | Use the [[Conflict editor]] to save the result. |
+
+**Save** or **Ctrl+S** (**Cmd+S** on macOS) updates only the working copy. Review the new diff in the [[Commit panel]]. Previously staged lines stay staged. If you close a file with unsaved edits, choose **Keep editing**, **Discard edits** or **Save and close**. Switching [[Workspace layouts#Repository tabs|repository tabs]] preserves the draft. Reloading the browser resets all sample files and drafts.
+
 ## Reading the author column
 
 **Leo Rossi** appears beside “Show Share in the toolbar” and in its inspector. The portrait follows the author even when several people commit to the same branch. **AP** shows how Alex Park appears without a cached image. Open [[Graph columns]] to change the author display or move this column next to the lanes.

@@ -99,6 +99,9 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | R2 | Partially stage a file and write a summary. Switch tabs, check out another branch there and return. | Staged and unstaged diffs, summary, selected file and branch are unchanged in the first tab. |
 | R3 | Type into a conflict draft. Complete a clean merge in another tab. Return to the draft and undo an edit. Close and reopen the first tab. | The original merge remains pending with its own inputs and undo history. Its branch is unchanged. The other tab shows the completed merge. |
 | R4 | Open more repositories than fit, then close the active tab and the remaining tabs. | The selected tab scrolls into view. Closing the active tab focuses a neighbor. Closing the last tab opens the picker. |
+| R5 | Drag an inactive tab past two neighbors. Move the active tab with Shift+Left. Cancel a drag with Escape and another by dropping outside the strip. | The order changes only on a valid drop or keyboard move. The active repository and its drafts stay in place. |
+| R6 | Select Folio commit `afef898`. Double-click `toolbar.toml`, edit the working copy and switch tabs. Return and press Escape. Repeat using Enter in List. | The read-only commit shows Share. The editable file on main starts with Print. The draft survives switching tabs. Closing offers save, discard or continued editing. |
+| R7 | Partially stage a file. Open it from Unstaged and save an edit. Open it from Staged, then choose Edit working copy. | The staged snapshot is byte-for-byte unchanged. Only the working copy includes the new edit. The commit message and selection survive. |
 
 ## Evidence to retain
 

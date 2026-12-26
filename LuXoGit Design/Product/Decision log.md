@@ -39,6 +39,8 @@ tags:
 | D26 | Stage and unstage by dragging a file or choosing a hunk or line in the diff. | Show partially staged files in both lists in the [[Commit panel]]. Preserve unstaged edits when committing. |
 | D27 | Complete a clean merge on the initial confirmation. | Retain the [[Merge preview]] and skip the additional commit step for clean merges. A conflict still pauses for D25. |
 | D28 | Give each open repository its own tab above the toolbar. | Preserve selection, staged changes and unsaved drafts across [[Workspace layouts#Repository tabs]]. Bind every operation to its original worktree. |
+| D29 | Drag repository tabs to reorder them. | Keep the active repository selected. Support Shift+Left and Shift+Right in [[Workspace layouts#Repository tabs]]. |
+| D30 | Double-click a file to open the full text over history or the diff. | The [[History and files#File viewer]] edits the working copy and preserves committed and staged snapshots. |
 
 ## Proposed defaults
 

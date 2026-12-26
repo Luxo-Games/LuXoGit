@@ -10,6 +10,8 @@ Open **Changes** from the sidebar to prepare a commit. Saving a conflict result 
 
 ![[Commit panel.png]]
 
+Single-click a filename for the diff. Double-click an **Unstaged** file to edit the full working copy in the [[History and files#File viewer|file viewer]]. Double-click **Staged** to inspect the exact contents prepared for the commit.
+
 ## Stage a file, hunk or line
 
 Open the [partial staging example](../Prototype/LuXoGit.html#stage) or choose **More → Try partial staging…**. The first file contains two changes to the toolbar and its shortcuts. The documentation is already staged.
