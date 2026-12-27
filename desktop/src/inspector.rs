@@ -55,6 +55,8 @@ pub struct FileView {
     enter: bool,
     list: ListState,
     is_commit: bool,
+    preview_history: bool,
+    preview_width: Option<f32>,
 }
 
 impl Inspector {
@@ -390,6 +392,8 @@ impl FileView {
             enter: false,
             list: ListState::default(),
             is_commit: false,
+            preview_history: true,
+            preview_width: None,
         }
     }
 
@@ -420,14 +424,6 @@ impl FileView {
         beside: bool,
         view: View,
     ) -> Option<View> {
-        let id = self.id();
-        let files = self.files.show(ui)?;
-        if files.is_empty() {
-            ui.centered_and_justified(|ui| {
-                ui.colored_label(MUTED, "No changes in this comparison.")
-            });
-            return None;
-        }
         let area = ui.available_rect_before_wrap();
         let beside = beside || area.width() < 530.0;
         let (paths, diff) = if beside {
@@ -448,7 +444,100 @@ impl FileView {
             };
             split(ui, "File list width", area, Side::Left, width, 252.0, 278.0)
         };
+        self.sections(ui, prefs, view, beside, paths, Some(diff))
+    }
+
+    /// The branch diagram and its selected patch share a pane. Keeping both
+    /// in this view preserves the file selection and both scroll positions.
+    pub(crate) fn preview(
+        &mut self,
+        ui: &mut Ui,
+        prefs: &mut Preferences,
+        heading: &str,
+        history: impl FnOnce(&mut Ui),
+    ) {
+        let area = ui.available_rect_before_wrap();
+        let stacked = area.width() < 560.0;
+        let (paths, main) = if stacked {
+            split(
+                ui,
+                "File list height",
+                area,
+                Side::Top,
+                &mut prefs.files_height,
+                118.0,
+                140.0,
+            )
+        } else {
+            // Follow window size until the user drags this divider.
+            let initial = self
+                .preview_width
+                .unwrap_or_else(|| (area.width() * 0.43).round());
+            let mut width = initial;
+            let (plot, files) = split(
+                ui,
+                "Preview file list width",
+                area,
+                Side::Right,
+                &mut width,
+                254.0,
+                285.0,
+            );
+            if width != initial {
+                self.preview_width = Some(width);
+            }
+            (files, plot)
+        };
+        let mut panel = pane(ui, main, "history or diff");
+        let (header, rest) = main.split_top_bottom_at_y(main.top() + 38.0);
+        let mut title = pane(&mut panel, header.shrink2(vec2(4.0, 0.0)), "history title");
+        title.horizontal_centered(|ui| {
+            if self.preview_history {
+                ui.label(RichText::new(heading).font(bold(17.5)).color(INK));
+            }
+            if self.patch.is_some() {
+                let label = if self.preview_history {
+                    "Show diff"
+                } else {
+                    "‹ Back to history diagram"
+                };
+                if ui.button(RichText::new(label).color(TEAL)).clicked() {
+                    self.preview_history = !self.preview_history;
+                    ui.ctx().request_repaint();
+                }
+            }
+        });
+        if self.preview_history {
+            history(&mut pane(&mut panel, rest, "diagram"));
+        }
+        self.sections(
+            ui,
+            prefs,
+            View::Files,
+            stacked,
+            paths,
+            (!self.preview_history).then_some(rest),
+        );
+    }
+
+    fn sections(
+        &mut self,
+        ui: &mut Ui,
+        prefs: &mut Preferences,
+        view: View,
+        beside: bool,
+        paths: Rect,
+        diff: Option<Rect>,
+    ) -> Option<View> {
+        let id = self.id();
         let mut list_ui = pane(ui, paths.shrink2(vec2(10.0, 0.0)), "files");
+        let files = self.files.show(&mut list_ui)?;
+        if files.is_empty() {
+            list_ui.centered_and_justified(|ui| {
+                ui.colored_label(MUTED, "No changes in this comparison.")
+            });
+            return None;
+        }
         let mut list = List {
             id,
             files,
@@ -478,6 +567,10 @@ impl FileView {
             .list
             .show(&mut list_ui, &mut list, &self.repo, &self.range);
         if let Some(index) = result.clicked {
+            if self.preview_history && !self.is_commit {
+                self.preview_history = false;
+                ui.ctx().request_repaint();
+            }
             if result.open {
                 self.open_file = Some(index);
             }
@@ -492,7 +585,7 @@ impl FileView {
                 ));
             }
         }
-        let mut diff_ui = pane(ui, diff, "patch");
+        let mut diff_ui = pane(ui, diff?, "patch");
         match &mut self.patch {
             None => file_summary(&mut diff_ui, files),
             Some(_) if result.hidden && result.clicked.is_none() => {

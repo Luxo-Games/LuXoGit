@@ -51,7 +51,9 @@ fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, re
     let active = status.filter(|s| !s.merge_parents.is_empty() || s.transplant.is_some());
     let mut left = r.left() + 12.0;
     let mut right = r.right() - 12.0;
-    let center = r.center().y;
+    let stacked = active.is_some() && !reviewing && r.width() < 580.;
+    let center = if stacked { r.top() + 14. } else { r.center().y };
+    let mut detail_right = right;
     if reviewing {
         if ui
             .put(
@@ -90,17 +92,21 @@ fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, re
         };
         let label = format!("Abort {action}…");
         let width = heading_width(ui, &label, bold(12.0)) + 20.;
-        if outlined(
-            ui,
-            Rect::from_center_size(pos2(right - width / 2., center), vec2(width, 30.)),
-            &label,
-            CORAL,
-        )
-        .clicked()
-        {
+        let abort = if stacked {
+            Rect::from_center_size(
+                pos2(detail_right - width / 2., r.bottom() - 13.),
+                vec2(width, 22.),
+            )
+        } else {
+            Rect::from_center_size(pos2(right - width / 2., center), vec2(width, 30.))
+        };
+        if outlined(ui, abort, &label, CORAL).clicked() {
             session.changes.confirm_abort = true;
         }
-        right -= width + 10.;
+        detail_right = abort.left() - 8.;
+        if !stacked {
+            right = detail_right;
+        }
         heading = s
             .merge_message
             .lines()
@@ -119,7 +125,7 @@ fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, re
                 "Parents · {}",
                 s.merge_parents
                     .iter()
-                    .map(|id| &id[..8])
+                    .map(|id| &id[..if stacked { 7 } else { 8 }])
                     .collect::<Vec<_>>()
                     .join(" + ")
             )
@@ -149,7 +155,7 @@ fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, re
             }
         }
     }
-    let multi = detail.is_some() && right - left < 480.;
+    let multi = detail.is_some() && !stacked && right - left < 480.;
     let y = if multi { center - 9. } else { center };
     icons::paint(ui, "Branch", pos2(left + 10., y), 20., TEAL);
     left += 27.;
@@ -157,14 +163,16 @@ fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, re
     let detail_space = detail
         .as_ref()
         .map_or(0., |s| heading_width(ui, s, FontId::monospace(12.)) + 12.);
-    let width = if multi {
+    let width = if multi || stacked {
         right - left
     } else {
         right - left - detail_space
     };
     text(&p, left, y, width, &heading, bold(14.), INK);
     if let Some(detail) = detail {
-        let x = if multi {
+        let x = if stacked {
+            r.left() + 12.
+        } else if multi {
             left
         } else {
             left + heading_width(ui, &heading, bold(14.)).min(width) + 12.
@@ -172,10 +180,20 @@ fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, re
         text(
             &p,
             x,
-            if multi { center + 10. } else { center },
-            right - x,
+            if stacked {
+                r.bottom() - 13.
+            } else if multi {
+                center + 10.
+            } else {
+                center
+            },
+            detail_right - x,
             &detail,
-            FontId::monospace(12.),
+            FontId::monospace(if stacked && r.width() < 320. {
+                11.
+            } else {
+                12.
+            }),
             MUTED,
         );
         ui.interact(caption, ui.id().with("operation"), Sense::hover())
@@ -184,9 +202,16 @@ fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, re
 }
 
 pub(super) fn header(ui: &mut Ui, session: &mut Session, area: Rect, reviewing: bool) -> Rect {
-    let height = if area.height() < 315. { 38. } else { 50. };
-    let (top, body) = area.split_top_bottom_at_y(area.top() + height);
     let status = session.changes.snapshot.clone();
+    let active = status
+        .as_ref()
+        .is_some_and(|s| !s.merge_parents.is_empty() || s.transplant.is_some());
+    let height = if area.height() < 315. && !active {
+        38.
+    } else {
+        50.
+    };
+    let (top, body) = area.split_top_bottom_at_y(area.top() + height);
     title(
         &mut pane(ui, top, "changes heading"),
         session,

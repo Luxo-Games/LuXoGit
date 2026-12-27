@@ -1,5 +1,7 @@
 //! Synchronized source comparison and an independently editable result.
 //! A source line owns a position only while its exact text survives.
+mod bars;
+mod sources;
 mod toolbar;
 use crate::{session::Job, theme::*};
 use eframe::egui::*;
@@ -36,12 +38,18 @@ struct Document {
     undo: Vec<Draft>,
     redo: Vec<Draft>,
     crlf: bool,
+    files: bars::Files,
+    sources: sources::Sources,
+    result_height: Option<f32>,
 }
 
 #[derive(Clone, Debug)]
 struct Draft {
     text: String,
     origins: Vec<Origin>,
+    // Toggling the only selected line off temporarily empties the draft.
+    // Keep its ending policy until the user actually edits the text.
+    final_newline: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,12 +148,17 @@ impl Comparison {
         for (id, index) in alignment(&source, &result)? {
             origins[index] = Origin::Line(id);
         }
-        Ok(Draft { text, origins })
+        Ok(Draft {
+            final_newline: text.ends_with('\n'),
+            text,
+            origins,
+        })
     }
 }
 
 impl Draft {
     fn edited(&mut self, before: &Self) {
+        self.final_newline = self.text.ends_with('\n');
         let previous = before.text.lines().collect::<Vec<_>>();
         let current = self.text.lines().collect::<Vec<_>>();
         let prefix = previous
@@ -173,10 +186,9 @@ impl Draft {
             .copy_from_slice(&before.origins[previous.len() - suffix..]);
     }
 
-    fn toggle(&mut self, source: &Comparison, id: usize) {
-        let newline = self.text.ends_with('\n');
+    fn toggle(&mut self, source: &Comparison, id: usize) -> usize {
         let mut lines = self.text.lines().collect::<Vec<_>>();
-        if let Some((at, other)) =
+        let changed = if let Some((at, other)) =
             self.origins
                 .iter()
                 .enumerate()
@@ -184,13 +196,14 @@ impl Draft {
                     Origin::Combined(a, b) if a == id => Some((i, b)),
                     Origin::Combined(a, b) if b == id => Some((i, a)),
                     _ => None,
-                })
-        {
+                }) {
             self.origins[at] = Origin::Line(other);
             lines[at] = &source.lines[other];
+            at
         } else if let Some(at) = self.origins.iter().position(|v| *v == Origin::Line(id)) {
             self.origins.remove(at);
             lines.remove(at);
+            at
         } else {
             let at = self
                 .origins
@@ -199,17 +212,19 @@ impl Draft {
                 .unwrap_or(lines.len());
             self.origins.insert(at, Origin::Line(id));
             lines.insert(at, &source.lines[id]);
-        }
+            at
+        };
         let mut text = lines.join("\n");
-        if !lines.is_empty() && (newline || lines.last() == Some(&"")) {
+        if !lines.is_empty() && (self.final_newline || lines.last() == Some(&"")) {
             text.push('\n');
         }
         self.text = text;
+        changed
     }
 }
 
 impl Document {
-    fn new(input: Resolution) -> Result<Self> {
+    fn new(input: Resolution, files: bars::Files) -> Result<Self> {
         let crlf = input.draft.contains("\r\n");
         let text = input.draft.replace("\r\n", "\n");
         if text.contains('\r')
@@ -236,6 +251,9 @@ impl Document {
             undo: Vec::new(),
             redo: Vec::new(),
             crlf,
+            files,
+            sources: Default::default(),
+            result_height: None,
         })
     }
 
@@ -266,191 +284,111 @@ impl Document {
         }
     }
 
-    fn panes(&mut self, ui: &mut Ui, base: bool) {
-        let input = &self.input;
-        let height = (ui.available_height() * 0.49).max(64.0);
-        if base {
-            ui.label(RichText::new("Base").strong());
-        } else {
-            ui.columns(2, |cols| {
-                for (col, label, name, color, empty) in [
-                    (
-                        0,
-                        if input.progress.is_some() {
-                            ""
-                        } else {
-                            "Current  ·  "
-                        },
-                        &input.current_name,
-                        TEAL,
-                        input.current.is_empty(),
-                    ),
-                    (
-                        1,
-                        if input.progress.is_some() {
-                            ""
-                        } else {
-                            "Incoming  ·  "
-                        },
-                        &input.incoming_name,
-                        BLUE,
-                        input.incoming.is_empty(),
-                    ),
-                ] {
-                    let suffix = if empty { " · Empty file" } else { "" };
-                    cols[col].add(
-                        Label::new(
-                            RichText::new(format!("{label}{name}{suffix}"))
-                                .strong()
-                                .color(color),
-                        )
-                        .truncate(),
-                    );
-                }
-            });
-        }
-        let mut toggle = None;
-        ScrollArea::vertical()
-            .id_salt(("sources", base))
-            .max_height(height)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                if base {
-                    let text = match input.base.as_deref() {
-                        None => "File absent",
-                        Some("") => "Empty file",
-                        Some(text) => text,
-                    };
-                    ui.monospace(text);
-                    return;
-                }
-                let mut included = vec![false; self.comparison.lines.len()];
-                for &origin in &self.draft.origins {
-                    match origin {
-                        Origin::Line(i) => included[i] = true,
-                        Origin::Combined(a, b) => {
-                            included[a] = true;
-                            included[b] = true;
-                        }
-                        Origin::Manual => {}
-                    }
-                }
-                let mut numbers = [0, 0];
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.spacing_mut().button_padding = vec2(5.0, 3.0);
-                for (row, ids) in self.comparison.rows.iter().enumerate() {
-                    let changed = ids[0] != ids[1];
-                    ui.push_id(row, |ui| {
-                        ui.columns(2, |cols| {
-                            for (side, col) in cols.iter_mut().enumerate() {
-                                let Some(id) = ids[side] else {
-                                    continue;
-                                };
-                                numbers[side] += 1;
-                                let source = &self.comparison.lines[id];
-                                let on = included[id];
-                                let color = if side == 0 { TEAL } else { BLUE };
-                                let sign = if !changed {
-                                    " "
-                                } else if on {
-                                    "✓"
-                                } else {
-                                    "+"
-                                };
-                                let value = format!("{sign} {:>3}  {source}", numbers[side]);
-                                let text = RichText::new(value).monospace().color(if changed {
-                                    color
-                                } else {
-                                    MUTED
-                                });
-                                if changed {
-                                    let button = Button::new(text)
-                                        .wrap()
-                                        .fill(color.gamma_multiply(if on { 0.19 } else { 0.07 }))
-                                        .min_size(vec2(col.available_width(), 22.0));
-                                    if col
-                                        .add(button)
-                                        .on_hover_text(if on {
-                                            "Remove this line"
-                                        } else {
-                                            "Include this line"
-                                        })
-                                        .clicked()
-                                    {
-                                        toggle = Some(id);
-                                    }
-                                } else {
-                                    col.add(Label::new(text).wrap());
-                                }
-                            }
-                        })
-                    });
-                }
-            });
-        if let Some(id) = toggle {
-            self.remember(self.draft.clone());
-            self.draft.toggle(&self.comparison, id);
-        }
-        ui.separator();
-        let (mut undo, mut redo) = ui.input_mut(history_keys);
-        let mut combine = false;
-        ui.horizontal(|ui| {
-            ui.strong("Merged file");
-            ui.colored_label(MUTED, "Editable");
-            if let Some(toolbar) = &self.toolbar {
-                combine = ui
-                    .add_enabled(toolbar.eligible(&self.draft), Button::new("Combine items"))
-                    .on_disabled_hover_text(
-                        "Keep your custom items line or select an original toolbar line first.",
-                    )
-                    .on_hover_text(
-                        "Keep the shared toolbar items once, then append additions from each side.",
-                    )
-                    .clicked();
-            }
-            undo |= ui
-                .add_enabled(!self.undo.is_empty(), Button::new("Undo"))
-                .clicked();
-            redo |= ui
-                .add_enabled(!self.redo.is_empty(), Button::new("Redo"))
-                .clicked();
-            if ui.button("Copy draft").clicked() {
-                ui.ctx().copy_text(self.result());
-            }
-        });
-        if undo || redo {
-            self.history(redo);
-        } else if combine
-            && let Some(toolbar) = &self.toolbar
-            && let Some(merged) = toolbar.combine(&self.draft)
-        {
-            let previous = std::mem::replace(&mut self.draft, merged);
-            self.remember(previous);
-        }
+    fn saved(&self) -> bool {
+        self.files.saved && self.result() == self.input.draft
+    }
+
+    fn blocker(&self) -> Option<&'static str> {
         if self
             .toolbar
             .as_ref()
-            .is_some_and(|toolbar| toolbar.duplicate(&self.draft))
+            .is_some_and(|t| t.duplicate(&self.draft))
         {
-            ui.colored_label(
-                AMBER,
-                "Two items keys. Combine them or edit the toolbar before saving.",
-            );
+            return Some("Two items keys. Combine them or edit the toolbar before saving.");
         }
-        ScrollArea::vertical()
-            .id_salt("merged")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                let before = self.draft.clone();
-                let editor = TextEdit::multiline(&mut self.draft.text)
-                    .code_editor()
-                    .desired_rows(6)
-                    .desired_width(f32::INFINITY);
-                if ui.add(editor).changed() {
-                    self.draft.edited(&before);
-                    self.remember(before);
-                }
-            });
+        if self.draft.text.lines().any(|line| {
+            ["<<<<<<<", "|||||||", "=======", ">>>>>>>"]
+                .iter()
+                .any(|prefix| line.starts_with(prefix))
+        }) {
+            return Some("Remove conflict markers before saving.");
+        }
+        None
+    }
+
+    fn panes(
+        &mut self,
+        ui: &mut Ui,
+        path: &std::path::Path,
+        base: &mut bool,
+        warning: Option<&str>,
+    ) -> (bool, bool) {
+        use crate::workspace::{Side, split};
+        let area = bars::rail(ui, ui.max_rect(), self, path);
+        let short = area.height() < 465.;
+        let (header, rest) = area.split_top_bottom_at_y(area.top() + if short { 38. } else { 50. });
+        bars::header(ui, header, path, self, base);
+        let (mut center, footer) =
+            rest.split_top_bottom_at_y(rest.bottom() - if short { 43. } else { 54. });
+        if let Some(message) = warning {
+            let height = ui
+                .painter()
+                .layout(
+                    message.into(),
+                    FontId::proportional(13.),
+                    AMBER,
+                    (area.width() - 32.).max(60.),
+                )
+                .size()
+                .y
+                + 14.;
+            let (banner, rest) =
+                center.split_top_bottom_at_y(center.top() + height.min(center.height() * 0.22));
+            let mut notice =
+                crate::workspace::pane(ui, banner.shrink2(vec2(12., 3.)), "save error");
+            ScrollArea::vertical()
+                .min_scrolled_height(0.)
+                .show(&mut notice, |ui| {
+                    ui.add(Label::new(RichText::new(message).size(13.).color(AMBER)).wrap());
+                });
+            center = rest;
+        }
+        if *base {
+            let count = self
+                .input
+                .base
+                .as_deref()
+                .map_or(1, |s| s.lines().count())
+                .clamp(1, 6);
+            let height = (count as f32 * 23. + 16.).min(center.height() * 0.25);
+            let (ancestor, rest) = center.split_top_bottom_at_y(center.top() + height);
+            sources::ancestor(ui, ancestor, self.input.base.as_deref());
+            center = rest;
+        }
+        let title = if area.width() < 632. {
+            44.
+        } else if short {
+            31.
+        } else {
+            40.
+        };
+        let (labels, pair) = center.split_top_bottom_at_y(center.top() + title);
+        bars::sides(ui, labels, self);
+        let strip = if short { 37. } else { 45. };
+        let available = (pair.height() - strip).max(0.);
+        let wanted =
+            (self.comparison.rows.len().clamp(6, 12) as f32 * 24. + 16.).min(available * 0.55);
+        let mut size = self.result_height.unwrap_or(available - wanted + strip);
+        let before = size;
+        let (sources, merged) = split(
+            ui,
+            "Merged file height",
+            pair,
+            Side::Bottom,
+            &mut size,
+            strip + available.min(160.) * 0.5,
+            available.min(160.) * 0.5,
+        );
+        if size != before {
+            self.result_height = Some(size);
+        }
+        let selected = sources::inputs(ui, sources, self);
+        let (actions, result) = merged.split_top_bottom_at_y(merged.top() + strip);
+        bars::actions(ui, actions, self, selected);
+        if result.is_positive() {
+            sources::result(ui, result, self);
+        }
+        bars::footer(ui, footer, self)
     }
 }
 
@@ -479,7 +417,7 @@ impl Editor {
             path,
             repo,
             load: Some(Job::spawn(ctx, move || {
-                Document::new(worker.resolution(&file)?)
+                Document::new(worker.resolution(&file)?, bars::Files::read(&worker, &file))
             })),
             document: None,
             save: None,
@@ -514,76 +452,66 @@ impl Editor {
             return Action::Stay;
         }
         let mut close = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        let mut save = false;
-        ui.horizontal(|ui| {
-            close |= ui.button("Back to Changes").clicked();
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.document.is_some() {
-                    save = primary(ui, "Save result")
-                        .on_hover_text(
-                            "Write the working copy. Review and stage separately in Changes.",
-                        )
-                        .clicked();
-                    ui.toggle_value(&mut self.base, "Base");
-                }
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(
-                        Label::new(
-                            RichText::new(format!(
-                                "{}  ·  {}",
-                                self.document.as_ref().map_or_else(
-                                    || "Conflict".to_owned(),
-                                    |doc| match doc.input.progress {
-                                        Some((current, total)) =>
-                                            format!("Rebase · {current} of {total}"),
-                                        None => doc.input.operation.to_owned(),
-                                    }
-                                ),
-                                self.path.display()
-                            ))
-                            .size(17.0)
-                            .strong(),
-                        )
-                        .truncate(),
-                    );
-                });
-            });
-        });
-        if let Some(warning) = &self.warning {
-            ui.colored_label(AMBER, warning);
-        }
         let Some(doc) = &mut self.document else {
-            if self.load.is_some() {
-                ui.spinner();
+            ui.add_space(12.);
+            ui.horizontal(|ui| {
+                ui.add_space(10.);
+                close |= ui.button("Back to Changes").clicked();
+                if self.load.is_some() {
+                    ui.spinner();
+                }
+                ui.label(RichText::new(self.path.to_string_lossy()).font(bold(14.)));
+            });
+            if let Some(error) = &self.warning {
+                ui.colored_label(AMBER, error);
             }
             return if close { Action::Close } else { Action::Stay };
         };
-        if close {
+        let mut surface = ui.new_child(
+            UiBuilder::new()
+                .id_salt(("resolve", &self.repo.root, &self.path))
+                .max_rect(ui.available_rect_before_wrap()),
+        );
+        let (back, save) = doc.panes(
+            &mut surface,
+            &self.path,
+            &mut self.base,
+            self.warning.as_deref(),
+        );
+        if self.confirm && close {
+            self.confirm = false;
+            return Action::Stay;
+        }
+        if back || close {
             if doc.result() == doc.input.draft {
                 return Action::Close;
             }
             self.confirm = true;
         }
         if self.confirm {
-            let mut discard = false;
-            ui.horizontal_wrapped(|ui| {
-                ui.colored_label(AMBER, "Discard unsaved edits?");
-                discard = ui.button("Discard edits").clicked();
-                if ui.button("Keep editing").clicked() {
-                    self.confirm = false;
-                }
+            let response = Modal::new(surface.id().with("discard")).show(ui.ctx(), |ui| {
+                ui.set_width(320.);
+                ui.heading("Discard unsaved edits?");
+                ui.label("The working copy and staged files will stay as they are.");
+                ui.horizontal(|ui| {
+                    if ui.button("Keep editing").clicked() {
+                        ui.close();
+                    }
+                    ui.button(RichText::new("Discard edits").color(CORAL))
+                        .clicked()
+                })
+                .inner
             });
-            if discard {
+            if response.inner {
                 return Action::Close;
             }
+            if response.should_close() {
+                self.confirm = false;
+            }
+            return Action::Stay;
         }
-        doc.panes(ui, self.base);
-        if save
-            && !doc
-                .toolbar
-                .as_ref()
-                .is_some_and(|toolbar| toolbar.duplicate(&doc.draft))
-        {
+        if save && doc.blocker().is_none() {
+            self.warning = None;
             let repo = self.repo.clone();
             let input = doc.input.clone();
             let draft = doc.result();
@@ -623,6 +551,25 @@ mod tests {
                 assert_eq!(ctx.input_mut(history_keys), expected);
                 assert_eq!(ctx.input_mut(history_keys), (false, false));
             });
+        }
+    }
+
+    #[test]
+    fn replacing_the_only_line_preserves_the_final_newline_choice() {
+        for suffix in ["", "\n"] {
+            let left = format!("ours{suffix}");
+            let right = format!("theirs{suffix}");
+            let compare = Comparison::new(&left, &right).unwrap();
+            let mut draft = compare.draft(left).unwrap();
+            draft.toggle(&compare, 0);
+            assert!(draft.text.is_empty());
+            draft.toggle(&compare, 1);
+            assert_eq!(draft.text, right);
+            let before = draft.clone();
+            draft.text = "custom".to_string();
+            draft.edited(&before);
+            draft.toggle(&compare, 0);
+            assert_eq!(draft.text, "custom\nours");
         }
     }
 

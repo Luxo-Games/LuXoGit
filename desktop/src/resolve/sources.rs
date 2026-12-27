@@ -1,0 +1,492 @@
+//! Both inputs share a vertical scroll position and a single row layout.
+//! The taller wrapped line sets each pair's height. Gaps never acquire a number.
+use super::{
+    bars::{CURRENT, INCOMING},
+    *,
+};
+use crate::workspace::pane;
+use std::ops::Range;
+
+const FILL: [Color32; 2] = [Color32::from_rgb(32, 54, 46), Color32::from_rgb(29, 48, 67)];
+const ON: [Color32; 2] = [Color32::from_rgb(38, 68, 56), Color32::from_rgb(36, 60, 82)];
+const EXTRA: [Color32; 2] = [
+    Color32::from_rgb(44, 86, 68),
+    Color32::from_rgb(37, 78, 112),
+];
+const ACCENT: [Color32; 2] = [CURRENT, INCOMING];
+
+#[derive(Default)]
+pub(super) struct Sources {
+    width: f32,
+    scale: f32,
+    result_line: Option<usize>,
+    rows: Vec<Row>,
+    height: f32,
+    reveal: Option<usize>,
+    started: bool,
+    sides: Vec<Option<usize>>,
+}
+
+struct Row {
+    y: f32,
+    height: f32,
+    changed: bool,
+    cells: [Option<Cell>; 2],
+}
+
+struct Cell {
+    id: usize,
+    number: usize,
+    text: Arc<Galley>,
+}
+
+fn difference(value: &str, peer: &str) -> Range<usize> {
+    let prefix = value
+        .chars()
+        .zip(peer.chars())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum::<usize>();
+    let suffix = value[prefix..]
+        .chars()
+        .rev()
+        .zip(peer[prefix..].chars().rev())
+        .take_while(|(a, b)| a == b)
+        .map(|(a, _)| a.len_utf8())
+        .sum::<usize>();
+    prefix..value.len() - suffix
+}
+
+fn code(width: f32) -> (FontId, f32, f32) {
+    let (size, step, gutter) = if width < 476. {
+        (11., 20., 23.)
+    } else if width < 640. {
+        (12., 23., 45.)
+    } else if width < 797. {
+        (12., 23., 52.)
+    } else if width < 984. {
+        (13., 23., 65.)
+    } else {
+        (14., 24., 65.)
+    };
+    (FontId::monospace(size), step, gutter)
+}
+
+// egui's fixed line_height leaves extra leading below the baseline.
+// Center each native row in its slot, retaining glyph and cursor metrics.
+fn layout_code(ui: &Ui, job: text::LayoutJob, step: f32) -> Arc<Galley> {
+    let mut galley = ui.painter().layout_job(job);
+    let g = Arc::make_mut(&mut galley);
+    for (i, row) in g.rows.iter_mut().enumerate() {
+        let y = i as f32 * step + (step - row.size.y) * 0.5;
+        row.pos.y = (y * g.pixels_per_point).round() / g.pixels_per_point;
+    }
+    g.rect.max.y = g.rows.len() as f32 * step;
+    g.mesh_bounds.max.y = g.mesh_bounds.max.y.max(g.rect.max.y);
+    galley
+}
+
+impl Sources {
+    fn layout(&mut self, ui: &Ui, comparison: &Comparison, width: f32) {
+        let scale = ui.ctx().pixels_per_point();
+        if self.width == width && self.scale == scale {
+            return;
+        }
+        self.width = width;
+        self.scale = scale;
+        let (font, step, gutter) = code(width);
+        self.rows.clear();
+        self.sides = vec![None; comparison.lines.len()];
+        let mut y = 8.;
+        let mut numbers = [0usize; 2];
+        for (row, ids) in comparison.rows.iter().enumerate() {
+            let changed = ids[0] != ids[1];
+            if changed && !self.started {
+                self.started = true;
+                self.reveal = Some(row);
+            }
+            let mut height = step;
+            let cells = [0, 1].map(|side| {
+                let id = ids[side]?;
+                numbers[side] += 1;
+                let value = &comparison.lines[id];
+                let mut job = text::LayoutJob::default();
+                job.wrap.max_width = (width * 0.5 - gutter - 10.).max(20.);
+                let style = TextFormat::simple(
+                    font.clone(),
+                    if changed {
+                        Color32::from_rgb(224, 233, 244)
+                    } else {
+                        Color32::from_rgb(185, 195, 207)
+                    },
+                );
+                if changed {
+                    self.sides[id] = Some(side);
+                    let peer = ids[1 - side].map_or("", |i| comparison.lines[i].as_str());
+                    let diff = difference(value, peer);
+                    let mut highlight = style.clone();
+                    highlight.background = EXTRA[side];
+                    highlight.color = ACCENT[side];
+                    job.append(&value[..diff.start], 0., style.clone());
+                    job.append(&value[diff.clone()], 0., highlight);
+                    job.append(&value[diff.end..], 0., style);
+                } else {
+                    job.append(value, 0., style);
+                }
+                let text = layout_code(ui, job, step);
+                height = height.max(text.size().y);
+                Some(Cell {
+                    id,
+                    number: numbers[side],
+                    text,
+                })
+            });
+            self.rows.push(Row {
+                y,
+                height,
+                changed,
+                cells,
+            });
+            y += height;
+        }
+        self.height = y + 8.;
+    }
+
+    fn paint_row(ui: &Ui, r: Rect, cell: &Cell, side: usize, changed: bool, on: bool) -> bool {
+        let width = r.width() * 2.;
+        let (_, step, gutter) = code(width);
+        let accent = ACCENT[side];
+        let p = ui.painter();
+        let mut clicked = false;
+        if changed {
+            let hit = ui
+                .interact(r, ui.id().with(("select", cell.id)), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if hit.gained_focus() {
+                hit.scroll_to_me(None);
+            }
+            let hot = hit.hovered() || hit.has_focus();
+            p.rect_filled(
+                r,
+                0,
+                if hot {
+                    EXTRA[side]
+                } else if on {
+                    ON[side]
+                } else {
+                    FILL[side]
+                },
+            );
+            if on {
+                p.rect_filled(Rect::from_min_size(r.min, vec2(3., r.height())), 0, accent);
+            }
+            if hit.has_focus() {
+                p.rect_stroke(r, 0, (1., accent), StrokeKind::Inside);
+            }
+            let c = r.left_center() + vec2(if width < 797. { 13. } else { 16. }, 0.);
+            let mark = Rect::from_center_size(c, Vec2::splat(16.));
+            if on {
+                p.rect_filled(mark, 4, accent);
+                p.add(Shape::line(
+                    vec![c + vec2(-4., 0.), c + vec2(-1., 3.), c + vec2(4., -3.)],
+                    (1.7, Color32::from_rgb(21, 35, 41)),
+                ));
+            } else {
+                p.rect_stroke(mark, 4, (1., accent), StrokeKind::Inside);
+                p.hline(c.x - 4. ..=c.x + 4., c.y, (1.5, accent));
+                p.vline(c.x, c.y - 4. ..=c.y + 4., (1.5, accent));
+            }
+            let title = format!(
+                "{} {} line {}",
+                if on { "Remove" } else { "Include" },
+                if side == 0 { "current" } else { "incoming" },
+                cell.number
+            );
+            hit.widget_info(|| {
+                WidgetInfo::labeled(
+                    WidgetType::Button,
+                    true,
+                    format!("{title} · {}", cell.text.text()),
+                )
+            });
+            clicked = hit.on_hover_text(title).clicked();
+        }
+        if width >= 476. {
+            p.text(
+                pos2(
+                    r.left() + gutter - if width < 797. { 7. } else { 13. },
+                    r.top() + step * 0.5,
+                ),
+                Align2::RIGHT_CENTER,
+                cell.number.to_string(),
+                FontId::monospace(if cell.number > 999 && width < 797. {
+                    10.
+                } else {
+                    12.
+                }),
+                MUTED,
+            );
+        }
+        p.galley(r.min + vec2(gutter, 0.), cell.text.clone(), TEXT);
+        clicked
+    }
+
+    fn show(&mut self, ui: &mut Ui, comparison: &Comparison, selected: &[bool]) -> Option<usize> {
+        let area = ui.max_rect();
+        self.layout(ui, comparison, area.width());
+        let mut toggle = None;
+        let mut scroll = ScrollArea::vertical()
+            .id_salt("aligned")
+            .min_scrolled_height(0.)
+            .auto_shrink(false);
+        if let Some(row) = self.reveal.take() {
+            scroll =
+                scroll.vertical_scroll_offset((self.rows[row].y - area.height() * 0.32).max(0.));
+        }
+        ScrollArea::show_viewport(scroll, ui, |ui, viewport| {
+            ui.set_min_size(vec2(area.width(), self.height));
+            let origin = ui.min_rect().min;
+            let first = self
+                .rows
+                .partition_point(|row| row.y + row.height < viewport.top() - 48.);
+            for row in &self.rows[first..] {
+                if row.y > viewport.bottom() + 48. {
+                    break;
+                }
+                let r =
+                    Rect::from_min_size(origin + vec2(0., row.y), vec2(area.width(), row.height));
+                let (a, b) = r.split_left_right_at_x(r.center().x);
+                for (side, slot) in [a, b].into_iter().enumerate() {
+                    if let Some(cell) = &row.cells[side] {
+                        if Self::paint_row(ui, slot, cell, side, row.changed, selected[cell.id]) {
+                            toggle = Some(cell.id);
+                        }
+                    } else {
+                        let p = ui.painter().with_clip_rect(slot);
+                        let visible = slot.intersect(ui.clip_rect());
+                        let h = visible.height().max(0.);
+                        let mut x = slot.left() - h;
+                        while x < slot.right() {
+                            p.line_segment(
+                                [pos2(x, visible.bottom()), pos2(x + h, visible.top())],
+                                (4., Color32::from_rgb(27, 30, 38)),
+                            );
+                            x += 11.;
+                        }
+                    }
+                }
+            }
+        });
+        ui.painter().vline(
+            area.center().x,
+            area.y_range(),
+            (1., Color32::from_rgb(66, 75, 88)),
+        );
+        toggle
+    }
+}
+
+pub(super) fn ancestor(ui: &mut Ui, r: Rect, base: Option<&str>) {
+    ui.painter()
+        .rect_filled(r, 0, Color32::from_rgb(18, 22, 28));
+    ui.painter()
+        .hline(r.x_range(), r.bottom() - 0.5, (1., LINE));
+    let mut body = pane(ui, r.shrink2(vec2(16., 5.)), "ancestor");
+    ScrollArea::vertical()
+        .min_scrolled_height(0.)
+        .auto_shrink(false)
+        .show(&mut body, |ui| match base {
+            None => {
+                ui.colored_label(MUTED, "File absent");
+            }
+            Some("") => {
+                ui.colored_label(MUTED, "Empty file");
+            }
+            Some(value) => {
+                ui.add(Label::new(RichText::new(value).monospace().color(TEXT)).wrap());
+            }
+        });
+}
+
+pub(super) fn inputs(ui: &mut Ui, area: Rect, doc: &mut Document) -> usize {
+    let mut selected = vec![false; doc.comparison.lines.len()];
+    for &origin in &doc.draft.origins {
+        match origin {
+            Origin::Line(i) => selected[i] = true,
+            Origin::Combined(a, b) => {
+                selected[a] = true;
+                selected[b] = true;
+            }
+            Origin::Manual => {}
+        }
+    }
+    let mut panel = pane(ui, area, "source lines");
+    ui.painter().rect_filled(area, 0, CANVAS);
+    if let Some(id) = doc.sources.show(&mut panel, &doc.comparison, &selected) {
+        doc.remember(doc.draft.clone());
+        doc.sources.result_line = Some(doc.draft.toggle(&doc.comparison, id));
+        selected[id] = !selected[id];
+        ui.ctx().request_repaint();
+    }
+    if area.width() < 632. {
+        for (side, empty) in [doc.input.current.is_empty(), doc.input.incoming.is_empty()]
+            .into_iter()
+            .enumerate()
+        {
+            if empty {
+                ui.painter().text(
+                    pos2(
+                        area.left() + area.width() * (0.25 + side as f32 * 0.5),
+                        area.top() + 18.,
+                    ),
+                    Align2::CENTER_CENTER,
+                    "Empty file",
+                    FontId::proportional(12.),
+                    MUTED,
+                );
+            }
+        }
+    }
+    selected
+        .into_iter()
+        .zip(&doc.sources.sides)
+        .filter(|(on, side)| *on && side.is_some())
+        .count()
+}
+
+pub(super) fn result(ui: &mut Ui, r: Rect, doc: &mut Document) {
+    let (font, step, _) = code(r.width());
+    let gutter = if r.width() < 476. { 36. } else { 58. };
+    let (numbers, body) = r.split_left_right_at_x(r.left() + gutter);
+    let p = ui.painter().clone();
+    p.rect_filled(r, 0, Color32::from_rgb(21, 24, 31));
+    p.rect_filled(numbers, 0, Color32::from_rgb(23, 27, 34));
+    p.vline(numbers.right() - 0.5, r.y_range(), (1., LINE));
+    let mut edit = pane(ui, body, "merged text");
+    let id = edit.id().with("draft");
+    let mut layouter = |ui: &Ui, text: &dyn TextBuffer, _: f32| {
+        let style = TextFormat::simple(font.clone(), Color32::from_rgb(227, 234, 243));
+        let mut job = text::LayoutJob::default();
+        job.append(text.as_str(), 0., style);
+        layout_code(ui, job, step)
+    };
+    let area = ScrollArea::both()
+        .id_salt("merged")
+        .min_scrolled_height(0.)
+        .auto_shrink(false)
+        .show(&mut edit, |ui| {
+            let before = doc.draft.clone();
+            let output = TextEdit::multiline(&mut doc.draft.text)
+                .id(id)
+                .code_editor()
+                .frame(false)
+                .font(font.clone())
+                .layouter(&mut layouter)
+                .desired_rows(1)
+                .desired_width((body.width() - 28.).max(16.))
+                .min_size(body.size())
+                .margin(Margin::symmetric(14, 10))
+                .show(ui);
+            if output.response.changed() {
+                doc.draft.edited(&before);
+                doc.remember(before);
+                ui.ctx().request_repaint();
+            }
+            if output.response.has_focus() {
+                p.rect_stroke(
+                    r,
+                    0,
+                    (1., Color32::from_rgb(56, 152, 128)),
+                    StrokeKind::Inside,
+                );
+            }
+            if let Some(line) = doc.sources.result_line.take() {
+                let index = line.min(output.galley.rows.len().saturating_sub(1));
+                let y = output.galley_pos.y + (index as f32 + 0.5) * step;
+                let target = Rect::from_center_size(pos2(body.center().x, y), vec2(1., step));
+                if !body.contains_rect(target) {
+                    ui.scroll_to_rect(target, Some(Align::Center));
+                }
+            }
+            output.galley_pos.y
+        });
+    let p = p.with_clip_rect(numbers);
+    let y = area.inner;
+    let first = ((r.top() - y) / step).floor().max(0.) as usize;
+    let end = ((r.bottom() - y) / step).ceil().max(0.) as usize;
+    let total = doc.draft.origins.len()
+        + usize::from(doc.draft.text.ends_with('\n') || doc.draft.text.is_empty());
+    for i in first..end.min(total) {
+        let line = Rect::from_min_size(
+            pos2(numbers.left(), y + i as f32 * step),
+            vec2(gutter, step),
+        );
+        let color = match doc.draft.origins.get(i) {
+            Some(Origin::Line(id)) => doc.sources.sides[*id].map(|side| {
+                p.rect_filled(line, 0, FILL[side]);
+                ACCENT[side]
+            }),
+            Some(Origin::Combined(..)) => Some(TEAL),
+            Some(Origin::Manual) => Some(AMBER),
+            _ => None,
+        };
+        if let Some(color) = color {
+            p.rect_filled(Rect::from_min_size(line.min, vec2(3., step)), 0, color);
+        }
+        p.text(
+            line.right_center() - vec2(if gutter < 40. { 7. } else { 14. }, 0.),
+            Align2::RIGHT_CENTER,
+            (i + 1).to_string(),
+            FontId::monospace(12.),
+            color.unwrap_or(MUTED),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wrapped_sources_keep_centered_line_pairs_and_numbered_gaps() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let source = Comparison::new(
+            "one\nshort\nend\n",
+            &format!("one\n{}\nextra\nend\n", "wrap ".repeat(40)),
+        )
+        .unwrap();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                let mut panes = Sources::default();
+                for width in [1004., 760., 420.] {
+                    panes.layout(ui, &source, width);
+                    let (_, step, _) = code(width);
+                    let pair = &panes.rows[1];
+                    let longer = &pair.cells[1].as_ref().unwrap().text;
+                    assert!(pair.height > step);
+                    assert_eq!(pair.height, longer.size().y);
+                    for (n, row) in longer.rows.iter().enumerate() {
+                        let center = (n as f32 + 0.5) * step;
+                        assert!((row.rect().center().y - center).abs() <= 0.51);
+                    }
+                    assert_eq!(panes.rows[2].y, pair.y + pair.height);
+                    assert!(panes.rows[2].cells[0].is_none());
+                    assert_eq!(panes.rows[3].cells[0].as_ref().unwrap().number, 3);
+                    assert_eq!(panes.rows[3].cells[1].as_ref().unwrap().number, 4);
+                }
+            });
+        });
+    }
+
+    #[test]
+    fn highlights_on_unicode_character_boundaries() {
+        for (left, right, expected) in [
+            ("🐈Ärger", "🐈Örger", "Ä"),
+            ("same", "same", ""),
+            ("ab", "a", "b"),
+            ("only", "", "only"),
+        ] {
+            assert_eq!(&left[difference(left, right)], expected);
+        }
+    }
+}

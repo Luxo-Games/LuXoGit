@@ -1,9 +1,29 @@
 //! Each tab owns its full-file reader, editable copy, and pending disk I/O.
 mod color;
+mod pane;
+use crate::accounts::sheet;
 use crate::{Job, Session, theme::*};
 use eframe::egui::*;
 use luxogit_core::{ChangeSide, Repository, WorkingChanges, file::Snapshot};
 use std::{path::PathBuf, sync::Arc};
+
+/// Remember the actual split pane after resizing and sidebar layout. The
+/// editor is painted above the disabled workspace so tabs stay accessible.
+pub fn reserve(ui: &Ui, pane: Rect, session: &Session) {
+    let area = ui.max_rect();
+    let mut bounds = pane;
+    if bounds.width() < 470. {
+        bounds.max.x = area.right();
+        if bounds.width() < 470. {
+            bounds.min.x = area.left();
+        }
+    }
+    if bounds.height() < 260. {
+        bounds.max.y = area.bottom();
+    }
+    ui.ctx()
+        .data_mut(|d| d.insert_temp(Id::new(("viewer bounds", &session.repo.root)), bounds));
+}
 
 pub struct Viewer {
     repo: Arc<Repository>,
@@ -17,6 +37,8 @@ pub struct Viewer {
     close_after_save: bool,
     confirm: bool,
     saved: bool,
+    focus: bool,
+    changed: Vec<bool>,
 }
 
 impl Viewer {
@@ -33,6 +55,8 @@ impl Viewer {
             close_after_save: false,
             confirm: false,
             saved: false,
+            focus: false,
+            changed: vec![],
         }
     }
 
@@ -89,6 +113,13 @@ impl Viewer {
             match result {
                 Ok(doc) => {
                     self.draft = doc.text().into();
+                    self.focus = true;
+                    let id = Id::new(("file-text", &self.repo.root, &self.path, doc.editable()));
+                    let mut state = text_edit::TextEditState::default();
+                    state
+                        .cursor
+                        .set_char_range(Some(text::CCursorRange::one(text::CCursor::new(0))));
+                    state.store(ctx, id);
                     self.document = Some(doc);
                     self.warning = None;
                 }
@@ -101,6 +132,7 @@ impl Viewer {
                 Ok(doc) => {
                     self.document = Some(doc);
                     self.saved = true;
+                    self.changed.clear();
                     session.changes.refresh(ctx, &session.repo);
                     if self.close_after_save {
                         return true;
@@ -112,217 +144,70 @@ impl Viewer {
         false
     }
 
-    fn contents(&mut self, ui: &mut Ui) {
-        if let Some(warning) = &self.warning {
-            ui.colored_label(AMBER, warning);
-        }
-        if self.load.is_some() {
-            ui.spinner();
-            return;
-        }
-        let Some(doc) = self.document.as_ref() else {
-            return;
-        };
-        let editable = doc.editable();
-        let dirty = self.dirty();
-        let saving = self.saving();
-        let mut save = false;
-        ui.horizontal_wrapped(|ui| {
-            if editable {
-                let branch = self
-                    .repo
-                    .branch
-                    .as_deref()
-                    .map(|b| b.trim_start_matches("refs/heads/"))
-                    .unwrap_or("detached HEAD");
-                ui.colored_label(TEAL, format!("Working copy · {branch}"));
-                if saving {
-                    ui.spinner();
-                    ui.label("Saving…");
-                } else {
-                    if dirty {
-                        ui.colored_label(AMBER, "Unsaved edits");
-                    } else if self.saved {
-                        ui.colored_label(GREEN, "Saved to disk");
-                    }
-                    save = ui
-                        .add_enabled(dirty, Button::new("Save"))
-                        .on_hover_text("Save working copy · Ctrl+S")
-                        .clicked()
-                        || ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
-                }
-            } else {
-                ui.colored_label(BLUE, &self.source);
-                let label = if doc.exists() {
-                    "Edit working copy"
-                } else {
-                    "Create working copy"
-                };
-                if ui.button(label).clicked() {
-                    let source = doc.clone();
-                    let repo = self.repo.clone();
-                    self.load = Some(Job::spawn(ui.ctx(), move || source.edit(&repo)));
-                }
-            }
-        });
-        ui.separator();
-        let id = Id::new(("file-text", &self.repo.root, &self.path, editable));
-        let height = (ui.available_height() - 34.0).max(85.0);
-        let width = ui.available_width();
-        let cursor = ScrollArea::both()
-            .id_salt(id)
-            .auto_shrink(false)
-            .max_height(height)
-            .show(ui, |ui| {
-                let font = FontId::monospace(14.0);
-                let line_height = ui.fonts_mut(|f| f.row_height(&font));
-                let left = ui.cursor().min;
-                let source: Vec<_> = doc.text().split('\n').collect();
-                let digits = (source.len() + 1).to_string().len().max(3);
-                let gutter = digits as f32 * 9.0 + 14.0;
-                let first = ((ui.clip_rect().top() - left.y) / line_height).max(0.0) as usize;
-                let end = first + (height / line_height).ceil() as usize + 3;
-                let cursor = ui
-                    .horizontal_top(|ui| {
-                        ui.add_space(gutter);
-                        let mut fixed;
-                        let mut layout = |ui: &Ui, value: &dyn TextBuffer, _: f32| {
-                            ui.painter()
-                                .layout_job(color::layout(value.as_str(), &font))
-                        };
-                        let input = if editable && !saving {
-                            TextEdit::multiline(&mut self.draft)
-                        } else {
-                            fixed = if editable {
-                                self.draft.as_str()
-                            } else {
-                                doc.text()
-                            };
-                            TextEdit::multiline(&mut fixed)
-                        };
-                        let output = input
-                            .id(id)
-                            .code_editor()
-                            .frame(false)
-                            .margin(0.0)
-                            .layouter(&mut layout)
-                            .desired_rows(1)
-                            .desired_width((width - gutter - 16.0).max(80.0))
-                            .show(ui);
-                        let primary = output
-                            .cursor_range
-                            .or_else(|| output.state.cursor.range(&output.galley))
-                            .map(|r| r.primary)
-                            .unwrap_or_default();
-                        output.galley.layout_from_cursor(primary)
-                    })
-                    .inner;
-                for (i, line) in self.draft.split('\n').enumerate().take(end).skip(first) {
-                    let pos = left + vec2(gutter - 10.0, i as f32 * line_height);
-                    let changed = editable && source.get(i).copied() != Some(line);
-                    if i == cursor.row {
-                        ui.painter().rect_filled(
-                            Rect::from_min_size(
-                                pos2(left.x, pos.y),
-                                vec2(gutter - 2.0, line_height),
-                            ),
-                            2.0,
-                            SELECTED,
-                        );
-                    }
-                    let ink = if changed {
-                        GREEN
-                    } else if i == cursor.row {
-                        TEXT
-                    } else {
-                        MUTED
-                    };
-                    ui.painter().text(
-                        pos,
-                        Align2::RIGHT_TOP,
-                        (i + 1).to_string(),
-                        font.clone(),
-                        ink,
-                    );
-                    if changed {
-                        ui.painter()
-                            .vline(pos.x + 5.0, pos.y..=pos.y + line_height, (2.0, GREEN));
-                    }
-                }
-                cursor
-            })
-            .inner;
-        ui.separator();
-        let kind = match self
-            .path
-            .extension()
-            .and_then(|ext| ext.to_str())
-            .unwrap_or_default()
-            .to_ascii_lowercase()
-            .as_str()
-        {
-            "rs" => "Rust",
-            "css" => "CSS",
-            "toml" => "TOML",
-            "md" => "Markdown",
-            _ => "Text",
-        };
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("Ln {}, Col {}", cursor.row + 1, cursor.column + 1))
-                    .monospace()
-                    .color(MUTED),
-            );
-            ui.colored_label(MUTED, format!("UTF-8 · {kind}"));
-        });
-        if save {
-            self.write(ui.ctx(), false);
-        }
-    }
-
     fn window(&mut self, ctx: &Context) -> bool {
-        let mut open = true;
+        let id = Id::new(("file-viewer", &self.repo.root));
+        let bounds = ctx
+            .data(|d| d.get_temp::<Rect>(Id::new(("viewer bounds", &self.repo.root))))
+            .unwrap_or_else(|| ctx.content_rect());
         let escape =
             !self.confirm && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        let size = ctx.content_rect().size();
-        let id = Id::new(("file-viewer", &self.repo.root));
-        Window::new(self.path.display().to_string())
-            .id(id)
-            .collapsible(false)
-            .open(&mut open)
-            .default_pos(ctx.content_rect().min + vec2(45.0, 100.0))
-            .default_size(vec2(
-                (size.x - 330.0).clamp(360.0, 920.0),
-                (size.y - 200.0).max(190.0),
-            ))
-            .show(ctx, |ui| self.contents(ui));
+        let close = Area::new(id)
+            .order(Order::Middle)
+            .movable(false)
+            .sense(Sense::hover())
+            .constrain(false)
+            .fade_in(false)
+            .fixed_pos(bounds.min)
+            .default_size(bounds.size())
+            .show(ctx, |ui| {
+                ui.set_clip_rect(bounds);
+                ui.set_min_size(bounds.size());
+                self.contents(ui, bounds)
+            })
+            .inner;
         if self.confirm {
-            let mut close = false;
-            let reply = Modal::new(id.with("unsaved")).show(ctx, |ui| {
-                ui.heading("Save edits before closing?");
-                ui.label(self.path.display().to_string());
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button("Keep editing").clicked() {
-                        self.confirm = false;
-                    }
-                    if ui.button("Discard edits").clicked() {
-                        close = true;
-                    }
-                    if ui.button("Save and close").clicked() {
-                        self.write(ctx, true);
-                    }
-                });
-            });
-            if reply.should_close() {
+            let mut discard = false;
+            let dismissed = sheet::show(
+                ctx,
+                "unsaved viewer",
+                "Working copy",
+                "Save edits before closing?",
+                |ui| {
+                    sheet::path(ui, &self.path.display().to_string());
+                    sheet::note(
+                        ui,
+                        "Saving updates the working file. Staged changes stay as they are.",
+                    );
+                    ui.separator();
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.add(Button::new("Keep editing").frame(false)).clicked() {
+                            self.confirm = false;
+                            self.focus = true;
+                        }
+                        if ui
+                            .button(RichText::new("Discard edits").color(CORAL))
+                            .clicked()
+                        {
+                            discard = true;
+                        }
+                        if primary(ui, "Save and close").clicked() {
+                            self.write(ctx, true);
+                        }
+                    });
+                },
+            );
+            if dismissed {
                 self.confirm = false;
+                self.focus = true;
             }
-            return close;
+            return discard;
         }
-        if (!open || escape) && !self.saving() {
+        if (close || escape) && !self.saving() {
             if !self.dirty() {
                 return true;
             }
             self.confirm = true;
+            ctx.request_repaint();
         }
         false
     }
@@ -398,6 +283,7 @@ mod tests {
         let text = "fn\n雪é\n";
         fs::write(dir.path().join(&path), text).unwrap();
         let ctx = Context::default();
+        crate::theme::setup(&ctx);
         let mut tab = Session::open(dir.path().into()).unwrap();
         let changes = tab.repo.working_changes().unwrap();
         tab.viewer = Some(Viewer::changes(
@@ -444,6 +330,7 @@ mod tests {
         let path = PathBuf::from("toolbar.txt");
         fs::write(dir.path().join(&path), "Print\n").unwrap();
         let ctx = Context::default();
+        crate::theme::setup(&ctx);
         let mut tab = Session::open(dir.path().into()).unwrap();
         let changes = tab.repo.working_changes().unwrap();
         tab.viewer = Some(Viewer::changes(

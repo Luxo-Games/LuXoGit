@@ -1,6 +1,6 @@
 //! Stash preview is local to this tab. The selected ID and worktree snapshot
 //! travel to the serialized writer together, even if the stash order changes.
-use crate::{Job, Session, inspector::Read, theme::*};
+use crate::{Job, Session, accounts::sheet, icons, inspector::Read, theme::*};
 use eframe::egui::*;
 use luxogit_core::{
     Repository,
@@ -100,57 +100,64 @@ impl StashView {
 
     pub fn dialogs(&mut self, ctx: &Context, repo: &Arc<Repository>) -> Option<Command> {
         self.review.as_ref()?;
-        let mut close = false;
+        let branch = repo
+            .branch
+            .as_deref()
+            .map(|b| b.trim_start_matches("refs/heads/"))
+            .unwrap_or("detached HEAD");
+        let verb = if self.picker {
+            "Pop onto"
+        } else {
+            "Stash changes on"
+        };
+        let title = format!("{verb} {branch}");
         let mut command = None;
-        let response = Modal::new(Id::new(("stash", &repo.root))).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 70.0).clamp(210.0, 490.0));
-            ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
-            let branch = repo
-                .branch
-                .as_deref()
-                .map(|b| b.trim_start_matches("refs/heads/"))
-                .unwrap_or("detached HEAD");
-            let title = if self.picker {
-                "Pop onto"
-            } else {
-                "Stash changes on"
-            };
-            ui.heading(format!("{title} {branch}"));
-            if let Some(head) = &repo.head {
-                ui.colored_label(MUTED, format!("Current commit · {}", &head[..8]));
-            }
-            ui.separator();
-            ScrollArea::vertical()
-                .id_salt("body")
-                .max_height((ctx.content_rect().height() - 190.0).max(130.0))
-                .show(ui, |ui| {
-                    let Some(review) = self.review.as_mut().and_then(|r| r.show(ui)).cloned()
-                    else {
-                        return;
-                    };
-                    let blocked = review.blocker();
-                    if let Some(reason) = &blocked {
-                        ui.colored_label(AMBER, reason);
-                    }
-                    if repo.head.is_none() {
-                        ui.label("Create a first commit before using stashes.");
-                        return;
-                    }
-                    command = if self.picker {
-                        self.restore(ui, repo, review, blocked.is_none())
-                    } else {
-                        self.save(ui, review, blocked.is_none())
-                    };
-                });
-            ui.separator();
+        let dismissed = sheet::show(ctx, "stash review", "Local changes", &title, |ui| {
             ui.horizontal(|ui| {
-                close = ui.button("Cancel").clicked();
-                if ui.button("Refresh").clicked() {
-                    self.load(ctx, repo, self.picker);
-                }
+                let tip = repo.head.as_deref().map_or_else(
+                    || "No commit".to_owned(),
+                    |h| format!("Current commit · {}", &h[..8]),
+                );
+                ui.add(Label::new(RichText::new(tip).size(12.).color(MUTED)).truncate())
+                    .on_hover_text(&title);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui
+                        .add(Button::new(RichText::new("Refresh").color(TEAL)).frame(false))
+                        .clicked()
+                    {
+                        self.load(ctx, repo, self.picker);
+                    }
+                });
             });
+            if branch.chars().count() > 24 {
+                sheet::path(ui, branch);
+            }
+            let Some(review) = self.review.as_mut().and_then(|r| r.show(ui)).cloned() else {
+                return;
+            };
+            let blocked = review.blocker();
+            if let Some(reason) = &blocked {
+                ui.colored_label(AMBER, reason);
+            }
+            if repo.head.is_none() {
+                ui.label("Create a first commit before using stashes.");
+            } else if self.picker && review.entries.is_empty() {
+                ui.label("No saved stashes");
+            } else if !self.picker && review.changes.files.is_empty() {
+                ui.label("No local changes to stash.");
+            } else {
+                command = if self.picker {
+                    self.restore(ui, repo, review, blocked.is_none())
+                } else {
+                    self.save(ui, review, blocked.is_none())
+                };
+                return;
+            }
+            if sheet::footer(ui, "Close", true, false) == sheet::Reply::Accept {
+                ui.close();
+            }
         });
-        if response.should_close() || close || command.is_some() {
+        if dismissed || command.is_some() {
             self.review = None;
             self.paths = None;
         }
@@ -159,16 +166,12 @@ impl StashView {
 
     fn save(&mut self, ui: &mut Ui, review: Arc<Review>, allowed: bool) -> Option<Command> {
         let files = &review.changes.files;
-        if files.is_empty() {
-            ui.label("No local changes to stash.");
-            return None;
-        }
-        ui.add(
-            TextEdit::singleline(&mut self.message)
-                .hint_text("Optional stash message")
-                .desired_width(f32::INFINITY),
-        );
-        let untracked = files.iter().filter(|f| f.unstaged == Some('?')).count();
+        ui.colored_label(MUTED, "Message");
+        sheet::input(ui, &mut self.message, "Optional stash message");
+        let untracked = files
+            .iter()
+            .filter(|f| f.unstaged == Some('?') && f.staged.is_none())
+            .count();
         if untracked > 0 {
             ui.checkbox(
                 &mut self.include,
@@ -176,31 +179,53 @@ impl StashView {
             );
         }
         let count = files.len() - if self.include { 0 } else { untracked };
-        ui.strong(format!(
-            "Set aside {count} · Leave {} on disk",
-            files.len() - count
-        ));
+        ui.add_space(4.);
+        sheet::heading(
+            ui,
+            &format!("Set aside {count} · Leave {} on disk", files.len() - count),
+        );
         ScrollArea::vertical()
             .id_salt("save")
-            .max_height(205.0)
-            .show(ui, |ui| {
-                for file in files {
-                    let included = self.include || file.unstaged != Some('?');
+            .max_height(202.)
+            .show_rows(ui, 22., files.len(), |ui, range| {
+                for file in &files[range] {
+                    let included =
+                        self.include || file.unstaged != Some('?') || file.staged.is_some();
                     let (badge, color) = if included {
-                        ("Stash", TEXT)
+                        ("Stash", TEAL)
                     } else {
                         ("Keep", MUTED)
                     };
-                    ui.colored_label(color, format!("{badge}   {}", file.path.display()));
+                    ui.horizontal(|ui| {
+                        ui.set_height(22.);
+                        ui.add_sized(
+                            vec2(41., 22.),
+                            Label::new(RichText::new(badge).font(bold(12.)).color(color)),
+                        );
+                        path(ui, &file.path);
+                    });
                 }
             });
-        ui.colored_label(
-            MUTED,
+        sheet::note(
+            ui,
             "Includes staged and unstaged edits. Ignored files stay on disk.",
         );
-        ui.add_enabled(allowed && count > 0, Button::new("Stash changes"))
-            .clicked()
-            .then(|| Command::Save(review, self.message.clone(), self.include))
+        match sheet::footer(ui, "Stash changes", allowed && count > 0, true) {
+            sheet::Reply::Accept => {
+                return Some(Command::Save(review, self.message.clone(), self.include));
+            }
+            sheet::Reply::Cancel => ui.close(),
+            sheet::Reply::Wait => (),
+        }
+        None
+    }
+
+    fn select(&mut self, index: usize) {
+        if self.selected != index {
+            self.selected = index;
+            self.paths = None;
+            self.confirm = false;
+        }
     }
 
     fn restore(
@@ -210,26 +235,33 @@ impl StashView {
         review: Arc<Review>,
         allowed: bool,
     ) -> Option<Command> {
-        if review.entries.is_empty() {
-            ui.label("No saved stashes");
-            return None;
+        let entries = &review.entries;
+        let previous = self.selected;
+        if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp)) {
+            self.select(previous.saturating_sub(1));
+        } else if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown)) {
+            self.select((previous + 1).min(entries.len() - 1));
         }
-        ScrollArea::vertical()
-            .id_salt("entries")
-            .max_height(132.0)
-            .show(ui, |ui| {
-                for (i, entry) in review.entries.iter().enumerate() {
-                    let label = format!("stash@{{{i}}} · {}   {}", &entry.id()[..8], entry.message);
-                    if ui.selectable_label(i == self.selected, label).clicked() {
-                        self.selected = i;
-                        self.paths = None;
-                        self.confirm = false;
-                    }
+        let mut scroll = ScrollArea::vertical().id_salt("entries").max_height(200.);
+        if previous != self.selected {
+            scroll = scroll.vertical_scroll_offset(self.selected as f32 * 67.);
+        }
+        scroll.show_rows(ui, 61., entries.len(), |ui, range| {
+            for i in range {
+                let entry = &entries[i];
+                let selected = i == self.selected;
+                let count = match &self.paths {
+                    Some(Read::Ready(Ok(files))) if selected => Some(files.len()),
+                    _ => None,
+                };
+                if entry_row(ui, i, &entry.message, entry.id(), selected, count).clicked() {
+                    self.select(i);
                 }
-            });
-        let entry = &review.entries[self.selected];
+            }
+        });
+        let entry = &entries[self.selected];
+        ui.add_space(3.);
         ui.separator();
-        ui.monospace(entry.id());
         let files = self
             .paths
             .get_or_insert_with(|| {
@@ -238,61 +270,326 @@ impl StashView {
                 Read::Loading(Job::spawn(ui.ctx(), move || entry.files(&repo)))
             })
             .show(ui)?;
-        ui.strong(format!("{} affected paths", files.len()));
+        ui.horizontal(|ui| {
+            let label = if files.len() == 1 {
+                "1 affected path".to_owned()
+            } else {
+                format!("{} affected paths", files.len())
+            };
+            sheet::heading(ui, &label);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if icons::button(ui, "Copy", "Copy stash object ID", false).clicked() {
+                    ui.ctx().copy_text(entry.id().into());
+                }
+                ui.add(
+                    Label::new(
+                        RichText::new(&entry.id()[..10])
+                            .monospace()
+                            .size(12.)
+                            .color(MUTED),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(entry.id());
+            });
+        });
         ScrollArea::vertical()
-            .id_salt(("paths", self.selected))
-            .max_height(130.0)
-            .show(ui, |ui| {
-                for path in files {
-                    ui.label(path.display().to_string());
+            .id_salt(("paths", entry.id()))
+            .max_height(116.)
+            .show_rows(ui, 19., files.len(), |ui, range| {
+                for file in &files[range] {
+                    path(ui, file);
                 }
             });
-        if review.retained.as_deref() == Some(entry.id()) {
+        ui.add_space(5.);
+        let retained = review.retained.as_deref() == Some(entry.id());
+        let clean = review.changes.files.is_empty();
+        if retained {
             ui.colored_label(
                 AMBER,
                 "This stash was applied with conflicts. Review the resolution in Changes.",
             );
             if self.confirm {
                 ui.label("Remove this saved copy from the stash list? Working files will stay as they are.");
-                if ui
-                    .add_enabled(allowed, Button::new("Confirm drop"))
-                    .clicked()
-                {
-                    return Some(Command::Restore(review, self.selected, Action::Drop));
-                }
-            } else if ui
-                .add_enabled(allowed, Button::new("Drop saved copy…"))
-                .clicked()
-            {
-                self.confirm = true;
             }
-            return None;
-        }
-        let clean = review.changes.files.is_empty();
-        if !clean {
-            ui.colored_label(
-                AMBER,
-                format!(
-                    "{} local files changed. Commit or stash them before restoring.",
-                    review.changes.files.len()
-                ),
+        } else {
+            if !clean {
+                ui.colored_label(
+                    AMBER,
+                    format!(
+                        "{} local files changed. Commit or stash them before restoring.",
+                        review.changes.files.len()
+                    ),
+                );
+            }
+            sheet::note(
+                ui,
+                "Apply keeps a copy. Pop removes the stash after a successful apply.",
             );
         }
-        ui.colored_label(
-            MUTED,
-            "Apply keeps a copy. Pop removes the stash after a successful apply.",
-        );
+        ui.separator();
+        let mut action = None;
+        let compact = ui.available_width() < 290.;
         ui.horizontal(|ui| {
-            for (label, action) in [("Apply", Action::Apply), ("Pop stash", Action::Pop)] {
-                if ui
-                    .add_enabled(allowed && clean, Button::new(label))
-                    .clicked()
-                {
-                    return Some(Command::Restore(review, self.selected, action));
-                }
+            ui.set_height(36.);
+            if compact {
+                ui.spacing_mut().button_padding.x = 4.;
+                ui.spacing_mut().item_spacing.x = 4.;
             }
-            None
-        })
-        .inner
+            if ui.add(Button::new("Cancel").frame(false)).clicked() {
+                ui.close();
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if retained {
+                    let label = if self.confirm {
+                        "Confirm drop"
+                    } else {
+                        "Drop saved copy…"
+                    };
+                    if ui
+                        .add_enabled(allowed, Button::new(RichText::new(label).color(CORAL)))
+                        .clicked()
+                    {
+                        if self.confirm {
+                            action = Some(Action::Drop);
+                        } else {
+                            self.confirm = true;
+                        }
+                    }
+                } else {
+                    let pop = Button::new(RichText::new("Pop stash").font(bold(14.)).color(CANVAS))
+                        .fill(TEAL)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(5)
+                        .min_size(vec2(if compact { 78. } else { 110. }, 36.));
+                    if ui.add_enabled(allowed && clean, pop).clicked() {
+                        action = Some(Action::Pop);
+                    }
+                    let apply = Button::new("Apply")
+                        .frame(false)
+                        .min_size(vec2(if compact { 45. } else { 78. }, 36.));
+                    if ui.add_enabled(allowed && clean, apply).clicked() {
+                        action = Some(Action::Apply);
+                    }
+                }
+            });
+        });
+        action.map(|a| Command::Restore(review, self.selected, a))
+    }
+}
+
+fn path(ui: &mut Ui, file: &std::path::Path) {
+    let name = file.display().to_string();
+    ui.add(Label::new(RichText::new(&name).monospace().size(12.).color(TEXT)).truncate())
+        .on_hover_text(name);
+}
+
+// Git prefixes reflog subjects with the original branch for built-in stash
+// commands. Keep custom subjects intact when that prefix isn't present.
+fn subject(message: &str) -> (&str, Option<&str>) {
+    let parts = message
+        .strip_prefix("On ")
+        .or_else(|| message.strip_prefix("WIP on "))
+        .and_then(|s| s.split_once(": "));
+    match parts {
+        Some((branch, title)) if !branch.is_empty() && !title.is_empty() => (title, Some(branch)),
+        _ => (message, None),
+    }
+}
+
+fn entry_row(
+    ui: &mut Ui,
+    index: usize,
+    message: &str,
+    id: &str,
+    selected: bool,
+    count: Option<usize>,
+) -> Response {
+    let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 61.), Sense::click());
+    let reference = format!("stash@{{{index}}}");
+    let (title, branch) = subject(message);
+    hit.widget_info(|| {
+        WidgetInfo::selected(
+            WidgetType::RadioButton,
+            hit.enabled(),
+            selected,
+            format!("{reference} {message}"),
+        )
+    });
+    let p = ui.painter();
+    if selected || hit.hovered() {
+        p.rect_filled(
+            rect,
+            5,
+            if selected {
+                Color32::from_rgb(50, 73, 96)
+            } else {
+                LINE
+            },
+        );
+    }
+    if hit.has_focus() {
+        p.rect_stroke(rect, 5, (1., BLUE), StrokeKind::Inside);
+    }
+    let color = if selected {
+        Color32::from_rgb(116, 197, 255)
+    } else {
+        MUTED
+    };
+    let center = rect.left_center() + vec2(20., 0.);
+    p.circle_stroke(center, 7., (1.5, color));
+    if selected {
+        p.circle_filled(center, 3.8, color);
+    }
+    let start = rect.left() + 40.;
+    let right = rect.right() - 12.;
+    let meta = rect.center().y + 10.;
+    let y = meta - 21.;
+    let mut end = right;
+    if let Some(n) = count.filter(|_| rect.width() > 285.) {
+        let s = if n == 1 {
+            "1 file".into()
+        } else {
+            format!("{n} files")
+        };
+        end = p
+            .text(
+                pos2(right, y),
+                Align2::RIGHT_CENTER,
+                s,
+                FontId::proportional(13.),
+                TEXT,
+            )
+            .left()
+            - 10.;
+    }
+    text(p, start, y, end - start, title, bold(15.), INK);
+    let at = p
+        .text(
+            pos2(start, meta),
+            Align2::LEFT_CENTER,
+            reference,
+            FontId::monospace(13.),
+            color,
+        )
+        .right()
+        + 12.;
+    if let Some(branch) = branch {
+        text(
+            p,
+            at,
+            meta,
+            right - at,
+            &format!("from {branch}"),
+            FontId::proportional(13.),
+            if selected { TEXT } else { MUTED },
+        );
+    }
+    hit.on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(format!("{message}\n{id}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keyboard_choice_refreshes_the_preview_and_cancel_preserves_both_stashes() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let git = |args: &[&str]| {
+            let result = std::process::Command::new("git")
+                .current_dir(dir.path())
+                .args(["-c", "user.name=Folio", "-c", "user.email=test@example.org"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+        };
+        git(&["read-tree", "-mu", "HEAD"]);
+        for name in ["first.txt", "second.txt"] {
+            std::fs::write(dir.path().join(name), name).unwrap();
+            git(&["stash", "push", "-q", "-u", "-m", name]);
+        }
+        let repo = Arc::new(Repository::open(dir.path()).unwrap());
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut view = StashView::default();
+        view.load(&ctx, &repo, true);
+        let mut render = |events| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(740., 600.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| assert!(view.dialogs(ctx, &repo).is_none()),
+            )
+        };
+        let mut ready = |path: &str, key: Option<Key>| {
+            if let Some(key) = key {
+                let _ = render(vec![Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                }]);
+            }
+            let start = std::time::Instant::now();
+            loop {
+                let _ = render(vec![]);
+                let out = render(vec![]);
+                let label = |s: &str| {
+                    out.shapes.iter().find_map(|shape| match &shape.shape {
+                        Shape::Text(t) if t.galley.text() == s => {
+                            Some(t.pos + t.galley.rect.center().to_vec2())
+                        }
+                        _ => None,
+                    })
+                };
+                if label(path).is_some() && label("Pop stash").is_some() {
+                    assert!(label("1 affected path").is_some());
+                    let apply = label("Apply").unwrap();
+                    let pop = label("Pop stash").unwrap();
+                    assert!(apply.x < pop.x && (apply.y - pop.y).abs() < 3.);
+                    return label("Cancel").unwrap();
+                }
+                assert!(start.elapsed() < std::time::Duration::from_secs(8));
+                std::thread::sleep(std::time::Duration::from_millis(6));
+            }
+        };
+        ready("second.txt", None);
+        let pos = ready("first.txt", Some(Key::ArrowDown));
+        for pressed in [true, false] {
+            let _ = render(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        assert_eq!(view.selected, 1);
+        assert!(!view.busy());
+        assert_eq!(repo.stash_review().unwrap().entries.len(), 2);
+    }
+
+    #[test]
+    fn original_branch_is_read_only_from_a_git_prefixed_subject() {
+        assert_eq!(
+            subject("On feature/share: Draft: share"),
+            ("Draft: share", Some("feature/share"))
+        );
+        assert_eq!(
+            subject("WIP on main: 123abc Start"),
+            ("123abc Start", Some("main"))
+        );
+        assert_eq!(subject("Fix: custom"), ("Fix: custom", None));
     }
 }

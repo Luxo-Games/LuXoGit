@@ -245,6 +245,12 @@ impl Snapshot {
     pub fn editable(&self) -> bool {
         self.editable
     }
+    /// Working copies normalize newlines for editing. Read-only blobs keep
+    /// their original bytes, so identify CRLF directly in those snapshots.
+    pub fn crlf(&self) -> bool {
+        self.crlf || (!self.editable && self.text.contains("\r\n"))
+    }
+
     pub fn exists(&self) -> bool {
         self.exists
     }

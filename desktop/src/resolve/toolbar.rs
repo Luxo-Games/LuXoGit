@@ -132,6 +132,7 @@ impl Toolbar {
         let mut merged = Draft {
             text: String::with_capacity(draft.text.len()),
             origins: Vec::new(),
+            final_newline: draft.final_newline,
         };
         for (i, (line, &origin)) in draft
             .text

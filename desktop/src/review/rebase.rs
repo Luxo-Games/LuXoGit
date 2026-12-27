@@ -1,285 +1,244 @@
-//! A rebase moves the source. Keep its original IDs visible and never
-//! assign a speculative ID to a replacement commit.
-use super::{Action, Pair, name};
-use crate::{operation::Request, theme::*};
-use eframe::egui::{epaint::CubicBezierShape, *};
+//! A rebase moves the source. Never give a replacement commit a speculative ID.
+use super::{
+    Action, Pair, footer, name,
+    overview::{self, Projection},
+    plural,
+};
+use crate::{operation::Request, theme::*, workspace::pane};
+use eframe::egui::*;
 use luxogit_core::{RebaseAction, RebaseKind, RebasePlan, ReplayStep, StepStatus};
+use std::path::PathBuf;
 
-pub(super) fn show(ui: &mut Ui, pair: &Pair, plan: &RebasePlan, action: &mut Action) -> bool {
-    let replay = plan.kind == RebaseKind::Replay;
-    let compact = ui.available_height() < 400.0;
-    let (area, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), if compact { 118.0 } else { 142.0 }),
-        Sense::hover(),
-    );
-    let p = ui.painter();
-    p.rect(area, 9, PANEL, (1.0, LINE), StrokeKind::Inside);
-    let mid = area.center();
-    p.vline(mid.x, area.top() + 12.0..=area.bottom() - 12.0, (1.0, LINE));
-    let mut left = area.shrink2(vec2(16.0, 10.0));
-    left.max.x = mid.x - 20.0;
-    let right = left.translate(vec2(area.width() * 0.5 + 4.0, 0.0));
-    history(ui, left, pair, plan, false);
-    let all_applied = replay
+pub(super) fn subtitle(pair: &Pair, plan: &RebasePlan) -> String {
+    let target = name(&pair.target);
+    let unchanged = format!("{target} stays at {}", &pair.target.id()[..8]);
+    match plan.kind {
+        RebaseKind::Replay => format!(
+            "{} commit{} to review   ·   {unchanged}",
+            plan.total,
+            plural(plan.total)
+        ),
+        RebaseKind::FastForward => format!("Fast-forward {}   ·   {unchanged}", name(&pair.source)),
+        RebaseKind::CompareOnly(reason) => reason.to_owned(),
+        RebaseKind::UpToDate => format!("Already up to date   ·   {unchanged}"),
+    }
+}
+
+pub(super) fn conflicts(plan: &RebasePlan) -> &[PathBuf] {
+    plan.steps
+        .iter()
+        .find_map(|s| {
+            if let StepStatus::Conflicts(paths) = &s.status {
+                Some(paths.as_slice())
+            } else {
+                None
+            }
+        })
+        .unwrap_or_default()
+}
+
+pub(super) fn checkout_required(pair: &Pair, plan: &RebasePlan) -> bool {
+    matches!(plan.kind, RebaseKind::Replay | RebaseKind::FastForward)
+        && plan.unavailable.is_none()
+        && plan.blockers.len() == 1
+        && (plan.blockers[0] == format!("{} is not checked out", name(&pair.source))
+            || plan.blockers[0] == "Detached HEAD")
+}
+fn no_replays(plan: &RebasePlan) -> bool {
+    plan.kind == RebaseKind::Replay
         && plan.steps.len() == plan.total
         && plan
             .steps
             .iter()
-            .all(|s| s.status == StepStatus::AlreadyApplied);
-    if replay && !all_applied {
-        let p = ui.painter();
-        p.circle(mid, 13.0, TOOLBAR, (1.0, LINE));
-        p.arrow(mid - vec2(7.0, 0.0), vec2(14.0, 0.0), (1.6, BLUE));
-        history(ui, right, pair, plan, true);
-    } else {
-        let (heading, detail) = match plan.kind {
-            RebaseKind::FastForward => (
-                "Fast-forward",
-                format!(
-                    "The source would move to {} without replaying commits.",
-                    &pair.target.id()[..8]
-                ),
-            ),
-            RebaseKind::UpToDate => (
-                "Already up to date",
-                "The source already contains the target. Neither branch would move.".into(),
-            ),
-            RebaseKind::CompareOnly(reason) => (
-                "Compare only",
-                format!("{reason}. Use Compare to inspect the two tips."),
-            ),
-            RebaseKind::Replay => (
-                "No patches to replay",
-                format!(
-                    "The target already has every patch. The source would move to {}.",
-                    &pair.target.id()[..8]
-                ),
-            ),
-        };
-        let mut detail_ui = ui.new_child(UiBuilder::new().max_rect(right));
-        detail_ui.colored_label(MUTED, "Proposed outcome");
-        detail_ui.label(RichText::new(heading).strong().size(17.0));
-        detail_ui
-            .add(Label::new(&detail).wrap())
-            .on_hover_text(detail);
-    }
-
-    let mut warnings = plan.blockers.clone();
-    if plan.published > 0 {
-        warnings.push(format!(
-            "{} {} on remote-tracking refs. Coordinate before rewriting.",
-            plan.published,
-            if plan.published == 1 {
-                "commit"
+            .all(|s| s.status == StepStatus::AlreadyApplied)
+}
+pub(super) fn actions(
+    ui: &mut Ui,
+    pair: &Pair,
+    plan: &RebasePlan,
+    action: &mut Action,
+    callout: bool,
+) {
+    let source = name(&pair.source);
+    let checkout = checkout_required(pair, plan);
+    let can_start = matches!(plan.kind, RebaseKind::Replay | RebaseKind::FastForward)
+        && plan.unavailable.is_none()
+        && (plan.blockers.is_empty() || checkout);
+    let (title, details, label) = match plan.kind {
+        RebaseKind::CompareOnly(reason) => ("Compare only", reason.to_owned(), None),
+        RebaseKind::UpToDate => (
+            "Already up to date",
+            "Neither branch would move.".into(),
+            None,
+        ),
+        _ if can_start && checkout => (
+            "Checkout only switches branches.",
+            if plan.kind == RebaseKind::Replay && !no_replays(plan) {
+                "Starting the rebase later will give replayed commits new IDs."
             } else {
-                "commits"
+                "Review the rebase again after switching."
             }
-        ));
-    }
+            .into(),
+            Some(format!("Checkout {source}")),
+        ),
+        RebaseKind::FastForward => (
+            "Fast-forward",
+            format!(
+                "Move {source} to {} without replaying commits.",
+                &pair.target.id()[..8]
+            ),
+            Some(format!("Fast-forward {source}")),
+        ),
+        RebaseKind::Replay if no_replays(plan) => (
+            "No patches to replay",
+            format!("Move {source} to the target, which already has all these changes."),
+            Some("Start rebase".into()),
+        ),
+        RebaseKind::Replay => (
+            "Replayed commits get new IDs.",
+            format!(
+                "Rewrite {source} locally. {} stays fixed.",
+                name(&pair.target)
+            ),
+            Some("Start rebase".into()),
+        ),
+    };
+    let mut warnings = if callout {
+        Vec::new()
+    } else {
+        plan.blockers.clone()
+    };
     if let Some(reason) = &plan.unavailable {
         warnings.push(format!("Conflict check unavailable. {reason}"));
     }
-    let checkout = plan.blockers.len() == 1
-        && (plan.blockers[0] == format!("{} is not checked out", name(&pair.source))
-            || plan.blockers[0] == "Detached HEAD");
-    if (replay || plan.kind == RebaseKind::FastForward)
-        && plan.unavailable.is_none()
-        && (plan.blockers.is_empty() || checkout)
-    {
-        let (step, label, detail) = if checkout {
-            (
-                RebaseAction::Checkout,
-                format!("Checkout {}", name(&pair.source)),
-                "Review again before starting the rebase.",
-            )
-        } else if replay {
-            (
-                RebaseAction::Start,
-                "Start rebase".to_owned(),
-                "Rewrite the source branch locally. The target stays fixed.",
-            )
+    if plan.published > 0 {
+        warnings.push(format!(
+            "{} commit{} on remote-tracking refs. Coordinate before rewriting.",
+            plan.published,
+            plural(plan.published)
+        ));
+    }
+    let warning = warnings.join(" · ");
+    let notice = (!warning.is_empty()).then_some((warning.as_str(), AMBER));
+    let label = label.filter(|_| can_start);
+    if footer(ui, title, &details, notice, label.as_deref(), action) {
+        let step = if checkout {
+            RebaseAction::Checkout
         } else {
-            (
-                RebaseAction::Start,
-                format!("Fast-forward {}", name(&pair.source)),
-                "Move the source to the target without creating commits.",
-            )
+            RebaseAction::Start
         };
-        ui.horizontal(|ui| {
-            if primary(ui, &label).on_hover_text(detail).clicked() {
-                *action = Action::Request(Request::Rebase(pair.clone(), step));
-            }
-            ui.add(Label::new(RichText::new(detail).color(MUTED)).truncate())
-                .on_hover_text(detail);
-        });
+        *action = Action::Request(Request::Rebase(pair.clone(), step));
     }
-    if !warnings.is_empty() {
-        let value = warnings.join("   ·   ");
-        let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-        let p = ui.painter();
-        p.rect_filled(rect, 5, AMBER.gamma_multiply(0.08));
-        let c = rect.left_center() + vec2(16.0, 0.0);
-        p.circle_stroke(c, 7.0, (1.4, AMBER));
-        p.text(
-            c,
-            Align2::CENTER_CENTER,
-            "!",
-            FontId::monospace(12.0),
-            AMBER,
-        );
-        text(
-            p,
-            c.x + 16.0,
-            c.y,
-            rect.width() - 44.0,
-            &value,
-            FontId::proportional(13.5),
-            AMBER,
-        );
-        hit.on_hover_text(warnings.join("\n"));
-    }
-    if !replay {
-        return false;
-    }
-    replay_list(ui, pair, plan, action)
 }
 
-fn history(ui: &mut Ui, area: Rect, pair: &Pair, plan: &RebasePlan, after: bool) {
-    let p = ui.painter();
-    let y = area.top() + 10.0;
-    let heading = if after {
-        "Proposed replay"
-    } else {
-        "Current history"
-    };
-    p.text(
-        pos2(area.left(), y),
-        Align2::LEFT_CENTER,
-        heading,
-        FontId::proportional(15.0),
-        TEXT,
-    );
-    if after {
-        p.text(
-            pos2(area.right(), y),
-            Align2::RIGHT_CENTER,
-            "After replay",
-            FontId::proportional(13.0),
-            MUTED,
-        );
-    } else if let Some(base) = &plan.base {
-        p.text(
-            pos2(area.right(), y),
-            Align2::RIGHT_CENTER,
-            format!("Base  {}", &base[..8]),
-            FontId::proportional(13.0),
-            MUTED,
-        );
-    }
-    let top = area.top() + area.height() * 0.43;
-    let bottom = area.bottom() - area.height() * 0.18;
-    let end = area.left() + (area.width() * 0.43).min(274.0);
-    let start = pos2(area.left() + 9.0, bottom);
-    let a = pos2(end, top);
-    let b = pos2(end, bottom);
-    let dot = |at, color| {
-        p.circle(at, 5.0, color, (1.5, PANEL));
-    };
-    if plan.kind == RebaseKind::Replay {
-        let fork = if after { start.lerp(b, 0.38) } else { start };
-        let turn = fork.lerp(b, 0.63);
-        let rise = pos2(turn.x, top);
-        let bend = (fork.x + turn.x) * 0.5;
-        let curve = CubicBezierShape::from_points_stroke(
-            [fork, pos2(bend, bottom), pos2(bend, top), rise],
-            false,
-            Color32::TRANSPARENT,
-            (2.0, BLUE),
-        );
-        let target = if after { fork } else { b };
-        p.line_segment([start, target], (2.0, TEAL));
-        if after {
-            let mut path = curve.flatten(Some(0.2));
-            path.push(a);
-            p.extend(Shape::dashed_line(&path, (2.0, BLUE), 5.0, 3.0));
-        } else {
-            p.add(curve);
-            p.line_segment([rise, a], (2.0, BLUE));
-        }
-        dot(start, MUTED);
-        dot(target, TEAL);
-        // This sketch represents the lane. The list below gives the exact
-        // number of candidates, including patches Git may omit.
-        if plan.total > 1 {
-            p.circle(rise, 3.8, if after { PANEL } else { BLUE }, (1.5, BLUE));
-        }
-        p.circle(a, 5.0, if after { PANEL } else { BLUE }, (1.8, BLUE));
-    } else {
-        let left = pos2(area.left() + 22.0, (top + bottom) * 0.5);
-        let right = pos2(end - 12.0, left.y);
-        if pair.source.id() == pair.target.id() {
-            dot(left.lerp(right, 0.5), TEAL);
-        } else if matches!(plan.kind, RebaseKind::CompareOnly(_)) {
-            dot(a, BLUE);
-            dot(b, TEAL);
-        } else {
-            let forward = plan.kind == RebaseKind::FastForward;
-            p.line_segment([left, right], (2.0, MUTED));
-            dot(left, if forward { BLUE } else { TEAL });
-            dot(right, if forward { TEAL } else { BLUE });
-        }
-    }
-    for (rev, at, color, role) in [
-        (
-            &pair.source,
-            a,
-            BLUE,
-            if after { "Replayed tip" } else { "Source" },
-        ),
-        (
-            &pair.target,
-            b,
-            TEAL,
-            if after { "Unchanged" } else { "Target" },
-        ),
-    ] {
-        let x = end + 17.0;
-        let w = area.right() - x;
-        let label = name(rev);
-        let detail = if after && color == BLUE {
-            "Would move · New IDs".to_owned()
-        } else {
-            format!("{role}   ·   {}", &rev.id()[..8])
-        };
-        text(
-            p,
-            x,
-            at.y - 8.5,
-            w,
-            &label,
-            FontId::proportional(15.5),
-            color,
-        );
-        text(
-            p,
-            x,
-            at.y + 9.0,
-            w,
-            &detail,
-            FontId::proportional(12.5),
-            MUTED,
-        );
-        let rect = Rect::from_min_size(pos2(x, at.y - 18.0), vec2(w, 36.0));
-        ui.interact(rect, ui.id().with((heading, role)), Sense::hover())
-            .on_hover_text(if after && color == BLUE {
-                format!(
-                    "{label} would move onto {}. Replacement IDs are unknown.",
-                    name(&pair.target)
-                )
+pub(super) fn graph(ui: &mut Ui, pair: &Pair, plan: &RebasePlan) {
+    let replay = plan.kind == RebaseKind::Replay;
+    let (legend, chart) = ui
+        .available_rect_before_wrap()
+        .split_top_bottom_at_y(ui.next_widget_position().y + 25.0);
+    let mut key = pane(ui, legend, "history legend");
+    key.horizontal_centered(|ui| {
+        for (label, dashed) in [("Current history", false), ("Proposed replay", true)] {
+            if dashed && !replay {
+                break;
+            }
+            let (r, _) = ui.allocate_exact_size(vec2(19.0, 12.0), Sense::hover());
+            if dashed {
+                ui.painter().extend(Shape::dashed_line(
+                    &[r.left_center(), r.right_center()],
+                    (2.0, BLUE),
+                    4.0,
+                    3.0,
+                ));
             } else {
-                format!("{label}\n{}", rev.id())
-            });
+                ui.painter().hline(r.x_range(), r.center().y, (2.0, MUTED));
+            }
+            ui.label(RichText::new(label).size(12.5).color(MUTED));
+        }
+    });
+    let count = plan.total.saturating_sub(
+        plan.steps
+            .iter()
+            .filter(|s| s.status == StepStatus::AlreadyApplied)
+            .count(),
+    );
+    let projection = match plan.kind {
+        RebaseKind::Replay => Projection::Replay {
+            count,
+            complete: plan.steps.len() == plan.total
+                && !plan.steps.iter().any(|s| s.status == StepStatus::Unchecked),
+        },
+        RebaseKind::FastForward => Projection::Forward,
+        _ => Projection::Current,
+    };
+    let earlier = plan
+        .steps
+        .first()
+        .filter(|_| plan.total == 2)
+        .map(|s| s.id.as_str());
+    overview::history(
+        &mut pane(ui, chart, "proposed replay"),
+        pair,
+        plan.base.as_deref(),
+        earlier,
+        projection,
+    );
+}
+
+pub(super) fn show(
+    ui: &mut Ui,
+    pair: &Pair,
+    plan: &RebasePlan,
+    action: &mut Action,
+    callout: bool,
+) -> bool {
+    let area = ui.available_rect_before_wrap();
+    let (left, right) = area.split_left_right_at_x(
+        area.left() + (area.width() * 0.55).min((area.width() - 350.0).max(area.width() * 0.45)),
+    );
+    ui.painter()
+        .vline(left.right(), left.y_range(), (1.0, LINE));
+    let mut history = pane(ui, left.shrink2(vec2(6.0, 0.0)), "rebase history");
+    history.label(
+        RichText::new("Proposed history")
+            .font(bold(17.5))
+            .color(INK),
+    );
+    graph(&mut history, pair, plan);
+    let mut right = right.shrink2(vec2(20.0, 0.0));
+    if callout {
+        let (upper, notice) = right.split_top_bottom_at_y(right.bottom() - 74.0);
+        let mut info = pane(ui, notice.shrink2(vec2(12., 7.)), "checkout required");
+        let p = ui.painter();
+        p.rect_filled(notice, 5, AMBER.gamma_multiply(0.06));
+        p.vline(notice.left(), notice.y_range(), (2.0, AMBER));
+        info.label(
+            RichText::new("Checkout required")
+                .font(bold(15.0))
+                .color(AMBER),
+        );
+        info.add(Label::new(&plan.blockers[0]).truncate())
+            .on_hover_text(&plan.blockers[0]);
+        right = upper.shrink2(vec2(0., 3.));
     }
+    let mut list = pane(ui, right, "replay list");
+    if plan.kind == RebaseKind::Replay {
+        return replay_list(&mut list, pair, plan, action);
+    }
+    let (title, detail) = match plan.kind {
+        RebaseKind::FastForward => (
+            "No replay needed",
+            "Move the source to the target without creating commits.",
+        ),
+        RebaseKind::CompareOnly(reason) => ("Compare only", reason),
+        _ => (
+            "No replay needed",
+            "The source already contains the target.",
+        ),
+    };
+    list.label(RichText::new(title).font(bold(17.5)).color(INK));
+    list.label(detail);
+    false
 }
 
 fn replay_list(ui: &mut Ui, pair: &Pair, plan: &RebasePlan, action: &mut Action) -> bool {
@@ -310,34 +269,33 @@ fn replay_list(ui: &mut Ui, pair: &Pair, plan: &RebasePlan, action: &mut Action)
     } else {
         ("No conflicts predicted".into(), GREEN)
     };
+
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Replay order").size(17.0).strong());
-        ui.colored_label(
-            MUTED,
-            format!(
-                "{} {}   ·   Oldest first",
-                plan.total,
-                if plan.total == 1 { "commit" } else { "commits" }
-            ),
-        );
+        ui.label(RichText::new("Replay in order").font(bold(17.5)).color(INK));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.colored_label(ink, heading);
+            ui.colored_label(MUTED, "Original ID");
         });
     });
+    ui.colored_label(ink, heading);
     ui.separator();
     let (stop, paths) = conflict.unwrap_or((count, &[]));
     let rows = count + paths.len() + usize::from(partial);
     let mut more = false;
     ui.spacing_mut().item_spacing.y = 2.0;
+    let height = if ui.available_height() > 220.0 {
+        46.0
+    } else {
+        36.0
+    };
     ScrollArea::vertical()
         .id_salt(("replay", pair.source.id(), pair.target.id()))
         .min_scrolled_height(0.0)
-        .show_rows(ui, 36.0, rows, |ui, range| {
+        .show_rows(ui, height, rows, |ui, range| {
             for row in range {
                 if row > stop && row <= stop + paths.len() {
                     let path = paths[row - stop - 1].to_string_lossy();
                     let (r, hit) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+                        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
                     let p = ui.painter();
                     let c = r.left_center() + vec2(20.0, 0.0);
                     p.vline(c.x, r.top() - 3.0..=c.y, (1.5, LINE));
@@ -356,7 +314,7 @@ fn replay_list(ui: &mut Ui, pair: &Pair, plan: &RebasePlan, action: &mut Action)
                 }
                 let index = if row > stop { row - paths.len() } else { row };
                 if let Some(step) = plan.steps.get(index) {
-                    if step_row(ui, step, index, index < plan.published).clicked() {
+                    if step_row(ui, step, index, index < plan.published, height).clicked() {
                         *action = Action::Inspect(step.id.clone());
                     }
                 } else if ui.button("Show more commits").clicked() {
@@ -367,8 +325,14 @@ fn replay_list(ui: &mut Ui, pair: &Pair, plan: &RebasePlan, action: &mut Action)
     more
 }
 
-fn step_row(ui: &mut Ui, step: &ReplayStep, index: usize, published: bool) -> Response {
-    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+fn step_row(
+    ui: &mut Ui,
+    step: &ReplayStep,
+    index: usize,
+    published: bool,
+    height: f32,
+) -> Response {
+    let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
     let p = ui.painter();
     let (state, color) = match &step.status {
         StepStatus::Clean => ("Clean", GREEN),
@@ -376,53 +340,60 @@ fn step_row(ui: &mut Ui, step: &ReplayStep, index: usize, published: bool) -> Re
         StepStatus::AlreadyApplied => ("Already applied", MUTED),
         StepStatus::Unchecked => ("Unchecked", MUTED),
     };
-    let (x, y) = (r.left(), r.center().y);
+
     if response.hovered() || response.has_focus() {
         p.rect_filled(r, 5, TOOLBAR);
     } else if color == AMBER {
-        p.rect_filled(r, 5, AMBER.gamma_multiply(0.07));
+        p.rect_filled(r, 5, AMBER.gamma_multiply(0.06));
     }
-    let center = pos2(x + 20.0, y);
-    p.circle_filled(center, 12.0, BLUE.gamma_multiply(0.13));
+    let y = r.center().y;
     p.text(
-        center,
+        r.left_center() + vec2(13.0, 0.0),
         Align2::CENTER_CENTER,
         index + 1,
-        FontId::proportional(13.0),
-        BLUE,
-    );
-    p.text(
-        pos2(x + 44.0, y),
-        Align2::LEFT_CENTER,
-        &step.id[..8],
-        FontId::monospace(13.5),
+        FontId::proportional(14.0),
         MUTED,
     );
-    let tag = Rect::from_center_size(r.right_center() - vec2(68.0, 0.0), vec2(116.0, 23.0));
-    p.rect_filled(tag, 5, color.gamma_multiply(0.09));
-    p.text(
-        tag.center(),
-        Align2::CENTER_CENTER,
-        state,
-        FontId::proportional(13.5),
-        color,
+    let hash = p.text(
+        r.right_center() - vec2(4.0, 0.0),
+        Align2::RIGHT_CENTER,
+        &step.id[..8],
+        FontId::monospace(14.0),
+        MUTED,
     );
-    let mut end = tag.left() - 12.0;
-    if published {
-        let marker = p.text(
-            pos2(end, y),
-            Align2::RIGHT_CENTER,
-            "Published",
-            FontId::proportional(13.5),
-            AMBER,
-        );
-        end = marker.left() - 14.0;
+    let mut end = hash.left() - 12.0;
+    if r.width() > 425.0 || color == AMBER {
+        end = p
+            .text(
+                pos2(end, y),
+                Align2::RIGHT_CENTER,
+                state,
+                FontId::proportional(13.0),
+                color,
+            )
+            .left()
+            - 12.0;
+    } else {
+        p.circle_filled(pos2(end, y), 3.0, color);
+        end -= 10.0;
+    }
+    if published && r.width() > 500.0 {
+        end = p
+            .text(
+                pos2(end, y),
+                Align2::RIGHT_CENTER,
+                "Published",
+                FontId::proportional(13.0),
+                AMBER,
+            )
+            .left()
+            - 12.0;
     }
     text(
         p,
-        x + 130.0,
+        r.left() + 32.,
         y,
-        end - x - 130.0,
+        end - r.left() - 32.0,
         &step.subject,
         FontId::proportional(15.0),
         TEXT,
@@ -437,7 +408,9 @@ fn step_row(ui: &mut Ui, step: &ReplayStep, index: usize, published: bool) -> Re
     response
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(format!(
-            "{}\n{}\nOpen original commit in history",
-            step.id, step.subject
+            "{}\n{}\n{state}{}\nOpen original commit in history",
+            step.id,
+            step.subject,
+            if published { " · Published" } else { "" }
         ))
 }

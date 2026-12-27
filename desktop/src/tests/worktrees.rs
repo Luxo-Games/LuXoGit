@@ -92,6 +92,34 @@ fn occupied_worktree_offers_a_new_tab_then_focuses_it_without_losing_edits() {
 }
 
 #[test]
+fn branch_dropdown_routes_occupied_checkouts_to_the_existing_worktree() {
+    let mut ui = BranchUi::new();
+    let other = linked(&ui, "feature/share");
+    ui.click_icon("Branches");
+    ui.wait("Branch actions…");
+    let choice = ui
+        .labels
+        .iter()
+        .rev()
+        .find(|(t, p)| t == "feature/share" && p.y < 200.)
+        .unwrap()
+        .1;
+    ui.click_at(choice);
+    ui.wait_for_operation();
+    ui.click("Open in new tab");
+    ui.wait_for_branch("feature/share");
+    assert_eq!(ui.app.tabs.len(), 2);
+    assert_eq!(
+        ui.app.tabs[1].repo.root.canonicalize().unwrap(),
+        other.path().canonicalize().unwrap()
+    );
+    assert_eq!(
+        ui.app.tabs[0].repo.branch.as_deref(),
+        Some("refs/heads/main")
+    );
+}
+
+#[test]
 fn occupied_worktree_offer_rechecks_the_branch_on_acceptance() {
     let mut ui = BranchUi::new();
     let linked = linked(&ui, "feature/share");

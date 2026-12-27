@@ -1,0 +1,138 @@
+use super::*;
+
+fn output(ui: &BranchUi, args: &[&str]) -> String {
+    let result = git(ui._dir.path()).args(args).output().unwrap();
+    assert!(result.status.success(), "{args:?} {:?}", result.stderr);
+    String::from_utf8(result.stdout).unwrap().trim().to_owned()
+}
+
+#[test]
+fn explicit_merge_fast_forwards_without_opening_a_preview() {
+    let mut ui = BranchUi::forward_with_preference(true, false);
+    ui.wait_for_operation();
+    assert!(ui.app.tabs[0].branches.review.is_none());
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), ui.commit_id("Share"));
+    assert_eq!(output(&ui, &["rev-list", "--count", "HEAD"]), "2");
+    assert_eq!(
+        std::fs::read_to_string(ui._dir.path().join("toolbar.toml"))
+            .unwrap()
+            .trim(),
+        "Share"
+    );
+}
+
+#[test]
+fn shift_merge_previews_once_and_leaves_the_preference_off() {
+    let mut ui = BranchUi::new();
+    output(&ui, &["switch", "-q", "feature/share"]);
+    output(&ui, &["branch", "-f", "main", "HEAD~1"]);
+    output(&ui, &["switch", "-q", "main"]);
+    ui.app.tabs[0] = Session::open(ui._dir.path().to_owned()).unwrap();
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    ui.drag(ui.pill("feature/share"), ui.pill("main"));
+    let pos = ui.wait("Merge feature/share into main");
+    for pressed in [true, false] {
+        ui.frame(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::SHIFT,
+            },
+        ]);
+    }
+    ui.wait("Fast-forward main");
+    assert!(!ui.app.settings.view.always_preview_merges);
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), ui.commit_id("Start"));
+    assert!(ui.app.operation.is_none());
+}
+
+#[test]
+fn explicit_merge_creates_both_parents_only_after_a_clean_forecast() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_path_buf();
+    // The test Git helper ignores system config. Give both Git processes
+    // the same line-ending policy, including after checking out guide.md.
+    output(&ui, &["config", "core.autocrlf", "false"]);
+    output(&ui, &["config", "user.name", "Folio Tester"]);
+    output(&ui, &["config", "user.email", "folio@example.org"]);
+    output(&ui, &["switch", "-qc", "docs/export", "HEAD~1"]);
+    std::fs::write(root.join("guide.md"), "Export\n").unwrap();
+    output(&ui, &["add", "guide.md"]);
+    output(&ui, &["commit", "-qm", "Add export guide"]);
+    let source = output(&ui, &["rev-parse", "HEAD"]);
+    output(&ui, &["switch", "-q", "main"]);
+    let target = output(&ui, &["rev-parse", "HEAD"]);
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    ui.drag(ui.pill("docs/export"), ui.pill("main"));
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), target);
+    ui.click("Merge docs/export into main");
+    ui.wait_for_operation();
+    ui.wait("Merged docs/export into main");
+    assert!(ui.app.tabs[0].branches.review.is_none());
+    assert_eq!(
+        output(&ui, &["show", "--format=%P", "-s", "HEAD"]),
+        format!("{target} {source}")
+    );
+    assert_eq!(output(&ui, &["rev-parse", "docs/export"]), source);
+    assert_eq!(output(&ui, &["status", "--porcelain"]), "");
+    assert!(root.join("guide.md").exists());
+}
+
+#[test]
+fn blocked_merge_does_not_run_on_recheck() {
+    let mut ui = BranchUi::new();
+    let target = output(&ui, &["rev-parse", "HEAD"]);
+    let path = ui._dir.path().join("toolbar.toml");
+    std::fs::write(&path, "Print draft\n").unwrap();
+    ui.drag(ui.pill("feature/share"), ui.pill("main"));
+    ui.click("Merge feature/share into main");
+    ui.wait_for_operation();
+    ui.wait("Unstaged changes");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "Print draft\n");
+    std::fs::write(&path, "Print\n").unwrap();
+    ui.click("Recheck");
+    ui.wait("Start merge");
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), target);
+    assert!(!ui._dir.path().join(".git/MERGE_HEAD").exists());
+}
+
+#[test]
+fn preview_preference_round_trips_and_defaults_off_for_existing_profiles() {
+    let mut ui = BranchUi::new();
+    assert!(!ui.app.settings.view.always_preview_merges);
+    ui.click("Settings");
+    ui.click("Merges");
+    ui.click("Always preview merges");
+    ui.click("Done");
+    let json = serde_json::to_string(&ui.app.settings.view).unwrap();
+    let saved: crate::profile::Profile = serde_json::from_str(&json).unwrap();
+    assert!(saved.always_preview_merges);
+    let old: crate::profile::Profile = serde_json::from_str("{}").unwrap();
+    assert!(!old.always_preview_merges);
+}
+
+#[test]
+fn co_located_ref_opens_actions_for_the_named_branch() {
+    let mut ui = BranchUi::new();
+    output(&ui, &["branch", "alias", "feature/share"]);
+    ui.app.tabs[0] = Session::open(ui._dir.path().to_owned()).unwrap();
+    ui.click("+1");
+    ui.wait(&format!("Refs at {}", &ui.commit_id("Share")[..7]));
+    let p = ui
+        .labels
+        .iter()
+        .rev()
+        .find(|(t, p)| t == "feature/share" && p.x > 200.)
+        .unwrap()
+        .1;
+    ui.click_at(p);
+    ui.wait("Checkout feature/share");
+    ui.click("Checkout feature/share");
+    ui.wait_for_operation();
+    ui.wait_for_branch("feature/share");
+}

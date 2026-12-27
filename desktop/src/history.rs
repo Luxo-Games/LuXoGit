@@ -372,6 +372,12 @@ impl Pill {
     }
 }
 
+#[derive(Default)]
+struct Labels {
+    primary: Option<(Rect, usize, Pill)>,
+    more: Option<Rect>,
+}
+
 fn labels(
     first_lane: f32,
     lane_gap: f32,
@@ -380,7 +386,7 @@ fn labels(
     session: &Session,
     entry: &Entry,
     head: bool,
-) -> Option<(Rect, usize, Pill)> {
+) -> Labels {
     let tips = session
         .tips
         .get(&entry.commit.id)
@@ -388,7 +394,7 @@ fn labels(
         .unwrap_or_default();
     let detached = head && session.repo.branch.is_none();
     if tips.is_empty() && !detached {
-        return None;
+        return Labels::default();
     }
     let y = rect.center().y;
     let mut x = first_lane - 17.0;
@@ -419,7 +425,9 @@ fn labels(
         );
         x -= 5.0;
     }
-    let &index = tips.first()?;
+    let Some(&index) = tips.first() else {
+        return Labels::default();
+    };
     let r = &session.repo.refs[index];
     let dual = paired(session, r);
     let extra = tips.len() - 1 - usize::from(dual);
@@ -429,33 +437,37 @@ fn labels(
         checked: head && !detached,
         color: if detached { BLUE } else { color },
     };
-    let extra_space = if extra > 0 { 23.0 } else { 0.0 };
+    let count = |right: f32, n: usize| {
+        let bounds = p.text(
+            pos2(right - 4., y),
+            Align2::RIGHT_CENTER,
+            format!("+{n}"),
+            FontId::proportional(12.),
+            MUTED,
+        );
+        bounds.expand2(vec2(4., 2.))
+    };
+    let extra_space = if extra == 0 {
+        0.
+    } else {
+        18. + extra.ilog10() as f32 * 7.
+    };
     let width = style
         .width(p, r.short())
         .min(x - rect.left() - 6.0 - extra_space);
     if width < style.icons() + 16.0 {
-        p.text(
-            pos2(x, y),
-            Align2::RIGHT_CENTER,
-            format!("+{}", tips.len()),
-            FontId::proportional(12.0),
-            MUTED,
-        );
-        return None;
+        return Labels {
+            primary: None,
+            more: Some(count(x, tips.len())),
+        };
     }
     x -= width;
     let pill = Rect::from_min_size(pos2(x, y - 10.0), vec2(width, 20.0));
     style.paint(p, pill, r.short());
-    if extra > 0 {
-        p.text(
-            pos2(x - 4.0, y),
-            Align2::RIGHT_CENTER,
-            format!("+{extra}"),
-            FontId::proportional(12.0),
-            MUTED,
-        );
+    Labels {
+        primary: Some((pill, index, style)),
+        more: (extra > 0).then(|| count(x, extra)),
     }
-    Some((pill, index, style))
 }
 
 pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
@@ -597,7 +609,33 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                             head,
                         );
                         let mut on_label = false;
-                        if let Some((pill, i, style)) = pill {
+                        if let Some(bounds)=pill.more {
+                            let siblings=&session.tips[&entry.commit.id];
+                            let hit=ui.interact(bounds,response.id.with("more refs"),Sense::click())
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text("All refs at this commit");
+                            hit.widget_info(||WidgetInfo::labeled(WidgetType::Button,hit.enabled(),"All refs at this commit"));
+                            on_label=hit.contains_pointer();
+                            if hit.has_focus()||hit.hovered(){p.rect_stroke(bounds,4,(1.,MUTED),StrokeKind::Inside);}
+                            Popup::menu(&hit).width(264.).show(|ui|{
+                                ui.set_width(250.);
+                                ui.spacing_mut().item_spacing.y=1.;
+                                ui.label(RichText::new(format!("Refs at {}",&entry.commit.id[..7])).font(bold(12.)).color(MUTED));
+                                ScrollArea::vertical().max_height(280.).show_rows(ui,34.,siblings.len(),|ui,range|{
+                                    for n in range{
+                                        let r=&session.repo.refs[siblings[n]];
+                                        let icon=match r.kind{
+                                            RefKind::Remote=>"Remote",RefKind::Tag=>"History",RefKind::Local=>"Branch"
+                                        };
+                                        if crate::branches::quick::item(ui,icon,r.short(),Some(&r.name)==session.repo.branch.as_ref()).on_hover_text(&r.name).clicked(){
+                                            session.branches.ref_actions(ui.ctx(),&session.repo,r,hit.id,bounds);
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            });
+                        }
+                        if let Some((pill, i, style)) = pill.primary {
                             let r = &session.repo.refs[i];
                             let hit = ui
                                 .interact(pill, response.id.with(&r.name), Sense::click_and_drag())
@@ -614,7 +652,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                             session
                                 .branches
                                 .reference(ui, &session.repo, r, &hit, style);
-                            on_label = hit.contains_pointer();
+                            on_label |= hit.contains_pointer();
                             if session.branches.inspect_click(&hit, r, style.checked) {
                                 selected = Some(index);
                             }

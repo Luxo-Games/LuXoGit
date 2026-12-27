@@ -12,7 +12,7 @@ use crate::{
     operation::Request,
     session::Job,
     theme::*,
-    workspace::{Preferences, View},
+    workspace::{Preferences, pane},
 };
 use eframe::egui::*;
 use luxogit_core::{Diff, Forecast, MergePlan, RebasePlan, Repository, Review, Revision, Side};
@@ -68,7 +68,9 @@ impl ReviewView {
             pair,
             mode,
             limit,
-            scope: if mode == Mode::Merge {
+            scope: if mode == Mode::Rebase {
+                Scope::Commits
+            } else if mode == Mode::Merge {
                 Scope::Incoming
             } else {
                 Scope::Tips
@@ -107,143 +109,186 @@ impl ReviewView {
 
     pub fn show(&mut self, ui: &mut Ui, repo: &Arc<Repository>, prefs: &mut Preferences) -> Action {
         let mut action = Action::Stay;
-        let mut swap = false;
-        let mut next = self.mode;
-        let mut refresh = false;
-        let mut more = false;
-        let area = ui.available_rect_before_wrap().shrink2(vec2(16.0, 10.0));
-        let mut body = ui.new_child(
+        let area = ui.available_rect_before_wrap();
+        let mut panel = ui.new_child(
             UiBuilder::new()
-                .id(("branch review", &repo.root))
+                .id((
+                    "branch review",
+                    &repo.root,
+                    self.pair.source.id(),
+                    self.pair.target.id(),
+                ))
                 .max_rect(area),
         );
-        let ui = &mut body;
-        ui.horizontal(|ui| {
-            let accent = if self.mode == Mode::Merge { TEAL } else { BLUE };
-            let (icon, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
-            ui.painter()
-                .rect_filled(icon, 8, accent.gamma_multiply(0.13));
-            if self.mode == Mode::Compare {
-                arrows(ui.painter(), icon.center(), true, accent);
-            } else {
-                branch_icon(
-                    ui.painter(),
-                    icon.center(),
-                    accent,
-                    self.mode == Mode::Merge,
-                );
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .button("Close")
-                    .on_hover_text("Back to history   Esc")
-                    .clicked()
+        let ui = &mut panel;
+        let small = area.width() < 920.0 || area.height() < 470.0;
+        let gutter = if small {
+            14.0
+        } else {
+            (area.width() * 0.027).clamp(20.0, 36.0)
+        };
+        let top = if small { 90.0 } else { 113.0 };
+        let bottom = if small {
+            75.0
+        } else {
+            (area.height() * 0.16).clamp(88.0, 114.0)
+        };
+        let (header, rest) = area.split_top_bottom_at_y(area.top() + top);
+        let (body, footer) = rest.split_top_bottom_at_y((rest.bottom() - bottom).max(rest.top()));
+        let p = ui.painter().clone();
+        p.rect_filled(footer, 0, PANEL);
+        p.hline(footer.x_range(), footer.top() + 0.5, (1.0, LINE));
+        let body = body.shrink2(vec2(gutter, if small { 6.0 } else { 18.0 }));
+        let mut footer = pane(ui, footer.shrink2(vec2(gutter, 0.0)), "preview footer");
+        let mut main = pane(ui, body, "branch preview");
+        let header = header.shrink2(vec2(gutter, 0.0));
+        p.hline(header.x_range(), header.bottom() - 0.5, (1.0, LINE));
+        let (summary, tabs_rect) = header.split_top_bottom_at_y(header.bottom() - 34.0);
+        let mut tabs_ui = pane(ui, tabs_rect, "review scopes");
+        let failed = self.mode == Mode::Merge && matches!(self.data, Read::Ready(Err(_)));
+        let head = controls(ui, summary, &self.pair, self.mode, failed);
+        match head {
+            Control::Close => return Action::Close,
+            Control::Keep => {}
+            control => {
+                // Recheck the exact selected mainline; changing the parent
+                // would produce a different patch for a merge commit.
+                if matches!(control, Control::Recheck)
+                    && let Read::Ready(Ok(Content::Transplant(op, _))) = &self.data
                 {
-                    action = Action::Close;
+                    self.files = None;
+                    self.data = transplant::load(ui.ctx(), repo, &self.pair, *op);
+                    return action;
                 }
-                if !(self.mode == Mode::Merge && matches!(self.data, Read::Ready(Err(_)))) {
-                    refresh = ui
-                        .button("Recheck")
-                        .on_hover_text("Check these tips and worktree again")
-                        .clicked();
+                let mut pair = self.pair.clone();
+                if matches!(control, Control::Swap) {
+                    pair.swap();
                 }
-                if self.mode != Mode::CherryPick {
-                    swap = ui.button("Swap sides").clicked();
-                }
-                let wide = area.width() >= 900.0;
-                let shortcut = if self.mode == Mode::Compare {
-                    Mode::Merge
+                let mode = if let Control::Switch(mode) = control {
+                    mode
+                } else {
+                    self.mode
+                };
+                let mode = if pair.supports(mode) {
+                    mode
                 } else {
                     Mode::Compare
                 };
-                for (mode, label, color) in [
-                    (Mode::Rebase, "Rebase preview", BLUE),
-                    (Mode::Merge, "Merge preview", TEAL),
-                    (Mode::Compare, "Compare", BLUE),
-                ] {
-                    if mode == self.mode
-                        || (!wide && mode != shortcut)
-                        || (self.mode == Mode::CherryPick && mode != Mode::Compare)
-                    {
-                        continue;
-                    }
-                    if ui
-                        .add_enabled(
-                            self.pair.supports(mode),
-                            Button::new(RichText::new(label).color(color))
-                                .corner_radius(5)
-                                .fill(color.gamma_multiply(0.12))
-                                .stroke((1.0, color.gamma_multiply(0.45))),
-                        )
-                        .on_disabled_hover_text(if mode == Mode::Rebase {
-                            "Choose two local branches."
-                        } else {
-                            "Choose a named source and a local target."
-                        })
-                        .clicked()
-                    {
-                        next = mode;
-                    }
-                }
-                let title = self.pair.title(self.mode);
-                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(Label::new(RichText::new(&title).size(20.0).strong()).truncate())
-                        .on_hover_text(title);
-                });
-            });
-        });
-        if swap || next != self.mode || refresh {
-            let mut pair = self.pair.clone();
-            if swap {
-                pair.swap();
+                *self = Self::new(ui.ctx(), repo, pair, mode);
+                return action;
             }
-            if !pair.supports(next) {
-                next = Mode::Compare;
-            }
-            *self = Self::new(ui.ctx(), repo, pair, next);
         }
         let pair = &self.pair;
         if self.mode == Mode::Merge
             && let Read::Ready(Err(error)) = &self.data
         {
-            Frame::new()
-                .fill(PANEL)
-                .inner_margin(16)
-                .corner_radius(8)
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.colored_label(AMBER, "Review the branches again");
-                    ui.label(error.to_string());
-                    ui.add_space(4.0);
-                    if primary(ui, "Refresh preview").clicked() {
-                        action = Action::Request(Request::Refresh(pair.clone()));
-                    }
-                });
+            main.label(
+                RichText::new("Review the branches again")
+                    .font(bold(19.0))
+                    .color(AMBER),
+            );
+            main.label(error.to_string());
+            if primary(&mut main, "Refresh preview").clicked() {
+                return Action::Request(Request::Refresh(pair.clone()));
+            }
             return action;
         }
-        let data = match self.data.show(ui) {
-            None => {
-                // A failed job may have just changed from Loading to Ready.
-                // Show the recovery action even if the pointer is stationary.
-                if self.mode == Mode::Merge && matches!(self.data, Read::Ready(Err(_))) {
-                    ui.ctx().request_repaint();
-                }
-                return action;
+        let Some(data) = self.data.show(&mut main) else {
+            if self.mode == Mode::Merge && matches!(self.data, Read::Ready(Err(_))) {
+                ui.ctx().request_repaint();
             }
-            Some(Content::Standard(data)) => data,
-            Some(Content::Transplant(op, plan)) => {
-                if let Some(next) = transplant::overview(ui, pair, *op, plan, &mut action) {
+            return action;
+        };
+        let detail = match data {
+            Content::Standard(review) => {
+                let n = review.incoming.count;
+                let m = review.current.count;
+                format!(
+                    "{n} incoming commit{}   ·   {m} commit{} only on {}",
+                    plural(n),
+                    plural(m),
+                    name(&pair.target)
+                )
+            }
+            Content::Rebase(plan) => rebase::subtitle(pair, plan),
+            Content::Transplant(_, plan) => plan
+                .message
+                .lines()
+                .next()
+                .unwrap_or("(No subject)")
+                .to_owned(),
+        };
+        let r = Rect::from_min_max(
+            summary.left_bottom() + vec2(42.0, -24.0),
+            summary.right_bottom(),
+        );
+        text(
+            ui.painter(),
+            r.left(),
+            r.center().y,
+            r.width(),
+            &detail,
+            FontId::proportional(if small { 13.0 } else { 15.0 }),
+            MUTED,
+        );
+        ui.interact(r, ui.id().with("preview description"), Sense::hover())
+            .on_hover_text(detail);
+        let mut more = false;
+        let data = match data {
+            Content::Standard(review) => review,
+            Content::Transplant(op, plan) => {
+                if let Some(next) =
+                    transplant::show(&mut tabs_ui, &mut footer, pair, *op, plan, &mut action)
+                {
                     self.files = None;
                     self.data = transplant::load(ui.ctx(), repo, pair, next);
                 } else {
-                    transplant::comparison(ui, repo, prefs, &mut self.files, plan);
+                    transplant::comparison(
+                        &mut main,
+                        repo,
+                        prefs,
+                        &mut self.files,
+                        plan,
+                        pair,
+                        *op,
+                    );
                 }
                 return action;
             }
-            Some(Content::Rebase(plan)) => {
-                if rebase::show(ui, pair, plan, &mut action) {
-                    self.limit = self.limit.saturating_add(32);
-                    self.data = Self::load(ui.ctx(), repo, pair, self.mode, self.limit);
+            Content::Rebase(plan) => {
+                let mut tabs = vec![
+                    (Scope::Commits, "Replay order".to_owned()),
+                    (Scope::Tips, "Tip diff".to_owned()),
+                ];
+                if plan.base.is_some() {
+                    tabs.push((Scope::Incoming, "Incoming files".to_owned()));
+                }
+                scopes(&mut tabs_ui, &mut self.scope, tabs);
+                let callout = self.scope == Scope::Commits
+                    && main.available_height() > 288.0
+                    && rebase::checkout_required(pair, plan);
+                rebase::actions(&mut footer, pair, plan, &mut action, callout);
+                if self.scope == Scope::Commits {
+                    if rebase::show(&mut main, pair, plan, &mut action, callout) {
+                        self.limit = self.limit.saturating_add(32);
+                        self.data = Self::load(ui.ctx(), repo, pair, self.mode, self.limit);
+                    }
+                } else {
+                    let base = if self.scope == Scope::Incoming {
+                        plan.base.as_deref()
+                    } else {
+                        None
+                    };
+                    let files = view(&mut self.files, &main, repo, self.scope, || {
+                        let conflicts = rebase::conflicts(plan);
+                        (
+                            Diff::between(base.unwrap_or(pair.target.id()), pair.source.id()),
+                            conflicts,
+                        )
+                    });
+                    files.preview(&mut main, prefs, "Proposed history", |ui| {
+                        rebase::graph(ui, pair, plan)
+                    });
                 }
                 return action;
             }
@@ -259,17 +304,23 @@ impl ReviewView {
             }) => paths.as_slice(),
             _ => &[],
         };
-        // Multiple best bases need Git's recursive calculation. Never show a
-        // per-side file list against an arbitrary ancestor in this case.
         if (base.is_none() && matches!(self.scope, Scope::Incoming | Scope::Current))
             || (self.scope == Scope::Conflicts && conflicts.is_empty())
         {
             self.scope = Scope::Tips;
         }
-        if let Some(step) = overview::show(ui, pair, data, self.scope) {
-            return Action::Request(Request::Merge(pair.clone(), step));
+        let mut tabs = vec![(Scope::Tips, "Tip diff".to_owned())];
+        if base.is_some() {
+            tabs.push((Scope::Incoming, "Incoming files".into()));
+            tabs.push((Scope::Current, "Target changes".into()));
         }
-        tabs(ui, &mut self.scope, base.is_some(), conflicts.len());
+        tabs.push((Scope::Commits, "Commits".into()));
+        if !conflicts.is_empty() {
+            tabs.push((Scope::Conflicts, format!("Conflicts ({})", conflicts.len())));
+        }
+        scopes(&mut tabs_ui, &mut self.scope, tabs);
+        overview::actions(&mut footer, pair, data, self.scope, &mut action);
+        let ui = &mut main;
         match self.scope {
             Scope::Commits => {
                 ui.columns(2, |cols| {
@@ -292,8 +343,9 @@ impl ReviewView {
                 });
             }
             Scope::Conflicts => conflict_list(ui, conflicts),
+
             scope => {
-                if self.files.as_ref().map(|(s, _)| *s) != Some(scope) {
+                let files = view(&mut self.files, ui, repo, scope, || {
                     let a = pair.source.id();
                     let b = pair.target.id();
                     let range = match scope {
@@ -301,13 +353,14 @@ impl ReviewView {
                         Scope::Current => Diff::between(base.unwrap(), b),
                         _ => Diff::between(b, a),
                     };
-                    let mut files = FileView::new(ui.ctx(), repo.clone(), range);
-                    files.mark_conflicts(conflicts);
-                    self.files = Some((scope, files));
-                }
-                let (_, files) = self.files.as_mut().unwrap();
-                ui.visuals_mut().extreme_bg_color = TOOLBAR;
-                files.show(ui, prefs, false, View::Files);
+                    (range, conflicts)
+                });
+                let heading = if data.plan.is_some() {
+                    "Proposed history"
+                } else {
+                    "Current history"
+                };
+                files.preview(ui, prefs, heading, |ui| overview::graph(ui, pair, data));
             }
         }
         if more {
@@ -318,54 +371,248 @@ impl ReviewView {
     }
 }
 
-fn tabs(ui: &mut Ui, current: &mut Scope, has_base: bool, conflicts: usize) {
-    let area = ui
-        .horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
-            ui.spacing_mut().button_padding = vec2(12.0, 7.0);
-            ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-            let mut tab = |scope, label: &str| {
-                let active = *current == scope;
-                let accent = if scope == Scope::Conflicts {
-                    AMBER
-                } else {
-                    TEAL
-                };
-                let ink = if active || scope == Scope::Conflicts {
-                    accent
-                } else {
-                    TEXT
-                };
-                let response = ui
-                    .add(Button::new(RichText::new(label).color(ink)))
-                    .on_hover_cursor(CursorIcon::PointingHand);
-                if active {
-                    let r = response.rect.shrink2(vec2(7.0, 0.0));
-                    ui.painter()
-                        .hline(r.x_range(), r.bottom() - 1.0, (2.0, accent));
-                }
-                if response.clicked() {
-                    *current = scope;
-                }
-            };
-            tab(Scope::Tips, "Tip diff");
-            if has_base {
-                tab(Scope::Incoming, "Incoming files");
-                tab(Scope::Current, "Target changes");
+fn plural(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+fn view<'a, 'b>(
+    slot: &'a mut Option<(Scope, FileView)>,
+    ui: &Ui,
+    repo: &Arc<Repository>,
+    scope: Scope,
+    source: impl FnOnce() -> (Diff, &'b [std::path::PathBuf]),
+) -> &'a mut FileView {
+    if slot.as_ref().is_none_or(|(s, _)| *s != scope) {
+        let (range, conflicts) = source();
+        let mut files = FileView::new(ui.ctx(), repo.clone(), range);
+        files.mark_conflicts(conflicts);
+        *slot = Some((scope, files));
+    }
+    &mut slot.as_mut().unwrap().1
+}
+
+enum Control {
+    Keep,
+    Close,
+    Recheck,
+    Swap,
+    Switch(Mode),
+}
+
+fn controls(ui: &mut Ui, area: Rect, pair: &Pair, mode: Mode, failed: bool) -> Control {
+    let mut result = Control::Keep;
+    let narrow = area.width() < 900.0;
+    let mid = area.top() + (area.height() - 24.0) * 0.55;
+    let bar = Rect::from_center_size(pos2(area.center().x, mid), vec2(area.width(), 32.0));
+    let mut ui = pane(ui, bar, "preview title");
+    let (color, merge) = if matches!(mode, Mode::Merge | Mode::Squash) {
+        (TEAL, true)
+    } else {
+        (BLUE, false)
+    };
+    let center = pos2(area.left() + 15.0, mid);
+    if mode == Mode::Compare {
+        arrows(ui.painter(), center, true, color);
+    } else {
+        branch_icon(ui.painter(), center, color, merge);
+    }
+    ui.spacing_mut().button_padding = vec2(if narrow { 6.0 } else { 10.0 }, 4.0);
+    ui.spacing_mut().item_spacing.x = if narrow { 2.0 } else { 6.0 };
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if ui
+            .button("Close")
+            .on_hover_text("Back to history   Esc")
+            .clicked()
+        {
+            result = Control::Close;
+        }
+        if !failed
+            && ui
+                .button("Recheck")
+                .on_hover_text("Verify these tips and worktree again")
+                .clicked()
+        {
+            result = Control::Recheck;
+        }
+        if mode != Mode::CherryPick && ui.button("Swap sides").clicked() {
+            result = Control::Swap;
+        }
+        let shortcut = if mode == Mode::Compare {
+            Mode::Merge
+        } else {
+            Mode::Compare
+        };
+        for (next, label, accent) in [
+            (Mode::Rebase, "Rebase preview", BLUE),
+            (Mode::Merge, "Merge preview", TEAL),
+            (Mode::Compare, "Compare", BLUE),
+        ] {
+            if next == mode
+                || (narrow && next != shortcut)
+                || (mode == Mode::CherryPick && next != Mode::Compare)
+            {
+                continue;
             }
-            tab(Scope::Commits, "Commits");
-            if conflicts > 0 {
-                tab(Scope::Conflicts, &format!("Conflicts ({conflicts})"));
+            if ui
+                .add_enabled(
+                    pair.supports(next),
+                    Button::new(RichText::new(label).color(accent)).frame_when_inactive(false),
+                )
+                .on_disabled_hover_text(if next == Mode::Rebase {
+                    "Choose two local branches."
+                } else {
+                    "Choose a named source and a local target."
+                })
+                .clicked()
+            {
+                result = Control::Switch(next);
             }
-        })
-        .response
-        .rect;
-    ui.painter().hline(
-        ui.available_rect_before_wrap().x_range(),
-        area.bottom(),
-        (1.0, LINE),
-    );
-    ui.add_space(2.0);
+        }
+        let title = pair.title(mode);
+        let x = area.left() + 42.0;
+        let width = (ui.available_rect_before_wrap().right() - x - 8.0).max(0.0);
+        text(
+            ui.painter(),
+            x,
+            mid,
+            width,
+            &title,
+            bold(if narrow { 19.0 } else { 24.0 }),
+            INK,
+        );
+        ui.interact(
+            Rect::from_min_size(pos2(x, bar.top()), vec2(width, bar.height())),
+            ui.id().with("title"),
+            Sense::hover(),
+        )
+        .on_hover_text(title);
+    });
+    result
+}
+
+fn scopes(ui: &mut Ui, current: &mut Scope, tabs: Vec<(Scope, String)>) {
+    ScrollArea::horizontal()
+        .id_salt("review scopes")
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().button_padding = vec2(11.0, 5.0);
+                for (scope, label) in tabs {
+                    let active = *current == scope;
+                    let accent = if scope == Scope::Conflicts {
+                        AMBER
+                    } else {
+                        TEAL
+                    };
+                    let ink = if active || scope == Scope::Conflicts {
+                        accent
+                    } else {
+                        TEXT
+                    };
+                    let hit = ui
+                        .add(
+                            Button::new(RichText::new(label).color(ink)).frame_when_inactive(false),
+                        )
+                        .on_hover_cursor(CursorIcon::PointingHand);
+                    if active {
+                        let r = hit.rect.shrink2(vec2(7.0, 0.0));
+                        ui.painter()
+                            .hline(r.x_range(), hit.rect.bottom() + 1.0, (2.0, accent));
+                    }
+                    if hit.clicked() {
+                        *current = scope;
+                    }
+                }
+            });
+        });
+}
+
+fn footer(
+    ui: &mut Ui,
+    headline: &str,
+    detail: &str,
+    notice: Option<(&str, Color32)>,
+    label: Option<&str>,
+    action: &mut Action,
+) -> bool {
+    let area = ui.available_rect_before_wrap();
+    let compact = area.width() < 900.0;
+    let button_width = label.map_or(0.0, |label| {
+        let text = ui
+            .painter()
+            .layout_no_wrap(label.to_owned(), bold(15.0), CANVAS);
+        (text.size().x + 36.0)
+            .max(if compact { 126.0 } else { 164.0 })
+            .min(area.width() * 0.38)
+    });
+    let mut start = false;
+    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        if let Some(label) = label {
+            start = ui
+                .add_sized(
+                    [button_width, if compact { 36.0 } else { 42.0 }],
+                    Button::new(RichText::new(label).font(bold(15.0)).color(CANVAS))
+                        .fill(TEAL)
+                        .corner_radius(6)
+                        .truncate(),
+                )
+                .on_hover_text(format!("{label}\n{detail}"))
+                .clicked();
+        }
+        if ui
+            .add(
+                Button::new(
+                    RichText::new(if label.is_some() { "Cancel" } else { "Done" })
+                        .size(if compact { 14.0 } else { 15.5 }),
+                )
+                .frame_when_inactive(false)
+                .min_size(vec2(if compact { 65.0 } else { 92.0 }, 36.0)),
+            )
+            .clicked()
+        {
+            *action = Action::Close;
+        }
+        let mut left = ui.available_rect_before_wrap();
+        left.max.x -= 10.0;
+        let y = left.center().y;
+        let dy = if compact { 11.0 } else { 14.0 };
+        let font = bold(if compact { 14.0 } else { 16.0 });
+        let mut w = left.width();
+        if let Some((note, color)) = notice {
+            let width = ui
+                .painter()
+                .layout_no_wrap(note.to_owned(), FontId::proportional(14.0), color)
+                .size()
+                .x
+                .min(w * 0.52);
+            text(
+                ui.painter(),
+                left.right() - width,
+                y - dy,
+                width + 1.0,
+                note,
+                FontId::proportional(14.0),
+                color,
+            );
+            w -= width + 16.0;
+        }
+        text(ui.painter(), left.left(), y - dy, w, headline, font, INK);
+        text(
+            ui.painter(),
+            left.left(),
+            y + dy,
+            left.width(),
+            detail,
+            FontId::proportional(if compact { 13.0 } else { 14.5 }),
+            MUTED,
+        );
+        ui.interact(left, ui.id().with("outcome"), Sense::hover())
+            .on_hover_text(format!(
+                "{headline}\n{detail}{}",
+                notice.map(|(n, _)| format!("\n{n}")).unwrap_or_default()
+            ));
+    });
+    start
 }
 
 fn commits(

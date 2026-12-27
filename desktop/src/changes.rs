@@ -527,6 +527,7 @@ pub fn show(ui: &mut Ui, area: Rect, session: &mut Session, settings: &mut Setti
         panel::header(ui, session, right, false)
     };
     panel::show(&mut pane(ui, body, "commit panel"), session);
+    crate::viewer::reserve(ui, center, session);
     if reviewing {
         patch::show(&mut pane(ui, center, "working patch"), session);
     } else {

@@ -319,6 +319,7 @@ enum Section {
     Accounts,
     Repository,
     Cloning,
+    Merges,
     Layout,
 }
 
@@ -632,15 +633,16 @@ impl App {
                         Section::Accounts,
                         Section::Repository,
                         Section::Cloning,
+                        Section::Merges,
                         Section::Layout,
                     ][..]
                 } else {
-                    &[Section::Accounts, Section::Cloning][..]
+                    &[Section::Accounts, Section::Cloning, Section::Merges][..]
                 };
                 let titles = if repository.is_some() {
-                    &["Accounts", "Repository", "Cloning", "Layout ↗"][..]
+                    &["Accounts", "Repository", "Cloning", "Merges", "Layout ↗"][..]
                 } else {
-                    &["Accounts", "Cloning"][..]
+                    &["Accounts", "Cloning", "Merges"][..]
                 };
                 let selected = pages
                     .iter()
@@ -672,6 +674,23 @@ impl App {
                         repository.is_none_or(|session| picker.repository(ui, store, session))
                     }
                     Section::Cloning => picker.cloning(ui, default),
+                    Section::Merges => {
+                        sheet::heading(ui, "Merge behavior");
+                        ui.checkbox(
+                            &mut self.settings.view.always_preview_merges,
+                            "Always preview merges",
+                        );
+                        sheet::note(
+                            ui,
+                            "When off, choosing Merge immediately applies a clean merge or fast-forward into the checked-out branch. Hold Shift while choosing Merge to preview it once.",
+                        );
+                        ui.add_space(6.);
+                        sheet::note(
+                            ui,
+                            "Conflicts and other blocked merges always open for review. Switching branches still requires a separate action.",
+                        );
+                        sheet::footer(ui, "Done", true, false) == Reply::Accept
+                    }
                     Section::Layout => {
                         layout = true;
                         true

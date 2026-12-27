@@ -178,16 +178,34 @@ impl Workspace {
 }
 
 pub fn menu(ui: &mut Ui, session: &mut Session) {
-    ui.label(RichText::new("Commit inspector").color(MUTED));
+    ui.label(
+        RichText::new("Commit inspector")
+            .font(bold(12.))
+            .color(MUTED),
+    );
     for (dock, title) in [(Dock::Beside, "Beside"), (Dock::Below, "Below")] {
         let active = session.workspace.prefs.dock == dock;
-        if ui.selectable_label(active, title).clicked() {
+        if crate::branches::quick::item(
+            ui,
+            if dock == Dock::Beside {
+                "Layout"
+            } else {
+                "List"
+            },
+            title,
+            active,
+        )
+        .clicked()
+        {
             session.dock(ui.ctx(), dock);
             ui.close();
         }
     }
     if ui
-        .add_enabled(session.showing_details(), Button::new("Hide details"))
+        .add_enabled_ui(session.showing_details(), |ui| {
+            crate::branches::quick::item(ui, "Close", "Hide details", false)
+        })
+        .inner
         .on_hover_text("Return to history   Esc")
         .clicked()
     {
@@ -436,6 +454,7 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
             session.seek(ui.ctx(), id, true);
         }
     }
+    crate::viewer::reserve(ui, graph.unwrap_or(area), session);
     if let Some(rect) = graph {
         history::graph(&mut pane(ui, rect, "graph"), session, settings);
     }

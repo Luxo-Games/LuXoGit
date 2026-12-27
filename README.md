@@ -43,8 +43,9 @@ Browsing reads local branches, remote-tracking refs, tags and HEAD without fetch
 
 ## Switch local branches
 
+- Open the branch dropdown in the toolbar to switch branches or start a new one. Select **+N** in the graph to choose among refs that share a commit.
 - **Double-click a local branch label** in the graph or sidebar to switch the working tree to that branch. You can also focus the label, press **Shift+F10** and choose **Checkout** followed by the branch name. After Git confirms the switch, the toolbar, sidebar and graph show the checked-out branch.
-- A single click inspects the tip. Starting a drag cancels a pending double-click. Drops only offer previews. Expand a remote under **Remotes** and double-click its branch to choose an existing tracking branch or create a local one.
+- A single click inspects the tip. Starting a drag cancels a pending double-click. Dropping a branch opens a menu or a comparison. Expand a remote under **Remotes** and double-click its branch to choose an existing tracking branch or create a local one.
 - LuXoGit uses `git switch` without forcing, stashing or updating submodules. Git can carry unrelated edits across a switch. Overlapping changes, ignored files that would be overwritten, active operations, moved tips and branches held by other worktrees can block checkout.
 - If another worktree already has that branch checked out, LuXoGit shows its folder. Choose **Open in new tab** or **Switch to tab** if it’s already open. **Dismiss** leaves you in the current worktree. Opening the other worktree leaves both branches and their edits in place.
 - For checkouts that need a content filter or checkout-related hook, review the configuration and switch with Git outside LuXoGit. Press **F5** to refresh afterward.
@@ -60,7 +61,8 @@ Browsing reads local branches, remote-tracking refs, tags and HEAD without fetch
 
 - Drag a branch label in the graph or sidebar onto another local branch. You can also drop it on the checked-out branch in the toolbar. Right-click a label, press **Shift+F10** with it focused, or use **More** to pick an operation and both refs. **Esc** cancels a drag, dismisses the menu or returns from a review to history.
 - Dragging `feature/share` onto `main` makes `feature/share` the source and `main` the target. **Compare branches** shows the patch from the target tip to the source tip. **Swap sides** reverses the comparison. **Commits** lists the commits unique to each side. Select one to inspect it in history.
-- Choose **Merge feature/share into main…** to see how `main` would change. **Incoming files** compares the common ancestor with `feature/share`. **Target changes** compares it with `main`. These views require a single verified merge base. Select a file in either view to read its patch.
+- Choose **Merge feature/share into main** to apply a clean fast-forward or two-parent merge immediately when `main` is checked out. Conflicts, an uncertain forecast, a blocked checkout or an inactive target open the preview. Hold **Shift** when choosing Merge for a one-time preview. Enable **Settings → Merges → Always preview merges** to review every merge.
+- In the preview, **Incoming files** compares the common ancestor with `feature/share`. **Target changes** compares it with `main`. These views require a single verified merge base. Select a file in either view to read its patch.
 - The preview distinguishes an up-to-date branch, a fast-forward, a two-parent merge and histories without a verified common ancestor. **Conflicts** lists paths Git predicts would conflict. A missing forecast is reported separately. Local edits and in-progress operations appear as warnings. **Recheck** reruns the review. If a tip moved, use **F5** and choose the pair again.
 - Drop a branch on a commit row outside a label, a tag or a remote-tracking ref for comparison only. A drop by itself never moves a branch.
 
@@ -68,7 +70,7 @@ Conflict prediction uses Git’s `merge-tree --write-tree` with a temporary obje
 
 ### Fast-forward a local branch
 
-1. Drag the source onto the target and choose **Merge**. If the target is an ancestor of the source, the preview shows the current and proposed commit IDs. **Already up to date** means there is nothing to apply.
+1. To review a fast-forward first, drag the source onto the target and hold **Shift** while choosing **Merge**. If the target is an ancestor of the source, the preview shows the current and proposed commit IDs. **Already up to date** means there is nothing to apply.
 2. If a different branch is active, choose **Checkout main** (or the displayed target). LuXoGit switches to that branch and rebuilds the preview. This leaves both branch tips in place.
 3. Review the incoming files and choose **Fast-forward main** to confirm. LuXoGit uses `git merge --ff-only` with the reviewed commit ID, selects the new tip and shows the old and new IDs. The source stays in place. No merge commit is created.
 

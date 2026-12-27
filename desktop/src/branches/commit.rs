@@ -170,6 +170,15 @@ impl Menu {
         }
     }
 
+    pub(super) fn snapshot(id: String, origin: Id) -> Self {
+        Self::new(
+            Revision::Commit(id),
+            "Commit snapshot".into(),
+            origin,
+            Page::Confirm,
+        )
+    }
+
     pub(super) fn remote(remote: Ref, origin: Id) -> Self {
         let title = format!("Track {}", remote.short());
         let suggested = remote

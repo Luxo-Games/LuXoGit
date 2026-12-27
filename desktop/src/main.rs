@@ -291,14 +291,9 @@ impl App {
             let (r, actions) = ui.allocate_exact_size(vec2(22., 32.), Sense::click());
             let ink = icons::tool_bg(ui, &actions, "Branches");
             icons::paint(ui, "Down", r.center() + vec2(-3., 3.), 13., ink);
-            if actions
-                .on_hover_text("Check out or compare branches · Shift+F10")
-                .clicked()
-            {
-                session
-                    .branches
-                    .picker(ui.ctx(), &session.repo, None, Some(head_button.id));
-            }
+            session
+                .branches
+                .checkout_menu(&actions.on_hover_text("Checkout a branch"), &session.repo);
             if detached {
                 let create = if ui.available_width() >= 139. {
                     ui.button("Create branch here")
@@ -345,58 +340,76 @@ impl App {
                 Layout::right_to_left(Align::Center),
             );
             let more = icons::tool(ui, "More", "", false, true).on_hover_text("More actions");
-            Popup::menu(&more).show(|ui| {
-                ui.set_min_width(204.);
-                if ui.button("Branches").clicked() {
-                    session
-                        .branches
-                        .picker(ui.ctx(), &session.repo, None, Some(more.id));
-                    ui.close();
-                }
-                if ui.button("Working Changes").clicked() {
-                    session.branches.review = None;
-                    session.changes.open = true;
-                    ui.close();
-                }
-                ui.separator();
-                let at = session
-                    .selected
-                    .and_then(|i| session.entries.get(i))
-                    .map(|e| &e.commit.id)
-                    .or(session.repo.head.as_ref());
-                let create = ui.add_enabled(at.is_some(), Button::new("New branch…"));
-                if create.clicked()
-                    && let Some(id) = at
-                {
-                    session.branches.create_here(ui.ctx(), id, create.id);
-                    ui.close();
-                }
-                for (title, mode) in [
-                    ("Merge…", branches::Mode::Merge),
-                    ("Rebase…", branches::Mode::Rebase),
-                    ("Compare…", branches::Mode::Compare),
-                    ("Squash merge…", branches::Mode::Squash),
-                ] {
-                    if ui
-                        .add_enabled(session.repo.refs.len() > 1, Button::new(title))
-                        .clicked()
-                    {
+            Popup::menu(&more)
+                .frame(branches::visuals::menu_frame().inner_margin(6))
+                .show(|ui| {
+                    use branches::quick::item;
+                    ui.set_width(226.);
+                    ui.spacing_mut().item_spacing.y = 1.;
+                    if item(ui, "Branch", "Branch actions…", false).clicked() {
                         session
                             .branches
-                            .choose_action(ui.ctx(), &session.repo, mode);
+                            .picker(ui.ctx(), &session.repo, None, Some(more.id));
                         ui.close();
                     }
-                }
-                ui.separator();
-                if ui.button("Repository account…").clicked() {
-                    session.sync.request_account();
-                    ui.close();
-                }
-                if ui.button("Refresh   F5").clicked() {
-                    refresh = true;
-                    ui.close();
-                }
-            });
+                    if item(ui, "Changes", "Working Changes", session.changes.open).clicked() {
+                        session.branches.review = None;
+                        session.changes.open = true;
+                        ui.close();
+                    }
+                    ui.separator();
+                    let at = session
+                        .selected
+                        .and_then(|i| session.entries.get(i))
+                        .map(|e| &e.commit.id)
+                        .or(session.repo.head.as_ref());
+                    let create = ui
+                        .add_enabled_ui(at.is_some(), |ui| item(ui, "Plus", "New branch…", false))
+                        .inner;
+                    if create.clicked()
+                        && let Some(id) = at
+                    {
+                        session.branches.create_here(ui.ctx(), id, create.id);
+                        ui.close();
+                    }
+                    for (title, mode) in [
+                        ("Merge…", branches::Mode::Merge),
+                        ("Rebase…", branches::Mode::Rebase),
+                        ("Compare…", branches::Mode::Compare),
+                        ("Squash merge…", branches::Mode::Squash),
+                    ] {
+                        if ui
+                            .add_enabled_ui(session.repo.refs.len() > 1, |ui| {
+                                item(
+                                    ui,
+                                    if mode == branches::Mode::Compare {
+                                        "History"
+                                    } else {
+                                        "Branch"
+                                    },
+                                    title,
+                                    false,
+                                )
+                            })
+                            .inner
+                            .clicked()
+                        {
+                            session
+                                .branches
+                                .choose_action(ui.ctx(), &session.repo, mode);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if item(ui, "Repository", "Repository account…", false).clicked() {
+                        session.sync.request_account();
+                        ui.close();
+                    }
+                    if item(ui, "Fetch", "Refresh   F5", false).clicked() {
+                        refresh = true;
+                        ui.close();
+                    }
+                });
             let layout = icons::tool(
                 ui,
                 "Layout",
@@ -405,10 +418,16 @@ impl App {
                 true,
             )
             .on_hover_text("Layout");
-            Popup::menu(&layout).show(|ui| {
-                workspace::menu(ui, session);
-                self.settings.layout_menu(ui);
-            });
+            Popup::menu(&layout)
+                .frame(branches::visuals::menu_frame().inner_margin(8))
+                .show(|ui| {
+                    ui.set_width(244.);
+                    ui.spacing_mut().item_spacing.y = 3.;
+                    ui.spacing_mut().slider_width = 180.;
+                    ui.style_mut().visuals.slider_trailing_fill = true;
+                    workspace::menu(ui, session);
+                    self.settings.layout_menu(ui);
+                });
             find::button(ui, session);
         }
         if refresh {
@@ -786,11 +805,16 @@ impl Client for App {
             .frame(Frame::NONE.fill(CANVAS))
             .show(ctx, |ui| {
                 if working || session.viewer.is_some() {
+                    if session.viewer.is_some() {
+                        ui.style_mut().visuals.disabled_alpha = 0.84;
+                    }
                     ui.disable();
                 }
                 workspace::show(ui, session, &mut self.settings);
             });
-        session.branches.overlay(ctx, &session.repo);
+        session
+            .branches
+            .overlay(ctx, &session.repo, self.settings.view.always_preview_merges);
         viewer::show(ctx, session);
         let workspaces = &mut self.settings.view.workspaces;
         let prefs = &session.workspace.prefs;

@@ -144,6 +144,7 @@ impl Columns {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub always_preview_merges: bool,
     pub accounts: crate::accounts::Accounts,
     pub clone_parent: Option<PathBuf>,
     pub columns: Columns,
@@ -157,6 +158,7 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            always_preview_merges: false,
             accounts: Default::default(),
             clone_parent: None,
             columns: Columns::default(),

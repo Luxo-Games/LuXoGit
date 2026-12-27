@@ -195,7 +195,7 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     ui.frame(vec![]);
     ui.frame(vec![]);
     ui.drag(ui.pill("feature/share"), ui.pill("main"));
-    ui.click("Merge feature/share into main…");
+    ui.click("Merge feature/share into main");
     ui.click("Start merge");
     ui.wait_for_operation();
     ui.wait("Staged   2");

@@ -220,7 +220,42 @@ impl Repository {
         Ok(guard)
     }
 
+    /// Called only for an explicit Merge command. A missing step is a request
+    /// to show the full preview. In particular, never perform checkout here.
+    pub fn merge_if_clean(
+        &self,
+        source: &Revision,
+        target: &Revision,
+    ) -> Result<Option<MergeStep>> {
+        use crate::{Forecast, MergeKind};
+        let Some(plan) = self.review(source, target, true, 0)?.plan else {
+            return Ok(None);
+        };
+        if !plan.blockers.is_empty() {
+            return Ok(None);
+        }
+        let step = match (plan.step, plan.kind, plan.forecast) {
+            (Some(MergeStep::FastForward), MergeKind::FastForward, Forecast::NotNeeded) => {
+                MergeStep::FastForward
+            }
+            (Some(MergeStep::Merge), MergeKind::TwoParents, Forecast::Clean) => MergeStep::Merge,
+            _ => return Ok(None),
+        };
+        self.apply_merge(source, target, step, false)?;
+        Ok(Some(step))
+    }
+
     pub fn merge_step(&self, source: &Revision, target: &Revision, step: MergeStep) -> Result<()> {
+        self.apply_merge(source, target, step, true)
+    }
+
+    fn apply_merge(
+        &self,
+        source: &Revision,
+        target: &Revision,
+        step: MergeStep,
+        allow_conflicts: bool,
+    ) -> Result<()> {
         let (Revision::Named(from), Revision::Named(dest)) = (source, target) else {
             return Err(Error::other("Choose two named references."));
         };
@@ -250,7 +285,12 @@ impl Repository {
             ));
         }
         if diverged {
-            forecast(&self.root, &dest.tip, &from.tip)?;
+            let current = forecast(&self.root, &dest.tip, &from.tip)?;
+            if !allow_conflicts && !matches!(current, crate::Forecast::Clean) {
+                return Err(Error::other(
+                    "The merge forecast changed. Review the branches again.",
+                ));
+            }
         }
         let reasons = worktree_blockers(&self.root)?;
         if !reasons.is_empty() {

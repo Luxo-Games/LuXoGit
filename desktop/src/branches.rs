@@ -1,5 +1,6 @@
 //! Per-worktree branch interactions. A drop can only open a menu or comparison.
 mod commit;
+pub(crate) mod quick;
 pub(crate) mod visuals;
 
 use crate::{
@@ -104,12 +105,17 @@ struct Menu {
     at: Option<Rect>,
     checked: Read<()>,
     focus_action: Option<Mode>,
+    anchor: Option<Rect>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Choice {
     Preview(Mode),
     Checkout,
+    Pick,
+    Create,
+    Copy,
+    Snapshot,
 }
 
 #[derive(Default)]
@@ -154,13 +160,7 @@ impl Branches {
             && first.branch.name == branch.name
             && first.branch.tip == branch.tip
         {
-            if first.branch.kind == RefKind::Remote {
-                self.commit = Some(commit::Menu::remote(first.branch, hit.id));
-            } else if first.branch.kind == RefKind::Tag {
-                self.commit = Some(commit::Menu::tag(first.branch, hit.id));
-            } else {
-                self.request = Some(Request::Checkout(Checkout::Branch(first.branch)));
-            }
+            self.activate(first.branch, hit.id);
         } else {
             self.click = Some(LabelClick {
                 id: hit.id,
@@ -172,6 +172,15 @@ impl Branches {
         }
         ctx.request_repaint();
         false
+    }
+
+    fn activate(&mut self, branch: Ref, origin: Id) {
+        self.click = None;
+        match branch.kind {
+            RefKind::Remote => self.commit = Some(commit::Menu::remote(branch, origin)),
+            RefKind::Tag => self.commit = Some(commit::Menu::tag(branch, origin)),
+            RefKind::Local => self.request = Some(Request::Checkout(Checkout::Branch(branch))),
+        }
     }
 
     pub fn single_click(&mut self, ctx: &Context) -> Option<String> {
@@ -232,6 +241,20 @@ impl Branches {
         self.open(ctx, repo, pair, origin, None);
     }
 
+    pub fn ref_actions(
+        &mut self,
+        ctx: &Context,
+        repo: &Arc<Repository>,
+        r: &Ref,
+        id: Id,
+        rect: Rect,
+    ) {
+        self.picker(ctx, repo, Some(r), Some(id));
+        if let Some(menu) = &mut self.menu {
+            menu.anchor = Some(rect);
+        }
+    }
+
     pub fn choose_action(&mut self, ctx: &Context, repo: &Arc<Repository>, mode: Mode) {
         self.picker(ctx, repo, None, None);
         if let Some(menu) = &mut self.menu {
@@ -249,6 +272,7 @@ impl Branches {
     ) {
         self.menu = Some(Menu {
             checked: pair.validate(ctx, repo),
+            anchor: None,
             focus_action: Some(if pair.supports(Mode::CherryPick) {
                 Mode::CherryPick
             } else if pair.supports(Mode::Merge) {
@@ -288,7 +312,7 @@ impl Branches {
         if response.secondary_clicked()
             || (response.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F10)))
         {
-            self.picker(ctx, repo, Some(r), Some(response.id));
+            self.ref_actions(ctx, repo, r, response.id, response.rect);
         }
         let is_ref = |rev: &Revision| matches!(rev, Revision::Named(other) if r.name == other.name);
         if let Some(drag) = &mut self.drag {
@@ -410,7 +434,7 @@ impl Branches {
         }
     }
 
-    pub fn overlay(&mut self, ctx: &Context, repo: &Arc<Repository>) {
+    pub fn overlay(&mut self, ctx: &Context, repo: &Arc<Repository>, always_preview: bool) {
         // The modal still owns input for one frame after dismissal. Wait
         // until the underlying graph and sidebar have registered again.
         if let Some(origin) = self.restore_focus.take() {
@@ -427,8 +451,15 @@ impl Branches {
         let mut modal = Modal::new(id)
             .backdrop_color(Color32::from_black_alpha(54))
             .frame(visuals::menu_frame());
-        if let Some(rect) = menu.at {
-            let pos = visuals::place(ctx.content_rect(), rect, vec2(432.0, 370.0));
+        let automatic = !always_preview
+            && matches!(&menu.pair.target,Revision::Named(r) if repo.branch.as_ref()==Some(&r.name));
+        if let Some(rect) = menu.at.or(menu.anchor) {
+            let size = if menu.at.is_some() {
+                vec2(356., 230.)
+            } else {
+                vec2(378., 388.)
+            };
+            let pos = visuals::place(ctx.content_rect(), rect, size);
             modal = modal.area(
                 Area::new(id)
                     .kind(UiKind::Modal)
@@ -438,20 +469,36 @@ impl Branches {
                     .constrain(true),
             );
         }
-        let result = modal.show(ctx, |ui| menu.show(ui, repo));
+        let result = modal.show(ctx, |ui| menu.show(ui, repo, automatic));
         if result.should_close() || !ctx.input(|i| i.focused) {
             self.restore_focus = menu.origin;
             ctx.request_repaint();
             self.menu = None;
         } else if let Some(choice) = result.inner {
             match choice {
+                Choice::Preview(Mode::Merge) if automatic && !ctx.input(|i| i.modifiers.shift) => {
+                    self.request = Some(Request::MergeIfClean(menu.pair.clone()));
+                }
                 Choice::Preview(mode) => {
                     self.review = Some(ReviewView::new(ctx, repo, menu.pair.clone(), mode))
                 }
-                Choice::Checkout => {
-                    if let Revision::Named(branch) = &menu.pair.source {
-                        self.request = Some(Request::Checkout(Checkout::Branch(branch.clone())));
+                other => {
+                    let menu = self.menu.take().unwrap();
+                    let origin = menu.origin.unwrap_or(id);
+                    if let Revision::Named(branch) = menu.pair.source {
+                        match other {
+                            Choice::Checkout => self.activate(branch, origin),
+                            Choice::Pick => self.picker(ctx, repo, Some(&branch), Some(origin)),
+                            Choice::Create => self.create_here(ctx, &branch.tip, origin),
+                            Choice::Copy => ctx.copy_text(branch.tip[..7].to_owned()),
+                            Choice::Snapshot => {
+                                self.commit = Some(commit::Menu::snapshot(branch.tip, origin))
+                            }
+                            Choice::Preview(_) => unreachable!(),
+                        }
+                        ctx.request_repaint();
                     }
+                    return;
                 }
             }
             self.menu = None;
@@ -501,39 +548,61 @@ fn picker(ui: &mut Ui, repo: &Repository, label: &str, rev: &mut Revision, color
 }
 
 impl Menu {
-    fn show(&mut self, ui: &mut Ui, repo: &Arc<Repository>) -> Option<Choice> {
-        ui.set_width(410.0);
-        ui.set_min_height(296.0);
-        ui.spacing_mut().item_spacing.y = 4.0;
-        ui.horizontal(|ui| {
-            ui.add_space(2.0);
-            ui.label(RichText::new("Branch actions").strong().size(17.0));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add(Button::new(RichText::new("×").size(19.0)).frame(false))
-                    .on_hover_text("Cancel   Esc")
-                    .clicked()
-                {
-                    ui.close();
-                }
-                if self.at.is_some() {
-                    ui.label(RichText::new("Preview only").color(MUTED).size(13.0));
-                }
-            });
-        });
-        let changed = ui
-            .horizontal(|ui| {
-                let source = picker(ui, repo, "Source", &mut self.pair.source, BLUE);
-                let (gap, _) = ui.allocate_exact_size(vec2(26.0, 56.0), Sense::hover());
-                ui.painter().arrow(
-                    gap.center() + vec2(-8.0, 10.0),
-                    vec2(16.0, 0.0),
-                    (1.6, MUTED),
-                );
-                let target = picker(ui, repo, "Target", &mut self.pair.target, TEAL);
-                source || target
-            })
-            .inner;
+    fn show(&mut self, ui: &mut Ui, repo: &Arc<Repository>, automatic: bool) -> Option<Choice> {
+        let context = self.anchor.is_some();
+        let quick = self.at.is_some() || context;
+        ui.set_width(if quick { 346. } else { 410. });
+        ui.spacing_mut().item_spacing.y = 2.;
+        let title = if context {
+            format!(
+                "{} · {}",
+                name(&self.pair.source),
+                &self.pair.source.id()[..7]
+            )
+        } else if quick {
+            format!("{} → {}", name(&self.pair.source), name(&self.pair.target))
+        } else {
+            "Branch actions".into()
+        };
+        let (header, _) = ui.allocate_exact_size(vec2(ui.available_width(), 27.), Sense::hover());
+        text(
+            ui.painter(),
+            header.left() + 6.,
+            header.center().y,
+            header.width() - 38.,
+            &title,
+            bold(13.),
+            MUTED,
+        );
+        let close = ui.interact(
+            Rect::from_center_size(header.right_center() - vec2(12., 0.), Vec2::splat(25.)),
+            ui.id().with("close"),
+            Sense::click(),
+        );
+        crate::icons::paint(
+            ui,
+            "Close",
+            close.rect.center(),
+            19.,
+            if close.hovered() { INK } else { MUTED },
+        );
+        if close.on_hover_text("Cancel   Esc").clicked() {
+            ui.close();
+        }
+        let changed = !quick
+            && ui
+                .horizontal(|ui| {
+                    let source = picker(ui, repo, "Source", &mut self.pair.source, BLUE);
+                    let (gap, _) = ui.allocate_exact_size(vec2(26.0, 56.0), Sense::hover());
+                    ui.painter().arrow(
+                        gap.center() + vec2(-8.0, 10.0),
+                        vec2(16.0, 0.0),
+                        (1.6, MUTED),
+                    );
+                    let target = picker(ui, repo, "Target", &mut self.pair.target, TEAL);
+                    source || target
+                })
+                .inner;
         if changed {
             self.checked = self.pair.validate(ui.ctx(), repo);
         }
@@ -545,6 +614,32 @@ impl Menu {
             return None;
         }
         let mut actions = Vec::new();
+        let mut add = |ui: &mut Ui, label: &str, icon: &str, choice: Choice, enabled: bool| {
+            let hit = ui
+                .add_enabled_ui(enabled, |ui| quick::item(ui, icon, label, false))
+                .inner;
+            if enabled {
+                actions.push((choice, hit.on_hover_text(label)));
+            }
+        };
+        if self.at.is_none()
+            && let Revision::Named(r) = &self.pair.source
+            && repo.branch.as_ref() != Some(&r.name)
+        {
+            let label = match r.kind {
+                RefKind::Remote => format!("Track {}…", r.short()),
+                RefKind::Tag => format!("Checkout tag {}…", r.short()),
+                RefKind::Local => format!("Checkout {}", r.short()),
+            };
+            add(ui, &label, "Branch", Choice::Checkout, true);
+        }
+        if context {
+            add(ui, "Checkout commit…", "History", Choice::Snapshot, true);
+            add(ui, "New branch here…", "Plus", Choice::Create, true);
+            ui.separator();
+            add(ui, "Branch actions with…", "Branch", Choice::Pick, true);
+        }
+
         if same(&self.pair.source, &self.pair.target) {
             ui.colored_label(MUTED, "Choose two different refs to preview changes.");
         } else {
@@ -561,26 +656,28 @@ impl Menu {
                         "Compare commits".to_owned()
                     }
                     Mode::Compare => "Compare branches".to_owned(),
+                    Mode::Merge if automatic => self.pair.title(mode),
                     _ => format!("{}…", self.pair.title(mode)),
                 };
                 let enabled = self.pair.supports(mode);
-                let response = visuals::action(ui, &label, Choice::Preview(mode), enabled);
-                if enabled {
-                    actions.push((Choice::Preview(mode), response));
+                let icon = if mode == Mode::Compare {
+                    "History"
+                } else {
+                    "Branch"
+                };
+                add(ui, &label, icon, Choice::Preview(mode), enabled);
+                if mode == Mode::Merge && enabled && automatic {
+                    ui.label(
+                        RichText::new("         Merge if clean  ·  Shift to preview")
+                            .size(12.)
+                            .color(TEAL),
+                    );
                 }
             }
         }
-        ui.separator();
-        // A drop is always preview-only. A deliberate label context action
-        // can switch branches even if the repository has just one local ref.
-        if self.at.is_none()
-            && let Revision::Named(branch) = &self.pair.source
-            && branch.kind == RefKind::Local
-            && repo.branch.as_ref() != Some(&branch.name)
-        {
-            let label = format!("Checkout {}", branch.short());
-            let response = visuals::action(ui, &label, Choice::Checkout, true);
-            actions.push((Choice::Checkout, response));
+        if context {
+            ui.separator();
+            add(ui, "Copy short ID", "Copy", Choice::Copy, true);
         }
         let mut focus = self.focus_action.take().map(Choice::Preview);
         if !actions.is_empty() && !Popup::is_any_open(ui.ctx()) {
@@ -610,24 +707,9 @@ impl Menu {
                 chosen = Some(choice);
             }
         }
-        ui.horizontal(|ui| {
-            ui.add_space(2.0);
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add(Button::new(RichText::new("Cancel").size(13.0).color(MUTED)).frame(false))
-                    .clicked()
-                {
-                    ui.close();
-                }
-                ui.label(
-                    RichText::new("Esc")
-                        .monospace()
-                        .size(12.0)
-                        .color(TEXT)
-                        .background_color(LINE),
-                );
-            });
-        });
+        if !quick && quick::item(ui, "Close", "Cancel", false).clicked() {
+            ui.close();
+        }
         chosen
     }
 }

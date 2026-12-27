@@ -25,6 +25,7 @@ pub enum Request {
     Changes(Box<crate::changes::Write>),
     Checkout(Checkout),
     Merge(Pair, MergeStep),
+    MergeIfClean(Pair),
     Refresh(Pair),
 }
 
@@ -78,6 +79,11 @@ impl Request {
             Self::Changes(op) => op.label(),
             Self::Sync(op) => op.label(),
             Self::Stash(op) => op.label(),
+            Self::MergeIfClean(pair) => format!(
+                "Checking merge of {} into {}…",
+                name(&pair.source),
+                name(&pair.target)
+            ),
             Self::Merge(pair, MergeStep::Merge) => format!("Merging into {}…", name(&pair.target)),
             Self::Checkout(request) => format!("Switching to {}…", destination(request)),
             Self::Merge(pair, MergeStep::Checkout) => {
@@ -112,6 +118,15 @@ impl Request {
             Self::Sync(op) => op.perform(repo),
             Self::Stash(op) => op.perform(repo),
             Self::Checkout(request) => repo.checkout(request),
+            Self::MergeIfClean(pair) => match repo.merge_if_clean(&pair.source, &pair.target) {
+                Ok(Some(step)) => {
+                    // Share the normal success receipt and selection handling.
+                    self = Self::Merge(pair.clone(), step);
+                    Ok(())
+                }
+                Ok(None) => Ok(()),
+                Err(error) => Err(error),
+            },
             Self::Merge(pair, step) => repo.merge_step(&pair.source, &pair.target, *step),
             Self::Refresh(_) => Ok(()),
         };
@@ -291,6 +306,14 @@ impl Completed {
                 } else {
                     select_head = true;
                 }
+            }
+            Request::MergeIfClean(pair) => {
+                // A conflict, uncertain forecast, dirty checkout or inactive
+                // target requires review. Never rebind the approved tips here.
+                review = Some(match self.result {
+                    Ok(()) => ReviewView::new(ctx, repo, pair, Mode::Merge),
+                    Err(error) => ReviewView::interrupted(pair, error),
+                });
             }
             Request::Refresh(pair) => {
                 review = Some(match refreshed(repo, &pair) {

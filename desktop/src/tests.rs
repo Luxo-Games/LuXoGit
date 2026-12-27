@@ -283,6 +283,13 @@ impl BranchUi {
     fn frame(&mut self, events: Vec<Event>) {
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            modifiers: events
+                .iter()
+                .find_map(|e| match e {
+                    Event::PointerButton { modifiers, .. } => Some(*modifiers),
+                    _ => None,
+                })
+                .unwrap_or_default(),
             events,
             ..Default::default()
         };
@@ -474,7 +481,7 @@ fn changes_panel_separates_save_stage_and_finish_after_a_merge() {
         .tip
         .clone();
     ui.drag(ui.pill("feature/share"), ui.pill("main"));
-    ui.click("Merge feature/share into main…");
+    ui.click("Merge feature/share into main");
     ui.click("Start merge");
     ui.click("Resolve");
     ui.click("Save result");
@@ -524,7 +531,7 @@ fn branch_gestures_review_real_files_and_keep_the_graph_intact() {
     ui.drag(source, target);
     ui.wait("Compare branches");
     assert!(ui.app.tabs[0].branches.review.is_none());
-    ui.click("Merge feature/share into main…");
+    ui.click("Merge feature/share into main");
     ui.wait("1 predicted conflict");
     ui.wait("Two-parent merge");
     ui.wait("1 file changed");
@@ -537,6 +544,10 @@ fn branch_gestures_review_real_files_and_keep_the_graph_intact() {
     ui.wait("+Share");
     ui.wait("+1");
     ui.wait("-1");
+    ui.click("‹ Back to history diagram");
+    ui.wait("Proposed history");
+    ui.click("Show diff");
+    ui.wait("+Share");
     ui.click("Compare");
     ui.wait("Branches have diverged");
     ui.click("toolbar.toml");
@@ -587,10 +598,10 @@ fn sidebar_cancel_keyboard_and_narrow_toolbar() {
     ui.pointer(b, false);
     assert!(!ui.app.tabs[0].branches.busy());
     ui.drag(a, b);
-    ui.wait("Merge feature/share into main…");
+    ui.wait("Merge feature/share into main");
     ui.key(Key::Escape, Modifiers::NONE);
     ui.key(Key::F10, Modifiers::SHIFT);
-    ui.wait("Merge feature/share into main…");
+    ui.wait("Merge feature/share into main");
     ui.key(Key::ArrowDown, Modifiers::NONE);
     ui.key(Key::Enter, Modifiers::NONE);
     ui.wait("Compare main → feature/share");
@@ -598,7 +609,8 @@ fn sidebar_cancel_keyboard_and_narrow_toolbar() {
     ui.size = vec2(760.0, 480.0);
     ui.frame(vec![]);
     ui.click_icon("Branches");
-    ui.click("Merge feature/share into main…");
+    ui.click("Branch actions…");
+    ui.click("Merge feature/share into main");
     ui.wait("toolbar.toml");
     for title in ["Close", "Conflicts (1)", "toolbar.toml"] {
         let pos = ui.wait(title);
@@ -620,7 +632,7 @@ fn same_branch_is_a_no_op_and_toolbar_drop_revalidates_both_tips() {
         .unwrap()
         .1;
     ui.drag(source, head_button);
-    ui.wait("Merge feature/share into main…");
+    ui.wait("Merge feature/share into main");
     let path = &ui.app.tabs[0].repo.root;
     assert!(
         git(path)
@@ -629,7 +641,7 @@ fn same_branch_is_a_no_op_and_toolbar_drop_revalidates_both_tips() {
             .unwrap()
             .success()
     );
-    ui.click("Merge feature/share into main…");
+    ui.click("Merge feature/share into main");
     ui.wait("refs/heads/feature/share moved or was removed. Refresh the repository and choose the branches again.");
     assert!(
         !ui.labels
@@ -909,8 +921,8 @@ fn keyboard_checkout_switches_the_focused_branch() {
     ui.key(Key::F10, Modifiers::SHIFT);
     ui.wait("Checkout feature/share");
     ui.wait("Squash merge feature/share into main…");
-    // All four previews precede the explicit checkout action.
-    for _ in 0..4 {
+    // Advance past the four branch actions and Copy short ID to Checkout.
+    for _ in 0..5 {
         ui.key(Key::ArrowDown, Modifiers::NONE);
     }
     ui.key(Key::Enter, Modifiers::NONE);
@@ -1127,7 +1139,12 @@ fn double_clicking_a_tag_requires_confirmation_and_rechecks_its_tip() {
 
 impl BranchUi {
     fn forward(active_target: bool) -> Self {
+        Self::forward_with_preference(active_target, true)
+    }
+
+    fn forward_with_preference(active_target: bool, always_preview: bool) -> Self {
         let mut ui = Self::new();
+        ui.app.settings.view.always_preview_merges = always_preview;
         let p = ui._dir.path();
         let run = |args: &[&str]| assert!(git(p).args(args).status().unwrap().success());
         run(&["switch", "-q", "feature/share"]);
@@ -1141,14 +1158,18 @@ impl BranchUi {
         ui.frame(vec![]);
         let (source, target) = (ui.pill("feature/share"), ui.pill("main"));
         ui.drag(source, target);
-        ui.click("Merge feature/share into main…");
+        ui.click(if always_preview || !active_target {
+            "Merge feature/share into main…"
+        } else {
+            "Merge feature/share into main"
+        });
         ui
     }
 }
 
 #[test]
 fn forward_preview_checkout_and_confirmation_are_separate_actions() {
-    let mut ui = BranchUi::forward(false);
+    let mut ui = BranchUi::forward_with_preference(false, false);
     let from = ui.commit_id("Start");
     let to = ui.commit_id("Share");
     ui.wait("Checkout main");
@@ -1243,6 +1264,7 @@ fn forward_preview_cancels_without_moving_the_target() {
 }
 #[path = "accounts/tests.rs"]
 mod account_forms;
+mod integration;
 mod tracking;
 mod viewer;
 mod workflows;

@@ -2,6 +2,7 @@
 //! the same serialized operation worker as a branch checkout.
 use crate::{
     Session,
+    accounts::sheet,
     branches::{Mode, Pair},
     review::ReviewView,
     session::Job,
@@ -534,60 +535,83 @@ impl SyncView {
             return false;
         };
         let publish = matches!(purpose, Purpose::Push | Purpose::Commit);
-        ui.heading(match purpose {
-            Purpose::Pull => "Pull and review",
-            Purpose::Fetch => "Fetch remote branches",
-            Purpose::Push => "Review push",
-            Purpose::Commit => "Commit & Push",
-        });
-        ui.label(self.repo.root.display().to_string());
+        let local = self
+            .repo
+            .branch
+            .as_deref()
+            .unwrap_or("detached HEAD")
+            .trim_start_matches("refs/heads/");
+        sheet::path(ui, &self.repo.root.display().to_string());
         ui.separator();
         let fixed = purpose == Purpose::Pull || (publish && routes.tracked_push().is_some());
-        let before = self.selected.clone();
         if !fixed {
-            ComboBox::from_label("Remote")
-                .selected_text(if before.is_empty() {
-                    "Choose…"
-                } else {
-                    &before
-                })
-                .show_ui(ui, |ui| {
-                    for r in &routes.remotes {
-                        ui.selectable_value(&mut self.selected, r.name.clone(), &r.name);
-                    }
-                });
+            let before = self.selected.clone();
+            ui.colored_label(MUTED, "Remote");
+            ui.scope(|ui| {
+                ui.spacing_mut().interact_size.y = 34.;
+                ui.style_mut().visuals.widgets.inactive.weak_bg_fill = CANVAS;
+                ComboBox::from_id_salt("remote")
+                    .width(ui.available_width())
+                    .selected_text(if before.is_empty() {
+                        "Choose…"
+                    } else {
+                        &before
+                    })
+                    .truncate()
+                    .show_ui(ui, |ui| {
+                        for r in &routes.remotes {
+                            ui.selectable_value(&mut self.selected, r.name.clone(), &r.name);
+                        }
+                    });
+            });
             if publish {
-                ui.label("Remote branch");
-                ui.text_edit_singleline(&mut self.branch);
+                ui.colored_label(MUTED, "Remote branch");
+                sheet::input(ui, &mut self.branch, "feature/share");
+            }
+            if before != self.selected {
+                // Wait one frame for the profile to bind this exact endpoint.
+                // Never enable a transfer using another remote's identity.
+                self.commit = None;
+                self.restore = None;
+                self.account = None;
+                self.required = false;
+                ui.ctx().request_repaint();
+                return false;
             }
         }
         let Some(remote) = routes.remote(&self.selected) else {
+            sheet::note(ui, "Choose the remote to use for this operation.");
             return false;
         };
-        if before != self.selected {
-            // Wait one frame for the profile to bind this exact endpoint.
-            // Never enable a transfer using another remote's identity.
-            self.commit = None;
-            self.restore = None;
-            self.account = None;
-            self.required = false;
-            ui.ctx().request_repaint();
-            return false;
-        }
-        ui.label(RichText::new(remote.endpoint()).color(TEAL));
-        if let Some(host) = remote.host() {
-            ui.label(format!("{host} · {}", remote.method()));
-            let label = self
-                .account
-                .as_ref()
-                .map(|name| format!("Expected @{name}"))
-                .unwrap_or_else(|| "Identity unknown".into());
-            ui.label(format!("{label}. Git uses the credentials or SSH key available on this computer. Verify the login before continuing."));
-            if ui.button("Choose account…").clicked() {
-                self.picker = true;
+        ui.add_space(3.);
+        endpoint(ui, remote);
+        if remote.host().is_some() {
+            ui.horizontal_wrapped(|ui| {
+                let account = self
+                    .account
+                    .as_ref()
+                    .map(|name| format!("Expected @{name}"));
+                ui.label(
+                    RichText::new(account.as_deref().unwrap_or("Identity unknown"))
+                        .font(bold(13.))
+                        .color(if account.is_some() { TEAL } else { AMBER }),
+                );
+                if sheet::action(ui, "Choose account…").clicked() {
+                    self.picker = true;
+                }
+            });
+            if self.picker {
                 return true;
             }
+            sheet::note(
+                ui,
+                "Git uses the credentials or SSH key available on this computer. Verify the login before continuing.",
+            );
             if self.missing_account() {
+                ui.colored_label(
+                    AMBER,
+                    "Choose a linked account for this host before continuing.",
+                );
                 return false;
             }
         }
@@ -604,52 +628,53 @@ impl SyncView {
                     return false;
                 }
             };
-            ui.label(RichText::new(route.label()).strong());
-            ui.label(if route.known_branch() {
-                "Update the existing branch. Git will reject a non-fast-forward push."
-            } else {
-                "Create this branch if absent. If it already exists, fetch and review first."
-            });
+            route_line(
+                ui,
+                &format!("{local} → {}/{}", self.selected, route.branch()),
+            );
+            sheet::note(
+                ui,
+                if route.known_branch() {
+                    "Update the existing branch. Git will reject a non-fast-forward push."
+                } else {
+                    "Create this branch if absent. If it already exists, fetch and review first."
+                },
+            );
             if routes.upstream.is_none() {
-                ui.label("After the first successful push, track this branch.");
+                sheet::note(ui, "After the first successful push, track this branch.");
             }
             if purpose == Purpose::Commit {
-                if primary(ui, "Use destination").clicked() {
+                sheet::note(
+                    ui,
+                    "This selects the destination. Commit & Push starts the transfer after the commit is created.",
+                );
+                if confirm(ui, "Use destination") {
                     self.commit = Some(route);
                     return true;
                 }
-            } else if primary(ui, "Push").clicked() {
+            } else if confirm(ui, "Push") {
                 self.queued = Some(Command::push(route));
                 return true;
             }
         } else {
             let next = if purpose == Purpose::Pull {
-                let local = self
-                    .repo
-                    .branch
-                    .as_deref()
-                    .unwrap_or_default()
-                    .trim_start_matches("refs/heads/");
-                ui.label(
-                    RichText::new(format!("{}/{} → {local}", self.selected, self.branch)).strong(),
-                );
+                route_line(ui, &format!("{}/{} → {local}", self.selected, self.branch));
                 Next::Pull(format!("refs/remotes/{}/{}", self.selected, self.branch))
             } else {
                 Next::Receipt
             };
-            ui.label(
+            sheet::note(
+                ui,
                 "Only remote-tracking branches will update. Local files and commits stay in place.",
             );
-            if primary(
+            if confirm(
                 ui,
                 if purpose == Purpose::Pull {
                     "Fetch and review"
                 } else {
                     "Fetch"
                 },
-            )
-            .clicked()
-            {
+            ) {
                 self.queued = Some(Command::fetch(
                     routes,
                     &self.selected,
@@ -663,74 +688,173 @@ impl SyncView {
     }
 }
 
+fn confirm(ui: &mut Ui, label: &str) -> bool {
+    match sheet::footer(ui, label, true, true) {
+        sheet::Reply::Accept => return true,
+        sheet::Reply::Cancel => ui.close(),
+        sheet::Reply::Wait => (),
+    }
+    false
+}
+
+fn endpoint(ui: &mut Ui, remote: &Remote) {
+    ui.horizontal_wrapped(|ui| {
+        let (icon, _) = ui.allocate_exact_size(Vec2::splat(17.), Sense::hover());
+        crate::icons::paint(
+            ui,
+            if remote.host().is_some() {
+                "Remote"
+            } else {
+                "Local"
+            },
+            icon.center(),
+            17.,
+            BLUE,
+        );
+        sheet::heading(ui, &remote.name);
+        sheet::note(ui, remote.method());
+    });
+    sheet::path(ui, remote.endpoint());
+}
+
+fn route_line(ui: &mut Ui, line: &str) {
+    ui.add_space(3.);
+    Frame::new()
+        .fill(CANVAS)
+        .corner_radius(6)
+        .inner_margin(10)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(Label::new(RichText::new(line).font(bold(14.)).color(TEAL)).wrap());
+        });
+}
+
+fn integration(ui: &mut Ui, session: &Session, tracking: &str) -> Option<Mode> {
+    let Some(pair) = pair(&session.repo, tracking) else {
+        ui.colored_label(
+            AMBER,
+            "The upstream is unavailable. Check branch settings in Git.",
+        );
+        return None;
+    };
+    route_line(
+        ui,
+        &format!(
+            "{} → {}",
+            crate::branches::name(&pair.source),
+            crate::branches::name(&pair.target)
+        ),
+    );
+    if session.sync.job.is_some() {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            sheet::note(ui, "Comparing branch tips…");
+        });
+        return None;
+    }
+    let next = match session.sync.counts {
+        Some((_, 0)) => {
+            ui.colored_label(TEAL, "Already up to date.");
+            None
+        }
+        Some((ahead, behind)) => {
+            sheet::heading(ui, &format!("{behind} incoming · {ahead} outgoing"));
+            if ahead != 0 {
+                ui.colored_label(AMBER, "These branches have diverged. Review a merge here or rebase the local branch onto the upstream in Git.");
+                Some("Review merge")
+            } else {
+                sheet::note(
+                    ui,
+                    "The local branch can advance without a merge commit. Review incoming commits and files first.",
+                );
+                Some("Review fast-forward")
+            }
+        }
+        None => {
+            sheet::note(ui, "Review the two tips before integrating.");
+            None
+        }
+    };
+    if sheet::action(ui, "Compare").clicked() {
+        return Some(Mode::Compare);
+    }
+    if let Some(label) = next {
+        if confirm(ui, label) {
+            return Some(Mode::Merge);
+        }
+    } else if sheet::footer(ui, "Close", true, false) == sheet::Reply::Accept {
+        ui.close();
+    }
+    None
+}
+
 pub fn dialogs(ctx: &Context, session: &mut Session) -> Option<Command> {
-    let sync = &mut session.sync;
-    sync.poll(ctx);
-    if let Some(tracking) = sync.compare.take() {
+    session.sync.poll(ctx);
+    if let Some(tracking) = session.sync.compare.take() {
         show_review(ctx, session, &tracking, Mode::Compare);
         return None;
     }
-    let Some(dialog) = sync.dialog.take() else {
-        return sync.queued.take();
+    let Some(dialog) = session.sync.dialog.take() else {
+        return session.sync.queued.take();
+    };
+    let (key, title) = match &dialog {
+        Dialog::Route(purpose) => (
+            "sync route",
+            match purpose {
+                Purpose::Pull => "Pull and review",
+                Purpose::Fetch => "Fetch remote branches",
+                Purpose::Push => "Review push",
+                Purpose::Commit => "Commit & Push",
+            },
+        ),
+        Dialog::Integrate(_) => ("incoming commits", "Pull · Review incoming commits"),
+        Dialog::Failed(..) => ("publication error", "Check publication"),
     };
     let mut review = None;
-    let response = Modal::new(Id::new(("sync", &session.repo.root))).show(ctx, |ui| {
-        ui.set_width((ctx.content_rect().width()-64.0).clamp(210.0,480.0));
-        let done = ScrollArea::vertical().max_height((ctx.content_rect().height()-110.0).max(100.0)).show(ui,|ui|{
-            ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
-            match &dialog {
-                Dialog::Route(purpose) => sync.route_dialog(ui,*purpose),
-                Dialog::Integrate(tracking) => {
-                    ui.heading("Pull · Review incoming commits");
-                    let Some(pair) = pair(&session.repo,tracking) else {
-                        ui.label("The upstream is unavailable. Check branch settings in Git.");
-                        return false;
-                    };
-                    ui.label(pair.title(Mode::Merge));
-                    if sync.job.is_some() {
-                        ui.spinner();
-                        return false;
-                    }
-                    match sync.counts {
-                        Some((_,0)) => {ui.label("Already up to date.");},
-                        Some((ahead,behind)) => {
-                            ui.label(format!("{behind} incoming · {ahead} outgoing"));
-                            if ahead != 0 {
-                                ui.colored_label(AMBER,"These branches have diverged. Review a merge here or rebase the local branch onto the upstream in Git.");
-                            }
-                            if primary(ui,if ahead == 0 {"Review fast-forward"} else {"Review merge"}).clicked() {
-                                review = Some((tracking.clone(),Mode::Merge));
-                            }
-                        },
-                        None => {ui.label("Review the two tips before integrating.");}
-                    }
-                    if ui.button("Compare").clicked() {review = Some((tracking.clone(),Mode::Compare));}
-                    review.is_some()
-                }
-                Dialog::Failed(message,route) => {
-                    ui.heading("Check publication");
-                    ui.label(route.label());
-                    ui.colored_label(AMBER,message);
-                    ui.label("Local commits remain in history. Fetch the latest remote changes and compare both tips before retrying.");
-                    let tracking = route.tracking();
-                    if pair(&session.repo,&tracking).is_some() && ui.button("Compare last fetched tips").clicked() {
-                        review = Some((tracking.clone(),Mode::Compare));
-                        return true;
-                    }
-                    if let Some(routes) = &sync.routes && sync.remote() == Some(route.remote()) && !sync.missing_account()
-                        && primary(ui,"Fetch and compare").clicked() {
-                        sync.queued = Some(Command::fetch(routes,&route.remote().name,sync.account.clone(),Next::Compare(tracking)));
-                        return true;
-                    }
-                    false
-                }
+    let mut done = false;
+    let closed = sheet::show(ctx, key, "Remote repository", title, |ui| match &dialog {
+        Dialog::Route(purpose) => done = session.sync.route_dialog(ui, *purpose),
+        Dialog::Integrate(tracking) => {
+            if let Some(mode) = integration(ui, session, tracking) {
+                review = Some((tracking.clone(), mode));
             }
-        }).inner;
-        ui.separator();
-        ui.button("Cancel").clicked() || done
+        }
+        Dialog::Failed(message, route) => {
+            endpoint(ui, route.remote());
+            route_line(ui, &route.label());
+            ui.colored_label(AMBER, message);
+            sheet::note(
+                ui,
+                "Local commits remain in history. Fetch the latest remote changes and compare both tips before retrying.",
+            );
+            let tracking = route.tracking();
+            if pair(&session.repo, &tracking).is_some()
+                && sheet::action(ui, "Compare last fetched tips").clicked()
+            {
+                review = Some((tracking.clone(), Mode::Compare));
+                return;
+            }
+            let sync = &mut session.sync;
+            if let Some(routes) = &sync.routes
+                && sync.remote() == Some(route.remote())
+                && !sync.missing_account()
+            {
+                if confirm(ui, "Fetch and compare") {
+                    sync.queued = Some(Command::fetch(
+                        routes,
+                        &route.remote().name,
+                        sync.account.clone(),
+                        Next::Compare(tracking),
+                    ));
+                    done = true;
+                }
+            } else if sheet::footer(ui, "Close", true, false) == sheet::Reply::Accept {
+                ui.close();
+            }
+        }
     });
-    if !response.should_close() && !response.inner {
-        sync.dialog = Some(dialog);
+    if !closed && !done && review.is_none() {
+        session.sync.dialog = Some(dialog);
     }
     if let Some((tracking, mode)) = review {
         show_review(ctx, session, &tracking, mode);
@@ -741,6 +865,74 @@ pub fn dialogs(ctx: &Context, session: &mut Session) -> Option<Command> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn push_review_exposes_the_route_and_requires_a_known_hosts_account_before_queuing() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let url = "https://git.team.example/engineering/Compass.git";
+        assert!(
+            std::process::Command::new("git")
+                .current_dir(dir.path())
+                .args(["remote", "add", "origin", url])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut tab = Session::open(dir.path().into()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while tab.sync.job.is_some() {
+            assert!(std::time::Instant::now() < deadline);
+            tab.sync.poll(&ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        tab.sync.review(Purpose::Push);
+        tab.sync.set_account(None, true);
+        // No operation worker runs here. Reading a route and cancelling must
+        // never even queue a transfer.
+        let frame = |session: &mut Session, events| {
+            let out = ctx.run(
+                RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(710., 650.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| assert!(dialogs(ctx, session).is_none()),
+            );
+            out.shapes
+                .into_iter()
+                .filter_map(|s| match s.shape {
+                    Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        frame(&mut tab, vec![]);
+        let labels = frame(&mut tab, vec![]);
+        assert!(labels.iter().any(|s| s == url), "{labels:?}");
+        assert!(labels.iter().any(|s| s == "Choose account…"));
+        assert!(!labels.iter().any(|s| s == "Push"));
+        tab.sync.set_account(Some("alex".into()), true);
+        frame(&mut tab, vec![]);
+        let labels = frame(&mut tab, vec![]);
+        for expected in ["Expected @alex", "main → origin/main", "Push"] {
+            assert!(labels.iter().any(|s| s == expected), "{labels:?}");
+        }
+        frame(
+            &mut tab,
+            vec![Event::Key {
+                key: Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(!tab.sync.busy());
+        assert!(tab.sync.queued.is_none());
+    }
 
     #[test]
     fn choosing_commit_push_preserves_the_checked_out_source_and_resets_on_account_change() {

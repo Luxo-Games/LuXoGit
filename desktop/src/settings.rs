@@ -84,12 +84,11 @@ impl Settings {
     }
 
     pub fn layout_menu(&mut self, ui: &mut Ui) {
-        if ui.button("Graph columns…").clicked() {
+        if crate::branches::quick::item(ui, "Layout", "Graph columns…", false).clicked() {
             self.open_columns();
             ui.close();
         }
-        if ui
-            .button("Graph curves…")
+        if crate::branches::quick::item(ui, "Branch", "Graph curves…", false)
             .on_hover_text(self.view.curve.title())
             .clicked()
         {
@@ -97,13 +96,17 @@ impl Settings {
             ui.close();
         }
         ui.separator();
-        ui.label("Commit row height");
+        ui.label(
+            RichText::new("Commit row height")
+                .font(bold(12.))
+                .color(MUTED),
+        );
         ui.add(
             Slider::new(&mut self.view.row, 20.0..=56.0)
                 .integer()
                 .suffix(" px"),
         );
-        ui.label("Lane spacing");
+        ui.label(RichText::new("Lane spacing").font(bold(12.)).color(MUTED));
         ui.add(
             Slider::new(&mut self.view.lane, 14.0..=56.0)
                 .integer()
@@ -203,7 +206,7 @@ impl Settings {
             self.finish_columns(result);
         } else if self.curves {
             let result = dialog(ctx, "curves", Align2::RIGHT_BOTTOM, |ui| {
-                ui.heading("Graph curves");
+                ui.label(RichText::new("Graph curves").font(bold(18.)).color(INK));
                 let curve = &mut self.view.curve;
                 if ui.input(|i| {
                     [
@@ -274,9 +277,9 @@ fn dialog(ctx: &Context, id: &str, align: Align2, show: impl FnOnce(&mut Ui) -> 
                 .anchor(align, offset),
         )
         .frame(
-            Frame::popup(ctx.style().as_ref())
+            crate::branches::visuals::menu_frame()
                 .inner_margin(16)
-                .fill(PANEL),
+                .fill(TOOLBAR),
         )
         .backdrop_color(Color32::from_black_alpha(20))
         .show(ctx, |ui| {
@@ -366,7 +369,7 @@ impl ColumnEditor {
         sample: Option<&DateTime<FixedOffset>>,
         pattern: &mut bool,
     ) -> bool {
-        ui.heading("Graph columns");
+        ui.label(RichText::new("Graph columns").font(bold(18.)).color(INK));
         ui.colored_label(MUTED, "Graph stays on the left. Drag rows to reorder.");
         ui.separator();
         let mut movement = None;

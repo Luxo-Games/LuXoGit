@@ -1,6 +1,6 @@
 //! Decorations for branch gestures. All coordinates come from the actual
 //! hit rectangles, including after scrolling or changing the graph density.
-use super::{Choice, Mode, name};
+use super::name;
 use crate::theme::*;
 use eframe::egui::{epaint::CubicBezierShape, *};
 use luxogit_core::Revision;
@@ -14,7 +14,7 @@ const SHADOW: Shadow = Shadow {
     color: Color32::from_black_alpha(112),
 };
 
-pub(super) fn menu_frame() -> Frame {
+pub(crate) fn menu_frame() -> Frame {
     Frame::new()
         .fill(SURFACE)
         .stroke((1.0, BORDER))
@@ -239,110 +239,4 @@ pub(super) fn drag_badge(
         font,
         TEXT,
     );
-}
-
-pub(super) fn action(ui: &mut Ui, title: &str, choice: Choice, enabled: bool) -> Response {
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(ui.available_width(), 45.0),
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, title));
-    let p = ui.painter();
-    let color = match choice {
-        _ if !enabled => MUTED,
-        Choice::Checkout => GREEN,
-        Choice::Preview(Mode::Merge) => TEAL,
-        _ => BLUE,
-    };
-    if enabled && (response.hovered() || response.has_focus()) {
-        p.rect_filled(rect, 6, color.gamma_multiply(0.105));
-        if response.has_focus() {
-            p.rect_stroke(
-                rect,
-                6,
-                (1.0, color.gamma_multiply(0.68)),
-                StrokeKind::Inside,
-            );
-        }
-    }
-    let icon = rect.left_center() + vec2(22.0, 0.0);
-    let caption = match choice {
-        Choice::Checkout => {
-            checkmark(p, icon);
-            "Switch this worktree to the selected source branch"
-        }
-        Choice::Preview(Mode::Compare) => {
-            arrows(p, icon, true, color);
-            "Inspect commits and file differences"
-        }
-        Choice::Preview(Mode::Merge) => {
-            branch_icon(p, icon, color, true);
-            if enabled {
-                "Preview the history and check for conflicts"
-            } else {
-                "Select a local target to preview a merge"
-            }
-        }
-        Choice::Preview(Mode::Squash) => {
-            branch_icon(p, icon, color, true);
-            if enabled {
-                "Review the combined changes as a single commit"
-            } else {
-                "Choose two local branches to squash"
-            }
-        }
-        Choice::Preview(Mode::CherryPick) => {
-            arrows(p, icon, false, color);
-            if enabled {
-                "Preview one commit on this branch"
-            } else {
-                "Choose a local branch to receive the commit"
-            }
-        }
-        Choice::Preview(Mode::Rebase) => {
-            branch_icon(p, icon, color, false);
-            if enabled {
-                "Replay the source on the target · Preview only"
-            } else {
-                "Choose two local branches to preview a rebase"
-            }
-        }
-    };
-    for (s, y, font, ink) in [
-        (title, -9.0, 15.0, if enabled { TEXT } else { MUTED }),
-        (caption, 10.0, 13.0, MUTED),
-    ] {
-        text(
-            p,
-            rect.left() + 43.0,
-            rect.center().y + y,
-            rect.width() - 76.0,
-            s,
-            FontId::proportional(font),
-            ink,
-        );
-    }
-    if enabled {
-        let c = rect.right_center() - vec2(16.0, 0.0);
-        p.add(Shape::line(
-            vec![c - vec2(3.0, 4.0), c + vec2(1.0, 0.0), c + vec2(-3.0, 4.0)],
-            (1.6, color),
-        ));
-        let response = response.on_hover_cursor(CursorIcon::PointingHand);
-        if p.layout_no_wrap(title.to_owned(), FontId::proportional(15.0), TEXT)
-            .size()
-            .x
-            > rect.width() - 76.0
-        {
-            response.on_hover_text(title)
-        } else {
-            response
-        }
-    } else {
-        response
-    }
 }

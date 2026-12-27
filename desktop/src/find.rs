@@ -123,17 +123,37 @@ impl Dialog {
 
     fn show(&mut self, ui: &mut Ui, session: &mut Session) -> Option<String> {
         let ctx = ui.ctx().clone();
-        ui.heading(if self.branches {
-            "History"
-        } else {
-            "Find in history"
+        ui.horizontal(|ui| {
+            let (r, _) = ui.allocate_exact_size(Vec2::splat(22.), Sense::hover());
+            crate::icons::paint(
+                ui,
+                if self.branches { "History" } else { "Find" },
+                r.center(),
+                22.,
+                TEAL,
+            );
+            ui.label(
+                RichText::new(if self.branches {
+                    "History"
+                } else {
+                    "Find in history"
+                })
+                .font(bold(18.))
+                .color(INK),
+            );
+            if !self.branches {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add(
+                        Label::new(RichText::new(session.find.title()).size(12.).color(MUTED))
+                            .truncate(),
+                    );
+                });
+            }
         });
-        if !self.branches {
-            ui.label(RichText::new(session.find.title()).color(TEAL));
-        }
         let enter = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
         let input = ui.add(
             TextEdit::singleline(&mut self.query)
+                .margin(Margin::symmetric(10, 8))
                 .hint_text(if self.branches {
                     "Filter local branches"
                 } else {
@@ -225,14 +245,60 @@ impl Dialog {
                 } else {
                     &self.hits[i]
                 };
-                let response = ui
-                    .add_sized(
-                        [ui.available_width(), 28.0],
-                        Button::new(&hit.title)
-                            .selected(i == self.cursor)
-                            .truncate()
-                            .frame(false),
-                    )
+                let (r, response) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::click());
+                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &hit.title));
+                if i == self.cursor || response.hovered() {
+                    ui.painter()
+                        .rect_filled(r, 4, if self.cursor == i { SELECTED } else { LINE });
+                }
+                if self.branches {
+                    crate::icons::paint(
+                        ui,
+                        if hit.id.is_empty() {
+                            "History"
+                        } else {
+                            "Branch"
+                        },
+                        r.left_center() + vec2(16., 0.),
+                        18.,
+                        MUTED,
+                    );
+                    text(
+                        ui.painter(),
+                        r.left() + 33.,
+                        r.center().y,
+                        r.width() - 60.,
+                        &hit.title,
+                        FontId::proportional(14.),
+                        TEXT,
+                    );
+                    if session.find.scope.as_deref().unwrap_or_default() == hit.id {
+                        checkmark(ui.painter(), r.right_center() - vec2(15., 0.));
+                    }
+                } else {
+                    let (id, subject) = hit.title.split_once("   ").unwrap_or(("", &hit.title));
+                    text(
+                        ui.painter(),
+                        r.left() + 10.,
+                        r.center().y,
+                        70.,
+                        id,
+                        FontId::monospace(13.),
+                        if i == self.cursor { TEAL } else { MUTED },
+                    );
+                    text(
+                        ui.painter(),
+                        r.left() + 80.,
+                        r.center().y,
+                        r.width() - 90.,
+                        subject,
+                        FontId::proportional(14.),
+                        TEXT,
+                    );
+                }
+                let response = response
+                    .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text(&hit.detail);
                 if response.clicked() {
                     pick = Some(hit.id.clone());
@@ -348,12 +414,14 @@ pub fn dialogs(ctx: &Context, session: &mut Session) {
     let Some(mut dialog) = session.find.dialog.take() else {
         return;
     };
-    let response = Modal::new(Id::new(("find history", &session.repo.root))).show(ctx, |ui| {
-        ui.set_width((ctx.content_rect().width() - 60.0).clamp(210.0, 530.0));
-        let selection = dialog.show(ui, session);
-        ui.separator();
-        (selection, ui.button("Done").clicked())
-    });
+    let response = Modal::new(Id::new(("find history", &session.repo.root)))
+        .frame(crate::branches::visuals::menu_frame().inner_margin(15))
+        .show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 60.0).clamp(210.0, 530.0));
+            let selection = dialog.show(ui, session);
+            ui.separator();
+            (selection, ui.button("Done").clicked())
+        });
     let close = response.should_close() || response.inner.1;
     if close {
         return;
