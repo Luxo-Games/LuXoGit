@@ -230,7 +230,7 @@ impl BranchUi {
             tabs: vec![Session::open(dir.path().into()).unwrap()],
             active: 0,
             opening: None,
-            checkout: None,
+            operation: None,
             error: None,
             settings,
         };
@@ -590,10 +590,13 @@ impl BranchUi {
         self.pointer(pos, false);
     }
 
-    fn wait_for_checkout(&mut self) {
-        assert!(self.app.checkout.is_some(), "No checkout started");
+    fn wait_for_operation(&mut self) {
+        assert!(
+            self.app.operation.is_some(),
+            "No worktree operation started"
+        );
         let start = Instant::now();
-        while self.app.checkout.is_some() {
+        while self.app.operation.is_some() {
             assert!(start.elapsed() < Duration::from_secs(12));
             self.frame(vec![]);
             std::thread::sleep(Duration::from_millis(12));
@@ -619,7 +622,7 @@ fn graph_and_sidebar_double_click_switch_once_and_update_the_worktree() {
     assert_eq!(source, ui.pill("feature/share"));
     assert!(!ui.app.tabs[0].showing_details());
     ui.click_at(source);
-    ui.wait_for_checkout();
+    ui.wait_for_operation();
     assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
     ui.wait("On feature/share");
     let file = ui._dir.path().join("toolbar.toml");
@@ -631,7 +634,7 @@ fn graph_and_sidebar_double_click_switch_once_and_update_the_worktree() {
     let target = ui.sidebar_label("main");
     ui.click_at(target);
     ui.click_at(target);
-    ui.wait_for_checkout();
+    ui.wait_for_operation();
     assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
     ui.wait("On main");
     assert_eq!(std::fs::read_to_string(file).unwrap().trim(), "Print");
@@ -665,7 +668,7 @@ fn a_single_click_inspects_and_a_drag_or_different_click_cancels_checkout() {
     ui.frame(vec![]);
     ui.click_at(a);
     ui.click_at(b);
-    assert!(ui.app.checkout.is_none());
+    assert!(ui.app.operation.is_none());
     assert_eq!(
         ui.app.tabs[0].repo.branch.as_deref(),
         Some("refs/heads/main")
@@ -677,7 +680,7 @@ fn a_single_click_inspects_and_a_drag_or_different_click_cancels_checkout() {
     ui.click_at(source);
     ui.wait("toolbar.toml");
     assert!(ui.app.tabs[0].showing_details());
-    assert!(ui.app.checkout.is_none());
+    assert!(ui.app.operation.is_none());
     assert_eq!(
         ui.app.tabs[0].repo.branch.as_deref(),
         Some("refs/heads/main")
@@ -697,7 +700,7 @@ fn checkout_refusal_leaves_edits_and_refreshes_the_original_tab() {
     ui.frame(vec![]);
     assert_eq!(source, ui.pill("feature/share"));
     ui.click_at(source);
-    ui.wait_for_checkout();
+    ui.wait_for_operation();
     let err = ui.app.error.as_deref().unwrap();
     assert!(
         err.contains("feature/share") && err.contains("toolbar.toml"),
@@ -733,7 +736,7 @@ fn keyboard_checkout_switches_the_focused_branch() {
         ui.key(Key::ArrowDown, Modifiers::NONE);
     }
     ui.key(Key::Enter, Modifiers::NONE);
-    ui.wait_for_checkout();
+    ui.wait_for_operation();
     ui.wait("On feature/share");
 }
 
@@ -780,12 +783,12 @@ fn commit_menu_keeps_selection_until_confirm_and_can_rescue_detached_head() {
     assert!(!ui.app.tabs[0].branches.busy());
     assert_eq!(ui.app.tabs[0].selected, selection);
     assert_eq!(ui.app.tabs[0].repo.head, before);
-    assert!(ui.app.checkout.is_none());
+    assert!(ui.app.operation.is_none());
     ui.frame(vec![]);
     ui.context(other);
     ui.click("Checkout commit…");
     ui.click("Checkout commit");
-    ui.wait_for_checkout();
+    ui.wait_for_operation();
     assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
     assert!(ui.app.tabs[0].repo.branch.is_none());
     assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&share));
@@ -806,14 +809,14 @@ fn commit_menu_keeps_selection_until_confirm_and_can_rescue_detached_head() {
     ui.frame(vec![Event::Text("main".into())]);
     ui.wait("A local branch already has this name.");
     ui.click("Create and switch");
-    assert!(ui.app.checkout.is_none());
+    assert!(ui.app.operation.is_none());
     ui.key(Key::Escape, Modifiers::NONE);
     ui.frame(vec![]);
     ui.click("Create branch here");
     ui.wait("Local branch name");
     ui.frame(vec![Event::Text("saved/share".into())]);
     ui.click("Create and switch");
-    ui.wait_for_checkout();
+    ui.wait_for_operation();
     ui.wait("On saved/share");
     assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&share));
     assert!(
@@ -839,7 +842,7 @@ fn commit_menu_lists_every_local_tip_and_checks_out_the_chosen_name() {
     ui.context(pos);
     ui.wait("Checkout feature/share");
     ui.click("Checkout alias");
-    ui.wait_for_checkout();
+    ui.wait_for_operation();
     ui.wait("On alias");
     assert_eq!(
         ui.app.tabs[0].repo.branch.as_deref(),
@@ -870,7 +873,7 @@ fn commit_keyboard_menu_can_compare_copy_and_create_at_a_non_tip() {
     ui.wait("Local branch name");
     ui.frame(vec![Event::Text("feature/root".into())]);
     ui.key(Key::Enter, Modifiers::NONE);
-    ui.wait_for_checkout();
+    ui.wait_for_operation();
     ui.wait("On feature/root");
     assert_eq!(ui.app.tabs[0].repo.head, Some(root));
 }
@@ -885,13 +888,13 @@ fn detached_marker_keeps_the_branch_at_its_tip_clickable_in_a_narrow_graph() {
     ui.context(row);
     ui.click("Checkout commit…");
     ui.click("Checkout commit");
-    ui.wait_for_checkout();
+    ui.wait_for_operation();
     ui.wait("HEAD");
     assert!(ui.app.tabs[0].repo.branch.is_none());
     let pill = ui.pill("main");
     ui.click_at(pill);
     ui.click_at(pill);
-    ui.wait_for_checkout();
+    ui.wait_for_operation();
     ui.wait("On main");
     assert_eq!(ui.app.tabs[0].repo.head, Some(tip));
 }
@@ -914,7 +917,7 @@ fn double_clicking_a_tag_requires_confirmation_and_rechecks_its_tip() {
     ui.click_at(tag);
     ui.click_at(tag);
     ui.wait("Tag v1");
-    assert!(ui.app.checkout.is_none());
+    assert!(ui.app.operation.is_none());
     ui.click("Cancel");
     ui.frame(vec![]);
     assert!(!ui.app.tabs[0].branches.busy());
@@ -929,7 +932,7 @@ fn double_clicking_a_tag_requires_confirmation_and_rechecks_its_tip() {
             .success()
     );
     ui.click("Checkout commit");
-    ui.wait_for_checkout();
+    ui.wait_for_operation();
     assert!(
         ui.app
             .error
@@ -940,5 +943,122 @@ fn double_clicking_a_tag_requires_confirmation_and_rechecks_its_tip() {
     assert_eq!(
         ui.app.tabs[0].repo.branch.as_deref(),
         Some("refs/heads/main")
+    );
+}
+
+impl BranchUi {
+    fn forward(active_target: bool) -> Self {
+        let mut ui = Self::new();
+        let p = ui._dir.path();
+        let run = |args: &[&str]| assert!(git(p).args(args).status().unwrap().success());
+        run(&["switch", "-q", "feature/share"]);
+        run(&["branch", "-f", "main", "HEAD~1"]);
+        if active_target {
+            run(&["switch", "-q", "main"]);
+        }
+        ui.app.tabs[0] = Session::open(p.into()).unwrap();
+        ui.size = vec2(760.0, 480.0);
+        ui.frame(vec![]);
+        ui.frame(vec![]);
+        let (source, target) = (ui.pill("feature/share"), ui.pill("main"));
+        ui.drag(source, target);
+        ui.click("Merge feature/share into main…");
+        ui
+    }
+}
+
+#[test]
+fn forward_preview_checkout_and_confirmation_are_separate_actions() {
+    let mut ui = BranchUi::forward(false);
+    let from = ui.commit_id("Start");
+    let to = ui.commit_id("Share");
+    ui.wait("Checkout main");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "Fast-forward main"));
+    assert_eq!(
+        ui.app.tabs[0].repo.branch.as_deref(),
+        Some("refs/heads/feature/share")
+    );
+    ui.click("Checkout main");
+    ui.wait_for_operation();
+    ui.wait("Fast-forward main");
+    assert_eq!(
+        ui.app.tabs[0].repo.branch.as_deref(),
+        Some("refs/heads/main")
+    );
+    assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&from));
+    let file = ui._dir.path().join("toolbar.toml");
+    assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "Start");
+    ui.click("Fast-forward main");
+    ui.wait_for_operation();
+    ui.wait(&format!(
+        "Fast-forwarded main   {} → {}",
+        &from[..8],
+        &to[..8]
+    ));
+    let tab = &ui.app.tabs[0];
+    assert!(tab.branches.review.is_none());
+    assert_eq!(tab.entries[tab.selected.unwrap()].commit.id, to);
+    assert_eq!(tab.repo.head.as_ref(), Some(&to));
+    assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "Share");
+    ui.click("Dismiss");
+    assert!(ui.app.tabs[0].branches.receipt.is_none());
+}
+
+#[test]
+fn forward_preview_refuses_late_edits_and_rebinds_only_on_refresh() {
+    let mut ui = BranchUi::forward(true);
+    let from = ui.commit_id("Start");
+    ui.wait("Fast-forward main");
+    let file = ui._dir.path().join("toolbar.toml");
+    std::fs::write(&file, "work in progress").unwrap();
+    ui.click("Fast-forward main");
+    ui.wait_for_operation();
+    ui.wait("Unstaged changes");
+    assert!(ui.app.tabs[0].branches.receipt.is_none());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "work in progress");
+    assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&from));
+    ui.click("Refresh preview");
+    ui.wait_for_operation();
+    ui.wait("Fast-forward");
+    ui.wait("Unstaged changes");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "Fast-forward main"));
+    std::fs::write(&file, "Start\n").unwrap();
+    ui.click("Recheck");
+    ui.wait("Fast-forward main");
+    assert!(
+        git(ui._dir.path())
+            .args(["branch", "-f", "feature/share", "main"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.click("Fast-forward main");
+    ui.wait_for_operation();
+    ui.wait("Refresh preview");
+    assert!(
+        ui.labels
+            .iter()
+            .any(|(s, _)| s.contains("feature/share moved"))
+    );
+    ui.click("Refresh preview");
+    ui.wait_for_operation();
+    ui.wait("Already up to date");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "Fast-forward main"));
+    ui.click("Close");
+    assert!(ui.app.tabs[0].branches.review.is_none());
+    assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&from));
+}
+
+#[test]
+fn forward_preview_cancels_without_moving_the_target() {
+    let mut ui = BranchUi::forward(true);
+    let before = ui.commit_id("Start");
+    ui.wait("Fast-forward main");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(ui.app.operation.is_none());
+    assert!(ui.app.tabs[0].branches.review.is_none());
+    assert_eq!(
+        Session::open(ui._dir.path().into()).unwrap().repo.head,
+        Some(before)
     );
 }

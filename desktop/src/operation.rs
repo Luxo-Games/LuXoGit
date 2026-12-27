@@ -1,0 +1,240 @@
+//! Serialize worktree operations. Only the tab that issued a request can
+//! receive its result. Always reread Git, including after a refusal.
+use crate::{
+    App, Job, Session,
+    branches::{Mode, Pair, name},
+    review::ReviewView,
+};
+use eframe::egui::Context;
+use luxogit_core::{Checkout, MergeStep, Repository, Revision};
+use std::{
+    io::{self, Error},
+    sync::Arc,
+};
+
+pub enum Request {
+    Checkout(Checkout),
+    Merge(Pair, MergeStep),
+    Refresh(Pair),
+}
+
+pub(super) struct Operation {
+    original: Arc<Repository>,
+    pub label: String,
+    job: Job<Completed>,
+}
+
+struct Completed {
+    session: Session,
+    request: Request,
+    result: io::Result<()>,
+}
+
+fn destination(request: &Checkout) -> String {
+    match request {
+        Checkout::Branch(branch) => branch.short().to_owned(),
+        Checkout::Detached(at) => format!("commit {}", &at.id()[..8]),
+        Checkout::Create { name, .. } => name.clone(),
+    }
+}
+
+fn message(error: Error) -> String {
+    let text = error.to_string();
+    let reason = text
+        .strip_prefix("error: ")
+        .or_else(|| text.strip_prefix("fatal: "))
+        .unwrap_or(&text);
+    reason.strip_suffix("\nAborting").unwrap_or(reason).into()
+}
+
+impl Request {
+    fn label(&self) -> String {
+        match self {
+            Self::Checkout(request) => format!("Switching to {}…", destination(request)),
+            Self::Merge(pair, MergeStep::Checkout) => {
+                format!("Switching to {}…", name(&pair.target))
+            }
+            Self::Merge(pair, MergeStep::FastForward) => {
+                format!("Fast-forwarding {}…", name(&pair.target))
+            }
+            Self::Refresh(_) => "Refreshing preview…".into(),
+        }
+    }
+
+    fn perform(self, repo: &Repository) -> io::Result<Completed> {
+        let result = match &self {
+            Self::Checkout(request) => repo.checkout(request),
+            Self::Merge(pair, step) => repo.merge_step(&pair.source, &pair.target, *step),
+            Self::Refresh(_) => Ok(()),
+        };
+        let session = Session::open(repo.root.clone()).map_err(|error| {
+            let outcome = match &result {
+                Ok(()) => "Git finished.".to_owned(),
+                Err(e) => format!("Operation failed. {e}"),
+            };
+            Error::other(format!(
+                "{outcome} Could not reload the worktree. {error} Refresh before continuing."
+            ))
+        })?;
+        if session.repo.root != repo.root {
+            return Err(Error::other(
+                "The worktree changed. Reopen this repository.",
+            ));
+        }
+        Ok(Completed {
+            session,
+            request: self,
+            result,
+        })
+    }
+}
+
+// Rebind by full ref name only when the user explicitly requests a new
+// preview. Confirmation and checkout must use the original, pinned pair.
+fn refreshed(repo: &Repository, pair: &Pair) -> io::Result<Pair> {
+    let find = |old: &Revision| {
+        let Revision::Named(old) = old else {
+            return Err(Error::other("Choose two named references."));
+        };
+        repo.refs
+            .iter()
+            .find(|r| r.name == old.name)
+            .cloned()
+            .map(Revision::Named)
+            .ok_or_else(|| {
+                Error::other(format!(
+                    "{} no longer exists. Choose the branches again.",
+                    old.name
+                ))
+            })
+    };
+    Ok(Pair {
+        source: find(&pair.source)?,
+        target: find(&pair.target)?,
+    })
+}
+
+impl Completed {
+    fn apply(mut self, ctx: &Context, tab: &mut Session) {
+        let fresh = &mut self.session;
+        let repo = &fresh.repo;
+        let mut review = None;
+        let mut select_head = false;
+        match self.request {
+            Request::Checkout(request) => {
+                if let Err(error) = self.result {
+                    fresh.warning = Some(format!(
+                        "Could not check out {}\n{}",
+                        destination(&request),
+                        message(error)
+                    ));
+                } else if repo.branch != request.branch()
+                    || repo.head.as_deref() != Some(request.id())
+                {
+                    fresh.warning = Some("HEAD changed again. Check the refreshed history.".into());
+                } else {
+                    select_head = true;
+                }
+            }
+            Request::Refresh(pair) => {
+                review = Some(match refreshed(repo, &pair) {
+                    Ok(pair) => ReviewView::new(ctx, repo, pair, Mode::Merge),
+                    Err(error) => ReviewView::interrupted(pair, error),
+                });
+            }
+            Request::Merge(pair, step) => {
+                let Revision::Named(dest) = &pair.target else {
+                    unreachable!()
+                };
+                let expected = match step {
+                    MergeStep::Checkout => dest.tip.as_str(),
+                    MergeStep::FastForward => pair.source.id(),
+                };
+                let result = self.result.and_then(|()| {
+                    if repo.branch.as_ref() == Some(&dest.name)
+                        && repo.head.as_deref() == Some(expected)
+                    {
+                        Ok(())
+                    } else {
+                        Err(Error::other(
+                            "HEAD changed again. Check the refreshed history.",
+                        ))
+                    }
+                });
+                match result {
+                    Err(error) => {
+                        review = Some(ReviewView::interrupted(pair, Error::other(message(error))))
+                    }
+                    Ok(()) => {
+                        select_head = true;
+                        if step == MergeStep::Checkout {
+                            review = Some(ReviewView::new(ctx, repo, pair, Mode::Merge));
+                        } else {
+                            fresh.branches.receipt = Some(format!(
+                                "Fast-forwarded {}   {} → {}",
+                                dest.short(),
+                                &dest.tip[..8],
+                                &expected[..8]
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if select_head && let Some(head) = repo.head.clone() {
+            fresh.workspace.prefs = tab.workspace.prefs.clone();
+            fresh.seek(
+                ctx,
+                head,
+                tab.showing_details() && tab.branches.review.is_none(),
+            );
+        } else {
+            fresh.restore(ctx, tab);
+        }
+        fresh.branches.review = review;
+        *tab = self.session;
+    }
+}
+
+impl App {
+    pub(super) fn begin_operation(&mut self, ctx: &Context, request: Request) {
+        if self.operation.is_some() {
+            return;
+        }
+        if self.opening.is_some() {
+            self.error =
+                Some("Wait for the repository to finish loading before continuing.".into());
+            return;
+        }
+        self.error = None;
+        let original = self.tabs[self.active].repo.clone();
+        let repo = original.clone();
+        let label = request.label();
+        let job = Job::spawn(ctx, move || request.perform(&repo));
+        self.operation = Some(Operation {
+            original,
+            label,
+            job,
+        });
+        ctx.request_repaint();
+    }
+
+    pub(super) fn finish_operation(&mut self, ctx: &Context) {
+        let Some(result) = self.operation.as_ref().and_then(|op| op.job.poll()) else {
+            return;
+        };
+        let op = self.operation.take().unwrap();
+        let Some(tab) = self
+            .tabs
+            .iter_mut()
+            .find(|t| Arc::ptr_eq(&t.repo, &op.original))
+        else {
+            return;
+        };
+        match result {
+            Err(error) => self.error = Some(error.to_string()),
+            Ok(completed) => completed.apply(ctx, tab),
+        }
+        ctx.request_repaint();
+    }
+}

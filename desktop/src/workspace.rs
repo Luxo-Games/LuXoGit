@@ -240,6 +240,7 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                 session.branches.review = None;
                 session.seek(ui.ctx(), id, true);
             }
+            crate::review::Action::Request(request) => session.branches.request = Some(request),
             crate::review::Action::Stay => {}
         }
         return;

@@ -7,6 +7,7 @@ use crate::{
         visuals::{arrows, branch_icon},
     },
     inspector::{FileView, Read},
+    operation::Request,
     session::Job,
     theme::*,
     workspace::{Preferences, View},
@@ -28,6 +29,7 @@ pub enum Action {
     Stay,
     Close,
     Inspect(String),
+    Request(Request),
 }
 
 enum Content {
@@ -45,6 +47,17 @@ pub struct ReviewView {
 }
 
 impl ReviewView {
+    pub fn interrupted(pair: Pair, error: std::io::Error) -> Self {
+        Self {
+            pair,
+            mode: Mode::Merge,
+            data: Read::Ready(Err(error)),
+            scope: Scope::Incoming,
+            files: None,
+            limit: 100,
+        }
+    }
+
     pub fn new(ctx: &Context, repo: &Arc<Repository>, pair: Pair, mode: Mode) -> Self {
         let limit = if mode == Mode::Rebase { 32 } else { 100 };
         Self {
@@ -117,10 +130,12 @@ impl ReviewView {
                 {
                     action = Action::Close;
                 }
-                refresh = ui
-                    .button("Recheck")
-                    .on_hover_text("Check these tips and worktree again")
-                    .clicked();
+                if !(self.mode == Mode::Merge && matches!(self.data, Read::Ready(Err(_)))) {
+                    refresh = ui
+                        .button("Recheck")
+                        .on_hover_text("Check these tips and worktree again")
+                        .clicked();
+                }
                 swap = ui.button("Swap sides").clicked();
                 let wide = area.width() >= 900.0;
                 let shortcut = if self.mode == Mode::Compare {
@@ -172,8 +187,33 @@ impl ReviewView {
             *self = Self::new(ui.ctx(), repo, pair, next);
         }
         let pair = &self.pair;
+        if self.mode == Mode::Merge
+            && let Read::Ready(Err(error)) = &self.data
+        {
+            Frame::new()
+                .fill(PANEL)
+                .inner_margin(16)
+                .corner_radius(8)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.colored_label(AMBER, "Review the branches again");
+                    ui.label(error.to_string());
+                    ui.add_space(4.0);
+                    if primary(ui, "Refresh preview").clicked() {
+                        action = Action::Request(Request::Refresh(pair.clone()));
+                    }
+                });
+            return action;
+        }
         let data = match self.data.show(ui) {
-            None => return action,
+            None => {
+                // A failed job may have just changed from Loading to Ready.
+                // Show the recovery action even if the pointer is stationary.
+                if self.mode == Mode::Merge && matches!(self.data, Read::Ready(Err(_))) {
+                    ui.ctx().request_repaint();
+                }
+                return action;
+            }
             Some(Content::Standard(data)) => data,
             Some(Content::Rebase(plan)) => {
                 if rebase::show(ui, pair, plan, &mut action) {
@@ -201,7 +241,9 @@ impl ReviewView {
         {
             self.scope = Scope::Tips;
         }
-        overview::show(ui, pair, data, self.scope);
+        if let Some(step) = overview::show(ui, pair, data, self.scope) {
+            return Action::Request(Request::Merge(pair.clone(), step));
+        }
         tabs(ui, &mut self.scope, base.is_some(), conflicts.len());
         match self.scope {
             Scope::Commits => {

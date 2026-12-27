@@ -4,7 +4,6 @@
 )]
 
 mod branches;
-mod checkout;
 mod columns;
 mod dates;
 #[cfg(windows)]
@@ -14,6 +13,7 @@ mod g4;
 mod history;
 mod inspector;
 mod lanes;
+mod operation;
 mod profile;
 mod review;
 mod session;
@@ -81,7 +81,7 @@ fn main() -> DesktopResult {
             tabs: vec![],
             active: 0,
             opening,
-            checkout: None,
+            operation: None,
             error,
             settings,
         };
@@ -112,7 +112,7 @@ struct App {
     tabs: Vec<Session>,
     active: usize,
     opening: Option<Job<Session>>,
-    checkout: Option<checkout::Switch>,
+    operation: Option<operation::Operation>,
     error: Option<String>,
     settings: Settings,
 }
@@ -133,7 +133,7 @@ impl App {
     }
 
     fn poll(&mut self, ctx: &Context) {
-        self.finish_checkout(ctx);
+        self.finish_operation(ctx);
         if let Some(result) = self.opening.as_ref().and_then(Job::poll) {
             self.opening = None;
             match result {
@@ -460,8 +460,8 @@ impl App {
 impl Client for App {
     fn update(&mut self, ctx: &Context, _previous_cpu_seconds: f32) {
         self.poll(ctx);
-        let switching = self.checkout.is_some();
-        if !switching {
+        let working = self.operation.is_some();
+        if !working {
             if let Some(session) = self.tabs.get_mut(self.active)
                 && let Some(id) = session.branches.single_click(ctx)
             {
@@ -478,15 +478,42 @@ impl Client for App {
             TopBottomPanel::top("tabs")
                 .frame(Frame::NONE.fill(Color32::from_rgb(19, 22, 28)))
                 .show(ctx, |ui| {
-                    ui.add_enabled_ui(!switching, |ui| self.tab_bar(ui));
+                    ui.add_enabled_ui(!working, |ui| self.tab_bar(ui));
                 });
         }
         if !self.tabs.is_empty() {
             TopBottomPanel::top("toolbar")
                 .frame(Frame::NONE.fill(TOOLBAR))
                 .show(ctx, |ui| {
-                    ui.add_enabled_ui(!switching, |ui| self.toolbar(ui));
+                    ui.add_enabled_ui(!working, |ui| self.toolbar(ui));
                 });
+        }
+        if let Some(session) = self.tabs.get_mut(self.active)
+            && let Some(receipt) = &session.branches.receipt
+        {
+            let mut dismiss = false;
+            TopBottomPanel::top("merge result")
+                .frame(
+                    Frame::NONE
+                        .fill(PANEL)
+                        .inner_margin(Margin::symmetric(14, 7)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
+                        checkmark(ui.painter(), r.center());
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            dismiss = ui.button("Dismiss").clicked();
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                ui.add(Label::new(RichText::new(receipt).color(GREEN)).truncate())
+                                    .on_hover_text(receipt);
+                            });
+                        });
+                    });
+                });
+            if dismiss {
+                session.branches.receipt = None;
+            }
         }
         if let Some(error) = &self.error {
             let mut dismiss = false;
@@ -588,9 +615,9 @@ impl Client for App {
                         session.cancel_jump();
                     }
                     ui.separator();
-                    let branch = if let Some(switch) = &self.checkout {
+                    let branch = if let Some(op) = &self.operation {
                         ui.spinner();
-                        format!("Switching to {}…", switch.name)
+                        op.label.clone()
                     } else {
                         session.repo.branch.as_deref().map_or_else(
                             || {
@@ -604,7 +631,7 @@ impl Client for App {
                     };
                     ui.scope(|ui| {
                         ui.set_max_width(ui.available_width().min(300.0));
-                        let ink = if session.repo.branch.is_none() && self.checkout.is_none() {
+                        let ink = if session.repo.branch.is_none() && self.operation.is_none() {
                             AMBER
                         } else {
                             TEAL
@@ -624,7 +651,7 @@ impl Client for App {
         CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
             .show(ctx, |ui| {
-                if switching {
+                if working {
                     ui.disable();
                 }
                 workspace::show(ui, session, &mut self.settings);
@@ -643,8 +670,8 @@ impl Client for App {
         if let Some(error) = self.settings.persist(ctx) {
             self.error = Some(error);
         }
-        if let Some(branch) = session.branches.checkout.take() {
-            self.begin_checkout(ctx, branch);
+        if let Some(request) = session.branches.request.take() {
+            self.begin_operation(ctx, request);
         }
     }
 }

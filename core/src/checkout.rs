@@ -71,6 +71,14 @@ impl Repository {
     }
 
     pub fn checkout(&self, request: &Checkout) -> Result<()> {
+        self.checkout_checked(request, None)
+    }
+
+    pub(crate) fn checkout_checked(
+        &self,
+        request: &Checkout,
+        source: Option<&Revision>,
+    ) -> Result<()> {
         let root = &self.root;
         let target = match request {
             Checkout::Branch(branch) => {
@@ -93,12 +101,6 @@ impl Repository {
             }
         };
         let expected = request.branch();
-        // If a nested checkout vanished, Git could otherwise find its parent.
-        if git_path(root, &["--show-toplevel"])? != *root {
-            return Err(Error::other(
-                "The worktree changed. Reopen this repository.",
-            ));
-        }
         self.check_head()?;
         let head = self
             .head
@@ -142,23 +144,7 @@ impl Repository {
             ));
         }
 
-        let hooks = git_path(root, &["--path-format=absolute", "--git-path", "hooks"])?;
-        for hook in [
-            "post-checkout",
-            "post-index-change",
-            "reference-transaction",
-        ] {
-            if hooks.join(hook).try_exists()? {
-                return Err(Error::other(format!(
-                    "This checkout uses a {hook} hook. Review it and switch in Git outside LuXoGit."
-                )));
-            }
-        }
-        let overrides = filter_overrides(root)?;
-        if !overrides.is_empty() {
-            check_filters(root, head, target.id())?;
-        }
-        let empty_hooks = tempfile::tempdir()?;
+        let guard = WriteGuard::new(root, head, target.id(), &["post-checkout"])?;
         let operations = active_operations(root)?;
         if !operations.is_empty() {
             return Err(Error::other(format!(
@@ -171,17 +157,16 @@ impl Repository {
         // linked-worktree ownership and reject overlapping local changes.
         self.check_head()?;
         target.verify(root)?;
-        let mut command = git(root);
-        command
-            .args(overrides)
-            .arg("-c")
-            .arg(format!("core.hooksPath={}", empty_hooks.path().display()))
-            .args([
-                "switch",
-                "--no-guess",
-                "--no-overwrite-ignore",
-                "--no-recurse-submodules",
-            ]);
+        if let Some(source) = source {
+            source.verify(root)?;
+        }
+        let mut command = guard.command(root);
+        command.args([
+            "switch",
+            "--no-guess",
+            "--no-overwrite-ignore",
+            "--no-recurse-submodules",
+        ]);
         match request {
             Checkout::Branch(branch) => command.args(["--", branch.short()]),
             Checkout::Detached(_) => command.args(["--detach", "--", &commit]),
@@ -201,7 +186,13 @@ impl Repository {
         Ok(())
     }
 
-    fn check_head(&self) -> Result<()> {
+    pub(crate) fn check_head(&self) -> Result<()> {
+        // If a nested checkout vanished, Git could otherwise find its parent.
+        if git_path(&self.root, &["--show-toplevel"])? != self.root {
+            return Err(Error::other(
+                "The worktree changed. Reopen this repository.",
+            ));
+        }
         if lookup(&self.root, &["symbolic-ref", "-q", "HEAD"])? != self.branch
             || lookup(
                 &self.root,
@@ -213,6 +204,52 @@ impl Repository {
             ));
         }
         Ok(())
+    }
+}
+
+/// Only allow operations that don't depend on repository programs. Keep
+/// hooks disabled for the lifetime of the command even if configuration changes.
+pub(crate) struct WriteGuard {
+    overrides: Vec<String>,
+    hooks: tempfile::TempDir,
+}
+
+impl WriteGuard {
+    pub fn new(root: &Path, head: &str, tip: &str, hooks: &[&str]) -> Result<Self> {
+        let dir = git_path(root, &["--path-format=absolute", "--git-path", "hooks"])?;
+        for hook in ["post-index-change", "reference-transaction"]
+            .into_iter()
+            .chain(hooks.iter().copied())
+        {
+            if dir.join(hook).try_exists()? {
+                return Err(Error::other(format!(
+                    "This repository uses a {hook} hook. Review it and run this operation in Git outside LuXoGit."
+                )));
+            }
+        }
+        let overrides = filter_overrides(root)?;
+        if !overrides.is_empty() {
+            check_filters(root, head, tip)?;
+        }
+        Ok(Self {
+            overrides,
+            hooks: tempfile::tempdir()?,
+        })
+    }
+
+    pub fn command(&self, root: &Path) -> std::process::Command {
+        let mut command = git(root);
+        command
+            .args(&self.overrides)
+            .arg("-c")
+            .arg(format!("core.hooksPath={}", self.hooks.path().display()))
+            .args([
+                "-c",
+                "submodule.recurse=false",
+                "-c",
+                "maintenance.auto=false",
+            ]);
+        command
     }
 }
 
@@ -251,7 +288,7 @@ fn check_filters(root: &Path, head: &str, tip: &str) -> Result<()> {
             }
             if !matches!(fields.next(), Some(b"unspecified" | b"unset")) {
                 return Err(Error::other(format!(
-                    "{} uses a Git content filter. Review the filter and switch in Git outside LuXoGit.",
+                    "{} uses a Git content filter. Review it and run this operation in Git outside LuXoGit.",
                     String::from_utf8_lossy(path)
                 )));
             }

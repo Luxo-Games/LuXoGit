@@ -18,7 +18,7 @@ On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the
 - Choose a parent to compare a merge against it. Select a changed file to see the patch. Switch between **Tree** and **List** without losing the comparison.
 - Use **F5** to refresh after changing the checkout elsewhere.
 
-LuXoGit reads local branches, remote-tracking refs, tags and HEAD without fetching. It can switch branches, check out an exact commit and create a local branch. Patch previews have a 512 KiB limit. Use trusted local checkouts for this prototype.
+LuXoGit reads local branches, remote-tracking refs, tags and HEAD without fetching. It can switch branches, check out an exact commit, create a local branch and fast-forward a checked-out branch. Patch previews have a 512 KiB limit. Use trusted local checkouts for this prototype.
 
 ## Switch local branches
 
@@ -34,7 +34,7 @@ LuXoGit reads local branches, remote-tracking refs, tags and HEAD without fetchi
 - To keep working on a branch, choose **New branch here…**, enter a local name and select **Create and switch**. This starts a new branch at the chosen commit and leaves existing branches in place.
 - While detached, new commits belong to no branch. Use **Create branch here** in the toolbar to keep them before switching away. Double-click a local branch to return to it.
 
-## Compare branches and preview a merge
+## Compare branches and review a merge
 
 - Drag a branch label in the graph or sidebar onto another local branch. You can also drop it on the checked-out branch in the toolbar. Right-click a label, press **Shift+F10** with it focused, or choose **Branches** to pick both refs. **Esc** cancels a drag, dismisses the menu or returns from a review to history.
 - Dragging `feature/share` onto `main` makes `feature/share` the source and `main` the target. **Compare branches** shows the patch from the target tip to the source tip. **Swap sides** reverses the comparison. **Commits** lists the commits unique to each side. Select one to inspect it in history.
@@ -43,6 +43,14 @@ LuXoGit reads local branches, remote-tracking refs, tags and HEAD without fetchi
 - Drop on a commit row outside a label, a tag or a remote-tracking ref for comparison only. Squash merge is unavailable. Dropping a branch never checks it out or starts a merge.
 
 Conflict prediction uses Git’s `merge-tree --write-tree` with a temporary object directory. Unsupported Git versions and custom merge drivers can prevent a forecast. The [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) demonstrates why a tip diff and the incoming files can differ.
+
+### Fast-forward a local branch
+
+1. Drag the source onto the target and choose **Merge**. If the target is an ancestor of the source, the preview shows the current and proposed commit IDs. **Already up to date** means there is nothing to apply. Diverged branches remain preview-only.
+2. If a different branch is active, choose **Checkout main** (or the displayed target). LuXoGit switches to that branch and rebuilds the preview. This leaves both branch tips in place.
+3. Review the incoming files and choose **Fast-forward main** to confirm. LuXoGit uses `git merge --ff-only` with the reviewed commit ID, selects the new tip and shows the old and new IDs. The source stays in place. No merge commit is created.
+
+Fast-forwarding requires a clean index and worktree, including no untracked files. An active operation, an ignored file in the way, affected content filters, merge hooks or custom merge settings can block the action. LuXoGit checks again at confirmation and never automatically stashes or forces the update. If a branch moved, choose **Refresh preview** to reload the pair and review it again.
 
 ## Preview a rebase
 

@@ -1,7 +1,7 @@
 //! Branch reviews always use pinned objects. A forecast never updates a ref,
 //! the index, the working tree or the repository's object database.
 use crate::{
-    Ref, RefKind, Repository,
+    MergeStep, Ref, RefKind, Repository,
     git::{diagnostic, git, lookup, run},
     inspect::path,
 };
@@ -85,6 +85,7 @@ pub struct MergePlan {
     pub kind: MergeKind,
     pub forecast: Forecast,
     pub blockers: Vec<String>,
+    pub step: Option<MergeStep>,
 }
 
 #[derive(Debug)]
@@ -180,12 +181,17 @@ impl Repository {
                     .unwrap_or_else(|e| Forecast::Unavailable(e.to_string()));
                 (MergeKind::TwoParents, forecast)
             };
-            let blockers = blockers(&self.root, dest)
-                .unwrap_or_else(|e| vec![format!("Could not check the worktree. {e}")]);
+            let (blockers, step) = if kind == MergeKind::FastForward {
+                self.forward_plan(source, dest)
+            } else {
+                blockers(&self.root, dest).map(|reasons| (reasons, None))
+            }
+            .unwrap_or_else(|e| (vec![format!("Could not check the worktree. {e}")], None));
             Some(MergePlan {
                 kind,
                 forecast,
                 blockers,
+                step,
             })
         } else {
             None
@@ -335,7 +341,12 @@ fn blockers(root: &Path, dest: &Ref) -> Result<Vec<String>> {
         }
         _ => {}
     }
-    reasons.extend(active_operations(root)?);
+    reasons.extend(worktree_blockers(root)?);
+    Ok(reasons)
+}
+
+pub(crate) fn worktree_blockers(root: &Path) -> Result<Vec<String>> {
+    let mut reasons = active_operations(root)?;
     let status = run(git(root).args(filter_overrides(root)?).args([
         "status",
         "--porcelain=v1",

@@ -1,6 +1,6 @@
 use luxogit_core::{
-    Checkout, Diff, Forecast, MergeKind, RebaseKind, RefKind, Repository, Revision, StepStatus,
-    graph::Layout,
+    Checkout, Diff, Forecast, MergeKind, MergeStep, RebaseKind, RefKind, Repository, Revision,
+    StepStatus, graph::Layout,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -202,6 +202,192 @@ fn named(repo: &Repository, name: &str) -> Revision {
             .unwrap()
             .clone(),
     )
+}
+
+fn forward_fixture() -> tempfile::TempDir {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "notes", "base", "Start");
+    git(p, &["switch", "-c", "feature/share"]);
+    commit(p, "added.txt", "incoming", "Add share");
+    commit(p, "notes", "updated", "Update notes");
+    git(p, &["switch", "main"]);
+    dir
+}
+
+fn preview_forward(repo: &Repository) -> luxogit_core::MergePlan {
+    repo.review(
+        &named(repo, "feature/share"),
+        &named(repo, "main"),
+        true,
+        10,
+    )
+    .unwrap()
+    .plan
+    .unwrap()
+}
+
+#[test]
+fn fast_forward_moves_only_the_destination_and_creates_no_commit() {
+    let dir = forward_fixture();
+    let p = dir.path();
+    git(p, &["config", "merge.ff", "false"]);
+    let repo = Repository::open(p).unwrap();
+    let (a, b) = (named(&repo, "feature/share"), named(&repo, "main"));
+    let index = fs::read(p.join(".git/index")).unwrap();
+    let log = git(p, &["reflog", "show", "HEAD"]);
+    let plan = preview_forward(&repo);
+    assert_eq!(plan.step, Some(MergeStep::FastForward), "{plan:?}");
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    assert_eq!(git(p, &["reflog", "show", "HEAD"]), log);
+    assert!(!p.join("added.txt").exists());
+    repo.merge_step(&a, &b, MergeStep::FastForward).unwrap();
+    assert_eq!(git(p, &["branch", "--show-current"]), "main");
+    assert_eq!(git(p, &["rev-parse", "main"]), a.id());
+    assert_eq!(git(p, &["rev-parse", "feature/share"]), a.id());
+    assert_eq!(git(p, &["rev-parse", "main@{1}"]), b.id());
+    assert_eq!(git(p, &["rev-list", "--all", "--count"]), "3");
+    assert_eq!(fs::read_to_string(p.join("added.txt")).unwrap(), "incoming");
+    assert_eq!(fs::read_to_string(p.join("notes")).unwrap(), "updated");
+    assert!(git(p, &["status", "--porcelain"]).is_empty());
+    let fresh = Repository::open(p).unwrap();
+    assert_eq!(preview_forward(&fresh).kind, MergeKind::UpToDate);
+    assert!(preview_forward(&fresh).step.is_none());
+    assert!(repo.merge_step(&a, &b, MergeStep::FastForward).is_err());
+}
+
+#[test]
+fn fast_forward_rechecks_dirty_files_operations_and_ignored_collisions() {
+    let dir = forward_fixture();
+    let p = dir.path();
+    let repo = Repository::open(p).unwrap();
+    let (a, b) = (named(&repo, "feature/share"), named(&repo, "main"));
+    let blocked = || {
+        let plan = preview_forward(&repo);
+        assert!(plan.step.is_none(), "{plan:?}");
+        assert!(repo.merge_step(&a, &b, MergeStep::FastForward).is_err());
+        assert_eq!(git(p, &["rev-parse", "HEAD"]), b.id());
+        plan.blockers.join(" ")
+    };
+    fs::write(p.join("draft"), "local").unwrap();
+    assert!(blocked().contains("Untracked"));
+    git(p, &["add", "draft"]);
+    assert!(blocked().contains("Staged"));
+    git(p, &["restore", "--staged", "draft"]);
+    fs::remove_file(p.join("draft")).unwrap();
+    fs::write(p.join("notes"), "edit").unwrap();
+    assert!(blocked().contains("Unstaged"));
+    assert_eq!(fs::read_to_string(p.join("notes")).unwrap(), "edit");
+    fs::write(p.join("notes"), "base").unwrap();
+    let unchanged = fs::read(p.join(".git/index")).unwrap();
+    assert_eq!(preview_forward(&repo).step, Some(MergeStep::FastForward));
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), unchanged);
+    fs::write(p.join(".git/MERGE_HEAD"), a.id()).unwrap();
+    assert!(blocked().contains("Merge in progress"));
+    fs::remove_file(p.join(".git/MERGE_HEAD")).unwrap();
+    fs::write(p.join(".git/info/exclude"), "added.txt\n").unwrap();
+    fs::write(p.join("added.txt"), "keep this").unwrap();
+    let reason = blocked();
+    assert!(reason.contains("added.txt"), "{reason}");
+    assert_eq!(
+        fs::read_to_string(p.join("added.txt")).unwrap(),
+        "keep this"
+    );
+    assert!(git(p, &["stash", "list"]).is_empty());
+}
+
+#[test]
+fn fast_forward_ignored_directories_only_block_real_collisions() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "notes", "base", "Start");
+    git(p, &["switch", "-c", "feature/share"]);
+    fs::create_dir(p.join("output")).unwrap();
+    commit(p, "output/new", "incoming", "Include generated file");
+    git(p, &["switch", "main"]);
+    fs::write(p.join(".git/info/exclude"), "/output/\n").unwrap();
+    fs::create_dir_all(p.join("output")).unwrap();
+    fs::write(p.join("output/other"), "keep").unwrap();
+    let repo = Repository::open(p).unwrap();
+    assert_eq!(preview_forward(&repo).step, Some(MergeStep::FastForward));
+    fs::write(p.join("output/new"), "mine").unwrap();
+    assert!(preview_forward(&repo).step.is_none());
+    assert!(
+        repo.merge_step(
+            &named(&repo, "feature/share"),
+            &named(&repo, "main"),
+            MergeStep::FastForward
+        )
+        .is_err()
+    );
+    assert_eq!(fs::read_to_string(p.join("output/new")).unwrap(), "mine");
+    assert_eq!(fs::read_to_string(p.join("output/other")).unwrap(), "keep");
+}
+
+#[test]
+fn fast_forward_checkout_is_separate_and_rejects_stale_pairs() {
+    let dir = forward_fixture();
+    let p = dir.path();
+    git(p, &["switch", "feature/share"]);
+    let repo = Repository::open(p).unwrap();
+    let (a, b) = (named(&repo, "feature/share"), named(&repo, "main"));
+    assert_eq!(preview_forward(&repo).step, Some(MergeStep::Checkout));
+    assert!(repo.merge_step(&a, &b, MergeStep::FastForward).is_err());
+    assert_eq!(git(p, &["branch", "--show-current"]), "feature/share");
+    repo.merge_step(&a, &b, MergeStep::Checkout).unwrap();
+    assert_eq!(git(p, &["branch", "--show-current"]), "main");
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), b.id());
+    assert!(repo.merge_step(&a, &b, MergeStep::FastForward).is_err());
+    let repo = Repository::open(p).unwrap();
+    git(p, &["branch", "-f", "feature/share", "feature/share~1"]);
+    assert!(repo.merge_step(&a, &b, MergeStep::FastForward).is_err());
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), b.id());
+    git(p, &["switch", "-c", "third"]);
+    assert!(repo.merge_step(&a, &b, MergeStep::Checkout).is_err());
+    let repo = Repository::open(p).unwrap();
+    let source = named(&repo, "feature/share");
+    git(p, &["branch", "-f", "feature/share", a.id()]);
+    assert!(repo.merge_step(&source, &b, MergeStep::Checkout).is_err());
+    assert_eq!(git(p, &["branch", "--show-current"]), "third");
+}
+
+#[test]
+fn fast_forward_never_runs_custom_merge_behavior_or_merges_diverged_tips() {
+    let dir = forward_fixture();
+    let p = dir.path();
+    let repo = Repository::open(p).unwrap();
+    let (a, b) = (named(&repo, "feature/share"), named(&repo, "main"));
+    git(p, &["config", "branch.main.mergeOptions", "--squash"]);
+    assert!(preview_forward(&repo).step.is_none());
+    assert!(repo.merge_step(&a, &b, MergeStep::FastForward).is_err());
+    git(p, &["config", "--unset", "branch.main.mergeOptions"]);
+    git(p, &["config", "core.hooksPath", ".git/custom"]);
+    fs::create_dir(p.join(".git/custom")).unwrap();
+    fs::write(
+        p.join(".git/custom/post-merge"),
+        "#!/bin/sh\necho ran > flag\n",
+    )
+    .unwrap();
+    assert!(
+        preview_forward(&repo)
+            .blockers
+            .join(" ")
+            .contains("post-merge")
+    );
+    assert!(repo.merge_step(&a, &b, MergeStep::FastForward).is_err());
+    assert!(!p.join("flag").exists());
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), b.id());
+    fs::remove_file(p.join(".git/custom/post-merge")).unwrap();
+    let diverged = commit(p, "different", "main", "Diverge");
+    let repo = Repository::open(p).unwrap();
+    assert_eq!(preview_forward(&repo).kind, MergeKind::TwoParents);
+    assert!(preview_forward(&repo).step.is_none());
+    assert!(
+        repo.merge_step(&a, &named(&repo, "main"), MergeStep::FastForward)
+            .is_err()
+    );
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), diverged);
+    assert!(!p.join(".git/MERGE_HEAD").exists());
 }
 
 #[test]

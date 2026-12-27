@@ -2,9 +2,9 @@
 use super::{Pair, Scope, name};
 use crate::theme::*;
 use eframe::egui::{epaint::CubicBezierShape, *};
-use luxogit_core::{Forecast, MergeKind, Review, Revision};
+use luxogit_core::{Forecast, MergeKind, MergePlan, MergeStep, Review, Revision};
 
-pub(super) fn show(ui: &mut Ui, pair: &Pair, data: &Review, scope: Scope) {
+pub(super) fn show(ui: &mut Ui, pair: &Pair, data: &Review, scope: Scope) -> Option<MergeStep> {
     let width = ui.available_width();
     let height = if ui.available_height() < 380.0 {
         98.0
@@ -72,11 +72,64 @@ pub(super) fn show(ui: &mut Ui, pair: &Pair, data: &Review, scope: Scope) {
 
     let right = Rect::from_min_max(pos2(split + 18.0, area.top()), area.max - vec2(14.0, 0.0));
     let mut details = ui.new_child(UiBuilder::new().max_rect(right));
+    if let Some(plan) = &data.plan
+        && plan.kind == MergeKind::FastForward
+    {
+        return forward(&mut details, pair, plan, height);
+    }
     let warning = data.plan.as_ref().is_some_and(|p| !p.blockers.is_empty());
     let content_height = if warning { 89.0 } else { 72.0 };
     details.add_space((height - content_height) * 0.5);
     details.spacing_mut().item_spacing.y = if warning { 2.0 } else { 4.0 };
     outcome(&mut details, pair, data, scope);
+    None
+}
+
+fn forward(ui: &mut Ui, pair: &Pair, plan: &MergePlan, height: f32) -> Option<MergeStep> {
+    let old = &pair.target.id()[..8];
+    let new = &pair.source.id()[..8];
+    let target = name(&pair.target);
+    ui.spacing_mut().item_spacing.y = 4.0;
+    ui.add_space((height - 86.0) * 0.5);
+    line(ui, "Fast-forward", 17.0, Color32::WHITE);
+    line(
+        ui,
+        &format!("{old} → {new}   ·   No new commit"),
+        14.0,
+        TEXT,
+    );
+    let Some(step) = plan.step else {
+        line(ui, &plan.blockers.join("  ·  "), 14.0, AMBER);
+        line(ui, "Resolve the blocker, then choose Recheck.", 13.0, MUTED);
+        return None;
+    };
+    let (label, detail) = match step {
+        MergeStep::Checkout => (
+            format!("Checkout {target}"),
+            "Review again before merging".into(),
+        ),
+        MergeStep::FastForward => (
+            format!("Fast-forward {target}"),
+            format!("{} stays at {new}", name(&pair.source)),
+        ),
+    };
+    let available = ui.available_width();
+    ui.horizontal(|ui| {
+        let response = ui
+            .add(
+                Button::new(RichText::new(&label).strong().color(CANVAS))
+                    .fill(TEAL)
+                    .corner_radius(5)
+                    .min_size(vec2(0.0, 32.0))
+                    .truncate(),
+            )
+            .on_hover_text(format!("{label}\n{target}   {old} → {new}\n{detail}"));
+        if ui.available_width() > 84.0 && available > 335.0 {
+            line(ui, &detail, 13.0, MUTED);
+        }
+        response.clicked().then_some(step)
+    })
+    .inner
 }
 
 fn line(ui: &mut Ui, value: &str, size: f32, color: Color32) {
@@ -120,14 +173,7 @@ fn outcome(ui: &mut Ui, pair: &Pair, data: &Review, scope: Scope) {
     };
     let (title, detail) = match plan.kind {
         MergeKind::UpToDate => ("Already up to date", "Neither branch would move.".into()),
-        MergeKind::FastForward => (
-            "Fast-forward",
-            format!(
-                "{} → {}   ·   No new commit",
-                name(&pair.target),
-                &pair.source.id()[..8]
-            ),
-        ),
+        MergeKind::FastForward => unreachable!("rendered by forward"),
         MergeKind::TwoParents => {
             let mut detail = format!("Would add a commit to {}.", name(&pair.target));
             if ui.available_width() > 385.0 {
@@ -187,8 +233,7 @@ fn outcome(ui: &mut Ui, pair: &Pair, data: &Review, scope: Scope) {
     }
 }
 
-/// Solid curves show ancestry. Only the proposed two-parent commit gets
-/// dashed edges. Unrelated or ambiguous bases never get a shared node.
+/// Solid edges show ancestry. Dashed edges show the proposed change.
 fn diagram(p: &Painter, area: Rect, pair: &Pair, data: &Review) {
     let dot = |at, color: Color32| {
         p.circle_filled(at, 10.0, color.gamma_multiply(0.11));
@@ -204,7 +249,19 @@ fn diagram(p: &Painter, area: Rect, pair: &Pair, data: &Review) {
         );
     };
     let base = area.left_center() + vec2(30.0, 0.0);
-    let end = area.right_center() - vec2(19.0, 0.0);
+    let end = area.right_center()
+        - vec2(
+            if data
+                .plan
+                .as_ref()
+                .is_some_and(|p| p.kind == MergeKind::FastForward)
+            {
+                30.0
+            } else {
+                19.0
+            },
+            0.0,
+        );
     let merge = data
         .plan
         .as_ref()
@@ -244,7 +301,22 @@ fn diagram(p: &Painter, area: Rect, pair: &Pair, data: &Review) {
         let behind = data.incoming.count == 0;
         if forward || behind {
             let (a, b) = if forward { (TEAL, BLUE) } else { (BLUE, TEAL) };
-            p.line_segment([base, end], (2.0, MUTED));
+            if forward && data.plan.is_some() {
+                let tip = end - vec2(12.0, 0.0);
+                p.extend(Shape::dashed_line(
+                    &[base + vec2(11.0, 0.0), tip],
+                    (1.8, TEAL),
+                    4.0,
+                    3.5,
+                ));
+                p.add(Shape::line(
+                    vec![tip - vec2(5.0, 4.0), tip, tip - vec2(5.0, -4.0)],
+                    (1.8, TEAL),
+                ));
+                label(end + vec2(0.0, 19.0), &pair.source.id()[..8], MUTED);
+            } else {
+                p.line_segment([base, end], (2.0, MUTED));
+            }
             dot(base, a);
             dot(end, b);
             label(

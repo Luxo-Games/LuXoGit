@@ -2,7 +2,9 @@
 mod commit;
 pub(crate) mod visuals;
 
-use crate::{history::Pill, inspector::Read, review::ReviewView, session::Job, theme::*};
+use crate::{
+    history::Pill, inspector::Read, operation::Request, review::ReviewView, session::Job, theme::*,
+};
 use eframe::egui::*;
 use luxogit_core::{Checkout, Ref, RefKind, Repository, Revision};
 use std::sync::Arc;
@@ -107,7 +109,8 @@ enum Choice {
 #[derive(Default)]
 pub struct Branches {
     click: Option<LabelClick>,
-    pub checkout: Option<Checkout>,
+    pub request: Option<Request>,
+    pub receipt: Option<String>,
     commit: Option<commit::Menu>,
     drag: Option<Drag>,
     menu: Option<Menu>,
@@ -147,7 +150,7 @@ impl Branches {
             if first.branch.kind == RefKind::Tag {
                 self.commit = Some(commit::Menu::tag(first.branch, hit.id));
             } else {
-                self.checkout = Some(Checkout::Branch(first.branch));
+                self.request = Some(Request::Checkout(Checkout::Branch(first.branch)));
             }
         } else {
             self.click = Some(LabelClick {
@@ -404,7 +407,7 @@ impl Branches {
                 }
                 Choice::Checkout => {
                     if let Revision::Named(branch) = &menu.pair.source {
-                        self.checkout = Some(Checkout::Branch(branch.clone()));
+                        self.request = Some(Request::Checkout(Checkout::Branch(branch.clone())));
                     }
                 }
             }

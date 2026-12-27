@@ -115,7 +115,9 @@ impl Branches {
                     menu.fresh = true;
                     self.commit = Some(menu);
                 }
-                Some(Action::Switch(request)) => self.checkout = Some(request),
+                Some(Action::Switch(request)) => {
+                    self.request = Some(super::Request::Checkout(request))
+                }
                 Some(Action::Compare(head)) => {
                     let pair = Pair {
                         source: menu.at,
