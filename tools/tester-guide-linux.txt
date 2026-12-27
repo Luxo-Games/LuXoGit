@@ -7,13 +7,12 @@ Use a desktop with glibc 2.39 or newer, OpenGL and X11 or Wayland.
 The folder chooser needs a working XDG desktop portal and a file chooser
 backend for your desktop. You do not need Rust.
 
-The archive includes Git Credential Manager for account sign-in. Extract
-the whole folder and keep libexec beside luxogit. No GCM install or Git
-configuration changes are needed. To check the included version, run
-   ./libexec/gcm/git-credential-manager --version
-
-1. Install Git 2.45 or newer on PATH. Check it in a terminal with
-   git --no-lazy-fetch --version
+1. Extract the whole archive. In that folder, run ./setup.sh from a
+   desktop terminal. It checks Git 2.45+ on PATH and desktop libraries.
+   For missing packages run ./setup.sh --install and review the command.
+   CachyOS and Arch use pacman. Debian and Ubuntu use APT. Fedora uses
+   DNF. Restart the desktop session if the portal needs to pick up a
+   new backend.
 2. From the extracted folder, run ./luxogit SampleRepository
    You can also launch ./luxogit and press Ctrl+O to open the folder.
 3. Drag feature/share onto main. Choose Merge and check the preview.
@@ -32,18 +31,31 @@ $XDG_CONFIG_HOME/LuXoGit or ~/.config/LuXoGit as you change tabs.
 Closing the terminal or pressing Ctrl+C can discard unsaved edits and
 commit messages. Close the app window to review them before quitting.
 
-If Fetch fails on an HTTPS checkout, open a terminal in that checkout.
-LuXoGit uses Git from PATH. For Git-managed credentials, compare
+Fetch can use Git's existing global or system credential helpers.
+You can skip Settings > Accounts for a new self-hosted GitLab host.
+If asked to choose an account, Add account saves an expected username
+without signing in. Git can then supply the credentials for that user.
+
+If HTTPS Fetch fails, compare these read-only queries in the checkout.
 
    git ls-remote origin HEAD
    GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git \
      -c credential.interactive=false -c http.followRedirects=false \
      ls-remote origin HEAD
 
-If Git needs a prompt, save the login in your desktop credential helper.
+If only the first works, Git may need a prompt. Save the login with
+your existing Git helper and check again. If both succeed, launch
+LuXoGit from that terminal to compare desktop and shell environments.
 If the server redirects, use the project's current HTTPS clone URL.
 Keep tokens out of URLs and reports. The commands above may print
 private server details.
+
+Optional verified account sign-in
+
+Keep the bundled Git Credential Manager in libexec beside luxogit.
+Run ./setup.sh --accounts to check sign-in prerequisites. To review
+missing packages use ./setup.sh --install --accounts. Setup leaves
+your Git configuration and choice of desktop keyring alone.
 
 For self-hosted GitLab, go to Settings > Accounts > + Add account.
 Choose Self-hosted GitLab, enter the instance URL and username, then

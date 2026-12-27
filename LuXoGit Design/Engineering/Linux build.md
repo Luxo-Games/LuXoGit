@@ -32,7 +32,8 @@ Build on Ubuntu 24.04 for distribution. A newer build host may introduce newer g
 ```sh
 sudo apt-get install xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0 libegl-mesa0 \
   libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 \
-  libsecret-1-0 libfontconfig1 fonts-dejavu-core libice6 libsm6 libicu74
+  libsecret-1-0 libfontconfig1 fonts-dejavu-core libice6 libsm6 libicu74 \
+  xdg-desktop-portal xdg-desktop-portal-gtk
 pwsh -File tools/package-portable.ps1 -Tag v0.1.0-local.1
 archive=LuXoGit-v0.1.0-local.1-linux-x86_64.tar.gz
 (cd target/portable && sha256sum -c "$archive.sha256")
@@ -45,7 +46,9 @@ The first Linux packaging run downloads the official [GCM 3.0.2 Linux x64 tarbal
 
 The Linux client resolves `libexec/gcm/git-credential-manager` relative to the running executable for account prompts and credential storage. Keep the helper, its native libraries, `LICENSE`, `NOTICE` and `VERSION` together. Builds without the bundle use `git credential-manager`. Neither path configures a global Git helper. Git operations still use Git on PATH. The Xvfb check opens a GitLab token prompt for a reserved test host with credential storage disabled, then closes it without submitting anything.
 
-The [smoke test](../../tools/test-linux-package.sh) checks a fresh extraction and launches the app under X11 with an isolated settings directory. It waits for the sample tab in `session.json`, sends a terminal hangup signal and relaunches without arguments. Git’s setup trace confirms the app reads the sample worktree again. The test then uses Git to verify the single toolbar conflict, resolve it and check both parents and clean status. The desktop's Folio test separately exercises the UI. The release workflow records the toolchain and revision, uploads the checked tarball and ZIP, and creates a single pre-release with both checksums. See [publishing instructions](../../README.md#publish-a-windows-and-linux-pre-release).
+The [setup script](../../tools/setup.sh) checks runtime dependencies in the extracted folder. Run `./setup.sh --install` from the desktop to review missing packages before invoking pacman, APT or DNF. Add `--accounts` only for verified account sign-in. The check can detect a Secret Service provider on the session bus. The user still needs to unlock it.
+
+The [smoke test](../../tools/test-linux-package.sh) runs `./setup.sh --check` in a fresh extraction and launches the app under X11 with an isolated settings directory. It waits for the sample tab in `session.json`, sends a terminal hangup signal and relaunches without arguments. Git’s setup trace confirms the app reads the sample worktree again. The test then uses Git to verify the single toolbar conflict, resolve it and check both parents and clean status. The desktop's Folio test separately exercises the UI. The release workflow records the toolchain and revision, uploads the checked tarball and ZIP, and creates a single pre-release with both checksums. See [publishing instructions](../../README.md#publish-a-windows-and-linux-pre-release).
 
 ## Validation record
 
