@@ -72,6 +72,8 @@ fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, paired: bool) -> R
         tooltip.push_str("\nChecked out");
     } else if r.kind == RefKind::Local {
         tooltip.push_str("\nDouble-click to check out · Shift+F10 for actions");
+    } else if r.kind == RefKind::Tag {
+        tooltip.push_str("\nDouble-click for checkout options");
     }
     response
         .on_hover_cursor(CursorIcon::Grab)
@@ -246,37 +248,60 @@ fn labels(
     }
     let y = rect.center().y;
     let mut x = first_lane - 17.0;
+    let node_x = first_lane + entry.row.lane as f32 * lane_gap;
+    let lane = lanes::color(entry.row.lane);
     let color = if head {
-        GREEN
+        if detached { AMBER } else { GREEN }
     } else {
-        lanes::color(entry.row.lane)
+        lane
     };
-    let mut label = "HEAD".to_string();
-    let mut kind = None;
-    let mut dual = false;
-    let mut extra = tips.len();
-    if !detached {
-        let r = &session.repo.refs[tips[0]];
-        kind = Some(r.kind);
-        dual = paired(session, r);
-        label = r.short().to_owned();
-        extra -= 1 + usize::from(dual);
+    p.hline(x..=node_x - 8.0, y, (1.0, color.gamma_multiply(0.55)));
+
+    // Keep a branch at the same commit available for double-clicking.
+    // Only the named pill is interactive. HEAD is a position marker.
+    if detached {
+        let marker = Pill {
+            kind: None,
+            dual: false,
+            checked: false,
+            color: AMBER,
+        };
+        let width = marker.width(p, "HEAD");
+        x -= width;
+        marker.paint(
+            p,
+            Rect::from_min_size(pos2(x, y - 10.0), vec2(width, 20.0)),
+            "HEAD",
+        );
+        x -= 5.0;
     }
+    let &index = tips.first()?;
+    let r = &session.repo.refs[index];
+    let dual = paired(session, r);
+    let extra = tips.len() - 1 - usize::from(dual);
     let style = Pill {
-        kind,
+        kind: Some(r.kind),
         dual,
         checked: head && !detached,
-        color,
+        color: if detached { BLUE } else { color },
     };
     let extra_space = if extra > 0 { 33.0 } else { 0.0 };
     let width = style
-        .width(p, &label)
+        .width(p, r.short())
         .min(x - rect.left() - 6.0 - extra_space);
-    let node_x = first_lane + entry.row.lane as f32 * lane_gap;
-    p.hline(x..=node_x - 8.0, y, (1.0, color.gamma_multiply(0.55)));
+    if width < style.icons() + 16.0 {
+        p.text(
+            pos2(x, y),
+            Align2::RIGHT_CENTER,
+            format!("+{}", tips.len()),
+            FontId::proportional(12.0),
+            MUTED,
+        );
+        return None;
+    }
     x -= width;
     let pill = Rect::from_min_size(pos2(x, y - 10.0), vec2(width, 20.0));
-    style.paint(p, pill, &label);
+    style.paint(p, pill, r.short());
     if extra > 0 {
         p.text(
             pos2(x - 4.0, y),
@@ -286,11 +311,7 @@ fn labels(
             MUTED,
         );
     }
-    if detached {
-        None
-    } else {
-        Some((pill, tips[0], style))
-    }
+    Some((pill, index, style))
 }
 
 pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
@@ -420,7 +441,11 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                                 .on_hover_cursor(CursorIcon::Grab)
                                 .on_hover_text(format!(
                                     "{}{}\nDrag to compare or preview a merge or rebase · Shift+F10",
-                                    r.name, if r.kind == RefKind::Local && !style.checked { "\nDouble-click to check out" } else { "" }
+                                    r.name, match r.kind {
+                                        RefKind::Local if !style.checked => "\nDouble-click to check out",
+                                        RefKind::Tag => "\nDouble-click for checkout options",
+                                        _ => "",
+                                    }
                                 ));
                             session
                                 .branches
@@ -432,6 +457,17 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                         }
                         if !on_label {
                             session.branches.row_target(ui, &response, &entry.commit.id);
+                        }
+                        if (!on_label && response.secondary_clicked())
+                            || (response.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F10)))
+                        {
+                            session.branches.commit_menu(
+                                ui.ctx(), &entry.commit, &session.repo, response.id,
+                                response.interact_pointer_pos(),
+                            );
+                        }
+                        if session.branches.menu_commit() == Some(&entry.commit.id) {
+                            p.rect_stroke(rect.shrink(0.5), 3, (1.0, BLUE), StrokeKind::Inside);
                         }
                         columns.paint(p, rect, entry, &settings.view.columns, now);
                         if let Some(wait) = entry

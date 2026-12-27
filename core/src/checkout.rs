@@ -1,4 +1,4 @@
-//! Switch only to an existing local branch from the displayed snapshot.
+//! Switch to a local branch or an exact commit from the displayed snapshot.
 use crate::{
     Ref, RefKind, Repository, Revision,
     git::{git, lookup, run},
@@ -9,19 +9,90 @@ use std::{
     path::Path,
 };
 
+#[derive(Clone, Debug)]
+pub enum Checkout {
+    Branch(Ref),
+    Detached(Revision),
+    Create { name: String, at: Revision },
+}
+
+impl Checkout {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Branch(branch) => &branch.tip,
+            Self::Detached(at) | Self::Create { at, .. } => at.id(),
+        }
+    }
+
+    pub fn branch(&self) -> Option<String> {
+        match self {
+            Self::Branch(branch) => Some(branch.name.clone()),
+            Self::Detached(_) => None,
+            Self::Create { name, .. } => Some(format!("refs/heads/{name}")),
+        }
+    }
+}
+
 impl Repository {
     pub fn checkout_local(&self, branch: &Ref) -> Result<()> {
-        let root = &self.root;
-        if branch.kind != RefKind::Local
-            || !branch.name.starts_with("refs/heads/")
-            || branch.short().starts_with('-')
-            || !self
-                .refs
-                .iter()
-                .any(|r| r.name == branch.name && r.tip == branch.tip)
+        self.checkout(&Checkout::Branch(branch.clone()))
+    }
+
+    /// Give immediate feedback while typing. Git makes the final decision
+    /// inside switch -c, including when a branch appeared since the last read.
+    pub fn check_new_branch(&self, name: &str) -> Result<()> {
+        if name.is_empty()
+            || name.trim() != name
+            || name.starts_with(['-', '/'])
+            || name.starts_with("refs/")
+            || name.eq_ignore_ascii_case("HEAD")
+            || name == "@"
+            || name.contains("@{")
+            || name.contains("..")
+            || name.ends_with('.')
+            || name.contains([' ', '~', '^', ':', '?', '*', '[', '\\'])
+            || name.chars().any(char::is_control)
+            || name
+                .split('/')
+                .any(|s| s.is_empty() || s.starts_with('.') || s.ends_with(".lock"))
         {
-            return Err(Error::other("Choose an existing local branch."));
+            return Err(Error::other(
+                "Enter a valid local branch name, such as feature/share.",
+            ));
         }
+        if self
+            .refs
+            .iter()
+            .any(|r| r.kind == RefKind::Local && r.short() == name)
+        {
+            return Err(Error::other("A local branch already has this name."));
+        }
+        Ok(())
+    }
+
+    pub fn checkout(&self, request: &Checkout) -> Result<()> {
+        let root = &self.root;
+        let target = match request {
+            Checkout::Branch(branch) => {
+                if branch.kind != RefKind::Local
+                    || !branch.name.starts_with("refs/heads/")
+                    || branch.short().starts_with('-')
+                    || !self
+                        .refs
+                        .iter()
+                        .any(|r| r.name == branch.name && r.tip == branch.tip)
+                {
+                    return Err(Error::other("Choose an existing local branch."));
+                }
+                Revision::Named(branch.clone())
+            }
+            Checkout::Detached(at) => at.clone(),
+            Checkout::Create { name, at } => {
+                self.check_new_branch(name)?;
+                at.clone()
+            }
+        };
+        let expected = request.branch();
         // If a nested checkout vanished, Git could otherwise find its parent.
         if git_path(root, &["--show-toplevel"])? != *root {
             return Err(Error::other(
@@ -29,16 +100,31 @@ impl Repository {
             ));
         }
         self.check_head()?;
-        if self.branch.as_ref() == Some(&branch.name) {
-            return Ok(());
-        }
         let head = self
             .head
             .as_ref()
             .ok_or_else(|| Error::other("No current commit to switch from."))?;
-        let target = Revision::Named(branch.clone());
         target.verify(root)?;
+        // A syntactically valid object ID could name a tree, a missing
+        // object, or an abbreviation in a repository with longer IDs.
+        let commit = format!("{}^{{commit}}", target.id());
+        if lookup(
+            root,
+            &["rev-parse", "--verify", "-q", "--end-of-options", &commit],
+        )?
+        .as_deref()
+            != Some(target.id())
+        {
+            return Err(Error::other(
+                "This commit is no longer available. Refresh the history.",
+            ));
+        }
+        if head == target.id() && self.branch == expected {
+            return Ok(());
+        }
+        // Attaching a new branch at a detached tip preserves that tip.
         if self.branch.is_none()
+            && head != target.id()
             && run(git(root).args([
                 "for-each-ref",
                 "--count=1",
@@ -70,7 +156,7 @@ impl Repository {
         }
         let overrides = filter_overrides(root)?;
         if !overrides.is_empty() {
-            check_filters(root, head, &branch.tip)?;
+            check_filters(root, head, target.id())?;
         }
         let empty_hooks = tempfile::tempdir()?;
         let operations = active_operations(root)?;
@@ -85,7 +171,8 @@ impl Repository {
         // linked-worktree ownership and reject overlapping local changes.
         self.check_head()?;
         target.verify(root)?;
-        run(git(root)
+        let mut command = git(root);
+        command
             .args(overrides)
             .arg("-c")
             .arg(format!("core.hooksPath={}", empty_hooks.path().display()))
@@ -94,12 +181,18 @@ impl Repository {
                 "--no-guess",
                 "--no-overwrite-ignore",
                 "--no-recurse-submodules",
-                "--",
-                branch.short(),
-            ]))?;
-        if lookup(root, &["symbolic-ref", "-q", "HEAD"])?.as_ref() != Some(&branch.name)
-            || lookup(root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])?.as_ref()
-                != Some(&branch.tip)
+            ]);
+        match request {
+            Checkout::Branch(branch) => command.args(["--", branch.short()]),
+            Checkout::Detached(_) => command.args(["--detach", "--", &commit]),
+            Checkout::Create { name, .. } => {
+                command.args(["--no-track", "--create", name, "--", &commit])
+            }
+        };
+        run(&mut command)?;
+        if lookup(root, &["symbolic-ref", "-q", "HEAD"])? != expected
+            || lookup(root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])?.as_deref()
+                != Some(target.id())
         {
             return Err(Error::other(
                 "HEAD changed during checkout. Check the refreshed branch before continuing.",

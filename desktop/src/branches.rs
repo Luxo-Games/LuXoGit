@@ -1,9 +1,10 @@
 //! Per-worktree branch interactions. A drop can only open a menu or comparison.
+mod commit;
 pub(crate) mod visuals;
 
 use crate::{history::Pill, inspector::Read, review::ReviewView, session::Job, theme::*};
 use eframe::egui::*;
-use luxogit_core::{Ref, RefKind, Repository, Revision};
+use luxogit_core::{Checkout, Ref, RefKind, Repository, Revision};
 use std::sync::Arc;
 
 pub fn name(rev: &Revision) -> String {
@@ -106,7 +107,8 @@ enum Choice {
 #[derive(Default)]
 pub struct Branches {
     click: Option<LabelClick>,
-    pub checkout: Option<Ref>,
+    pub checkout: Option<Checkout>,
+    commit: Option<commit::Menu>,
     drag: Option<Drag>,
     menu: Option<Menu>,
     restore_focus: Option<Id>,
@@ -121,7 +123,7 @@ impl Branches {
             return false;
         }
         let previous = self.click.take();
-        if branch.kind != RefKind::Local || checked || !hit.clicked_by(PointerButton::Primary) {
+        if branch.kind == RefKind::Remote || checked || !hit.clicked_by(PointerButton::Primary) {
             return true;
         }
         let Some(pos) = hit.interact_pointer_pos() else {
@@ -142,7 +144,11 @@ impl Branches {
             && first.branch.name == branch.name
             && first.branch.tip == branch.tip
         {
-            self.checkout = Some(first.branch);
+            if first.branch.kind == RefKind::Tag {
+                self.commit = Some(commit::Menu::tag(first.branch, hit.id));
+            } else {
+                self.checkout = Some(Checkout::Branch(first.branch));
+            }
         } else {
             self.click = Some(LabelClick {
                 id: hit.id,
@@ -183,7 +189,7 @@ impl Branches {
     }
 
     pub fn busy(&self) -> bool {
-        self.drag.is_some() || self.menu.is_some()
+        self.drag.is_some() || self.menu.is_some() || self.commit.is_some()
     }
 
     pub fn dragging(&self) -> bool {
@@ -366,6 +372,10 @@ impl Branches {
             ctx.request_repaint();
         }
         self.finish_drag(ctx, repo);
+        if self.commit.is_some() {
+            self.commit_overlay(ctx, repo);
+            return;
+        }
         let Some(menu) = &mut self.menu else { return };
         let id = Id::new(("Branch actions", &repo.root));
         let mut modal = Modal::new(id)
@@ -394,7 +404,7 @@ impl Branches {
                 }
                 Choice::Checkout => {
                     if let Revision::Named(branch) = &menu.pair.source {
-                        self.checkout = Some(branch.clone());
+                        self.checkout = Some(Checkout::Branch(branch.clone()));
                     }
                 }
             }

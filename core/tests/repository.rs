@@ -1,5 +1,6 @@
 use luxogit_core::{
-    Diff, Forecast, MergeKind, RebaseKind, RefKind, Repository, Revision, StepStatus, graph::Layout,
+    Checkout, Diff, Forecast, MergeKind, RebaseKind, RefKind, Repository, Revision, StepStatus,
+    graph::Layout,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -508,6 +509,124 @@ fn checking_status_skips_repository_filters() {
         plan.blockers.contains(&"Unstaged changes".into()),
         "{plan:?}"
     );
+}
+
+#[test]
+fn exact_commit_checkout_detaches_even_at_the_same_tip_and_can_name_new_work() {
+    let dir = fixture();
+    let p = dir.path();
+    let base = commit(p, "file", "base", "Start");
+    let tip = commit(p, "file", "main", "Tip");
+    let detach = |id: &str| Checkout::Detached(Revision::Commit(id.into()));
+    let repo = Repository::open(p).unwrap();
+    repo.checkout(&detach(&tip)).unwrap();
+    assert!(git(p, &["branch", "--show-current"]).is_empty());
+    assert!(
+        repo.checkout(&detach(&base)).is_err(),
+        "stale attached HEAD"
+    );
+    Repository::open(p)
+        .unwrap()
+        .checkout(&detach(&base))
+        .unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), base);
+    assert_eq!(fs::read_to_string(p.join("file")).unwrap(), "base");
+    let work = commit(p, "file", "new work", "Detached work");
+    let repo = Repository::open(p).unwrap();
+    assert!(repo.checkout(&detach(&tip)).is_err());
+    let create = |id: &str| Checkout::Create {
+        name: "rescue/work".into(),
+        at: Revision::Commit(id.into()),
+    };
+    assert!(repo.checkout(&create(&tip)).is_err());
+    repo.checkout(&create(&work)).unwrap();
+    assert_eq!(git(p, &["branch", "--show-current"]), "rescue/work");
+    assert_eq!(git(p, &["rev-parse", "rescue/work"]), work);
+    assert_eq!(git(p, &["rev-parse", "main"]), tip);
+    switch(&Repository::open(p).unwrap(), "main").unwrap();
+    assert_eq!(git(p, &["rev-parse", "rescue/work"]), work);
+}
+
+#[test]
+fn new_branch_is_atomic_and_never_resets_a_branch_or_discards_an_edit() {
+    let dir = fixture();
+    let p = dir.path();
+    let base = commit(p, "file", "base", "Start");
+    let tip = commit(p, "file", "main", "Tip");
+    let repo = Repository::open(p).unwrap();
+    let create = |name: &str| Checkout::Create {
+        name: name.into(),
+        at: Revision::Commit(base.clone()),
+    };
+    for name in [
+        "",
+        "HEAD",
+        "-f",
+        "@{-1}",
+        "refs/heads/topic",
+        "a..b",
+        "bad name",
+        "bad/.name",
+        "a.lock",
+        "main",
+    ] {
+        assert!(repo.checkout(&create(name)).is_err(), "{name}");
+    }
+    git(p, &["branch", "taken"]);
+    assert!(repo.checkout(&create("taken")).is_err());
+    assert_eq!(git(p, &["rev-parse", "taken"]), tip);
+    fs::write(p.join("file"), "my edit").unwrap();
+    assert!(repo.checkout(&create("fresh")).is_err());
+    assert!(
+        repo.checkout(&Checkout::Detached(Revision::Commit(base.clone())))
+            .is_err()
+    );
+    assert!(git(p, &["branch", "--list", "fresh"]).is_empty());
+    assert_eq!(git(p, &["branch", "--show-current"]), "main");
+    assert_eq!(fs::read_to_string(p.join("file")).unwrap(), "my edit");
+    fs::write(p.join("file"), "main").unwrap();
+    repo.checkout(&create("fresh")).unwrap();
+    assert_eq!(git(p, &["branch", "--show-current"]), "fresh");
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), base);
+    assert_eq!(git(p, &["rev-parse", "main"]), tip);
+}
+
+#[test]
+fn commit_checkout_revalidates_tags_and_requires_full_commit_ids() {
+    let dir = fixture();
+    let p = dir.path();
+    let base = commit(p, "file", "one", "Start");
+    git(p, &["tag", "-a", "v1", "-m", "Published"]);
+    let tip = commit(p, "file", "two", "Next");
+    let repo = Repository::open(p).unwrap();
+    let tagged = named(&repo, "v1");
+    for id in [
+        "HEAD".to_owned(),
+        base[..8].to_owned(),
+        "0".repeat(40),
+        git(p, &["rev-parse", "HEAD^{tree}"]),
+    ] {
+        assert!(
+            repo.checkout(&Checkout::Detached(Revision::Commit(id)))
+                .is_err()
+        );
+    }
+    git(p, &["tag", "-f", "v1", "main"]);
+    assert!(repo.checkout(&Checkout::Detached(tagged.clone())).is_err());
+    assert!(
+        repo.checkout(&Checkout::Create {
+            name: "topic".into(),
+            at: tagged
+        })
+        .is_err()
+    );
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(git(p, &["branch", "--show-current"]), "main");
+    git(p, &["tag", "-f", "-a", "v1", "-m", "Released", &base]);
+    repo.checkout(&Checkout::Detached(named(&repo, "v1")))
+        .unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), base);
+    assert!(git(p, &["branch", "--show-current"]).is_empty());
 }
 
 fn switch(repo: &Repository, name: &str) -> std::io::Result<()> {

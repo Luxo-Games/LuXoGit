@@ -18,14 +18,21 @@ On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the
 - Choose a parent to compare a merge against it. Select a changed file to see the patch. Switch between **Tree** and **List** without losing the comparison.
 - Use **F5** to refresh after changing the checkout elsewhere.
 
-LuXoGit reads local branches, remote-tracking refs, tags and HEAD without fetching. Switching local branches is the only supported repository write. Patch previews have a 512 KiB limit. Use trusted local checkouts for this prototype.
+LuXoGit reads local branches, remote-tracking refs, tags and HEAD without fetching. It can switch branches, check out an exact commit and create a local branch. Patch previews have a 512 KiB limit. Use trusted local checkouts for this prototype.
 
 ## Switch local branches
 
 - **Double-click a local branch label** in the graph or sidebar to switch the working tree to that branch. You can also focus the label, press **Shift+F10** and choose **Checkout** followed by the branch name. After Git confirms the switch, the toolbar, sidebar, graph and status bar show the checked-out branch.
-- A single click inspects the tip. Starting a drag cancels a pending double-click. Drops only offer previews. Tags, remote-tracking refs and ordinary commit rows never switch branches.
-- LuXoGit uses `git switch` without forcing, creating a branch, stashing or updating submodules. Git can carry unrelated edits across a switch. Overlapping changes, ignored files that would be overwritten, active operations, moved tips and branches held by other worktrees can block checkout.
-- Before leaving an unreferenced detached commit, give it a branch in Git. For checkouts that need a content filter or checkout-related hook, review the configuration and switch with Git outside LuXoGit. Press **F5** to refresh afterward.
+- A single click inspects the tip. Starting a drag cancels a pending double-click. Drops only offer previews. Double-clicking a remote-tracking ref or an ordinary commit row opens details.
+- LuXoGit uses `git switch` without forcing, stashing or updating submodules. Git can carry unrelated edits across a switch. Overlapping changes, ignored files that would be overwritten, active operations, moved tips and branches held by other worktrees can block checkout.
+- For checkouts that need a content filter or checkout-related hook, review the configuration and switch with Git outside LuXoGit. Press **F5** to refresh afterward.
+
+## Check out a commit
+
+- Right-click a graph row or focus it and press **Shift+F10**. The menu follows that row even if you’re inspecting a different commit. Choose a local branch by name to switch to it, **Compare with HEAD** to review changes, or **Copy commit ID** for the full ID.
+- Choose **Checkout commit…** or double-click a tag to see the snapshot and its short ID. Confirm with **Checkout commit** to enter detached HEAD. **Esc** cancels before switching.
+- To keep working on a branch, choose **New branch here…**, enter a local name and select **Create and switch**. This starts a new branch at the chosen commit and leaves existing branches in place.
+- While detached, new commits belong to no branch. Use **Create branch here** in the toolbar to keep them before switching away. Double-click a local branch to return to it.
 
 ## Compare branches and preview a merge
 

@@ -265,19 +265,28 @@ impl App {
                     None => "No HEAD".into(),
                 });
             let head = session.repo.head.clone();
+            let detached = session.repo.branch.is_none() && head.is_some();
             if session.repo.branch.is_some() {
                 let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                 checkmark(ui.painter(), rect.center());
             }
             let head_button = ui
                 .scope(|ui| {
-                    ui.set_max_width((ui.available_width() - 735.0).clamp(70.0, 330.0));
+                    ui.set_max_width(if detached {
+                        224.0
+                    } else {
+                        (ui.available_width() - 735.0).clamp(70.0, 330.0)
+                    });
                     ui.add_enabled(
                         head.is_some(),
-                        Button::new(RichText::new(&branch).color(GREEN))
-                            .frame(false)
-                            .truncate()
-                            .min_size(vec2(0.0, 30.0)),
+                        Button::new(RichText::new(&branch).color(if detached {
+                            AMBER
+                        } else {
+                            GREEN
+                        }))
+                        .frame(false)
+                        .truncate()
+                        .min_size(vec2(0.0, 30.0)),
                     )
                     .on_hover_text(format!("{branch}\nGo to HEAD"))
                 })
@@ -294,6 +303,14 @@ impl App {
                 session
                     .branches
                     .reference(ui, &session.repo, r, &head_button, style);
+            }
+            if detached {
+                let create = ui.button("Create branch here");
+                if create.clicked()
+                    && let Some(id) = &head
+                {
+                    session.branches.create_here(ui.ctx(), id, create.id);
+                }
             }
             if head_button.clicked()
                 && let Some(id) = head
@@ -312,7 +329,9 @@ impl App {
                     .branches
                     .picker(ui.ctx(), &session.repo, None, Some(actions.id));
             }
-            unavailable_actions(ui);
+            if !detached || ui.available_width() > 610.0 {
+                unavailable_actions(ui);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(8.0);
                 pick = primary(ui, "Open repository…")
@@ -374,12 +393,13 @@ impl App {
         if (focus.is_none() || focus == Some(session.row_id(current)))
             && ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F10))
         {
-            let source = session
-                .tips
-                .get(&session.entries[current].commit.id)
-                .and_then(|tips| tips.first())
-                .map(|&idx| &session.repo.refs[idx]);
-            session.branches.picker(ctx, &session.repo, source, focus);
+            session.branches.commit_menu(
+                ctx,
+                &session.entries[current].commit,
+                &session.repo,
+                session.row_id(current),
+                None,
+            );
             return;
         }
         if session.seeking() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -573,13 +593,23 @@ impl Client for App {
                         format!("Switching to {}…", switch.name)
                     } else {
                         session.repo.branch.as_deref().map_or_else(
-                            || "Detached HEAD".to_owned(),
+                            || {
+                                session.repo.head.as_deref().map_or_else(
+                                    || "No HEAD".to_owned(),
+                                    |id| format!("Detached HEAD · {}", &id[..8]),
+                                )
+                            },
                             |branch| format!("On {}", branch.trim_start_matches("refs/heads/")),
                         )
                     };
                     ui.scope(|ui| {
                         ui.set_max_width(ui.available_width().min(300.0));
-                        ui.add(Label::new(RichText::new(&branch).color(TEAL)).truncate())
+                        let ink = if session.repo.branch.is_none() && self.checkout.is_none() {
+                            AMBER
+                        } else {
+                            TEAL
+                        };
+                        ui.add(Label::new(RichText::new(&branch).color(ink)).truncate())
                             .on_hover_text(branch);
                     });
                     ui.separator();

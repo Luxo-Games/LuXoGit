@@ -2,7 +2,7 @@
 //! the request, including after a refusal or a change outside LuXoGit.
 use crate::{App, Job, Session};
 use eframe::egui::Context;
-use luxogit_core::{Ref, Repository};
+use luxogit_core::{Checkout, Repository};
 use std::{io::Error, sync::Arc};
 
 pub(super) struct Switch {
@@ -12,7 +12,7 @@ pub(super) struct Switch {
 }
 
 impl App {
-    pub(super) fn begin_checkout(&mut self, ctx: &Context, branch: Ref) {
+    pub(super) fn begin_checkout(&mut self, ctx: &Context, request: Checkout) {
         if self.checkout.is_some() {
             return;
         }
@@ -23,12 +23,17 @@ impl App {
         self.error = None;
         let original = self.tabs[self.active].repo.clone();
         let repo = original.clone();
-        let name = branch.short().to_owned();
+        let name = match &request {
+            Checkout::Branch(branch) => branch.short().to_owned(),
+            Checkout::Detached(at) => format!("commit {}", &at.id()[..8]),
+            Checkout::Create { name, .. } => name.clone(),
+        };
+        let destination = name.clone();
         let job = Job::spawn(ctx, move || {
-            let result = repo.checkout_local(&branch);
+            let result = repo.checkout(&request);
             let mut observed = Session::open(repo.root.clone()).map_err(|error| {
                 let outcome = match &result {
-                    Ok(()) => format!("Checked out {}.", branch.short()),
+                    Ok(()) => format!("Checked out {destination}."),
                     Err(e) => format!("Checkout failed. {e}"),
                 };
                 Error::other(format!(
@@ -47,13 +52,11 @@ impl App {
                     .or_else(|| message.strip_prefix("fatal: "))
                     .unwrap_or(&message);
                 let reason = reason.strip_suffix("\nAborting").unwrap_or(reason);
-                observed.warning =
-                    Some(format!("Could not check out {}\n{reason}", branch.short()));
-            } else if observed.repo.branch.as_ref() != Some(&branch.name)
-                || observed.repo.head.as_ref() != Some(&branch.tip)
+                observed.warning = Some(format!("Could not check out {destination}\n{reason}"));
+            } else if observed.repo.branch != request.branch()
+                || observed.repo.head.as_deref() != Some(request.id())
             {
-                observed.warning =
-                    Some("The branch changed again. Check the refreshed history.".into());
+                observed.warning = Some("HEAD changed again. Check the refreshed history.".into());
             }
             Ok(observed)
         });

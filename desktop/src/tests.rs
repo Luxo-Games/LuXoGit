@@ -198,6 +198,7 @@ struct BranchUi {
     app: App,
     size: Vec2,
     labels: Vec<(String, Pos2)>,
+    copied: Option<String>,
     _dir: tempfile::TempDir,
 }
 
@@ -238,6 +239,7 @@ impl BranchUi {
             app,
             size: vec2(1280.0, 720.0),
             labels: vec![],
+            copied: None,
             _dir: dir,
         };
         ui.frame(vec![]);
@@ -252,6 +254,11 @@ impl BranchUi {
             ..Default::default()
         };
         let output = self.ctx.run(input, |ctx| self.app.update(ctx, 0.0));
+        for command in output.platform_output.commands {
+            if let OutputCommand::CopyText(text) = command {
+                self.copied = Some(text);
+            }
+        }
         self.labels = output
             .shapes
             .iter()
@@ -728,4 +735,210 @@ fn keyboard_checkout_switches_the_focused_branch() {
     ui.key(Key::Enter, Modifiers::NONE);
     ui.wait_for_checkout();
     ui.wait("On feature/share");
+}
+
+impl BranchUi {
+    fn context(&mut self, pos: Pos2) {
+        for pressed in [true, false] {
+            self.frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Secondary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+    }
+
+    fn commit_id(&self, subject: &str) -> String {
+        let tab = &self.app.tabs[0];
+        (0..tab.entries.len())
+            .map(|i| &tab.entries[i].commit)
+            .find(|c| c.subject == subject)
+            .unwrap()
+            .id
+            .clone()
+    }
+}
+
+#[test]
+fn commit_menu_keeps_selection_until_confirm_and_can_rescue_detached_head() {
+    let mut ui = BranchUi::new();
+    let share = ui.commit_id("Share");
+    let before = ui.app.tabs[0].repo.head.clone();
+    ui.click("Print");
+    ui.wait("toolbar.toml");
+    let selection = ui.app.tabs[0].selected;
+    let other = ui.wait("Share");
+    ui.context(other);
+    ui.wait("Checkout feature/share");
+    ui.click("Checkout commit…");
+    ui.wait(&format!("Detached HEAD at {}", &share[..8]));
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(!ui.app.tabs[0].branches.busy());
+    assert_eq!(ui.app.tabs[0].selected, selection);
+    assert_eq!(ui.app.tabs[0].repo.head, before);
+    assert!(ui.app.checkout.is_none());
+    ui.frame(vec![]);
+    ui.context(other);
+    ui.click("Checkout commit…");
+    ui.click("Checkout commit");
+    ui.wait_for_checkout();
+    assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
+    assert!(ui.app.tabs[0].repo.branch.is_none());
+    assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&share));
+    assert_eq!(
+        std::fs::read_to_string(ui._dir.path().join("toolbar.toml"))
+            .unwrap()
+            .trim(),
+        "Share"
+    );
+    ui.size = vec2(760.0, 480.0);
+    ui.frame(vec![]);
+    ui.wait(&format!("Detached HEAD · {}", &share[..8]));
+    for label in ["Create branch here", "Open repository…"] {
+        assert!(ui.wait(label).x < ui.size.x);
+    }
+    ui.click("Create branch here");
+    ui.wait("Local branch name");
+    ui.frame(vec![Event::Text("main".into())]);
+    ui.wait("A local branch already has this name.");
+    ui.click("Create and switch");
+    assert!(ui.app.checkout.is_none());
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.frame(vec![]);
+    ui.click("Create branch here");
+    ui.wait("Local branch name");
+    ui.frame(vec![Event::Text("saved/share".into())]);
+    ui.click("Create and switch");
+    ui.wait_for_checkout();
+    ui.wait("On saved/share");
+    assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&share));
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(label, _)| label == "Create branch here")
+    );
+}
+
+#[test]
+fn commit_menu_lists_every_local_tip_and_checks_out_the_chosen_name() {
+    let mut ui = BranchUi::new();
+    let p = ui._dir.path();
+    assert!(
+        git(p)
+            .args(["branch", "alias", "feature/share"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.app.tabs[0] = Session::open(p.into()).unwrap();
+    let pos = ui.wait("Share");
+    ui.context(pos);
+    ui.wait("Checkout feature/share");
+    ui.click("Checkout alias");
+    ui.wait_for_checkout();
+    ui.wait("On alias");
+    assert_eq!(
+        ui.app.tabs[0].repo.branch.as_deref(),
+        Some("refs/heads/alias")
+    );
+}
+
+#[test]
+fn commit_keyboard_menu_can_compare_copy_and_create_at_a_non_tip() {
+    let mut ui = BranchUi::new();
+    let root = ui.commit_id("Start");
+    let row = ui.wait("Start");
+    ui.context(row);
+    ui.click("Copy commit ID");
+    assert_eq!(ui.copied, Some(root.clone()));
+    ui.frame(vec![]);
+    ui.key(Key::F10, Modifiers::SHIFT);
+    ui.wait("Commit actions");
+    ui.click("Compare with HEAD");
+    ui.wait("Tip diff");
+    ui.click("toolbar.toml");
+    ui.wait("+Start");
+    ui.wait("-Print");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.frame(vec![]);
+    ui.context(row);
+    ui.click("New branch here…");
+    ui.wait("Local branch name");
+    ui.frame(vec![Event::Text("feature/root".into())]);
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait_for_checkout();
+    ui.wait("On feature/root");
+    assert_eq!(ui.app.tabs[0].repo.head, Some(root));
+}
+
+#[test]
+fn detached_marker_keeps_the_branch_at_its_tip_clickable_in_a_narrow_graph() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(760.0, 480.0);
+    ui.frame(vec![]);
+    let row = ui.wait("Print");
+    let tip = ui.commit_id("Print");
+    ui.context(row);
+    ui.click("Checkout commit…");
+    ui.click("Checkout commit");
+    ui.wait_for_checkout();
+    ui.wait("HEAD");
+    assert!(ui.app.tabs[0].repo.branch.is_none());
+    let pill = ui.pill("main");
+    ui.click_at(pill);
+    ui.click_at(pill);
+    ui.wait_for_checkout();
+    ui.wait("On main");
+    assert_eq!(ui.app.tabs[0].repo.head, Some(tip));
+}
+
+#[test]
+fn double_clicking_a_tag_requires_confirmation_and_rechecks_its_tip() {
+    let mut ui = BranchUi::new();
+    let p = ui._dir.path();
+    let base = ui.commit_id("Start");
+    assert!(
+        git(p)
+            .args(["tag", "v1", &base])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.app.tabs[0] = Session::open(p.into()).unwrap();
+    ui.frame(vec![]);
+    let tag = ui.pill("v1");
+    ui.click_at(tag);
+    ui.click_at(tag);
+    ui.wait("Tag v1");
+    assert!(ui.app.checkout.is_none());
+    ui.click("Cancel");
+    ui.frame(vec![]);
+    assert!(!ui.app.tabs[0].branches.busy());
+    ui.click_at(tag);
+    ui.click_at(tag);
+    ui.wait("Tag v1");
+    assert!(
+        git(ui._dir.path())
+            .args(["tag", "-f", "v1", "main"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.click("Checkout commit");
+    ui.wait_for_checkout();
+    assert!(
+        ui.app
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("refs/tags/v1 moved")
+    );
+    assert_eq!(
+        ui.app.tabs[0].repo.branch.as_deref(),
+        Some("refs/heads/main")
+    );
 }

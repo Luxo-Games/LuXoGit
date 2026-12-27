@@ -6,6 +6,7 @@ pub mod graph;
 mod inspect;
 mod review;
 
+pub use checkout::Checkout;
 pub use git::{Commit, History, Ref, RefKind, Repository};
 pub use inspect::{Change, Diff};
 pub use review::{
