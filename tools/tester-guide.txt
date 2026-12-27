@@ -1,0 +1,20 @@
+LuXoGit for Windows x64
+
+This unsigned test build changes real files and Git history. Use the
+included disposable repository first. It has no remote.
+
+1. Install Git for Windows with Git on PATH. Extract the entire ZIP.
+2. Run LuXoGit.exe and press Ctrl+O to open SampleRepository.
+3. Drag feature/share onto main. Choose Merge and check the preview.
+   Expect two incoming commits and a conflict in config/toolbar.toml.
+4. Start the merge. Keep both new buttons by editing the items line to
+   items = ["Open", "Save", "Print", "Share"]
+5. Save the result, stage the file and finish the merge. Select the new
+   commit in the graph and inspect both parents.
+
+Extract the ZIP into a fresh folder to try again. To update LuXoGit,
+close the app and extract the next build into a new folder.
+
+When reporting a problem, include the build from CHANGELOG.txt, your
+Windows and Git versions, steps, expected result and actual result.
+Leave credentials and private repository details out of reports.

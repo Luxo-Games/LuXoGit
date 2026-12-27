@@ -4,6 +4,12 @@ LuXoGit is a desktop client for Git. Follow branches through a commit graph, sta
 
 The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample data. The desktop client runs Git against real files and refs. Use a trusted checkout and try the [Folio merge](LuXoGit%20Design/Reference/The%20Folio%20merge.md) in a disposable repository first.
 
+## Try a Windows pre-release
+
+Install Git for Windows with Git on PATH. On the repository’s **Releases** page, download the **LuXoGit-v…-win64.zip** asset. Extract the entire ZIP into a new folder, launch `LuXoGit.exe` and open `SampleRepository` with **Ctrl+O**. Follow `README.txt` to try a merge. The sample has no remote. Rust is only needed to build from source.
+
+These Windows x64 test builds are unsigned. The adjacent `.zip.sha256` file contains the ZIP checksum. Include the build ID from `CHANGELOG.txt` in bug reports. To update, quit the app and extract the next ZIP into a new folder. Settings and saved tabs are shared across builds under `%LOCALAPPDATA%\LuXoGit`.
+
 ## Run on Windows
 
 Install Git and stable Rust with Cargo. For the Windows GNU toolchain, put MinGW-w64 on PATH so Rust can find `dlltool` and `as`. This build was tested with Git for Windows 2.51.2, Rust 1.101.0 and WinLibs POSIX/MSVCRT.
@@ -196,6 +202,21 @@ cargo test --workspace --locked
 ```
 
 The tests create disposable repositories, including a merge on a page boundary. They exercise desktop input against local Git fixtures and check the resulting files, index, refs and commit parents. Transfer tests use disposable local remotes. Hosted account tests use synthetic Credential Manager and provider replies. For a manual check, follow the [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) through the final merge and inspect both parents.
+
+### Publish a Windows pre-release
+
+From the commit to distribute, push a new `vMAJOR.MINOR.PATCH` tag with an optional suffix such as `-alpha.1`. The tagged commit must contain the [release workflow](.github/workflows/portable-prerelease.yml). Even a tag like `v1.0.0` publishes a **pre-release** and leaves the latest stable release unchanged.
+
+```powershell
+git tag -a v0.1.0-alpha.1 -m "LuXoGit v0.1.0-alpha.1"
+git push origin refs/tags/v0.1.0-alpha.1
+```
+
+GitHub Actions runs the workspace tests, builds the Windows x64 executable and checks the extracted sample repository. A separate job uses the built-in GitHub token to publish the ZIP, SHA-256 checksum and release notes in this repository. Use a fresh tag for each build. Branch pushes and tag deletions do not publish anything.
+
+To try the package locally without publishing, run `cargo build --release --locked` and then `./tools/package-portable.ps1 -Tag v0.1.0-alpha.1` from the workspace root with PowerShell 7.4 or newer. Look in `target/portable` for the ZIP.
+
+### Performance checks
 
 The [100,000-commit benchmark](LuXoGit%20Design/Engineering/Large%20history%20benchmark.md) includes the G4 test results and instructions for measuring first paint, scrolling, selection and memory on Windows.
 
