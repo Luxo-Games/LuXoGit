@@ -8,6 +8,16 @@ tags:
 
 Build one complete local merge workflow before expanding the command set. Each milestone ends with a demonstration in a disposable repository. These are proposed milestones, with no release dates or completed implementation implied.
 
+## Start implementation
+
+The first task is a read-only Rust application that opens a local checkout. Use Windows as the initial test environment and installed Git behind a Rust adapter. Both choices are provisional. A release platform, hosted sign-in and a final UI toolkit can wait.
+
+1. **Check the build environment.** Confirm that `rustc`, `cargo` and `git` run, then build and test a small Rust workspace with an application and a core library.
+2. **Read one page of history.** Use a disposable repository with a root, a branch and a merge. Return full commit IDs, ordered parents, ref labels, author names and timestamps. Test an empty repository and a detached checkout. Keep this code independent of the UI toolkit.
+3. **Draw and inspect.** Render compact rows and rounded lanes. Select a commit, switch between Tree and List, then open a file diff. Use this same example to compare toolkit scrolling, keyboard navigation and text rendering. See [[Rust architecture#Prototype questions]].
+
+The first demo passes when a reviewer can trace both parents of a merge and inspect a file while HEAD, refs, index and working files stay unchanged. Use [[Acceptance scenarios#Graph and inspection|G1 and G2]] as the starting checks. Defer repository writes and hosting credentials until their own workflows are ready.
+
 ## 1 · Read a repository
 
 Open a local checkout, traverse a paged commit graph and inspect a revision in either the changed-file tree or the [[File list]]. Compare both parents of a merge. Include empty history, detached HEAD and external refresh.
@@ -28,7 +38,7 @@ Enable local and detached checkout, fast-forwards and reviewable two-parent merg
 
 ## 4 · Set work aside, replay and sync
 
-Enable Stash, Apply and Pop with conflict handling. Add the [[Rebase preview|replay workflow]] with Continue, Skip and Abort. Connect Fetch, Pull and Push with credential support, progress and rejection handling. Use a disposable local remote before testing a hosted remote.
+Enable Stash, Apply and Pop with conflict handling. Add the [[Rebase preview|replay workflow]] with Continue, Skip and Abort. Connect Fetch, Pull and Push with credential support, progress and rejection handling. Use a disposable local remote before testing a hosted remote. Verify the [[Hosting accounts#Repository account|repository account]] before enabling one-click publishing.
 
 **Exit check** — The same work survives a conflicted Pop, an aborted rebase and a rejected push in separate fixtures. Run [[Acceptance scenarios#Toolbar and checkout|T5–T7]] and [[Acceptance scenarios#Merge and recovery|M9]].
 

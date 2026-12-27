@@ -66,6 +66,7 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | T7 | With a disposable local remote, try a fast-forward Pull, a diverged Pull and a rejected Push. Select a different branch in the graph first. | Show the actual branch pair. Divergence requires a decision. A rejected push offers comparison and never retries with force. |
 | T8 | Complete the clean merge on main. Select a feature commit and press Push twice. | The toolbar shows origin/main throughout. The first click advances only that remote branch without a dialog. The second reports that it is up to date. |
 | T9 | Check out a branch without an upstream. Open Push, cancel, then publish to an explicit destination. Switch tabs and return. Narrow the window until the destination clips. | Cancelling leaves the remote unchanged. The chosen destination follows the correct branch and worktree. A clipped or ambiguous destination requires a full review before sending. |
+| T10 | Push with an account name too long for the toolbar. Repeat with an unverified SSH identity and with a rejected push. | Review shows the full account or explains the unknown identity alongside the host and destination. Cancelling leaves both tips unchanged. Rejection names the account and preserves the local commit. |
 
 ## Merge and recovery
 
@@ -98,6 +99,7 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | S8 | Open the commit menu before entering a summary. Choose Commit & Push, enter a summary, switch tabs and return. Then click the main button. | Choosing an action alone creates no commit. The menu and button show the full route. Only staged work enters the commit. The remote advances to the new tip. The next draft defaults to Commit. |
 | S9 | On a branch with no upstream, cancel the picker, then choose a diverged remote branch and commit. | Cancel leaves the index and draft intact. Rejection reports the local commit ID and remote branch. The local commit remains and no force push occurs. |
 | S10 | Choose Commit & Push on a branch tracking a differently named remote branch. Narrow the window, change branches and then detach the checkout. | The entire actual destination stays readable. Changing branches resets the choice. A detached checkout permits a local commit and explains why publishing is disabled. |
+| S11 | Choose Commit & Push and change the selected account. Repeat after unlinking it from another tab. | The menu and button show the account before submission. A change resets the draft to Commit and keeps the message and staged files. Saving a replacement never initiates a push. |
 
 ## Repository tabs
 
@@ -117,6 +119,8 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | R12 | Save `D:/Work` as the default in Settings → Cloning. Clone Beacon with `C:/Personal` as the parent, then start a second clone. | The preview shows `C:/Personal/Beacon` for the first clone. The next clone starts in `D:/Work`. Empty and relative parent paths cannot create a checkout. |
 | R13 | Clone Beacon under both parents from R12. Reorder, close and reopen both tabs by path. Try cloning to `d:\work\BEACON`. | Both tabs identify the parent and resume independently. Alternate slash direction and casing cannot overwrite the existing Windows checkout. |
 | R14 | Link two users on each provider. Change the default, override it for one clone, add another account during cloning, then unlink a default in Settings. | Only the selected account’s projects appear. The destination survives the trip through Settings. Duplicate links on the same host are blocked. Removing the default selects a remaining account on that host and leaves existing remotes alone. |
+| R15 | Open Folio and Atlas on the same host with different accounts. Change one repository, change the host default, close both tabs and reopen them. | Each checkout remembers its explicit account. The toolbar follows the active tab. The commit author, repository owner and push destination stay unchanged. |
+| R16 | Clone using a nondefault account, then clone a repository by URL on the same server. Try a second GitLab installation on a different path. | The provider clone uses the chosen account. The URL clone asks before assigning an identity. The picker offers only accounts from the matching provider and instance. |
 
 ## Evidence to retain
 

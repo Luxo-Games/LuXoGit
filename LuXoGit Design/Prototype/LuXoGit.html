@@ -621,7 +621,7 @@
 #luxo-spacing .clone-account button,#luxo-spacing #add-account{color:var(--teal);background:#28343a;padding:8px 10px}
 #luxo-spacing .clone-location{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);column-gap:12px}
 #luxo-spacing .clone-location label{min-width:0}
-#luxo-spacing .clone-sources.pref-tabs{grid-template-columns:repeat(auto-fit,minmax(78px,1fr))}
+#luxo-spacing .clone-sources.pref-tabs{grid-template-columns:repeat(auto-fit,minmax(82px,1fr))}
 #luxo-spacing .account-heading{margin-top:16px;flex-wrap:wrap}
 #luxo-spacing .account-group{border-top:1px solid #37404c;margin-top:12px;padding:0 0 2px}
 #luxo-spacing .sheet .account-group h3{margin:12px 0 5px}
@@ -716,7 +716,7 @@
   #luxo-spacing .topbar .tools .layout .icon{display:none}
   #luxo-spacing .topbar .sync .icon{width:14px;height:14px}
   #luxo-spacing .settings,#luxo-spacing #lx-columns{padding:10px;right:5px}
-  #luxo-spacing .topbar .sync button:last-child span{display:none}
+  #luxo-spacing .topbar .sync [data-act="pop"] span{display:none}
   #luxo-spacing .sheet{padding:13px}
 }
 @container (max-width:400px){
@@ -888,6 +888,36 @@
 #luxo-spacing .commit-split .commit-options:is(:hover,[aria-expanded=true]){background:#75e8cc;color:#061a18}
 #luxo-spacing .commit-options svg{height:16px;width:16px;transition:transform .12s}
 #luxo-spacing .commit-options[aria-expanded=true] svg{transform:rotate(180deg)}
+#luxo-spacing .push-group{display:flex;align-items:center;min-width:0}
+#luxo-spacing .topbar .sync .push-account{color:#bbd1e8;font-size:12px;gap:4px;padding:4px 6px;border-radius:4px}
+#luxo-spacing .push-account.unassigned .push-user{color:var(--amber)}
+#luxo-spacing .push-user{display:block;max-width:clamp(74px,8cqw,130px);overflow:hidden;text-overflow:ellipsis}
+#luxo-spacing .push-via{color:var(--teal);overflow-wrap:anywhere}
+#luxo-spacing .commit-identity{display:block;font-weight:500;line-height:1.35;font-size:12px}
+@container (max-width:400px){
+  #luxo-spacing .sheet .pref-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container (max-width:1350px){
+  #luxo-spacing .sync{position:static;transform:none;margin-inline:auto;gap:3px}
+  #luxo-spacing .topbar .tools{margin-left:0}
+  #luxo-spacing .topbar .sync [data-act="push"]{padding-block:3px}
+  #luxo-spacing .push-label{flex-direction:column;line-height:1.15;gap:1px}
+}
+@container (max-width:1010px){
+  #luxo-spacing .topbar .sync .push-account{font-size:11px;padding:3px;gap:2px}
+  #luxo-spacing .push-user{max-width:74px}
+}
+@container (max-width:560px){
+  #luxo-spacing .push-group{flex-direction:column;gap:0}
+  #luxo-spacing .topbar .sync .push-group button{padding:2px 3px}
+  #luxo-spacing .topbar .sync .push-account{font-size:11px;line-height:1.2}
+  #luxo-spacing .topbar .sync .push-label{align-items:center}
+  #luxo-spacing .topbar .sync .push-group .icon{display:none}
+  #luxo-spacing .push-user{max-width:68px}
+}
+@container (max-width:380px){
+  #luxo-spacing .topbar .sync>.cursor-interaction{flex-direction:column;gap:3px}
+}
 #luxo-spacing .commit-route{display:block;font-size:12px;font-weight:500;line-height:1.35;margin-top:3px}
 #luxo-spacing .popup.commit-menu{width:var(--split-width);padding:5px}
 #luxo-spacing .commit-menu .menuitem{display:grid;grid-template-columns:minmax(0,1fr) 16px;gap:8px;padding:9px 10px}
@@ -1745,15 +1775,62 @@
     };
     folder.onchange();
   }
-  // Load fictional accounts only when the dedicated walkthrough is requested.
+  // Bind the demo identity to this checkout and origin, independent of the host's default for new clones.
+  const bindings=new Map();
+  const sampleOrigins={
+    Folio:"https://github.com/folio-studio/Folio.git",Atlas:"https://github.com/atlas-labs/Atlas.git",
+    Lumen:"https://gitlab.com/studio/Lumen.git",Orbit:"https://git.team.example/engineering/Orbit.git"
+  };
+  const originUrl=id=>repositories[id]?.url||sampleOrigins[id];
   function accountExample(){
     for(const source of ["github","gitlab","self"]){
       const base=cloneSources[source].base||lastInstance;
       const users=source==="github"?["alex","sam-work"]:["alex"];
       connections.set(hostKey(source,base),{source,base,users,preferred:users[0]});
     }
-    preferences();
+    for(const [id,source,user] of [["Folio","github","alex"],["Atlas","github","sam-work"],["Lumen","gitlab","alex"],["Orbit","self","alex"]]){
+      bindings.set(id,{source,base:cloneSources[source].base||lastInstance,user});
+    }
   }
+  function access(){
+    const url=originUrl(repoName),bound=bindings.get(repoName);
+    const ssh=!/^https:\/\//i.test(url);
+    let source=bound?.source,base=bound?.base;
+    if(!bound){
+      // A pasted address has no chosen user. Match only a complete host and installation path.
+      const remote=new URL(url.replace(/^([\w.-]+@[^/:]+):(.+)$/,"ssh://$1/$2"));
+      base="https://"+remote.host.toLowerCase();
+      source=["github","gitlab"].find(key=>cloneSources[key].base===base);
+      if(!source){
+        const full=base+remote.pathname;
+        const instance=selfHosts().filter(site=>full.startsWith(site+"/")).sort((a,b)=>b.length-a.length)[0];
+        if(instance){base=instance;source="self"}
+      }
+    }
+    const group=hostGroup(source,base);
+    const user=group?.users.includes(bound?.user)?bound.user:null;
+    const external=!source;
+    const label=user?"@"+user:external?(ssh?"SSH key":"Git credentials"):"Choose account";
+    return {url,source,base,group,user,label,external,ssh,ready:!!user||external};
+  }
+  function setBinding(id,source,base,user){
+    const previous=bindings.get(id);
+    if(previous?.user===user&&previous.base===base&&previous.source===source)return;
+    bindings.set(id,{source,base,user});
+    const draft=id===repoName?ordinary:sessions.get(id)?.ordinary;
+    if(draft)draft.publish=null;
+    if(id===repoName){updatePush();renderCommitAction()}
+  }
+  function accountText(info=access()){
+    return info.external?info.label+" · account unknown":info.user?(info.ssh?"Expected "+info.label+" · SSH":"as "+info.label):info.label;
+  }
+  const identityKey=()=>{const {url,base,source,user}=access();return JSON.stringify([url,base,source,user])};
+  function pushAccountDetails(){
+    const info=access();
+    return '<p class="push-via"><strong>'+esc(accountText(info))+'</strong> · '+esc(info.base)+'</p>'+
+      (info.ssh?'<p>The SSH key determines the actual login. This demo cannot verify it.</p>':"");
+  }
+  function repositoryAccount(){preferences(null,"repository")}
 
   let lastInstance="https://git.team.example";
   const cloneSources={
@@ -1785,20 +1862,51 @@
     '<datalist id="instance-suggestions">'+selfHosts().map(host=>'<option value="'+esc(host)+'"></option>').join("")+'</datalist>';
   const instanceError="Enter the HTTPS address of your GitLab instance without credentials.";
   let resumeClone=null;
-  function preferences(context=null){
+  function preferences(context=null,initial="accounts"){
     const fromClone=!!context,done=[fromClone?"Back to clone":"Done",closeDialog];
     const kicker="LuXoGit · Offline preview";
     let source=context?.source||"github",instance=context?.host||lastInstance;
     function page(tab,content,actions){
       const section=(key,label)=>'<button type="button" class="cursor-interaction" data-pref="'+key+'" aria-pressed="'+(tab===key)+'">'+label+'</button>';
       dialog("Settings",'<div class="repo-form"><div class="clone-sources pref-tabs" role="group" aria-label="Settings sections">'+
-        section("accounts","Accounts")+section("cloning","Cloning")+
+        section("accounts","Accounts")+(!fromClone&&repoName?section("repository","Repository"):"")+section("cloning","Cloning")+
         (!fromClone&&repoName?section("layout","Layout ↗"):"")+'</div>'+content+'</div>',actions,kicker);
       get('[data-pref="accounts"]').onclick=accounts;
+      const activeRepo=get('[data-pref="repository"]');
+      if(activeRepo)activeRepo.onclick=()=>repository();
       get('[data-pref="cloning"]').onclick=cloning;
       const layout=get('[data-pref="layout"]');
       if(layout)layout.onclick=()=>{closeDialog();showLayout()};
       positionDialog();
+    }
+    function repository(proposed){
+      const info=access(),users=info.group?.users||[];
+      const current=proposed||info.user;
+      const actions=users.length?[cancel,["Save account",()=>{
+        const user=get("#repository-account").value;
+        if(!users.includes(user)){error("Choose a linked account first.");return}
+        setBinding(repoName,info.source,info.base,user);
+        closeDialog();toast(repoTitle(repoName)+" · Push as @"+user);
+      }]]:[["Close",closeDialog]];
+      const options=users.map(u=>'<option value="'+esc(u)+'">@'+esc(u)+'</option>').join("");
+      const picker=users.length?'<label>Push account<select id="repository-account">'+
+        '<option disabled value="">Choose an account…</option>'+options+'</select></label>':"";
+      const note=info.external?"No linked host matches this URL. Review the Git credentials before each push.":
+        !users.length?"Link an account on this host to push from this repository.":
+        "Applies to Push and Commit &amp; Push in this repository. Your commit author and the default for new clones stay the same.";
+      page("repository",'<h3>'+esc(repoTitle(repoName))+'</h3><div class="clone-origin">'+esc(projectPath(repoName))+'</div>'+
+        '<h3>origin</h3><div class="clone-origin">'+esc(info.url)+'</div>'+picker+
+        '<div class="clone-account"><button type="button" class="cursor-interaction" id="link-repo-account">'+
+        (info.external?"Manage accounts":"Add account…")+'</button></div><p>'+note+'</p>'+
+        (info.ssh?'<p>The chosen account is the expected identity. SSH keys control the actual login.</p>':""),actions);
+      const select=get("#repository-account");
+      if(select){select.value=current||"";select.onchange=()=>error("")}
+      get("#link-repo-account").onclick=()=>{
+        if(info.external){accounts();return}
+        source=info.source;
+        if(source==="self")instance=info.base;
+        add(true);
+      };
     }
     function cloning(){
       page("cloning",parentField("default-parent","Default parent folder")+
@@ -1825,7 +1933,7 @@
       page("accounts",'<div class="flex account-heading"><strong>Linked accounts</strong><button class="cursor-interaction" id="add-account" type="button">+ Add account</button></div>'+
         (rows||'<p>Link a demo account to browse projects on GitHub, GitLab.com or your own GitLab instance.</p>')+
         '<p>Each host has its own default for new clones. Demo links last until reload.</p>',[done]);
-      get("#add-account").onclick=add;
+      get("#add-account").onclick=()=>add();
       for(const row of all(".account-row")){
         const group=groups[row.dataset.group],user=group.users[row.dataset.user];
         const makeDefault=row.querySelector("[data-default]");
@@ -1837,6 +1945,9 @@
           dialog("Unlink @"+user+"?",'<p>'+esc(group.base)+'</p><p>This removes the demo connection. Your local repositories and remotes stay in place.</p>',
             [["Cancel",accounts],["Unlink",()=>{
               group.users=group.users.filter(u=>u!==user);
+              for(const [id,binding] of bindings){
+                if(binding.user===user&&binding.source===group.source&&binding.base===group.base)setBinding(id,group.source,group.base,null);
+              }
               if(!group.users.length)connections.delete(hostKey(group.source,group.base));
               else if(group.preferred===user)group.preferred=group.users[0];
               if(group.source==="self"&&!hostGroup("self",lastInstance))lastInstance=selfHosts()[0]||"https://git.team.example";
@@ -1845,14 +1956,15 @@
         };
       }
     }
-    function add(){
+    function add(forRepo=false){
       const choices=Object.entries(cloneSources).filter(([k])=>k!=="url").map(([k,s])=>'<option value="'+k+'">'+s.label+'</option>').join("");
       page("accounts",'<h3>Add account</h3><label>Provider<select id="account-provider">'+choices+'</select></label>'+
         instanceField("account-host")+'<label>Demo username<input id="account-user" maxlength="40" autocomplete="off" spellcheck="false" placeholder="alex"></label>'+
         '<p>Use a fictional username. This preview skips sign-in and never contacts the provider.</p>',
-        [["Cancel",accounts],["Link demo account",link]]);
+        [["Cancel",forRepo?()=>repository():accounts],["Link demo account",link]]);
       const provider=get("#account-provider"),host=get("#account-host"),handle=get("#account-user");
       provider.value=source;host.value=instance;
+      provider.disabled=host.disabled=forRepo;
       const base=()=>provider.value==="self"?parseRemote(host.value,true):cloneSources[provider.value].base;
       function update(){
         error("");get("#instance-base").hidden=provider.value!=="self";
@@ -1876,12 +1988,15 @@
         }
         group.users.push(user);connections.set(hostKey(source,address),group);
         if(source==="self")instance=lastInstance=address;
+        if(forRepo){repository(user);return}
         if(fromClone){
           context.added={source,base:address,user};closeDialog();
         }else accounts();
       }
     }
-    if(fromClone&&context.add)add();else accounts();
+    if(initial==="repository")repository();
+    else if(fromClone&&context.add)add();
+    else accounts();
   }
   function cloneSample(draft={}){
     const choices=Object.entries(cloneSources).map(([key,s])=>
@@ -1985,6 +2100,7 @@
       }
       repositories[id]={url:remote.url,folder:name,parent:directory,path,base:0x83a91bf,topic:"feature/signals",item:"signals",
         title:"Display incoming signals",module:"receiver",setting:"timeout",unit:"events"};
+      if(source!=="url")bindings.set(id,{source,base:base(),user:account.value});
       closeDialog();switchRepo(id);toast("Simulated clone · "+path);
     }
   }
@@ -2174,7 +2290,7 @@
     const count=changeSet().files.length;
     rail.innerHTML=btn("history",icon("History")+"History",review.hidden?"current":"")+btn("changes",icon("Changes")+"Changes"+(count?" · "+count:""),review.hidden?"":"current")+
       group("local","Local branches")+(sections.local?entries().filter(local).map(branch).join(""):"")+
-      group("remotes","Remotes")+(sections.remotes?btn("remote",owner+"origin <span class='space'>"+(sections.origin?"⌄":"›")+"</span>","item",repositories[repoName]?.url?"origin · "+repositories[repoName].url:"")+(sections.origin?entries().filter(remote).map(branch).join(""):""):"")+
+      group("remotes","Remotes")+(sections.remotes?btn("remote",owner+"origin <span class='space'>"+(sections.origin?"⌄":"›")+"</span>","item","origin · "+originUrl(repoName))+(sections.origin?entries().filter(remote).map(branch).join(""):""):"")+
       group("tags","Tags")+(sections.tags?Array.from(tags).map(branch).join(""):"")+
       group("stashes","Stashes")+(sections.stashes?(stashes.map((a,i)=>btn("stashpick:"+i,icon("Stash")+'<span class="truncate">'+esc(a.msg)+'</span>',"item")).join("")||btn("pop","No saved stashes")):"")+
       btn("preferences",icon("Tools")+"Settings","settingslink");
@@ -2429,11 +2545,13 @@
       const route=document.createElement("span");
       route.className="commit-route";
       route.textContent=choice.branch+" → "+choice.target;
-      button.append(route);
+      const identity=document.createElement("span");
+      identity.className="commit-identity";identity.textContent=accountText();
+      button.append(route,identity);
     }
   }
   function selectCommitAction(target){
-    ordinary.publish=target?{branch:head,target,tracking:upstream()}:null;
+    ordinary.publish=target?{branch:head,target,tracking:upstream(),identity:identityKey()}:null;
     renderCommitAction();
     const button=get('.commit-split [data-act="finish"]');
     (button.disabled?get(".commit-fields input"):button).focus({preventScroll:true});
@@ -2441,9 +2559,10 @@
   function commitOptions(trigger){
     if(trigger.getAttribute("aria-expanded")==="true"){hidePop(true);return}
     const choice=ordinary.publish,target=choice?.target||upstream();
-    const destination=!head?"Check out a branch to push":target?head+" → "+target:"Choose a destination…";
+    const destination=!head?"Check out a branch to push":(target?head+" → "+target:"Choose a destination…")+" · "+accountText();
     const choose=()=>{
       if(!head)return;
+      if(!access().ready){repositoryAccount();return}
       if(!upstream()||!refs[upstream()])choosePush(selectCommitAction);
       else selectCommitAction(upstream());
     };
@@ -2490,6 +2609,9 @@
     const staged=files.filter(f=>inGroup(f,true)).map(f=>comparison(f,true));
     if(pending){pending.finish(staged,summary.trim(),description);return}
     const choice=ordinary.publish;
+    if(choice&&(!access().ready||choice.identity!==identityKey())){
+      selectCommitAction(null);toast("Push account changed. Choose a commit action again.");return;
+    }
     if(choice&&(choice.branch!==head||choice.tracking!==upstream())){
       selectCommitAction(null);toast("Destination changed. Choose a commit action again.");return;
     }
@@ -3062,6 +3184,7 @@
       const resume=resumeClone;resumeClone=null;resume();return;
     }
     shade.hidden=true;expanded=false;sheet.innerHTML="";
+    if(repoName)updatePush();
     (viewer?.box||get('[data-id="'+focusId+'"] .lx-subject'))?.focus({preventScroll:true});
   }
   function dialog(title,content,actions=[],kicker=repoTitle(repoName)+" · Simulation"){
@@ -3487,11 +3610,17 @@
       checkpoint();stashes.unshift({msg:get("#stashmsg").value||paths,on:headText(),files:working});working=[];ordinary=draftMessage(working);closeDialog();redraw();renderChanges();toast("Changes stashed");
     }]]);
   }
-  // Only an established upstream with a legible destination gets one-click Push.
+  // One-click Push requires both a known destination and a legible linked identity.
   const upstream=()=>head&&upstreams[head];
   function updatePush(){
     const button=get('.sync [data-act="push"]'),target=upstream();
-    const label=target?"Push "+head+" → "+target:head?"Choose where to push "+head:"Create a branch to push";
+    const info=access(),account=get('.sync [data-act="repo-account"]');
+    const label=(target?"Push "+head+" → "+target:head?"Choose where to push "+head:"Create a branch to push")+" · "+accountText(info);
+    const description="Repository account · "+info.base+" · "+accountText(info);
+    account.querySelector(".push-user").textContent=info.label;
+    account.setAttribute("aria-label",description);account.dataset.tooltip=description;
+    account.removeAttribute("title");
+    account.classList.toggle("unassigned",!info.ready||info.external||info.ssh);
     button.innerHTML=icon("Push")+'<span class="push-label">Push'+(target?
       '<span class="push-target">'+esc(target)+'</span>':"…")+'</span>';
     button.setAttribute("aria-label",label);button.dataset.tooltip=label;
@@ -3499,9 +3628,10 @@
   }
   function pushTo(target,committedId=null){
     const from=headId(),remoteId=refs[target],route=head+" → "+target;
+    if(!access().ready){repositoryAccount();return}
     if(remoteId&&!ancestry(from).has(remoteId)){
       const saved=committedId?"<p>Commit <strong>"+esc(committedId)+"</strong> is saved locally on "+esc(head)+".</p>":"";
-      dialog("Push rejected · "+route,saved+"<p>The remote has commits missing from "+esc(head)+". Compare the branches before integrating the changes.</p>",
+      dialog("Push rejected · "+route,pushAccountDetails()+saved+"<p>The remote has commits missing from "+esc(head)+". Compare the branches before integrating the changes.</p>",
         [["Close",closeDialog],["Compare",()=>compare(ref(target),here())]]);
       return;
     }
@@ -3512,14 +3642,15 @@
       if(ordinary.publish&&ordinary.publish.tracking!==target){ordinary.publish=null;renderCommitAction()}
       redraw();
     }
-    toast(remoteId===from?target+" · Already up to date":(committedId?"Committed "+committedId+" · ":"")+"Pushed "+route);
+    toast((remoteId===from?target+" · Already up to date":(committedId?"Committed "+committedId+" · ":"")+"Pushed "+route)+" · "+accountText());
   }
   function choosePush(onChoose){
+    if(!access().ready){repositoryAccount();return}
     const suggested=(onChoose&&ordinary.publish?.target)||upstream()||"origin/"+head;
     const targets=[...new Set([suggested,...entries().filter(remote)])];
     const options=targets.map(n=>'<option>'+esc(n)+'</option>').join("");
     dialog(onChoose?"Choose push destination":"Push "+head,'<label>Destination <select id="push-dest">'+options+'</select></label>'+
-      '<p class="push-route"></p><p>A successful push sets the upstream for future pushes and pulls.</p>',
+      pushAccountDetails()+'<p class="push-route"></p><p>A successful push sets the upstream for future pushes and pulls.</p>',
       [cancel,[onChoose?"Use destination":"Push",()=>{
         const target=get("#push-dest").value;
         if(onChoose){closeDialog();onChoose(target)}else pushTo(target);
@@ -3534,10 +3665,12 @@
     if(!head){dialog("Detached HEAD","<p>Create a local branch to sync your work.</p>",[cancel,["Create branch…",()=>makeBranch(detached)]]);return}
     const target=upstream(),remoteId=target&&refs[target];
     if(push){
+      const info=access();
+      if(!info.ready){repositoryAccount();return}
       if(!target||!remoteId){choosePush();return}
-      const visible=get(".push-target");
-      if(!visible||visible.textContent!==target||!visible.clientWidth||visible.scrollWidth>visible.clientWidth){
-        dialog("Push "+head+" → "+target,"<p>Check the full destination before pushing.</p>",[cancel,["Push",()=>pushTo(target)]]);
+      const legible=(node,text)=>node&&node.textContent===text&&node.clientWidth&&node.scrollWidth<=node.clientWidth;
+      if(info.external||info.ssh||!legible(get(".push-target"),target)||!legible(get(".push-user"),info.label)){
+        dialog("Push "+head+" → "+target,pushAccountDetails()+"<p>Check the account and destination before pushing.</p>",[cancel,["Push",()=>pushTo(target)]]);
         return;
       }
       pushTo(target);return;
@@ -3566,7 +3699,9 @@
       }]]);
   }
   const quick=n=>btn(n.toLowerCase(),icon(n)+n+(n==="Pop"?" <span>⌄</span>":""));
-  get(".sync").innerHTML=["Fetch","Pull","Push"].map(quick).join("")+'<span class="sep"></span>'+quick("Stash")+quick("Pop");
+  get(".sync").innerHTML=quick("Fetch")+quick("Pull")+'<div class="push-group">'+quick("Push")+
+    btn("repo-account",'<span class="push-user"></span><span aria-hidden="true">⌄</span>',"push-account")+
+    '</div><span class="sep"></span>'+quick("Stash")+quick("Pop");
   get(".tools").innerHTML=btn("changes","Changes","switch-view")+btn("find",icon("Find"),"","Find")+btn("layout",icon("Layout")+"Layout","layout")+btn("more",icon("More"),"","More");
   function handle(act,el){
     const [key,arg]=act.split(":");
@@ -3577,10 +3712,11 @@
       case "open-local":openLocal();break;
       case "clone-repo":cloneSample();break;
       case "repo":showPopup(projectPath(repoName),[
-        ["Find a commit…",find,"Find"],["Reset sample repository",resetRepo,"History"]],el);break;
+        ["Repository account…",repositoryAccount,"Tools"],["Find a commit…",find,"Find"],["Reset sample repository",resetRepo,"History"]],el);break;
       case "branches":showPopup("Checkout a branch",[...entries().filter(local).map(n=>[(n===head?"✓ ":"")+n,()=>activate(n),"Branch"]),null,["Create branch here…",()=>makeBranch(headId())]],el);break;
       case "group":sections[arg]=!sections[arg];updateSidebar();break;
       case "remote":sections.origin=!sections.origin;updateSidebar();break;
+      case "repo-account":repositoryAccount();break;
       case "preferences":preferences();break;
       case "layout":showLayout();break;
       case "spacing":spacing(29);save();break;
@@ -3651,7 +3787,7 @@
     }
     if(ev.target===shade){closeDialog();return}
     const el=ev.target.closest("[data-act]");
-    if(viewer&&shade.hidden&&(el||objectAt(ev.target))&&!ev.target.closest(".file-view")&&!(head&&el?.dataset.act==="push")&&
+    if(viewer&&shade.hidden&&(el||objectAt(ev.target))&&!ev.target.closest(".file-view")&&!(head&&["push","repo-account"].includes(el?.dataset.act))&&
        (!ev.target.closest(".repo-strip")||el?.dataset.act==="repo")){
       if(fileDirty()){requestFileClose();return}
       exitFile(false);
@@ -3732,12 +3868,13 @@
       setHeight(read(globals.widgetState));
     }
   });
-  setupRepository();redraw();
+  accountExample();setupRepository();redraw();
   if(location.hash==="#resolve"||stage.hasAttribute("data-resolve"))tryResolver();
   else if(location.hash==="#stage"||stage.hasAttribute("data-staging"))tryStaging();
   else if(!location.hash||location.hash==="#working"||stage.hasAttribute("data-working"))tryStaging(true);
   else if(location.hash==="#clean")tryCleanMerge();
-  else if(location.hash==="#accounts"){tryStaging(true);accountExample()}
+  else if(location.hash==="#accounts"){tryStaging(true);preferences()}
+  else if(location.hash==="#push"){tryStaging(true);ordinary.summary="Document the Print shortcut";showChanges();selectCommitAction(upstream())}
   else if(location.hash==="#clone"){tryStaging(true);cloneSample()}
   const observer=new ResizeObserver(()=>{
     if(gesture?.dragging||!repoName)return;

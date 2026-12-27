@@ -47,6 +47,7 @@ tags:
 | D34 | Support cloning directly from a URL. | Accept HTTPS and SSH in [[Workspace layouts#Open or clone a repository]]. Keep the address field available independently of [[Hosting accounts]]. |
 | D35 | Manage multiple accounts per provider in Settings. | Group [[Hosting accounts]] by host. Offer an account picker for each clone and keep separate defaults for different GitLab instances. |
 | D36 | Let users choose the clone location. | Show the complete [[Workspace layouts#Clone location]] before cloning. Distinguish same-named checkouts by path. |
+| D37 | Choose a hosting account per repository and show it before pushing. | Put the [[Hosting accounts#Repository account]] beside Push and in Commit & Push. Recheck the selection if the account becomes unavailable. |
 
 ## Proposed defaults
 

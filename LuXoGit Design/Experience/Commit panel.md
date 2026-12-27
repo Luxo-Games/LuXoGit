@@ -25,11 +25,11 @@ The arrow beside **Commit** lets you choose an action for this draft. Choosing a
 ![[Commit and push.png]]
 
 - **Commit** is the default. Record the staged snapshot on the current checkout and leave the remote untouched.
-- **Commit & Push** shows the checked-out branch and the complete [[Top toolbar#Push destination|push destination]] in both the menu and the button. In Folio, `main → origin/main` sends the new commit and any earlier unpushed commits on `main`. Unstaged edits stay local.
+- **Commit & Push** shows the checked-out branch, the complete [[Top toolbar#Push destination|push destination]] and the [[Hosting accounts#Repository account|repository account]] in both the menu and the button. In the example above, Folio publishes `main → origin/main` as `@sam-work`. Unstaged edits stay local.
 
 With no upstream, select the remote branch and choose **Use destination** before committing. Cancelling leaves the draft unchanged. A successful first push sets the upstream. On a detached checkout, create or check out a branch to enable **Commit & Push**.
 
-Switching tabs preserves the choice for that draft. A new commit or a branch change resets the button to **Commit**. Merge, rebase and cherry-pick keep their existing completion actions.
+Switching tabs preserves the choice for that draft. A new commit, a branch change or a change to the selected push account resets the button to **Commit**. Changing or unlinking an account preserves the message and staged files. [Try switching accounts](../Prototype/LuXoGit.html#push) with a prepared draft. Merge, rebase and cherry-pick keep their existing completion actions.
 
 If the commit fails, stop before pushing. If the push fails, show the local commit ID and the rejected destination. Review the remote changes and retry with **Push**. The local commit already exists.
 

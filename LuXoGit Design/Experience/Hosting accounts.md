@@ -11,15 +11,29 @@ If you already have the clone address, choose **+ → Clone repository… → UR
 
 ## Manage multiple accounts
 
-Open **Settings → Accounts** in the sidebar. If the sidebar is hidden, use **+ → Settings…** beside the repository tabs. [Try the account walkthrough](../Prototype/LuXoGit.html#accounts) to start with personal and work accounts on GitHub and one account on each GitLab host.
+Open **Settings → Accounts** in the sidebar. If the sidebar is hidden, use **+ → Settings…** beside the repository tabs. [Open account settings](../Prototype/LuXoGit.html#accounts) to try personal and work accounts on GitHub and one account on each GitLab host.
 
 ![[Account settings.png]]
 
 - **Add account** lets you choose GitHub, GitLab.com or self-hosted GitLab. In the mockup, enter a fictional username and select **Link demo account**. You can use the same name on different hosts.
 - **Make default** selects the account offered first when you next clone from that host. Each GitLab instance keeps a separate default. Choosing another account for one clone leaves the default unchanged.
-- **Unlink** asks for confirmation. Removing the default selects the first remaining account on that host. Removing the last account hides the project list until you link another. Local checkouts and remotes stay in place.
+- **Unlink** asks for confirmation. Removing the default selects the first remaining account for future clones. Repositories using the removed account require a fresh selection. Removing the last account hides the project list until you link another. Local checkouts and remotes stay in place.
 
-The [regular mockup](../Prototype/LuXoGit.html) starts with no linked accounts. Reloading resets the demo to its starting state. Neither example signs in or accesses your files.
+The [mockup](../Prototype/LuXoGit.html) starts with fictional accounts. Reloading resets the demo to its starting state. The preview never signs in or accesses your repositories.
+
+## Repository account
+
+The handle beside **Push** identifies the account for the active repository. Click the handle, choose **Settings → Repository**, or open the active tab’s menu and choose **Repository account…**. Each route opens the same picker. Check the local folder and remote before you save.
+
+![[Repository account.png]]
+
+1. In the [push walkthrough](../Prototype/LuXoGit.html#push), Folio shows `origin/main` and `@alex`. Switch to Atlas. The destination still reads `origin/main`, but the account is `@sam-work`.
+2. Return to Folio. Open **@alex**, choose **@sam-work** and select **Save account**. This changes Folio’s preference without sending anything. The draft keeps its message and staged files. Select **Commit & Push** again to review the new account.
+3. Close and reopen Folio. Its selection survives for the session. Changing a host default affects future clones only. The author of a commit and the owner shown beside a remote branch are separate identities.
+
+Cloning through a provider remembers the account chosen in the clone dialog. A pasted URL has no selected account. For a known host, choose a linked account on that host before the first push. The picker filters by provider and instance, including an installation path and port. **Add account…** opens the matching provider. Saving an account never changes the remote URL or tracked branch.
+
+If you unlink a selected account, the affected repositories show **Choose account**. A click opens the picker. Local commits remain available. Once a replacement is saved, press **Push** separately. If a URL has no matching host, show the credential method and explain that the identity is unknown. For SSH, show the expected account and flag that the actual login is unverified. Review the full route before proceeding.
 
 ## Try a self-hosted project
 

@@ -21,7 +21,7 @@ Click the amber **Working Changes** row to open the [[Commit panel]] alongside t
 
 **History**　[[History and files]] · [[Graph columns]] · [[Branch indicators]] · [[File list]]
 
-**Repositories**　[[Workspace layouts#Open or clone a repository|Open or clone]] · [[Workspace layouts#Clone location|Clone location]] · [[Hosting accounts]] · [Try account settings](Prototype/LuXoGit.html#accounts)
+**Repositories**　[[Workspace layouts#Open or clone a repository|Open or clone]] · [[Workspace layouts#Clone location|Clone location]] · [[Hosting accounts]] · [Try account settings](Prototype/LuXoGit.html#accounts) · [Switch push accounts](Prototype/LuXoGit.html#push)
 
 **Actions**　[[Top toolbar]] · [[Checkout]] · [[Drag and drop]] · [[Commit panel]] · [[Commit panel#Commit or Commit & Push|Commit & Push]]
 
@@ -29,6 +29,6 @@ Click the amber **Working Changes** row to open the [[Commit panel]] alongside t
 
 **Product**　[[Product brief]] · [[Visual identity]] · [[Decision log]]
 
-**Engineering**　[[Rust architecture]] · [[Delivery plan]] · [[Acceptance scenarios]] · [[Git glossary]]
+**Engineering**　[[Delivery plan#Start implementation|Start implementation]] · [[Rust architecture]] · [[Delivery plan]] · [[Acceptance scenarios]] · [[Git glossary]]
 
 The screens are design mockups. The [[Decision log#Confirmed direction|decision log]] separates confirmed requests from proposed defaults.

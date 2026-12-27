@@ -16,7 +16,7 @@ Keep **Pull**, **Push**, **Stash** and **Pop** visible at the top. Each has an i
 | --- | --- | --- |
 | **Fetch** | Fetch the configured remote, or choose one if ambiguous. | Update remote-tracking refs. Put incoming and outgoing counts in branch details. Keep local files and the current branch in place. |
 | **Pull** | Show the upstream and checked-out branch. Fetch before planning integration. | Offer a fast-forward when possible. For divergence, choose Merge or Rebase and review its direction. |
-| **Push** | Push immediately to the remote and branch shown on the button. | If the destination is missing, ambiguous or clipped, show the full route and wait for a choice. On rejection, offer **Compare**. |
+| **Push** | Push immediately when the destination and account are known and fully visible. | Review a clipped or uncertain route first. A missing linked account opens the repository picker. On rejection, offer **Compare**. |
 | **Stash** | Review the changes to set aside, add a message and choose whether to include untracked files. | Include tracked staged and unstaged edits by default. Keep ignored files out. Show what remains on disk. |
 | **Pop** ▾ | Open the stash picker with the newest entry selected. | Verify the entry, destination and local edits before applying it. Offer **Apply** to keep a copy. |
 
@@ -24,11 +24,12 @@ Keep **Pull**, **Push**, **Stash** and **Pop** visible at the top. Each has an i
 
 [[Commit panel#Commit or Commit & Push|Commit & Push]] uses the same destination and rejection rules. The split button shows the route before creating the commit.
 
-The branch picker below the [[Workspace layouts#Repository tabs|repository tabs]] names the source. **Push** shows the remote and branch in teal. In Folio, selecting `feature/share` in history leaves the route `main → origin/main` intact. Checking out a branch or switching tabs updates the route. The button’s accessible name includes both ends.
+The branch picker below the [[Workspace layouts#Repository tabs|repository tabs]] names the source. **Push** shows the remote and branch in teal. The adjacent handle opens the [[Hosting accounts#Repository account|repository account picker]]. Selecting `feature/share` in Folio’s history leaves `main → origin/main` and `@alex` intact. Checking out a branch or switching tabs refreshes the route. The button’s accessible name includes both ends and the account.
 
 - **Known destination** — One click sends the checked-out branch’s commits. Show the completed route or “Already up to date” beside the destination. Working files and staged changes stay local.
 - **First push** — **Push…** opens the destination picker. Show whether the selected remote branch will be created or updated. Remember the upstream after a successful choice. If several destinations are possible, require an explicit choice.
-- **Long name** — Keep the full route available on hover and focus. If the button cannot display the entire destination, show the full name for confirmation before pushing.
+- **Long name** — Keep the full route available on hover and focus. If the branch or account is clipped, show the complete route, host and account for confirmation before pushing.
+- **Account change** — The handle opens settings without pushing. Show the account in first-push reviews, successful updates and rejection messages. Stop for a new selection if the saved account is no longer linked. Never fall back to another login silently.
 - **Rejected update** — Keep both tips intact. Offer **Compare** and explain how to integrate remote changes. Never retry with force. A detached checkout needs a local branch first.
 
 Try [the clean merge in Folio](../Prototype/LuXoGit.html#clean). Choose **Start merge**, then **Push origin/main**. The remote avatar rejoins the laptop at the new tip. Click again to see the up-to-date message. The mockup updates only its simulated remote.
