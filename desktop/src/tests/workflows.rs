@@ -81,6 +81,164 @@ fn rebase_requires_separate_checkout_and_confirmed_abort() {
 }
 
 #[test]
+fn changes_follow_head_and_files_drag_in_both_directions() {
+    let mut ui = BranchUi::new();
+    let path = ui.app.tabs[0].repo.root.clone();
+    for args in [
+        &["switch", "-qc", "child"][..],
+        &["commit", "-qm", "Descendant", "--allow-empty"],
+        &["switch", "-q", "main"],
+    ] {
+        assert!(git(&path).args(args).status().unwrap().success());
+    }
+    std::fs::write(path.join("toolbar.toml"), "Print\nShare\n").unwrap();
+    ui.app.tabs[0] = Session::open(path.clone()).unwrap();
+    let label = "Working Changes     1 file · 0 staged";
+    let dirty = ui.wait(label);
+    ui.frame(vec![]);
+    let head = ui.pill("main");
+    assert!(ui.pill("child").y < dirty.y);
+    assert!(
+        (head.y - dirty.y - ui.app.settings.view.row).abs() < 1.0,
+        "HEAD {head:?}, edits {dirty:?}, pitch {}",
+        ui.app.settings.view.row
+    );
+    ui.click(label);
+    for (action, status) in [("stage", "Staged   1"), ("unstage", "Unstaged   1")] {
+        let from = ui.wait("toolbar.toml");
+        let to = ui.wait(&format!("Drop files here to {action}"));
+        ui.pointer(from, true);
+        ui.frame(vec![Event::PointerMoved(to)]);
+        ui.pointer(to, false);
+        ui.wait_for_operation();
+        ui.wait(status);
+    }
+    ui.click("List");
+    let from = ui.wait("toolbar.toml");
+    let to = ui.wait("Drop files here to stage");
+    ui.pointer(from, true);
+    ui.frame(vec![Event::PointerMoved(to)]);
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.pointer(to, false);
+    assert!(ui.app.operation.is_none());
+    ui.wait("Unstaged   1");
+    ui.click("Stage all");
+    ui.wait_for_operation();
+    ui.wait("Staged   1");
+    ui.click("Unstage all");
+    ui.wait_for_operation();
+    ui.wait("Unstaged   1");
+    for width in [1280.0, 760.0] {
+        ui.size.x = width;
+        ui.click("toolbar.toml");
+        ui.wait("+Share");
+        ui.key(Key::Escape, Modifiers::NONE);
+        ui.wait(label);
+        ui.key(Key::Escape, Modifiers::NONE);
+        assert!(!ui.app.tabs[0].changes.open);
+        ui.key(Key::Enter, Modifiers::NONE);
+        ui.wait("Unstaged   1");
+    }
+    assert!(
+        git(&path)
+            .args(["diff", "--cached", "--quiet"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(
+        std::fs::read_to_string(path.join("toolbar.toml")).unwrap(),
+        "Print\nShare\n"
+    );
+}
+
+#[test]
+fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    let run = |args: &[&str]| {
+        let out = git(path).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?} {:?}", out.stderr);
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let toolbar = |buttons: &str| format!("[toolbar]\nitems = [{buttons}]\ncompact = false\n");
+    let config = path.join("config/toolbar.toml");
+    let commit = |message: &str| {
+        run(&["add", "."]);
+        run(&["commit", "-qm", message]);
+    };
+    run(&["init", "-q", "-b", "main"]);
+    // The test Git helper skips system config and the desktop uses normal
+    // Git settings. Pin conversion locally so both see the same Windows checkout.
+    run(&["config", "core.autocrlf", "true"]);
+    run(&["config", "user.name", "Folio Tester"]);
+    run(&["config", "user.email", "folio@example.org"]);
+    std::fs::create_dir(path.join("config")).unwrap();
+    std::fs::create_dir(path.join("src")).unwrap();
+    std::fs::write(&config, toolbar(r#""Open", "Save""#)).unwrap();
+    commit("Start");
+    run(&["switch", "-qc", "feature/share"]);
+    std::fs::write(path.join("src/targets.rs"), "pub mod targets {}\n").unwrap();
+    commit("Add share targets");
+    std::fs::write(path.join("src/share.rs"), "pub fn share() {}\n").unwrap();
+    std::fs::write(&config, toolbar(r#""Open", "Save", "Share""#)).unwrap();
+    commit("Show Share in the toolbar");
+    let share = run(&["rev-parse", "HEAD"]);
+    run(&["switch", "-q", "main"]);
+    std::fs::write(&config, toolbar(r#""Open", "Save", "Print""#)).unwrap();
+    commit("Add Print to the toolbar");
+    let print = run(&["rev-parse", "HEAD"]);
+
+    ui.size = vec2(1400.0, 1000.0);
+    ui.app.tabs[0] = Session::open(path.into()).unwrap();
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    ui.drag(ui.pill("feature/share"), ui.pill("main"));
+    ui.click("Merge feature/share into main…");
+    ui.click("Start merge");
+    ui.wait_for_operation();
+    ui.wait("Staged   2");
+    ui.click("▾  src");
+    ui.frame(vec![]);
+    assert!(!ui.labels.iter().any(|(t, _)| t == "targets.rs"));
+    ui.click("▸  src");
+    ui.wait("targets.rs");
+    ui.click("Resolve");
+    ui.click("Combine items");
+    ui.key(Key::Z, Modifiers::COMMAND);
+    ui.key(Key::Y, Modifiers::COMMAND);
+    ui.click("Save result");
+    ui.wait("Edit result");
+    let combined = toolbar(r#""Open", "Save", "Print", "Share""#);
+    assert_eq!(
+        std::fs::read_to_string(&config)
+            .unwrap()
+            .replace("\r\n", "\n"),
+        combined
+    );
+    assert!(!run(&["ls-files", "-u"]).is_empty());
+    ui.click("Stage");
+    ui.wait_for_operation();
+    ui.wait("Staged   3");
+    assert!(run(&["ls-files", "-u"]).is_empty());
+    assert_eq!(run(&["rev-parse", "HEAD"]), print);
+    assert_eq!(
+        run(&["diff", "--cached", "--numstat"]),
+        "1\t1\tconfig/toolbar.toml\n1\t0\tsrc/share.rs\n1\t0\tsrc/targets.rs"
+    );
+    ui.click("Finish merge");
+    ui.wait_for_operation();
+    assert_eq!(
+        run(&["show", "-s", "--format=%P", "HEAD"]),
+        format!("{print} {share}")
+    );
+    assert_eq!(run(&["rev-parse", "feature/share"]), share);
+    assert_eq!(run(&["show", "HEAD:config/toolbar.toml"]), combined.trim());
+    assert!(run(&["status", "--porcelain"]).is_empty());
+}
+
+#[test]
 fn toolbar_keeps_actions_in_bounds_in_a_small_window() {
     let mut ui = BranchUi::new();
     ui.size = vec2(760.0, 480.0);

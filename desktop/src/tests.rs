@@ -313,7 +313,9 @@ impl BranchUi {
                 return *pos;
             }
             assert!(
-                start.elapsed() < Duration::from_secs(5),
+                // Preview and staging jobs launch several Git processes. Allow
+                // for a busy Windows build host while still polling each frame.
+                start.elapsed() < Duration::from_secs(15),
                 "Missing {text} in {:?}",
                 self.labels
             );

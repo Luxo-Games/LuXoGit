@@ -143,6 +143,9 @@ pub struct Changes {
     pub open: bool,
     pub editor: Option<resolve::Editor>,
     snapshot: Option<Arc<WorkingChanges>>,
+    focus_row: bool,
+    staged_count: usize,
+    paused: bool,
     saved: Vec<PathBuf>,
     job: Option<Job<Snapshot>>,
     error: Option<String>,
@@ -158,6 +161,9 @@ pub struct Changes {
     replay: Option<ReplayState>,
     confirm_replay: Option<RebaseAction>,
     filter: String,
+    folded: std::collections::HashSet<FileKey>,
+    additions: usize,
+    deletions: usize,
     width: f32,
     height: f32,
 }
@@ -196,6 +202,7 @@ impl Changes {
             self.clear_file();
         } else {
             self.open = false;
+            self.focus_row = self.has_row();
         }
     }
     pub fn saved(&mut self, ctx: &Context, repo: &Arc<Repository>, path: PathBuf) {
@@ -252,6 +259,13 @@ impl Changes {
                         self.summary = lines.next().unwrap_or_default().into();
                         self.description = lines.collect::<Vec<_>>().join("\n").trim().into();
                     }
+                    self.staged_count = status
+                        .files
+                        .iter()
+                        .filter(|file| file.staged.is_some())
+                        .count();
+                    self.paused = !status.operations.is_empty()
+                        || status.files.iter().any(|file| file.unmerged);
                     self.snapshot = Some(status.clone());
                     self.saved = saved;
                     if let Some((path, side)) = self.selection.take()
@@ -271,7 +285,20 @@ impl Changes {
             self.diff_job = None;
             match result {
                 Err(e) => self.diff_error = Some(e.to_string()),
-                Ok(d) => self.diff = Some(Arc::new(d)),
+                Ok(d) => {
+                    self.additions = 0;
+                    self.deletions = 0;
+                    for line in &d.lines {
+                        if matches!(line.selection, Some(StageSelection::Line(_))) {
+                            match line.text.as_bytes().first() {
+                                Some(b'+') => self.additions += 1,
+                                Some(b'-') => self.deletions += 1,
+                                _ => {}
+                            }
+                        }
+                    }
+                    self.diff = Some(Arc::new(d));
+                }
             }
         }
     }
@@ -287,26 +314,30 @@ impl Changes {
         }));
     }
     pub fn counts(&self) -> Option<(usize, usize)> {
-        self.snapshot.as_ref().map(|s| {
-            (
-                s.files.len(),
-                s.files.iter().filter(|f| f.staged.is_some()).count(),
-            )
-        })
-    }
-    pub fn paused(&self) -> bool {
         self.snapshot
             .as_ref()
-            .is_some_and(|s| !s.operations.is_empty() || s.files.iter().any(|f| f.unmerged))
+            .map(|s| (s.files.len(), self.staged_count))
     }
-    pub fn row(&mut self, ui: &mut Ui, width: f32, height: f32) {
+    pub fn paused(&self) -> bool {
+        self.snapshot.is_some() && self.paused
+    }
+    pub fn has_row(&self) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_some_and(|s| !s.files.is_empty() || self.paused)
+    }
+    pub fn row(&mut self, ui: &mut Ui, width: f32, height: f32, text_x: f32) {
         let Some((total, staged)) = self.counts() else {
             return;
         };
         if total == 0 && !self.paused() {
             return;
         }
-        let (r, hit) = ui.allocate_exact_size(vec2(width, height.max(28.0)), Sense::click());
+        let (_, r) = ui.allocate_space(vec2(width, height));
+        let hit = ui.interact(r, ui.id().with("working changes"), Sense::click());
+        if std::mem::take(&mut self.focus_row) {
+            hit.request_focus();
+        }
         let ink = if self.paused() { CORAL } else { AMBER };
         if hit.hovered() || hit.has_focus() || self.open {
             ui.painter().rect_filled(r, 0, SELECTED);
@@ -315,9 +346,9 @@ impl Changes {
             .circle_stroke(r.left_center() + vec2(18.0, 0.0), 5.0, (2.0, ink));
         text(
             ui.painter(),
-            r.left() + 35.0,
+            text_x,
             r.center().y,
-            width - 40.0,
+            r.right() - text_x - 5.0,
             &format!(
                 "Working Changes     {total} file{} · {staged} staged",
                 if total == 1 { "" } else { "s" }
@@ -354,7 +385,7 @@ fn group(ui: &mut Ui, session: &mut Session, snapshot: &Arc<WorkingChanges>, sid
     let tree = session.workspace.prefs.tree;
     let title = if side == Staged { "Staged" } else { "Unstaged" };
     let filter = changes.filter.to_lowercase();
-    let files = snapshot
+    let mut files = snapshot
         .files
         .iter()
         .filter(|f| {
@@ -362,7 +393,21 @@ fn group(ui: &mut Ui, session: &mut Session, snapshot: &Arc<WorkingChanges>, sid
                 && f.path.to_string_lossy().to_lowercase().contains(&filter)
         })
         .collect::<Vec<_>>();
+    if tree {
+        // Keep all direct children together even when another folder's
+        // path would otherwise split them into two groups.
+        files.sort_by_key(|file| file.path.parent());
+    } else {
+        let order = session.workspace.prefs.file_order;
+        files.sort_by(|a, b| {
+            order.compare(
+                (&a.path, status_for(a, side).unwrap()),
+                (&b.path, status_for(b, side).unwrap()),
+            )
+        });
+    }
     let mut previous = None;
+    let mut collapsed = false;
     let area = Frame::new()
         .fill(CANVAS)
         .corner_radius(5)
@@ -375,7 +420,12 @@ fn group(ui: &mut Ui, session: &mut Session, snapshot: &Arc<WorkingChanges>, sid
                     if side == Staged { GREEN } else { MUTED },
                     format!("{title}   {}", files.len()),
                 );
-                if !files.is_empty() && filter.is_empty() {
+                if !files.is_empty()
+                    && filter.is_empty()
+                    && files
+                        .iter()
+                        .all(|f| !f.unmerged || changes.saved.contains(&f.path))
+                {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.small_button(format!("{} all", verb(side))).clicked() {
                             session.branches.request = Some(Request::Changes(Box::new(
@@ -396,9 +446,26 @@ fn group(ui: &mut Ui, session: &mut Session, snapshot: &Arc<WorkingChanges>, sid
                 let name = path.display().to_string();
                 let parent = path.parent().unwrap_or(Path::new(""));
                 if tree && previous != Some(parent) && !parent.as_os_str().is_empty() {
-                    ui.colored_label(MUTED, format!("▾  {}", parent.display()));
+                    let folder = (parent.to_owned(), side);
+                    collapsed = changes.folded.contains(&folder) && filter.is_empty();
+                    let icon = if collapsed { "▸" } else { "▾" };
+                    let title = format!("{icon}  {}", parent.display());
+                    if ui
+                        .add_enabled(filter.is_empty(), Button::new(title).frame(false))
+                        .clicked()
+                    {
+                        if collapsed {
+                            changes.folded.remove(&folder);
+                        } else {
+                            changes.folded.insert(folder);
+                        }
+                        collapsed = !collapsed;
+                    }
                 }
                 previous = Some(parent);
+                if collapsed {
+                    continue;
+                }
                 let key = (path.clone(), side);
                 let saved = changes.saved.contains(path);
                 let selected = changes.selection.as_ref() == Some(&key);
@@ -439,7 +506,9 @@ fn group(ui: &mut Ui, session: &mut Session, snapshot: &Arc<WorkingChanges>, sid
                                 .sense(Sense::click_and_drag()),
                         )
                         .on_hover_text(name);
-                    hit.dnd_set_drag_payload(DragFile(session.repo.root.clone(), key.clone()));
+                    if !f.unmerged || saved {
+                        hit.dnd_set_drag_payload(DragFile(session.repo.root.clone(), key.clone()));
+                    }
                     if file_double_click(&hit)
                         || (hit.has_focus() && ui.input(|k| k.key_pressed(Key::Enter)))
                     {
@@ -495,6 +564,68 @@ fn group(ui: &mut Ui, session: &mut Session, snapshot: &Arc<WorkingChanges>, sid
     }
 }
 
+fn replay_controls(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChanges>) {
+    let Some(state) = &session.changes.replay else {
+        return;
+    };
+    ui.colored_label(
+        TEAL,
+        format!(
+            "Rebase {} onto {}  ·  Step {} of {}",
+            state.branch.trim_start_matches("refs/heads/"),
+            &state.onto[..8],
+            state.current,
+            state.total,
+        ),
+    );
+    ui.label(format!("Replaying {}", &state.patch[..8]));
+    let ready = status
+        .files
+        .iter()
+        .all(|f| !f.unmerged && f.unstaged.is_none())
+        && status.files.iter().any(|f| f.staged.is_some());
+    let mut next = None;
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .add_enabled(ready, Button::new("Continue rebase"))
+            .on_disabled_hover_text(
+                "Resolve and stage all changes or review an empty patch before skipping.",
+            )
+            .clicked()
+        {
+            next = Some(RebaseAction::Continue);
+        }
+        if ui.button("Skip commit…").clicked() {
+            session.changes.confirm_replay = Some(RebaseAction::Skip);
+        }
+        if ui.button("Abort rebase…").clicked() {
+            session.changes.confirm_replay = Some(RebaseAction::Abort);
+        }
+    });
+    if let Some(action) = session.changes.confirm_replay {
+        let title = if action == RebaseAction::Skip {
+            "Skip this commit"
+        } else {
+            "Restore original branch"
+        };
+        ui.colored_label(
+            CORAL,
+            format!("{title} and discard tracked edits, including staged and saved resolutions?"),
+        );
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Keep working").clicked() {
+                session.changes.confirm_replay = None;
+            }
+            if ui.button(title).clicked() {
+                next = Some(action);
+            }
+        });
+    }
+    if let Some(action) = next {
+        session.branches.request = Some(Request::Resume(Box::new(state.clone()), action, status));
+    }
+}
+
 fn panel(ui: &mut Ui, session: &mut Session) {
     ui.horizontal(|ui| {
         ui.heading("Changes");
@@ -528,18 +659,13 @@ fn panel(ui: &mut Ui, session: &mut Session) {
                 ui.colored_label(AMBER, status.operations.join(" · "));
             }
             if merging {
-                if let Some(id)=&status.transplant_source {
-                    ui.label(format!("Source   {}",&id[..8]));
-                }else{
-                ui.label(format!(
-                    "Parents   {}",
-                    status
-                        .merge_parents
-                        .iter()
+                if let Some(id) = &status.transplant_source {
+                    ui.label(format!("Source   {}", &id[..8]));
+                } else {
+                    let parents = status.merge_parents.iter()
                         .map(|id| &id[..8])
-                        .collect::<Vec<_>>()
-                        .join("  +  ")
-                ));
+                        .collect::<Vec<_>>().join("  +  ");
+                    ui.label(format!("Parents   {parents}"));
                 }
                 if ui.small_button(format!("Abort {action}…")).clicked() {
                     session.changes.confirm_abort = true;
@@ -570,6 +696,9 @@ fn panel(ui: &mut Ui, session: &mut Session) {
                         .desired_width(f32::INFINITY),
                 );
             }
+            if !session.workspace.prefs.tree {
+                session.workspace.prefs.file_order.headings(ui);
+            }
             for side in [Staged, Unstaged] {
                 ui.push_id(side, |ui| group(ui, session, &status, side));
             }
@@ -584,27 +713,8 @@ fn panel(ui: &mut Ui, session: &mut Session) {
                 }
             }
             ui.separator();
-            if let Some(state)=&session.changes.replay {
-                ui.colored_label(TEAL,format!("Rebase {} onto {}  ·  Step {} of {}",state.branch.trim_start_matches("refs/heads/"),&state.onto[..8], state.current,state.total));
-                ui.label(format!("Replaying {}",&state.patch[..8]));
-                let ready=status.files.iter().all(|f| !f.unmerged && f.unstaged.is_none()) && status.files.iter().any(|f| f.staged.is_some());
-                let mut next=None;
-                ui.horizontal_wrapped(|ui|{
-                    if ui.add_enabled(ready,Button::new("Continue rebase")).on_disabled_hover_text("Resolve and stage all changes or review an empty patch before skipping.").clicked(){next=Some(RebaseAction::Continue);}
-                    if ui.button("Skip commit…").clicked(){session.changes.confirm_replay=Some(RebaseAction::Skip);}
-                    if ui.button("Abort rebase…").clicked(){session.changes.confirm_replay=Some(RebaseAction::Abort);}
-                });
-                if let Some(action)=session.changes.confirm_replay {
-                    let title=if action==RebaseAction::Skip {"Skip this commit"} else {"Restore original branch"};
-                    ui.colored_label(CORAL,format!("{title} and discard tracked edits, including staged and saved resolutions?"));
-                    ui.horizontal_wrapped(|ui|{
-                        if ui.button("Keep working").clicked(){session.changes.confirm_replay=None;}
-                        if ui.button(title).clicked(){next=Some(action);}
-                    });
-                }
-                if let Some(action)=next {
-                    session.branches.request=Some(Request::Resume(Box::new(state.clone()),action,status));
-                }
+            if session.changes.replay.is_some() {
+                replay_controls(ui, session, status);
                 return;
             }
             let branch = session
@@ -635,10 +745,10 @@ fn panel(ui: &mut Ui, session: &mut Session) {
             let mut submit = false;
             ui.horizontal(|ui| {
                 let label = if merging {
-                    match status.transplant{
-                        Some(luxogit_core::Transplant::Squash)=>"Create squash commit",
-                        Some(luxogit_core::Transplant::CherryPick(_))=>"Continue cherry-pick",
-                        None=>"Finish merge"
+                    match status.transplant {
+                        Some(luxogit_core::Transplant::Squash) => "Create squash commit",
+                        Some(luxogit_core::Transplant::CherryPick(_)) => "Continue cherry-pick",
+                        None => "Finish merge",
                     }.into()
                 } else {
                     session.sync.commit_label()
@@ -714,6 +824,10 @@ fn patch(ui: &mut Ui, session: &mut Session) {
     let mut back = false;
     ui.horizontal(|ui| {
         back = ui.button("← Graph").on_hover_text("Esc").clicked();
+        if changes.diff.is_some() && changes.additions + changes.deletions > 0 {
+            ui.colored_label(GREEN, format!("+{}", changes.additions));
+            ui.colored_label(CORAL, format!("−{}", changes.deletions));
+        }
         ui.add(Label::new(format!("{side:?}   {}", path.display())).truncate());
     });
     if back {

@@ -185,7 +185,7 @@ impl Settings {
     pub fn dialogs(&mut self, ctx: &Context, session: &Session) {
         let sample = session
             .entries
-            .get(session.selected.unwrap_or(session.top as usize))
+            .get(session.selected.unwrap_or_else(|| session.top_commit()))
             .and_then(|e| e.timestamp.as_ref());
         if let Some(editor) = &mut self.pattern {
             let result = dialog(ctx, "pattern", Align2::LEFT_BOTTOM, |ui| {

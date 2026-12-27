@@ -1,6 +1,8 @@
 # LuXoGit
 
-LuXoGit is a desktop client for local Git checkouts. Follow branches through a commit graph, switch local branches, compare changes and preview a merge or rebase. See the [delivery plan](LuXoGit%20Design/Product/Delivery%20plan.md) for the next steps.
+LuXoGit is a desktop client for Git. Follow branches through a commit graph, stage individual lines, commit changes, resolve conflicts and sync a checkout with a remote.
+
+The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample data. The desktop client runs Git against real files and refs. Use a trusted checkout and try the [Folio merge](LuXoGit%20Design/Reference/The%20Folio%20merge.md) in a disposable repository first.
 
 ## Run on Windows
 
@@ -10,20 +12,39 @@ From the workspace root, run `cargo run --locked` for the folder chooser or `car
 
 On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the Windows software renderer (WARP) if hardware initialization fails. To use the previous OpenGL renderer for a launch, set `$env:LUXOGIT_RENDERER = 'glow'` in that PowerShell session before running LuXoGit. Other platforms continue to use OpenGL.
 
+## Open or clone a checkout
+
+- Choose **Open repository**, press **Ctrl+O** or drop a folder. Each worktree has one tab. Drag a tab to reorder it. With a tab focused, use **Left/Right** to switch, **Shift+Left/Right** to reorder and **Delete** to close. Reopening its path in the same launch restores the session. Save file edits before closing a tab.
+- Choose **+ → Clone repository** and enter an HTTPS or SSH address or an absolute local path. Check the destination before starting. The parent must exist and the new folder must be free. **+ → Cloning** sets a default parent for future clones.
+- **+ → Hosting accounts** records expected usernames for GitHub, GitLab.com and self-hosted GitLab instances. Choose **Browse accounts** during cloning to add a project by its full namespace. **Load projects** uses an existing matching login in `gh` or `glab`. For an installation under a URL prefix, enter the namespace manually.
+- Choose **More → Repository account** to associate an expected login with this checkout. Git uses the computer’s configured credentials or SSH key. Check the destination before publishing. The profile does not sign you in, verify the Git credential or set the commit author. Keep passwords and tokens out of these fields.
+
 ## Browse history
 
-- Use **Open repository**, **Ctrl+O** or a dropped folder. Each checkout opens in its own tab.
+- Use **Find** or **Ctrl+F** to search subjects, branches, authors and commit IDs. Choose **All branches** in the graph header to limit the walk to a local branch or restore the full graph. Changing the history scope leaves the checkout in place.
 - Click a branch or tag to find its tip. During a long jump, choose **Cancel jump**, press **Esc** or select another commit to stop the jump. The green checkmark stays on the checked-out branch. Click the branch in the toolbar to return to HEAD.
 - Click a row, or use **Up**, **Down** and **Enter** to inspect a commit. **Esc** closes the inspector.
 - Choose a parent to compare a merge against it. Select a changed file to see the patch. Switch between **Tree** and **List** without losing the comparison.
 - Use **F5** to refresh after changing the checkout elsewhere.
 
-LuXoGit reads local branches, remote-tracking refs, tags and HEAD without fetching. It can switch branches, check out an exact commit, create a local branch and fast-forward a checked-out branch. Patch previews have a 512 KiB limit. Use trusted local checkouts for this prototype.
+Browsing reads local branches, remote-tracking refs, tags and HEAD without fetching. Patch previews and the whole-file viewer have a 512 KiB limit.
+
+## Stage, edit and commit
+
+- Open **Working Changes** immediately above HEAD, or choose **Changes**. Select a file to inspect its patch. **Esc** returns to the graph, then closes the panel. **Enter** reopens the focused row.
+- Drag a path between **Unstaged** and **Staged**, use the file buttons or choose **Stage all** or **Unstage all**. With an eligible text file selected, click a changed line or hunk heading to move just that change. A partially staged file appears in both groups and counts once in the graph.
+- Double-click a file or press **Enter** on it to open the full text. From a historical or staged snapshot, **Edit working copy** loads the file on disk. **Create working copy** can restore an absent file from the snapshot. **Ctrl+S** saves to disk. Stage the resulting edits separately.
+- Enter a summary and optional description. **Commit** records only staged work. For a local branch, use the arrow beside Commit to choose **Commit & Push** and review the remote and branch. Selecting the action leaves the index intact until you click the main button. A rejected push leaves the new commit local.
+
+## Stash and sync
+
+- **Stash** previews staged and unstaged work. Opt in to include untracked files. On a clean checkout, open **Pop** and select a stash. **Apply** keeps it. **Pop stash** removes it after successful application. If a conflict occurs, the saved copy remains available while you resolve the files in Changes.
+- **Fetch** updates remote-tracking refs. **Pull** fetches and shows the incoming changes before you review a fast-forward or merge. **Push** shows where the current branch will go. LuXoGit does not force-push. If a transfer is rejected, refresh and compare the branches before retrying.
 
 ## Switch local branches
 
 - **Double-click a local branch label** in the graph or sidebar to switch the working tree to that branch. You can also focus the label, press **Shift+F10** and choose **Checkout** followed by the branch name. After Git confirms the switch, the toolbar, sidebar, graph and status bar show the checked-out branch.
-- A single click inspects the tip. Starting a drag cancels a pending double-click. Drops only offer previews. Double-clicking a remote-tracking ref or an ordinary commit row opens details.
+- A single click inspects the tip. Starting a drag cancels a pending double-click. Drops only offer previews. Double-click a remote-tracking ref to choose an existing tracking branch or create a local one.
 - LuXoGit uses `git switch` without forcing, stashing or updating submodules. Git can carry unrelated edits across a switch. Overlapping changes, ignored files that would be overwritten, active operations, moved tips and branches held by other worktrees can block checkout.
 - For checkouts that need a content filter or checkout-related hook, review the configuration and switch with Git outside LuXoGit. Press **F5** to refresh afterward.
 
@@ -31,41 +52,54 @@ LuXoGit reads local branches, remote-tracking refs, tags and HEAD without fetchi
 
 - Right-click a graph row or focus it and press **Shift+F10**. The menu follows that row even if you’re inspecting a different commit. Choose a local branch by name to switch to it, **Compare with HEAD** to review changes, or **Copy commit ID** for the full ID.
 - Choose **Checkout commit…** or double-click a tag to see the snapshot and its short ID. Confirm with **Checkout commit** to enter detached HEAD. **Esc** cancels before switching.
-- To keep working on a branch, choose **New branch here…**, enter a local name and select **Create and switch**. This starts a new branch at the chosen commit and leaves existing branches in place.
+- To keep working on a branch, choose **New branch here…**, enter a local name and select **Create and switch**. Clear **Checkout after creation** to create the branch and remain on the current one.
 - While detached, new commits belong to no branch. Use **Create branch here** in the toolbar to keep them before switching away. Double-click a local branch to return to it.
 
 ## Compare branches and review a merge
 
-- Drag a branch label in the graph or sidebar onto another local branch. You can also drop it on the checked-out branch in the toolbar. Right-click a label, press **Shift+F10** with it focused, or choose **Branches** to pick both refs. **Esc** cancels a drag, dismisses the menu or returns from a review to history.
+- Drag a branch label in the graph or sidebar onto another local branch. You can also drop it on the checked-out branch in the toolbar. Right-click a label, press **Shift+F10** with it focused, or use **More** to pick an operation and both refs. **Esc** cancels a drag, dismisses the menu or returns from a review to history.
 - Dragging `feature/share` onto `main` makes `feature/share` the source and `main` the target. **Compare branches** shows the patch from the target tip to the source tip. **Swap sides** reverses the comparison. **Commits** lists the commits unique to each side. Select one to inspect it in history.
 - Choose **Merge feature/share into main…** to see how `main` would change. **Incoming files** compares the common ancestor with `feature/share`. **Target changes** compares it with `main`. These views require a single verified merge base. Select a file in either view to read its patch.
 - The preview distinguishes an up-to-date branch, a fast-forward, a two-parent merge and histories without a verified common ancestor. **Conflicts** lists paths Git predicts would conflict. A missing forecast is reported separately. Local edits and in-progress operations appear as warnings. **Recheck** reruns the review. If a tip moved, use **F5** and choose the pair again.
-- Drop on a commit row outside a label, a tag or a remote-tracking ref for comparison only. Squash merge is unavailable. Dropping a branch never checks it out or starts a merge.
+- Drop a branch on a commit row outside a label, a tag or a remote-tracking ref for comparison only. A drop by itself never moves a branch.
 
 Conflict prediction uses Git’s `merge-tree --write-tree` with a temporary object directory. Unsupported Git versions and custom merge drivers can prevent a forecast. The [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) demonstrates why a tip diff and the incoming files can differ.
 
 ### Fast-forward a local branch
 
-1. Drag the source onto the target and choose **Merge**. If the target is an ancestor of the source, the preview shows the current and proposed commit IDs. **Already up to date** means there is nothing to apply. Diverged branches remain preview-only.
+1. Drag the source onto the target and choose **Merge**. If the target is an ancestor of the source, the preview shows the current and proposed commit IDs. **Already up to date** means there is nothing to apply.
 2. If a different branch is active, choose **Checkout main** (or the displayed target). LuXoGit switches to that branch and rebuilds the preview. This leaves both branch tips in place.
 3. Review the incoming files and choose **Fast-forward main** to confirm. LuXoGit uses `git merge --ff-only` with the reviewed commit ID, selects the new tip and shows the old and new IDs. The source stays in place. No merge commit is created.
 
 Fast-forwarding requires a clean index and worktree, including no untracked files. An active operation, an ignored file in the way, affected content filters, merge hooks or custom merge settings can block the action. LuXoGit checks again at confirmation and never automatically stashes or forces the update. If a branch moved, choose **Refresh preview** to reload the pair and review it again.
 
-## Preview a rebase
+### Merge diverged branches
 
-- Drag one local branch onto another and choose **Rebase feature/share onto main…**. The dragged branch would move onto `main`, which stays in place. The dashed lane shows the proposed replay. No checkout, rewrite or push occurs.
+- Check out the target when prompted and review the refreshed preview. **Start merge** can create a two-parent commit immediately if Git merges cleanly. If Git stops, open **Changes → Resolve**. Compare the source lines, select the lines to keep and edit the result. Undo and redo cover both kinds of edit.
+- For Folio’s simple toolbar array, **Combine items** joins independent additions. Ambiguous changes require manual editing. **Save result** writes the working file and leaves staging to you. **Edit result** reopens it. After changing a saved result, stage it again.
+- Check every staged path, both parents and the message before **Finish merge**. **Abort merge** asks before discarding resolution work. For binary files, unsupported structural conflicts or configurations requiring custom hooks or filters, use Git outside LuXoGit and refresh.
+
+### Squash or cherry-pick
+
+- Choose **Squash merge** after dropping a branch on a local target. Review the combined changes and message in Changes before **Create squash commit**. The resulting commit has one parent.
+- Drag a commit row to a local branch or choose **Cherry-pick** from its context menu. Select the comparison parent for a merge commit. Confirming a clean cherry-pick creates the commit immediately. For conflicts, save and stage the results before continuing. Pending squash merges and conflicted cherry-picks also offer an abort action.
+
+## Review and run a rebase
+
+- Drag one local branch onto another and choose **Rebase feature/share onto main…**. The dragged branch would move onto `main`, which stays in place. The dashed lane shows the proposed replay. Opening the preview leaves the checkout and refs unchanged.
 - Read the original commits oldest first. Select a row to inspect that commit in history. **Published** means a local remote-tracking ref contains it. LuXoGit never fetches to check this. **Already applied** marks an equivalent patch on the target.
 - The preview checks up to 32 candidates at first. **Show more commits** extends the list. Git applies each change to temporary trees using `merge-tree --merge-base`. The first predicted conflict lists the affected paths. Later changes stay unchecked because their result depends on the resolution. Unsupported Git versions or custom merge drivers can prevent prediction.
 - **Swap sides** reverses the plan. **Recheck** checks the pinned tips and local state again. Use **Compare** for histories without a single verified base or when the source range includes merge commits.
+
+- For a supported linear replay, check out the source when prompted and review the plan again. **Start rebase** can rewrite local commits. If Git stops, save and stage each resolution before **Continue rebase**. Review the warning before **Skip commit** or **Abort rebase**. Publishing is a separate action.
 
 ## Move the inspector
 
 - Choose **Layout → Beside** for a tall graph or **Layout → Below** for a wide diff. Drag the dividers to resize the graph, file list and patch. Small windows fold the sidebar and use the full workspace for details when neither split fits.
 - Filter by path or change status in **Tree** or **List**. **Expand files** gives the files and diff the whole workspace. Choose **History** or press **Esc** to return. Your commit, comparison parent, file, filters and diff position follow you between layouts.
-- **Right** enters details from the graph. Use **Enter** on a file to focus its patch, then scroll with the arrow or page keys. **Left** returns from a file or patch to the graph. **Layout → Hide details** or **Esc** closes details. Reopen the same commit to resume reading.
+- **Right** enters details from the graph. Select a file to read its patch. In List, click **Path** or **Status** to sort and click again to reverse the order. **Left** returns from a file or patch to the graph. **Layout → Hide details** or **Esc** closes details. Reopen the same commit to resume reading.
 
-LuXoGit remembers the split, pane sizes, sidebar and Tree or List preference separately for each worktree. The current review stays in its open tab. Reopening a repository starts in history.
+LuXoGit remembers the split, pane sizes, sidebar, Tree or List preference and list sorting separately for each worktree. Save files and finish or save resolutions before exiting the app. In-memory drafts do not survive an application restart.
 
 ## Customize the graph
 
@@ -87,7 +121,7 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-The tests create disposable repositories, including a merge on a page boundary. They compare Git state before and after inspection. For a manual check, follow the [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) through file selection and compare both parents of the earlier merge.
+The tests create disposable repositories, including a merge on a page boundary. They exercise desktop input against local Git fixtures and check the resulting files, index, refs and commit parents. Transfer tests use disposable local remotes. For a manual check, follow the [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) through the final merge and inspect both parents.
 
 The [100,000-commit benchmark](LuXoGit%20Design/Engineering/Large%20history%20benchmark.md) includes the G4 test results and instructions for measuring first paint, scrolling, selection and memory on Windows.
 

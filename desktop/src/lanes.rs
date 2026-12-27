@@ -94,6 +94,8 @@ fn edges(
 
 pub fn draw(p: &Painter, session: &Session, range: Range<usize>, origin: Pos2, view: &Profile) {
     let first = range.start;
+    let rows = session.graph_rows();
+    let range = rows.commit(range.start)..rows.commit(range.end);
     let clip = p.clip_rect().expand(9.0);
     let visible = ((clip.left() - origin.x) / view.lane).floor() as usize
         ..((clip.right() - origin.x) / view.lane).ceil() as usize + 1;
@@ -101,7 +103,7 @@ pub fn draw(p: &Painter, session: &Session, range: Range<usize>, origin: Pos2, v
         origin
             + vec2(
                 view.lane * lane as f32,
-                view.row * (i as f32 - first as f32),
+                view.row * (rows.visual(i) as f32 - first as f32),
             )
     };
     // Include the gap at the top even when the previous row was virtualized.

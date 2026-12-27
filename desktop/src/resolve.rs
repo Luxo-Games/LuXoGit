@@ -1,5 +1,6 @@
 //! Synchronized source comparison and an independently editable result.
 //! A source line owns a position only while its exact text survives.
+mod toolbar;
 use crate::{session::Job, theme::*};
 use eframe::egui::*;
 use luxogit_core::{Repository, Resolution};
@@ -8,6 +9,7 @@ use std::{
     path::PathBuf,
     sync::Arc,
 };
+use toolbar::Toolbar;
 
 pub enum Action {
     Stay,
@@ -29,6 +31,7 @@ pub struct Editor {
 struct Document {
     input: Arc<Resolution>,
     comparison: Comparison,
+    toolbar: Option<Toolbar>,
     draft: Draft,
     undo: Vec<Draft>,
     redo: Vec<Draft>,
@@ -38,7 +41,23 @@ struct Document {
 #[derive(Clone, Debug)]
 struct Draft {
     text: String,
-    origins: Vec<Option<usize>>,
+    origins: Vec<Origin>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Origin {
+    Manual,
+    Line(usize),
+    Combined(usize, usize),
+}
+
+impl Origin {
+    fn rank(self) -> Option<usize> {
+        match self {
+            Self::Manual => None,
+            Self::Line(i) | Self::Combined(i, _) => Some(i),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -117,9 +136,9 @@ impl Comparison {
     fn draft(&self, text: String) -> Result<Draft> {
         let result = text.lines().collect::<Vec<_>>();
         let source = self.lines.iter().map(String::as_str).collect::<Vec<_>>();
-        let mut origins = vec![None; result.len()];
+        let mut origins = vec![Origin::Manual; result.len()];
         for (id, index) in alignment(&source, &result)? {
-            origins[index] = Some(id);
+            origins[index] = Origin::Line(id);
         }
         Ok(Draft { text, origins })
     }
@@ -140,7 +159,7 @@ impl Draft {
             .zip(current[prefix..].iter().rev())
             .take_while(|(a, b)| a == b)
             .count();
-        self.origins = vec![None; current.len()];
+        self.origins = vec![Origin::Manual; current.len()];
         if let Ok(pairs) = alignment(
             &previous[prefix..previous.len() - suffix],
             &current[prefix..current.len() - suffix],
@@ -157,16 +176,28 @@ impl Draft {
     fn toggle(&mut self, source: &Comparison, id: usize) {
         let newline = self.text.ends_with('\n');
         let mut lines = self.text.lines().collect::<Vec<_>>();
-        if let Some(at) = self.origins.iter().position(|v| *v == Some(id)) {
+        if let Some((at, other)) =
+            self.origins
+                .iter()
+                .enumerate()
+                .find_map(|(i, &origin)| match origin {
+                    Origin::Combined(a, b) if a == id => Some((i, b)),
+                    Origin::Combined(a, b) if b == id => Some((i, a)),
+                    _ => None,
+                })
+        {
+            self.origins[at] = Origin::Line(other);
+            lines[at] = &source.lines[other];
+        } else if let Some(at) = self.origins.iter().position(|v| *v == Origin::Line(id)) {
             self.origins.remove(at);
             lines.remove(at);
         } else {
             let at = self
                 .origins
                 .iter()
-                .position(|v| v.is_some_and(|other| other > id))
+                .position(|v| v.rank().is_some_and(|other| other > id))
                 .unwrap_or(lines.len());
-            self.origins.insert(at, Some(id));
+            self.origins.insert(at, Origin::Line(id));
             lines.insert(at, &source.lines[id]);
         }
         let mut text = lines.join("\n");
@@ -189,10 +220,18 @@ impl Document {
             ));
         }
         let comparison = Comparison::new(&input.current, &input.incoming)?;
-        let draft = comparison.draft(text)?;
+        let mut draft = comparison.draft(text)?;
+        let toolbar = input
+            .base
+            .as_deref()
+            .and_then(|base| Toolbar::new(&comparison, base, &input.current, &input.incoming));
+        if let Some(toolbar) = &toolbar {
+            toolbar.restore(&mut draft);
+        }
         Ok(Self {
             input: Arc::new(input),
             comparison,
+            toolbar,
             draft,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -285,6 +324,17 @@ impl Document {
                     ui.monospace(text);
                     return;
                 }
+                let mut included = vec![false; self.comparison.lines.len()];
+                for &origin in &self.draft.origins {
+                    match origin {
+                        Origin::Line(i) => included[i] = true,
+                        Origin::Combined(a, b) => {
+                            included[a] = true;
+                            included[b] = true;
+                        }
+                        Origin::Manual => {}
+                    }
+                }
                 let mut numbers = [0, 0];
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.spacing_mut().button_padding = vec2(5.0, 3.0);
@@ -298,7 +348,7 @@ impl Document {
                                 };
                                 numbers[side] += 1;
                                 let source = &self.comparison.lines[id];
-                                let on = self.draft.origins.contains(&Some(id));
+                                let on = included[id];
                                 let color = if side == 0 { TEAL } else { BLUE };
                                 let sign = if !changed {
                                     " "
@@ -342,14 +392,22 @@ impl Document {
             self.draft.toggle(&self.comparison, id);
         }
         ui.separator();
-        let mut redo = ui.input_mut(|i| {
-            i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
-                || i.consume_key(Modifiers::COMMAND, Key::Y)
-        });
-        let mut undo = ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Z));
+        let (mut undo, mut redo) = ui.input_mut(history_keys);
+        let mut combine = false;
         ui.horizontal(|ui| {
             ui.strong("Merged file");
             ui.colored_label(MUTED, "Editable");
+            if let Some(toolbar) = &self.toolbar {
+                combine = ui
+                    .add_enabled(toolbar.eligible(&self.draft), Button::new("Combine items"))
+                    .on_disabled_hover_text(
+                        "Keep your custom items line or select an original toolbar line first.",
+                    )
+                    .on_hover_text(
+                        "Keep the shared toolbar items once, then append additions from each side.",
+                    )
+                    .clicked();
+            }
             undo |= ui
                 .add_enabled(!self.undo.is_empty(), Button::new("Undo"))
                 .clicked();
@@ -362,6 +420,22 @@ impl Document {
         });
         if undo || redo {
             self.history(redo);
+        } else if combine
+            && let Some(toolbar) = &self.toolbar
+            && let Some(merged) = toolbar.combine(&self.draft)
+        {
+            let previous = std::mem::replace(&mut self.draft, merged);
+            self.remember(previous);
+        }
+        if self
+            .toolbar
+            .as_ref()
+            .is_some_and(|toolbar| toolbar.duplicate(&self.draft))
+        {
+            ui.colored_label(
+                AMBER,
+                "Two items keys. Combine them or edit the toolbar before saving.",
+            );
         }
         ScrollArea::vertical()
             .id_salt("merged")
@@ -378,6 +452,22 @@ impl Document {
                 }
             });
     }
+}
+
+// Consume shortcut events before TextEdit handles them, so typed edits and
+// source choices always share one history (including while the box has focus).
+fn history_keys(input: &mut InputState) -> (bool, bool) {
+    for modifier in [Modifiers::COMMAND, Modifiers::CTRL] {
+        if input.consume_key(modifier | Modifiers::SHIFT, Key::Z)
+            || input.consume_key(modifier, Key::Y)
+        {
+            return (false, true);
+        }
+        if input.consume_key(modifier, Key::Z) {
+            return (true, false);
+        }
+    }
+    (false, false)
 }
 
 impl Editor {
@@ -488,7 +578,12 @@ impl Editor {
             }
         }
         doc.panes(ui, self.base);
-        if save {
+        if save
+            && !doc
+                .toolbar
+                .as_ref()
+                .is_some_and(|toolbar| toolbar.duplicate(&doc.draft))
+        {
             let repo = self.repo.clone();
             let input = doc.input.clone();
             let draft = doc.result();
@@ -506,6 +601,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn history_consumes_ctrl_z_and_redo_before_text_edit() {
+        for (modifiers, key, expected) in [
+            (Modifiers::CTRL, Key::Z, (true, false)),
+            (Modifiers::COMMAND, Key::Z, (true, false)),
+            (Modifiers::CTRL | Modifiers::SHIFT, Key::Z, (false, true)),
+            (Modifiers::CTRL, Key::Y, (false, true)),
+        ] {
+            let ctx = Context::default();
+            let input = RawInput {
+                events: vec![Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                assert_eq!(ctx.input_mut(history_keys), expected);
+                assert_eq!(ctx.input_mut(history_keys), (false, false));
+            });
+        }
+    }
+
+    #[test]
     fn line_choices_keep_manual_edits_and_blank_lines() {
         let compare = Comparison::new(
             "header\nPrint\n\ncompact = false\n",
@@ -520,7 +641,7 @@ mod tests {
         let before = draft.clone();
         draft.text = "header\nCustom\nShare\n\ncompact = true\n".into();
         draft.edited(&before);
-        assert!(!draft.origins.contains(&Some(1)));
+        assert!(!draft.origins.contains(&Origin::Line(1)));
         draft.toggle(&compare, 1);
         assert_eq!(
             draft.text,

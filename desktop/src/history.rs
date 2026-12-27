@@ -332,9 +332,12 @@ fn labels(
 
 pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
     if session.entries.is_empty() {
-        session
-            .changes
-            .row(ui, ui.available_width(), settings.view.row);
+        session.changes.row(
+            ui,
+            ui.available_width(),
+            settings.view.row,
+            ui.next_widget_position().x + 35.0,
+        );
         ui.vertical_centered(|ui| {
             ui.add_space(90.0);
             ui.heading("No commits yet");
@@ -360,7 +363,8 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
         .show(ui, |ui| {
             let (header, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
             let columns = Grid::layout(ui, header, extent, &settings.view.columns);
-            session.changes.row(ui,width,settings.view.row);
+            let rows = session.graph_rows();
+            let count = rows.visual(session.entries.len());
             let area = ScrollArea::vertical()
                 .id_salt(("history", &session.repo.root))
                 .auto_shrink(false);
@@ -368,13 +372,13 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
             let visible = ui.available_height() / height;
             if visible < session.visible_rows
                 && let Some(index) = session.selected
-                && (session.top..session.top + session.visible_rows).contains(&(index as f32))
+                && (session.top..session.top + session.visible_rows).contains(&(rows.visual(index) as f32))
             {
                 session.scroll_to = Some(index);
             }
             session.visible_rows = visible;
             if let Some(i) = session.scroll_to.take() {
-                let index = i as f32;
+                let index = rows.visual(i) as f32;
                 if index < session.top || index + 1.0 > session.top + visible {
                     session.top = (index - visible * 0.4).max(0.0);
                 }
@@ -390,15 +394,15 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
             {
                 ui.input_mut(|input| {
                     let delta = input.smooth_scroll_delta.y;
-                    let max = (session.entries.len() as f32 - visible).max(0.0);
+                    let max = (count as f32 - visible).max(0.0);
                     if (delta > 0.0 && session.top > 0.0) || (delta < 0.0 && session.top < max) {
                         session.top = (session.top - delta / height).clamp(0.0, max);
                         input.smooth_scroll_delta.y = 0.0;
                     }
                 });
             }
-            let start = (session.top as usize).min(session.entries.len());
-            let end = ((session.top + visible).ceil() as usize).min(session.entries.len());
+            let start = rows.commit((session.top as usize).min(count));
+            let end = rows.commit(((session.top + visible).ceil() as usize).min(count));
             columns.header(
                 ui,
                 header,
@@ -410,17 +414,22 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
             let output = area.vertical_scroll_offset(session.top * height).show_rows(
                 ui,
                 height,
-                session.entries.len(),
+                count,
                 |ui, range| {
                     if session.branches.dragging() {
                         edge_scroll(ui);
                     }
-                    next = range.end + 30 >= session.entries.len();
+                    next = range.end + 30 >= count;
                     let origin = pos2(
                         columns.first_lane,
                         ui.next_widget_position().y + height / 2.0,
                     );
-                    for index in range.clone() {
+                    for item in range.clone() {
+                        if rows.changes == Some(item) {
+                            session.changes.row(ui, width, height, columns.first_lane + extent + 15.0);
+                            continue;
+                        }
+                        let index = rows.commit(item);
                         let entry = &session.entries[index];
                         let head = session.repo.head.as_ref() == Some(&entry.commit.id);
                         let (_, rect) = ui.allocate_space(vec2(width, height));

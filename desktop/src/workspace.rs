@@ -11,6 +11,79 @@ pub enum Dock {
     Beside,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Column {
+    Status,
+    #[default]
+    #[serde(other)]
+    Path,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FileOrder {
+    column: Column,
+    descending: bool,
+}
+
+impl FileOrder {
+    pub fn compare(
+        &self,
+        a: (&std::path::Path, char),
+        b: (&std::path::Path, char),
+    ) -> std::cmp::Ordering {
+        let paths = a.0.as_os_str().cmp(b.0.as_os_str());
+        let order = match self.column {
+            Column::Path => paths,
+            Column::Status => a.1.cmp(&b.1),
+        };
+        // Status groups keep full path order in either direction.
+        (if self.descending {
+            order.reverse()
+        } else {
+            order
+        })
+        .then(paths)
+    }
+
+    pub fn headings(&mut self, ui: &mut Ui) -> bool {
+        let previous = *self;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().button_padding = vec2(5.0, 2.0);
+            for (column, title) in [(Column::Status, "Status"), (Column::Path, "Path")] {
+                let active = self.column == column;
+                let label = if active {
+                    let arrow = if self.descending { "↓" } else { "↑" };
+                    RichText::new(format!("{title} {arrow}")).color(TEAL)
+                } else {
+                    RichText::new(title).color(MUTED)
+                };
+                let width = if column == Column::Status {
+                    86.0
+                } else {
+                    ui.available_width()
+                };
+                let hit = ui.add_sized([width, 21.0], Button::new(label).frame(false));
+                let direction = if active && !self.descending {
+                    "descending"
+                } else {
+                    "ascending"
+                };
+                let action = format!("Sort by {title}, {direction}");
+                hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &action));
+                let hit = hit.on_hover_text(action);
+                if hit.clicked() {
+                    hit.request_focus();
+                    self.descending = active && !self.descending;
+                    self.column = column;
+                }
+            }
+        });
+        *self != previous
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -23,6 +96,7 @@ pub struct Preferences {
     pub files_width: f32,
     pub expanded_width: f32,
     pub tree: bool,
+    pub file_order: FileOrder,
 }
 
 impl Default for Preferences {
@@ -37,6 +111,7 @@ impl Default for Preferences {
             files_width: 330.0,
             expanded_width: 365.0,
             tree: true,
+            file_order: FileOrder::default(),
         }
     }
 }
@@ -371,6 +446,29 @@ mod tests {
     use crate::profile::Profile;
 
     #[test]
+    fn legacy_preferences_start_in_path_order_and_status_ties_use_full_paths() {
+        use std::path::Path;
+        let old: Preferences = serde_json::from_str(r#"{"tree":false}"#).unwrap();
+        assert_eq!(old.file_order, FileOrder::default());
+        let mut files = [
+            (Path::new("web/config"), 'A'),
+            (Path::new("lib/config"), 'A'),
+            (Path::new("shared/config"), 'M'),
+        ];
+        files.sort_by(|a, b| old.file_order.compare(*a, *b));
+        assert_eq!(files[0].0, Path::new("lib/config"));
+        assert_eq!(files[1].0, Path::new("shared/config"));
+        let order = FileOrder {
+            column: Column::Status,
+            descending: true,
+        };
+        files.sort_by(|a, b| order.compare(*a, *b));
+        assert_eq!(files[0].1, 'M');
+        assert_eq!(files[1].0, Path::new("lib/config"));
+        assert_eq!(files[2].0, Path::new("web/config"));
+    }
+
+    #[test]
     fn small_windows_use_a_temporary_layout() {
         let workspace = Workspace {
             view: View::Details,
@@ -401,6 +499,10 @@ mod tests {
             sidebar_width: 240.0,
             sidebar: false,
             tree: false,
+            file_order: FileOrder {
+                column: Column::Status,
+                descending: true,
+            },
         };
         profile.workspaces.insert(work, preferred);
         profile.workspaces.insert(review, Preferences::default());

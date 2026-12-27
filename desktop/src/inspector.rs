@@ -307,7 +307,18 @@ impl FileView {
                 changed || self.status != old
             })
             .inner;
-        let shown = matching(files, &self.filter, self.status);
+        let reordered = !prefs.tree && prefs.file_order.headings(&mut list);
+        let mut shown = matching(files, &self.filter, self.status);
+        if !prefs.tree {
+            // Reorder only the projection. Selection, patches and focus
+            // keep their original comparison indices and path identities.
+            shown.sort_by(|&a, &b| {
+                prefs.file_order.compare(
+                    (&files[a].path, files[a].status),
+                    (&files[b].path, files[b].status),
+                )
+            });
+        }
         if std::mem::take(&mut self.enter) {
             let target = if selected.is_some_and(|index| shown.contains(&index)) {
                 id.with("diff")
@@ -328,7 +339,10 @@ impl FileView {
             selected,
             clicked: None,
             id,
-            reveal: filter_changed || old_tree != prefs.tree || self.last_size != paths.size(),
+            reveal: reordered
+                || filter_changed
+                || old_tree != prefs.tree
+                || self.last_size != paths.size(),
         };
         self.last_size = paths.size();
         ScrollArea::vertical()
@@ -628,11 +642,25 @@ impl FileRows<'_> {
                 AMBER,
             );
         }
+        let inset = if !tree && rect.width() >= 260.0 {
+            text(
+                p,
+                rect.left() + 25.0,
+                y,
+                65.0,
+                status_name(file.status),
+                FontId::proportional(13.0),
+                color,
+            );
+            94.0
+        } else {
+            28.0
+        };
         text(
             p,
-            rect.left() + 28.0,
+            rect.left() + inset,
             y,
-            rect.width() - if conflict { 105.0 } else { 31.0 },
+            rect.width() - inset - if conflict { 77.0 } else { 3.0 },
             &label,
             FontId::proportional(14.5),
             TEXT,
@@ -644,9 +672,20 @@ impl FileRows<'_> {
         };
         let detail = format!("{} · {path}{suffix}", status_name(file.status));
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &detail));
-        if self.reveal && selected {
+        if (self.reveal && selected) || response.gained_focus() {
             response.scroll_to_me(None);
         }
+        let copy = || ui.ctx().copy_text(file.path.to_string_lossy().into_owned());
+        if response.has_focus() && ui.input(|i| i.events.contains(&Event::Copy)) {
+            copy();
+        }
+        response.context_menu(|ui| {
+            ui.label(&detail);
+            if ui.button("Copy path").clicked() {
+                copy();
+                ui.close();
+            }
+        });
         if response.clicked() {
             if ui.input(|i| i.key_pressed(Key::Enter)) {
                 ui.memory_mut(|m| m.request_focus(self.id.with("diff")));
@@ -917,6 +956,88 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(8));
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn list_headers_reorder_with_mouse_and_keyboard_without_changing_the_patch() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let ctx = Context::default();
+        let mut tab = Session::open(dir.path().into()).unwrap();
+        tab.workspace.prefs.tree = false;
+        tab.select(&ctx, 255, true);
+        tab.top = 250.0;
+        wait_for_read(&ctx, &mut tab);
+        let view = &tab.inspector.as_ref().unwrap().view;
+        let Read::Ready(Ok(files)) = &view.files else {
+            panic!()
+        };
+        let ids = [path_id(view.id(), &files[0]), path_id(view.id(), &files[1])];
+        let row = |i: usize| ctx.read_response(ids[i]).unwrap().rect.center();
+        let click = |tab: &mut Session, pos: Pos2| {
+            for pressed in [true, false] {
+                frame(
+                    &ctx,
+                    tab,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+        };
+        click(&mut tab, row(1));
+        wait_for_read(&ctx, &mut tab);
+        assert!(row(0).y < row(1).y);
+        let header = |output: &FullOutput, name: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == name => {
+                        Some(t.pos + t.galley.rect.center().to_vec2())
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let output = frame(&ctx, &mut tab, vec![]);
+        click(&mut tab, header(&output, "Path ↑"));
+        let output = frame(&ctx, &mut tab, vec![]);
+        header(&output, "Path ↓");
+        assert!(row(0).y > row(1).y);
+        frame(
+            &ctx,
+            &mut tab,
+            vec![Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        let output = frame(&ctx, &mut tab, vec![]);
+        assert!(row(0).y < row(1).y);
+        click(&mut tab, header(&output, "Status"));
+        let output = frame(&ctx, &mut tab, vec![]);
+        header(&output, "Status ↑");
+        assert_eq!(
+            tab.inspector
+                .as_ref()
+                .unwrap()
+                .view
+                .patch
+                .as_ref()
+                .unwrap()
+                .file_id,
+            ids[1]
+        );
     }
 
     #[test]

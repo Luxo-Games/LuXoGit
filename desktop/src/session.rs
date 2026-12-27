@@ -133,6 +133,25 @@ struct ScopeLoad {
     jump: Option<(String, Jump)>,
 }
 
+/// Git and the lane layout index commits only. The scroll area has one
+/// extra row immediately before HEAD while the checkout has pending work.
+#[derive(Clone, Copy)]
+pub struct GraphRows {
+    pub changes: Option<usize>,
+}
+
+impl GraphRows {
+    pub fn visual(self, commit: usize) -> usize {
+        commit + usize::from(self.changes.is_some_and(|i| commit >= i))
+    }
+
+    /// The inserted row and HEAD both map to the HEAD index, so a
+    /// half-open range maps to exactly the commits it contains.
+    pub fn commit(self, visual: usize) -> usize {
+        visual - usize::from(self.changes.is_some_and(|i| visual > i))
+    }
+}
+
 pub struct Session {
     pub find: crate::find::Find,
     scope_load: Option<ScopeLoad>,
@@ -143,6 +162,7 @@ pub struct Session {
     pub branches: Branches,
     pub repo: Arc<Repository>,
     pub entries: Entries,
+    head_row: Option<usize>,
     pub tips: HashMap<String, Vec<usize>>,
     pub lane_count: usize,
     pub selected: Option<usize>,
@@ -185,6 +205,7 @@ impl Session {
             repo,
             tips,
             entries: Entries::default(),
+            head_row: None,
             selected: None,
             lane_count: 1,
             inspector: None,
@@ -202,7 +223,10 @@ impl Session {
     }
 
     fn append(&mut self, page: Page) {
-        for entry in page.chunks.iter().flatten() {
+        for (offset, entry) in page.chunks.iter().flatten().enumerate() {
+            if self.repo.head.as_ref() == Some(&entry.commit.id) {
+                self.head_row = Some(self.entries.len() + offset);
+            }
             let row = &entry.row;
             self.lane_count = self.lane_count.max(row.lane + 1);
             if let Some(last) = row.parents.iter().max() {
@@ -212,6 +236,21 @@ impl Session {
         debug_assert!(self.entries.len().is_multiple_of(PAGE_SIZE));
         self.entries.0.extend(page.chunks);
         self.reader = page.more;
+    }
+
+    pub fn graph_rows(&self) -> GraphRows {
+        GraphRows {
+            changes: self.head_row.filter(|_| self.changes.has_row()),
+        }
+    }
+
+    pub fn top_commit(&self) -> usize {
+        self.graph_rows().commit(self.top as usize)
+    }
+
+    fn remove_changes_row(&mut self) {
+        self.top -= (self.top as usize - self.top_commit()) as f32;
+        self.head_row = None;
     }
 
     pub fn more(&self) -> bool {
@@ -337,6 +376,7 @@ impl Session {
 
     pub fn restore(&mut self, ctx: &Context, previous: &mut Self) {
         self.viewer = previous.viewer.take();
+        previous.remove_changes_row();
         self.changes.restore(&mut previous.changes);
         self.sync.restore(&previous.sync);
         self.workspace = std::mem::take(&mut previous.workspace);
@@ -383,6 +423,13 @@ impl Session {
                     self.selected = selected.then_some(index);
                     self.scroll_to = None;
                     self.top = (index as f32 - rows_above).max(0.0);
+                    if self
+                        .graph_rows()
+                        .changes
+                        .is_some_and(|gap| self.top as usize > gap)
+                    {
+                        self.top += 1.0;
+                    }
                 }
             }
         } else if self.more() {
@@ -399,7 +446,18 @@ impl Session {
     }
 
     pub fn poll(&mut self, ctx: &Context) {
+        let old_gap = self.graph_rows().changes;
         self.changes.poll(ctx, &self.repo);
+        // Status loads independently of history. Keep a scrolled viewport
+        // anchored when a newly discovered changes row appears above it.
+        if old_gap.is_none()
+            && self
+                .graph_rows()
+                .changes
+                .is_some_and(|gap| self.top as usize > gap)
+        {
+            self.top += 1.0;
+        }
         if let Some(result) = self.scope_load.as_ref().and_then(|load| load.page.poll()) {
             let load = self.scope_load.take().unwrap();
             match result {
@@ -412,6 +470,7 @@ impl Session {
                     if reader.is_some() || old.len() > PAGE_SIZE * 8 {
                         thread::spawn(move || drop((old, reader)));
                     }
+                    self.head_row = None;
                     self.lane_count = 1;
                     self.top = 0.0;
                     self.scroll_to = Some(0);
@@ -448,6 +507,7 @@ impl Session {
     // Closing a tab must release its Git history process. Keep only the page
     // containing the selected row for restore, and the per-worktree drafts.
     pub fn suspend(&mut self) {
+        self.remove_changes_row();
         self.find.close();
         self.scope_load = None;
         self.reader = None;

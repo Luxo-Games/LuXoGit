@@ -397,6 +397,12 @@ impl App {
         if session.changes.open && session.branches.review.is_none() {
             if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 session.changes.escape();
+                if !session.changes.open
+                    && let Some(head) = session.graph_rows().changes
+                {
+                    session.scroll_to = Some(head);
+                    session.workspace.focus_graph = false;
+                }
             }
             return;
         }

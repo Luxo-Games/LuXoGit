@@ -1,4 +1,5 @@
 //! Each tab owns its full-file reader, editable copy, and pending disk I/O.
+mod color;
 use crate::{Job, Session, theme::*};
 use eframe::egui::*;
 use luxogit_core::{ChangeSide, Repository, WorkingChanges, file::Snapshot};
@@ -166,9 +167,9 @@ impl Viewer {
         });
         ui.separator();
         let id = Id::new(("file-text", &self.repo.root, &self.path, editable));
-        let height = ui.available_height().max(85.0);
+        let height = (ui.available_height() - 34.0).max(85.0);
         let width = ui.available_width();
-        ScrollArea::both()
+        let cursor = ScrollArea::both()
             .id_salt(id)
             .auto_shrink(false)
             .max_height(height)
@@ -181,10 +182,61 @@ impl Viewer {
                 let gutter = digits as f32 * 9.0 + 14.0;
                 let first = ((ui.clip_rect().top() - left.y) / line_height).max(0.0) as usize;
                 let end = first + (height / line_height).ceil() as usize + 3;
+                let cursor = ui
+                    .horizontal_top(|ui| {
+                        ui.add_space(gutter);
+                        let mut fixed;
+                        let mut layout = |ui: &Ui, value: &dyn TextBuffer, _: f32| {
+                            ui.painter()
+                                .layout_job(color::layout(value.as_str(), &font))
+                        };
+                        let input = if editable && !saving {
+                            TextEdit::multiline(&mut self.draft)
+                        } else {
+                            fixed = if editable {
+                                self.draft.as_str()
+                            } else {
+                                doc.text()
+                            };
+                            TextEdit::multiline(&mut fixed)
+                        };
+                        let output = input
+                            .id(id)
+                            .code_editor()
+                            .frame(false)
+                            .margin(0.0)
+                            .layouter(&mut layout)
+                            .desired_rows(1)
+                            .desired_width((width - gutter - 16.0).max(80.0))
+                            .show(ui);
+                        let primary = output
+                            .cursor_range
+                            .or_else(|| output.state.cursor.range(&output.galley))
+                            .map(|r| r.primary)
+                            .unwrap_or_default();
+                        output.galley.layout_from_cursor(primary)
+                    })
+                    .inner;
                 for (i, line) in self.draft.split('\n').enumerate().take(end).skip(first) {
                     let pos = left + vec2(gutter - 10.0, i as f32 * line_height);
                     let changed = editable && source.get(i).copied() != Some(line);
-                    let ink = if changed { GREEN } else { MUTED };
+                    if i == cursor.row {
+                        ui.painter().rect_filled(
+                            Rect::from_min_size(
+                                pos2(left.x, pos.y),
+                                vec2(gutter - 2.0, line_height),
+                            ),
+                            2.0,
+                            SELECTED,
+                        );
+                    }
+                    let ink = if changed {
+                        GREEN
+                    } else if i == cursor.row {
+                        TEXT
+                    } else {
+                        MUTED
+                    };
                     ui.painter().text(
                         pos,
                         Align2::RIGHT_TOP,
@@ -197,30 +249,32 @@ impl Viewer {
                             .vline(pos.x + 5.0, pos.y..=pos.y + line_height, (2.0, GREEN));
                     }
                 }
-                ui.horizontal_top(|ui| {
-                    ui.add_space(gutter);
-                    let mut fixed = doc.text();
-                    let mut layout = |ui: &Ui, value: &dyn TextBuffer, _: f32| {
-                        ui.painter()
-                            .layout_no_wrap(value.as_str().into(), font.clone(), TEXT)
-                    };
-                    let input = if editable && !saving {
-                        TextEdit::multiline(&mut self.draft)
-                    } else {
-                        TextEdit::multiline(&mut fixed)
-                    };
-                    ui.add(
-                        input
-                            .id(id)
-                            .code_editor()
-                            .frame(false)
-                            .margin(0.0)
-                            .layouter(&mut layout)
-                            .desired_rows(1)
-                            .desired_width((width - gutter - 16.0).max(80.0)),
-                    );
-                });
-            });
+                cursor
+            })
+            .inner;
+        ui.separator();
+        let kind = match self
+            .path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "rs" => "Rust",
+            "css" => "CSS",
+            "toml" => "TOML",
+            "md" => "Markdown",
+            _ => "Text",
+        };
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(format!("Ln {}, Col {}", cursor.row + 1, cursor.column + 1))
+                    .monospace()
+                    .color(MUTED),
+            );
+            ui.colored_label(MUTED, format!("UTF-8 · {kind}"));
+        });
         if save {
             self.write(ui.ctx(), false);
         }
@@ -334,6 +388,53 @@ mod tests {
             assert!(started.elapsed() < Duration::from_secs(10));
             std::thread::sleep(Duration::from_millis(10));
         }
+    }
+
+    #[test]
+    fn unicode_selection_tracks_the_caret_and_survives_copy_and_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let path = PathBuf::from("editor.rs");
+        let text = "fn\n雪é\n";
+        fs::write(dir.path().join(&path), text).unwrap();
+        let ctx = Context::default();
+        let mut tab = Session::open(dir.path().into()).unwrap();
+        let changes = tab.repo.working_changes().unwrap();
+        tab.viewer = Some(Viewer::changes(
+            &ctx,
+            &tab.repo,
+            Arc::new(changes),
+            path.clone(),
+            ChangeSide::Unstaged,
+        ));
+        wait(&ctx, &mut tab);
+        let id = Id::new(("file-text", &tab.repo.root, &path, true));
+        let mut state = TextEdit::load_state(&ctx, id).unwrap();
+        state.cursor.set_char_range(Some(text::CCursorRange::two(
+            text::CCursor::new(3),
+            text::CCursor::new(5),
+        )));
+        state.store(&ctx, id);
+        ctx.memory_mut(|m| m.request_focus(id));
+        let input = |event| RawInput {
+            events: vec![event],
+            ..Default::default()
+        };
+        let output = ctx.run(input(Event::Copy), |ctx| show(ctx, &mut tab));
+        assert!(
+            output
+                .platform_output
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd,OutputCommand::CopyText(s) if s=="雪é"))
+        );
+        assert!(output.shapes.iter().any(
+            |item| matches!(&item.shape, Shape::Text(line) if line.galley.text()=="Ln 2, Col 3")
+        ));
+        let _ = ctx.run(input(Event::Text("true".into())), |ctx| show(ctx, &mut tab));
+        assert_eq!(tab.viewer.as_ref().unwrap().draft, "fn\ntrue\n");
+        frame(&ctx, &mut tab, Some((Key::Z, Modifiers::COMMAND)));
+        assert_eq!(tab.viewer.as_ref().unwrap().draft, text);
     }
 
     #[test]
