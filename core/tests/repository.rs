@@ -128,7 +128,7 @@ fn paged_fork_merge_and_inspection_are_read_only() {
     assert_eq!(c.id, merge);
     assert_eq!(c.parents, [print, share]);
     let mut graph = Layout::default();
-    assert_eq!(graph.push(&c.id, &c.parents).parents, [0, 1]);
+    assert_eq!(graph.push(&c.id, &c.parents).parents.as_slice(), [0, 1]);
     let page = history.next_page(10).unwrap();
     assert_eq!(page.len(), 3);
     assert_eq!(page[2].id, root);

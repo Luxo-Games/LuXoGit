@@ -9,6 +9,8 @@ use eframe::egui::*;
 
 #[derive(Default)]
 pub struct Settings {
+    #[cfg(feature = "g4")]
+    pub transient: bool,
     pub view: Profile,
     saved: Profile,
     columns: Option<ColumnEditor>,
@@ -65,6 +67,10 @@ impl Settings {
     }
 
     pub fn persist(&mut self, ctx: &Context) -> Option<String> {
+        #[cfg(feature = "g4")]
+        if self.transient {
+            return None;
+        }
         if self.editing() || ctx.input(|i| i.pointer.any_down()) || self.saved == self.view {
             return None;
         }

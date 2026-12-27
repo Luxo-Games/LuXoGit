@@ -24,10 +24,15 @@ pub struct Job<T>(mpsc::Receiver<io::Result<T>>);
 
 impl<T: Send + 'static> Job<T> {
     pub fn spawn(ctx: &Context, read: impl FnOnce() -> io::Result<T> + Send + 'static) -> Self {
-        let ctx = ctx.clone();
+        Self::start(Some(ctx.clone()), read)
+    }
+
+    fn start(ctx: Option<Context>, read: impl FnOnce() -> io::Result<T> + Send + 'static) -> Self {
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
-            if sender.send(read()).is_ok() {
+            if sender.send(read()).is_ok()
+                && let Some(ctx) = ctx
+            {
                 ctx.request_repaint();
             }
         });
@@ -65,9 +70,9 @@ enum Jump {
 }
 
 impl Reader {
-    fn page(mut self) -> io::Result<Page> {
-        let commits = self.history.next_page(PAGE_SIZE)?;
-        let more = commits.len() == PAGE_SIZE;
+    fn page(mut self, limit: usize) -> io::Result<Page> {
+        let commits = self.history.next_page(limit)?;
+        let more = commits.len() == limit;
         let entries = commits
             .into_iter()
             .map(|commit| {
@@ -106,6 +111,10 @@ pub struct Session {
 }
 
 impl Session {
+    pub fn start(path: PathBuf) -> Job<Self> {
+        Job::start(None, move || Self::open(path))
+    }
+
     pub fn open(path: PathBuf) -> io::Result<Self> {
         let repo = Repository::open(&path)?;
         let reader = Reader {
@@ -132,7 +141,7 @@ impl Session {
             top: 0.0,
             warning: None,
         };
-        session.append(reader.page()?);
+        session.append(reader.page(PAGE_SIZE)?);
         Ok(session)
     }
 
@@ -154,7 +163,15 @@ impl Session {
 
     pub fn load_more(&mut self, ctx: &Context) {
         if let Some(reader) = self.reader.take() {
-            self.loading = Some(Job::spawn(ctx, move || reader.page()));
+            // A distant jump must not wait for a frame per ordinary page.
+            // Keep the first continuation small for nearby tips, then batch
+            // on the reader thread. A cancelled jump schedules no more work.
+            let limit = if self.seeking.is_some() && self.entries.len() > PAGE_SIZE {
+                PAGE_SIZE * 8
+            } else {
+                PAGE_SIZE
+            };
+            self.loading = Some(Job::spawn(ctx, move || reader.page(limit)));
         }
     }
 
@@ -274,5 +291,15 @@ impl Session {
 
     pub fn loading(&self) -> bool {
         self.loading.is_some()
+    }
+
+    pub fn seeking(&self) -> bool {
+        matches!(self.seeking, Some((_, Jump::Tip { .. })))
+    }
+
+    pub fn cancel_jump(&mut self) {
+        if self.seeking() {
+            self.seeking = None;
+        }
     }
 }

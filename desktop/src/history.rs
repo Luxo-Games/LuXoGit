@@ -39,8 +39,8 @@ fn symbol(p: &Painter, center: Pos2, kind: RefKind, color: Color32) {
     }
 }
 
-fn reference(ui: &mut Ui, r: &Ref, checked: bool, paired: bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, paired: bool) -> bool {
+    let response = ui.interact(rect, ui.id().with(&r.name), Sense::click());
     let p = ui.painter();
     let color = if checked { GREEN } else { TEXT };
     if response.hovered() || response.has_focus() {
@@ -109,10 +109,23 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
             CollapsingHeader::new(RichText::new(format!("{title}   {}", end - start)).color(MUTED))
                 .default_open(kind != RefKind::Tag)
                 .show_unindented(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    for r in &refs[start..end] {
+                    // Keep the entire section in the shared scrollbar. Only
+                    // measure names and resolve tracking pairs in the viewport.
+                    const PITCH: f32 = 29.0;
+                    let count = end - start;
+                    let (_, block) =
+                        ui.allocate_space(vec2(ui.available_width(), count as f32 * PITCH - 1.0));
+                    let clip = ui.clip_rect();
+                    let first = ((clip.top() - block.top()) / PITCH).floor() as usize;
+                    let last = ((clip.bottom() - block.top()) / PITCH).ceil() as usize;
+                    for i in first..last.min(count) {
+                        let r = &refs[start + i];
+                        let rect = Rect::from_min_size(
+                            block.min + vec2(0.0, i as f32 * PITCH),
+                            vec2(block.width(), PITCH - 1.0),
+                        );
                         let current = Some(&r.name) == session.repo.branch.as_ref();
-                        if reference(ui, r, current, paired(session, r)) {
+                        if reference(ui, rect, r, current, paired(session, r)) {
                             jump = Some(r.tip.clone());
                         }
                     }
@@ -253,6 +266,24 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                 if index < session.top || index + 1.0 > session.top + visible {
                     session.top = (index - visible * 0.4).max(0.0);
                 }
+            }
+            // egui normally handles the wheel after the ScrollArea paints.
+            // Consume only this pane's vertical movement before show_rows so
+            // that the frame receiving the event also draws the new rows.
+            if ui.is_enabled()
+                && !settings.editing()
+                && !Popup::is_any_open(ui.ctx())
+                && ui.ctx().dragged_id().is_none()
+                && ui.rect_contains_pointer(ui.available_rect_before_wrap())
+            {
+                ui.input_mut(|input| {
+                    let delta = input.smooth_scroll_delta.y;
+                    let max = (session.entries.len() as f32 - visible).max(0.0);
+                    if (delta > 0.0 && session.top > 0.0) || (delta < 0.0 && session.top < max) {
+                        session.top = (session.top - delta / height).clamp(0.0, max);
+                        input.smooth_scroll_delta.y = 0.0;
+                    }
+                });
             }
             let start = (session.top as usize).min(session.entries.len());
             let end = ((session.top + visible).ceil() as usize).min(session.entries.len());

@@ -11,7 +11,7 @@ From the workspace root, run `cargo run --locked` for the folder chooser or `car
 ## Browse history
 
 - Use **Open repository**, **Ctrl+O** or a dropped folder. Each checkout opens in its own tab.
-- Click a branch or tag to find its tip. The green checkmark stays on the checked-out branch. Click the branch in the toolbar to return to HEAD.
+- Click a branch or tag to find its tip. During a long jump, choose **Cancel jump**, press **Esc** or select another commit to stop the jump. The green checkmark stays on the checked-out branch. Click the branch in the toolbar to return to HEAD.
 - Click a row, or use **Up**, **Down** and **Enter** to inspect a commit. **Esc** closes the inspector.
 - Choose a parent to compare a merge against it. Select a changed file to see the patch. Switch between **Tree** and **List** without losing the comparison.
 - Use **F5** to refresh after changing the checkout elsewhere.
@@ -38,12 +38,14 @@ The desktop app shares graph settings across repositories and restarts. On Windo
 
 ## Development
 
-`core` runs Git, parses history and file records, and assigns graph lanes. `desktop` uses egui as the first toolkit experiment. It requests 256 commits at a time and draws visible rows. The [design vault](LuXoGit%20Design/Start%20Here.md) covers the intended workflows beyond this build.
+`core` runs Git, parses history and file records, and assigns graph lanes. `desktop` uses egui as the first toolkit experiment. It requests 256 commits for normal browsing and up to 2,048 at a time for distant jumps and refreshes. The graph and sidebar draw only visible rows. The [design vault](LuXoGit%20Design/Start%20Here.md) covers the intended workflows beyond this build.
 
 ```powershell
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
 The tests create disposable repositories, including a merge on a page boundary. They compare Git state before and after inspection. For a manual check, follow the [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) through file selection and compare both parents of the earlier merge.
+
+The [100,000-commit benchmark](LuXoGit%20Design/Engineering/Large%20history%20benchmark.md) includes the G4 test results and instructions for measuring first paint, scrolling, selection and memory on Windows.

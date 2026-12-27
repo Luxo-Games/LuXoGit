@@ -1,7 +1,12 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(
+    all(not(debug_assertions), not(feature = "g4")),
+    windows_subsystem = "windows"
+)]
 
 mod columns;
 mod dates;
+#[cfg(feature = "g4")]
+mod g4;
 mod history;
 mod inspector;
 mod lanes;
@@ -20,6 +25,12 @@ use std::path::PathBuf;
 use theme::*;
 
 fn main() -> eframe::Result {
+    #[cfg(feature = "g4")]
+    let started = std::time::Instant::now();
+    // Let Git read the first page while the native window and renderer start.
+    let opening = std::env::args_os()
+        .nth(1)
+        .map(|path| Session::start(path.into()));
     let icon = cup();
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -40,16 +51,17 @@ fn main() -> eframe::Result {
                 TextureOptions::LINEAR,
             );
             let (settings, error) = Settings::load();
-            let mut app = App {
+            let app = App {
                 logo,
                 tabs: vec![],
                 active: 0,
-                opening: None,
+                opening,
                 error,
                 settings,
             };
-            if let Some(path) = std::env::args_os().nth(1) {
-                app.open(ctx, path.into());
+            #[cfg(feature = "g4")]
+            if std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--g4")) {
+                return Ok(Box::new(g4::Run::new(app, started)));
             }
             Ok(Box::new(app))
         }),
@@ -278,6 +290,10 @@ impl App {
         if session.entries.is_empty() {
             return;
         }
+        if session.seeking() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            session.cancel_jump();
+            return;
+        }
         if session.showing_details()
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
         {
@@ -362,6 +378,8 @@ impl eframe::App for App {
             }
         }
         if self.opening.is_some() {
+            // A startup job can predate the GUI context and its repaint hook.
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
             TopBottomPanel::top("loading").show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -405,6 +423,14 @@ impl eframe::App for App {
                     );
                     if session.loading() {
                         ui.spinner();
+                    }
+                    if session.seeking()
+                        && ui
+                            .small_button("Cancel jump")
+                            .on_hover_text("Esc")
+                            .clicked()
+                    {
+                        session.cancel_jump();
                     }
                     ui.separator();
                     ui.colored_label(TEAL, "Read only");

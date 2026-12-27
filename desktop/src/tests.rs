@@ -105,7 +105,7 @@ fn branch_jump_across_merge_boundary_and_refresh() {
         dates::Dates::default().label(Some(timestamp), 1700007204),
         "2 hours ago"
     );
-    assert_eq!(merge.row.parents, [0, 1]);
+    assert_eq!(merge.row.parents.as_slice(), [0, 1]);
     let tip = merge.commit.parents[1].clone();
     tab.seek(&ctx, tip.clone(), true);
     wait_for_page(&mut tab, &ctx);
@@ -131,4 +131,58 @@ fn branch_jump_across_merge_boundary_and_refresh() {
     assert_eq!(refreshed.selected, Some(selected + 1));
     assert_eq!(refreshed.top, 236.5);
     assert!(refreshed.inspector.is_some());
+}
+
+#[test]
+fn cancel_distant_jump_keeps_selection_and_the_loaded_page() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let ctx = Context::default();
+    let mut tab = Session::open(dir.path().into()).unwrap();
+    let deep = tab.entries[255].commit.parents[1].clone();
+    tab.select(&ctx, 7, false);
+    tab.seek(&ctx, deep.clone(), true);
+    assert!(tab.seeking() && tab.loading());
+    tab.cancel_jump();
+    wait_for_page(&mut tab, &ctx);
+    assert_eq!(tab.selected, Some(7));
+    assert!(!tab.seeking() && !tab.showing_details());
+    tab.seek(&ctx, deep.clone(), false);
+    assert_eq!(tab.entries[tab.selected.unwrap()].commit.id, deep);
+}
+
+#[test]
+fn wheel_moves_visible_rows_in_the_receiving_frame_only_over_the_graph() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let ctx = Context::default();
+    let mut tab = Session::open(dir.path().into()).unwrap();
+    let row = tab.row_id(8);
+    let mut settings = Settings::default();
+    let mut redraw = |pos: Pos2, delta: f32| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 660.0))),
+            events: vec![
+                Event::PointerMoved(pos),
+                Event::MouseWheel {
+                    unit: MouseWheelUnit::Point,
+                    delta: vec2(0.0, delta),
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let mut y = 0.0;
+        let _ = ctx.run(input, |ctx| {
+            CentralPanel::default().show(ctx, |ui| workspace::show(ui, &mut tab, &mut settings));
+            y = ctx.read_response(row).unwrap().rect.top();
+        });
+        y
+    };
+    let point = pos2(550.0, 180.0);
+    let y = redraw(point, 0.0);
+    assert_eq!(redraw(point, -6.0), y - 6.0);
+    assert_eq!(redraw(point, 0.0), y - 6.0);
+    assert_eq!(redraw(pos2(80.0, 180.0), -6.0), y - 6.0);
+    assert_eq!(redraw(point, 6.0), y);
 }

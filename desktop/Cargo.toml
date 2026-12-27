@@ -3,6 +3,9 @@ name = "luxogit"
 version.workspace = true
 edition.workspace = true
 
+[features]
+g4 = []
+
 [dependencies]
 luxogit-core = { path = "../core" }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }

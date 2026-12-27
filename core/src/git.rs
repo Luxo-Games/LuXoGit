@@ -125,15 +125,32 @@ impl Repository {
                 .map_err(Error::other)?
                 .trim_end_matches('\r'),
         );
-        let branch = lookup(&root, &["symbolic-ref", "-q", "HEAD"])?;
-        let head = lookup(&root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])?;
-        let data = run(git(&root).args([
+        // Reading thousands of loose refs is expensive on Windows. The two
+        // disjoint namespaces and HEAD can be read independently. Join all
+        // three before pinning the tips for the single topological walk.
+        let list = |names: &[&str]| {
+            run(git(&root).args([
             "for-each-ref",
             "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(upstream)%00%(symref)",
-            "refs/heads", "refs/remotes", "refs/tags",
-        ]))?;
+        ]).args(names))
+        };
+        let (branch, head, local, other) = thread::scope(|scope| -> Result<_> {
+            let local = scope.spawn(|| list(&["refs/heads"]));
+            let other = scope.spawn(|| list(&["refs/remotes", "refs/tags"]));
+            let branch = lookup(&root, &["symbolic-ref", "-q", "HEAD"])?;
+            let head = lookup(&root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])?;
+            let stopped = |_| Error::other("Reference reader stopped.");
+            Ok((
+                branch,
+                head,
+                local.join().map_err(stopped)??,
+                other.join().map_err(stopped)??,
+            ))
+        })?;
         let mut refs = vec![];
-        for line in String::from_utf8_lossy(&data).lines() {
+        let local = String::from_utf8_lossy(&local);
+        let other = String::from_utf8_lossy(&other);
+        for line in local.lines().chain(other.lines()) {
             let fields: Vec<_> = line.split('\0').collect();
             let [name, id, kind, peeled, peeled_kind, upstream, symref] = fields[..] else {
                 return Err(Error::other("Unexpected Git reference record."));
@@ -257,10 +274,19 @@ impl History {
                 *field = String::from_utf8_lossy(&buf).into_owned();
             }
             let [id, parents, author, authored, committer, committed, subject] = fields;
-            let parents: Vec<String> = parents
-                .split_ascii_whitespace()
-                .map(str::to_owned)
-                .collect();
+            // Most commits have one parent. Move the parsed ID directly
+            // into a one-element allocation instead of cloning it into a
+            // growing Vec with spare capacity on every row.
+            let parents = if parents.is_empty() {
+                vec![]
+            } else if parents.contains(' ') {
+                parents
+                    .split_ascii_whitespace()
+                    .map(str::to_owned)
+                    .collect()
+            } else {
+                vec![parents]
+            };
             if !matches!(id.len(), 40 | 64)
                 || std::iter::once(&id)
                     .chain(&parents)

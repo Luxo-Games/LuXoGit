@@ -2,6 +2,8 @@
 //! Keep each edge in its own lane until the destination row, even if another
 //! lane targets the same parent. This keeps both sides of a fork traceable.
 
+use smallvec::SmallVec;
+
 #[derive(Default)]
 pub struct Layout {
     pending: Vec<Option<String>>,
@@ -12,11 +14,11 @@ pub struct Layout {
 pub struct Row {
     pub lane: usize,
     /// All lanes entering the row, including those that end at this commit.
-    pub incoming: Vec<usize>,
+    pub incoming: SmallVec<[usize; 2]>,
     /// Additional lanes that terminate at this node from the side.
     pub joins: Vec<usize>,
     /// Destinations at the bottom of the row in Git parent order.
-    pub parents: Vec<usize>,
+    pub parents: SmallVec<[usize; 1]>,
 }
 
 impl Layout {
@@ -43,7 +45,9 @@ impl Layout {
     }
 
     pub fn push(&mut self, id: &str, parents: &[String]) -> Row {
-        let mut incoming = Vec::new();
+        // Keep common straight and two-lane rows inline. Wider forks and
+        // octopus merges can spill to the heap without any limit on lanes.
+        let mut incoming = SmallVec::new();
         let mut matches = Vec::new();
         for (i, pending) in self.pending.iter_mut().enumerate() {
             if let Some(target) = pending {
@@ -93,22 +97,22 @@ mod tests {
         assert_eq!(graph.push("newer", &["head".into()]).lane, 1);
         let head = graph.push("head", &["root".into()]);
         assert_eq!(head.lane, 0);
-        assert_eq!(head.incoming, [1]);
+        assert_eq!(head.incoming.as_slice(), [1]);
         assert_eq!(head.joins, [1]);
-        assert_eq!(head.parents, [0]);
+        assert_eq!(head.parents.as_slice(), [0]);
     }
 
     #[test]
     fn keeps_both_edges_until_a_shared_target() {
         let mut graph = Layout::default();
         let merge = graph.push("merge", &["left".into(), "right".into()]);
-        assert_eq!(merge.parents, [0, 1]);
+        assert_eq!(merge.parents.as_slice(), [0, 1]);
         let right = graph.push("right", &["base".into()]);
         assert_eq!(right.lane, 1);
-        assert_eq!(right.incoming, [0, 1]);
+        assert_eq!(right.incoming.as_slice(), [0, 1]);
         let left = graph.push("left", &["base".into()]);
         assert_eq!(left.lane, 0);
-        assert_eq!(left.parents, [0]);
+        assert_eq!(left.parents.as_slice(), [0]);
         let base = graph.push("base", &[]);
         assert_eq!(base.lane, 0);
         assert_eq!(base.joins, [1]);
@@ -121,14 +125,15 @@ mod tests {
         assert_eq!(
             graph
                 .push("m", &["a".into(), "b".into(), "c".into()])
-                .parents,
+                .parents
+                .as_slice(),
             [0, 1, 2]
         );
         assert_eq!(graph.push("d", &["c".into()]).lane, 3);
         assert_eq!(graph.push("b", &[]).lane, 1);
         assert_eq!(graph.push("e", &[]).lane, 1);
         let c = graph.push("c", &[]);
-        assert_eq!(c.incoming, [0, 2, 3]);
+        assert_eq!(c.incoming.as_slice(), [0, 2, 3]);
         assert_eq!(c.joins, [3]);
         assert_eq!(graph.push("a", &[]).lane, 0);
         assert!(graph.pending.is_empty());

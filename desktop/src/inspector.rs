@@ -43,6 +43,11 @@ pub struct Inspector {
 }
 
 impl Inspector {
+    #[cfg(feature = "g4")]
+    pub fn loaded_for(&self, id: &str) -> bool {
+        self.commit.id == id && matches!(self.files, Read::Ready(Ok(_)))
+    }
+
     pub fn new(ctx: &Context, repo: Arc<Repository>, commit: &Commit) -> Self {
         let files = Self::load_files(ctx, repo.clone(), commit.clone(), 0);
         Self {

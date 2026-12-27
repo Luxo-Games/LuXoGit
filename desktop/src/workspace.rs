@@ -15,7 +15,7 @@ pub enum Dock {
 #[serde(default)]
 pub struct Preferences {
     pub dock: Dock,
-    sidebar: bool,
+    pub sidebar: bool,
     sidebar_width: f32,
     beside_width: f32,
     below_height: f32,
