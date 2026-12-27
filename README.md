@@ -14,9 +14,19 @@ From the workspace root, run `cargo run --locked` for the folder chooser or `car
 - Click a branch or tag to find its tip. The green checkmark stays on the checked-out branch. Click the branch in the toolbar to return to HEAD.
 - Click a row, or use **Up**, **Down** and **Enter** to inspect a commit. **Esc** closes the inspector.
 - Choose a parent to compare a merge against it. Select a changed file to see the patch. Switch between **Tree** and **List** without losing the comparison.
-- Use **Layout** to adjust the row height and lane spacing for this session. Use **F5** to refresh after changing the checkout elsewhere.
+- Use **F5** to refresh after changing the checkout elsewhere.
 
 This preview displays committed history. It reads local branches, remote-tracking refs, tags and HEAD without fetching. Checkout, staging, merges and other write operations are unavailable. Patch previews have a 512 KiB limit. Use trusted local checkouts for this prototype.
+
+## Customize the graph
+
+- Choose **Layout → Graph columns** or right-click a heading. Reorder columns, toggle optional fields, set widths in pixels and choose how to show authors. The graph stays on the left and Subject fills the remaining space. This build uses initials for avatars.
+- Drag a heading or use **Shift+Left/Right** with the heading focused. Drag a divider to resize or double-click it to fit visible values. Header gestures save on release. Narrow windows temporarily hide columns without changing the saved layout.
+- Use the **Date** heading for **Relative**, **Date and time**, **Hybrid** or **Customize**. Hybrid shows relative time for seven elapsed days by default, then switches to `dd.mm.yyyy HH:mm`. Try `yyyy-MM-dd HH:mm:ss` or `ddd, d MMM yyyy 'at' H:mm`. Dates use the committer’s timestamp in your local time zone. Hover the row for its recorded offset.
+- In the editors, **Apply** keeps the preview and **Cancel** or **Esc** discards it. A pattern edited inside Graph columns stays in preview until you apply the whole panel. **Reset columns** also resets the date format.
+- Choose **Layout → Graph curves** for **Rounded 90°** or **S-shaped Bézier**. Click a style or preview with the arrow keys and press **Enter** to save. **Esc** cancels. Row height and lane spacing are independent controls under **Layout**.
+
+The desktop app shares these settings across repositories and restarts. On Windows they live in `%LOCALAPPDATA%\LuXoGit\graph.json`.
 
 ## Development
 

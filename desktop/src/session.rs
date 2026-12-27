@@ -47,6 +47,7 @@ struct Reader {
 
 pub struct Entry {
     pub commit: Commit,
+    pub timestamp: Option<chrono::DateTime<chrono::FixedOffset>>,
     pub row: Row,
 }
 
@@ -68,7 +69,12 @@ impl Reader {
             .into_iter()
             .map(|commit| {
                 let row = self.layout.push(&commit.id, &commit.parents);
-                Entry { commit, row }
+                let timestamp = chrono::DateTime::parse_from_rfc3339(&commit.committed).ok();
+                Entry {
+                    commit,
+                    timestamp,
+                    row,
+                }
             })
             .collect();
         Ok(Page {

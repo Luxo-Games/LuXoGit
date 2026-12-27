@@ -1,0 +1,176 @@
+use crate::{
+    profile::{Curve, Profile},
+    session::Session,
+    theme::*,
+};
+use eframe::egui::{epaint::CubicBezierShape, *};
+use luxogit_core::graph::Row;
+use std::ops::Range;
+
+pub fn color(lane: usize) -> Color32 {
+    const COLORS: [Color32; 6] = [GREEN, BLUE, LIME, CORAL, AMBER, TEAL];
+    COLORS[lane % COLORS.len()]
+}
+
+pub fn bend(curve: Curve, from: Pos2, to: Pos2, gap: f32, color: Color32, outer: bool) -> Shape {
+    let stroke = Stroke::new(2.0_f32, color);
+    let dx = to.x - from.x;
+    let dy = to.y - from.y;
+    if dx == 0.0 {
+        return Shape::line_segment([from, to], stroke);
+    }
+    let mid = (from.y + to.y) * 0.5;
+    let dir = dx.signum();
+    let radius = 5.0_f32.min(dy.abs() * 0.2).min(gap * 0.25);
+    if curve == Curve::Bezier {
+        let control = if outer {
+            pos2(to.x - dx * 0.55, to.y)
+        } else {
+            pos2(to.x, mid)
+        };
+        return Shape::CubicBezier(CubicBezierShape::from_points_stroke(
+            [from, pos2(from.x, mid), control, to],
+            false,
+            Color32::TRANSPARENT,
+            stroke,
+        ));
+    }
+    let cross = if outer { to.y } else { mid };
+    let mut points = vec![from];
+    for step in 0..=6 {
+        let a = std::f32::consts::FRAC_PI_2 * step as f32 / 6.0;
+        points.push(pos2(
+            from.x + dir * radius * (1.0 - a.cos()),
+            cross - radius * (1.0 - a.sin()),
+        ));
+    }
+    if !outer {
+        for step in 0..=6 {
+            let a = std::f32::consts::FRAC_PI_2 * step as f32 / 6.0;
+            points.push(pos2(
+                to.x - dir * radius * (1.0 - a.sin()),
+                mid + radius * (1.0 - a.cos()),
+            ));
+        }
+    }
+    points.push(to);
+    Shape::line(points, stroke)
+}
+
+/// Each pending lane spans the gap between two adjacent row centers. At
+/// either end it can leave or enter a node in a different lane.
+fn edges(row: &Row, next: Option<&Row>, mut visit: impl FnMut(usize, usize, usize, bool)) {
+    let through = row
+        .incoming
+        .iter()
+        .filter(|&&i| i != row.lane && !row.joins.contains(&i));
+    for &lane in through.chain(&row.parents) {
+        let start = if row.parents.contains(&lane) {
+            row.lane
+        } else {
+            lane
+        };
+        let target = next.filter(|r| r.joins.contains(&lane));
+        let end = target.map_or(lane, |r| r.lane);
+        let outer = target.is_some_and(|r| r.joins.len() > 1 && r.joins.first() != Some(&lane));
+        visit(start, end, lane, outer);
+    }
+}
+
+pub fn draw(p: &Painter, session: &Session, range: Range<usize>, origin: Pos2, view: &Profile) {
+    let first = range.start;
+    let pos = |i: usize, lane: usize| {
+        origin
+            + vec2(
+                view.lane * lane as f32,
+                view.row * (i as f32 - first as f32),
+            )
+    };
+    // Include the gap at the top even when the previous row was virtualized.
+    for i in range.start.saturating_sub(1)..range.end {
+        let row = &session.entries[i].row;
+        let next = session.entries.get(i + 1).map(|entry| &entry.row);
+        edges(row, next, |from, to, lane, outer| {
+            p.add(bend(
+                view.curve,
+                pos(i, from),
+                pos(i + 1, to),
+                view.lane,
+                color(lane),
+                outer,
+            ));
+        });
+    }
+    for i in range {
+        let entry = &session.entries[i];
+        let row = &entry.row;
+        let center = pos(i, row.lane);
+        let head = session.repo.head.as_ref() == Some(&entry.commit.id);
+        let ink = if head { GREEN } else { color(row.lane) };
+        p.circle_filled(center, 6.0, CANVAS);
+        if head {
+            p.circle_stroke(center, 7.1, (1.5, GREEN));
+        }
+        if row.parents.len() > 1 {
+            p.circle_stroke(center, 4.1, (2.0, ink));
+        } else {
+            p.circle_filled(center, 4.4, ink);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use luxogit_core::graph::Layout as LaneLayout;
+
+    #[test]
+    fn both_styles_connect_the_same_centers_at_every_spacing() {
+        for height in [20.0, 24.0, 56.0] {
+            for gap in [14.0, 29.0, 56.0] {
+                let from = Pos2::ZERO;
+                let to = pos2(gap, height);
+                let Shape::CubicBezier(s) = bend(Curve::Bezier, from, to, gap, BLUE, false) else {
+                    panic!()
+                };
+                assert_eq!(
+                    s.points,
+                    [from, pos2(0.0, height / 2.0), pos2(gap, height / 2.0), to]
+                );
+                let Shape::Path(r) = bend(Curve::Rounded, from, to, gap, BLUE, false) else {
+                    panic!()
+                };
+                assert_eq!(r.points.first(), Some(&from));
+                assert_eq!(r.points.last(), Some(&to));
+                assert!((r.points[7].y - r.points[8].y).abs() < 0.01);
+                assert!(r.points[7].x < r.points[8].x);
+                let far = pos2(gap * 3.0, height);
+                let Shape::Path(multi) = bend(Curve::Rounded, from, far, gap, BLUE, true) else {
+                    panic!()
+                };
+                assert_eq!(multi.points[7].x, r.points[7].x);
+                assert_eq!(multi.points[7].y, far.y);
+                assert_eq!(multi.points.last(), Some(&far));
+            }
+        }
+    }
+
+    #[test]
+    fn fork_and_shared_target_are_routed_on_separate_edges() {
+        let mut layout = LaneLayout::default();
+        let m = layout.push("merge", &["base".into(), "right".into(), "outer".into()]);
+        let r = layout.push("right", &["base".into()]);
+        let o = layout.push("outer", &["base".into()]);
+        let b = layout.push("base", &[]);
+        let mut segments = vec![];
+        edges(&m, Some(&r), |start, end, _, outer| {
+            segments.push((start, end, outer))
+        });
+        assert_eq!(segments, [(0, 0, false), (0, 1, false), (0, 2, false)]);
+        segments.clear();
+        edges(&o, Some(&b), |start, end, _, outer| {
+            segments.push((start, end, outer))
+        });
+        assert_eq!(segments, [(0, 0, false), (1, 0, false), (2, 0, true)]);
+    }
+}

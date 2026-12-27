@@ -43,6 +43,9 @@ fn fixture(dir: &Path) {
         let branch = if i == 3 { "side" } else { "main" };
         let subject = format!("Revision {i}");
         writeln!(stdin, "commit refs/heads/{branch}\nmark :{i}").unwrap();
+        if i == 4 {
+            writeln!(stdin, "author Leo Rossi <leo@example.org> 1600000000 +0200").unwrap();
+        }
         writeln!(
             stdin,
             "committer Folio <test@example.org> {} +0000",
@@ -82,6 +85,14 @@ fn branch_jump_across_merge_boundary_and_refresh() {
     assert!(tab.inspector.is_none());
     let merge = &tab.entries[255];
     assert_eq!(merge.commit.subject, "Revision 4");
+    assert_eq!(merge.commit.author, "Leo Rossi");
+    assert_eq!(merge.commit.committer, "Folio");
+    let timestamp = merge.timestamp.as_ref().unwrap();
+    assert_eq!(timestamp.timestamp(), 1700000004);
+    assert_eq!(
+        dates::Dates::default().label(Some(timestamp), 1700007204),
+        "2 hours ago"
+    );
     assert_eq!(merge.row.parents, [0, 1]);
     let tip = merge.commit.parents[1].clone();
     tab.seek(&ctx, tip.clone(), true);

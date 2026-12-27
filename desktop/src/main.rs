@@ -1,15 +1,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod columns;
+mod dates;
 mod history;
 mod inspector;
+mod lanes;
+mod profile;
 mod session;
+mod settings;
 #[cfg(test)]
 mod tests;
 mod theme;
 
 use eframe::egui::*;
-use history::Spacing;
 use session::{Job, Session};
+use settings::Settings;
 use std::path::PathBuf;
 use theme::*;
 
@@ -33,13 +38,14 @@ fn main() -> eframe::Result {
                 ColorImage::from_rgba_unmultiplied([128, 128], &icon.rgba),
                 TextureOptions::LINEAR,
             );
+            let (settings, error) = Settings::load();
             let mut app = App {
                 logo,
                 tabs: vec![],
                 active: 0,
                 opening: None,
-                error: None,
-                spacing: Spacing::default(),
+                error,
+                settings,
                 sidebar: true,
             };
             if let Some(path) = std::env::args_os().nth(1) {
@@ -56,7 +62,7 @@ struct App {
     active: usize,
     opening: Option<Job<Session>>,
     error: Option<String>,
-    spacing: Spacing,
+    settings: Settings,
     sidebar: bool,
 }
 
@@ -239,22 +245,7 @@ impl App {
                     .clicked();
                 ui.menu_button("Layout", |ui| {
                     ui.checkbox(&mut self.sidebar, "Repository sidebar");
-                    ui.separator();
-                    ui.label("Commit row height");
-                    ui.add(
-                        Slider::new(&mut self.spacing.row, 20.0..=56.0)
-                            .integer()
-                            .suffix(" px"),
-                    );
-                    ui.label("Lane spacing");
-                    ui.add(
-                        Slider::new(&mut self.spacing.lane, 14.0..=56.0)
-                            .integer()
-                            .suffix(" px"),
-                    );
-                    if ui.button("Reset spacing").clicked() {
-                        self.spacing = Spacing::default();
-                    }
+                    self.settings.layout_menu(ui);
                 });
             });
         });
@@ -268,6 +259,9 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &Context) {
+        if self.settings.editing() || Popup::is_any_open(ctx) {
+            return;
+        }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
             self.pick(ctx);
         }
@@ -417,6 +411,10 @@ impl eframe::App for App {
         }
         CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
-            .show(ctx, |ui| history::graph(ui, session, &self.spacing));
+            .show(ctx, |ui| history::graph(ui, session, &mut self.settings));
+        self.settings.dialogs(ctx, session);
+        if let Some(error) = self.settings.persist(ctx) {
+            self.error = Some(error);
+        }
     }
 }

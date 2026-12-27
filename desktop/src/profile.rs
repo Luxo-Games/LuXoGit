@@ -1,0 +1,235 @@
+use crate::dates::Dates;
+use serde::{Deserialize, Serialize};
+use std::{
+    env, fs, io,
+    path::{Path, PathBuf},
+};
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Curve {
+    Bezier,
+    #[default]
+    #[serde(other)]
+    Rounded,
+}
+
+impl Curve {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Rounded => "Rounded 90°",
+            Self::Bezier => "S-shaped Bézier",
+        }
+    }
+}
+
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Author {
+    Name,
+    Avatar,
+    #[default]
+    #[serde(other)]
+    Both,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Column {
+    Subject,
+    Author,
+    Id,
+    Date,
+    Committer,
+}
+
+impl Column {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Subject => "Subject",
+            Self::Author => "Author",
+            Self::Id => "Commit ID",
+            Self::Date => "Date",
+            Self::Committer => "Committer",
+        }
+    }
+
+    pub fn limits(self) -> std::ops::RangeInclusive<u16> {
+        match self {
+            Self::Subject => 0..=0,
+            Self::Author => 84..=260,
+            Self::Id => 76..=155,
+            Self::Date => 88..=240,
+            Self::Committer => 84..=240,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Spec {
+    pub id: Column,
+    pub visible: bool,
+    pub width: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Columns {
+    pub order: Vec<Spec>,
+    pub author: Author,
+    pub dates: Dates,
+}
+
+impl Default for Columns {
+    fn default() -> Self {
+        use Column::*;
+        let order = [
+            (Subject, 0),
+            (Author, 121),
+            (Id, 80),
+            (Date, 92),
+            (Committer, 100),
+        ]
+        .into_iter()
+        .map(|(id, width)| Spec {
+            id,
+            width,
+            visible: id != Committer,
+        })
+        .collect();
+        Self {
+            order,
+            author: Default::default(),
+            dates: Dates::default(),
+        }
+    }
+}
+
+impl Columns {
+    pub fn index(&self, id: Column) -> usize {
+        self.order
+            .iter()
+            .position(|spec| spec.id == id)
+            .expect("complete column set")
+    }
+
+    pub fn move_to(&mut self, from: usize, to: usize) {
+        let item = self.order.remove(from);
+        self.order.insert(to, item);
+    }
+
+    fn normalize(&mut self) {
+        let defaults = Self::default();
+        for default in defaults.order {
+            if self.order.iter().filter(|s| s.id == default.id).count() != 1 {
+                self.order = Self::default().order;
+                break;
+            }
+            let index = self.index(default.id);
+            let spec = &mut self.order[index];
+            if !spec.id.limits().contains(&spec.width) {
+                spec.width = default.width;
+            }
+            if spec.id == Column::Subject {
+                spec.visible = true;
+            }
+        }
+        if self.dates.days == 0 {
+            self.dates.days = 7;
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub columns: Columns,
+    pub curve: Curve,
+    pub row: f32,
+    pub lane: f32,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            columns: Columns::default(),
+            curve: Curve::Rounded,
+            row: 24.0,
+            lane: 29.0,
+        }
+    }
+}
+
+pub fn path() -> Option<PathBuf> {
+    let dir = env::var_os("LOCALAPPDATA")
+        .or_else(|| env::var_os("XDG_CONFIG_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    dir.is_absolute()
+        .then(|| dir.join("LuXoGit").join("graph.json"))
+}
+
+impl Profile {
+    pub fn load(path: &Path) -> io::Result<Self> {
+        let data = match fs::read(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            result => result?,
+        };
+        let mut profile: Self = serde_json::from_slice(&data)?;
+        profile.columns.normalize();
+        if !(20.0..=56.0).contains(&profile.row) {
+            profile.row = 24.0;
+        }
+        if !(14.0..=56.0).contains(&profile.lane) {
+            profile.lane = 29.0;
+        }
+        Ok(profile)
+    }
+
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+        fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        fs::rename(tmp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dates::{Mode, Pattern};
+
+    #[test]
+    fn profile_round_trip_reset_and_invalid_values() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("prefs/graph.json");
+        let mut p = Profile::load(&file).unwrap();
+        assert_eq!(p, Profile::default());
+        p.columns.move_to(1, 0);
+        p.columns.order[0].width = 163;
+        p.columns.order[2].visible = false;
+        p.columns.author = Author::Name;
+        p.columns.dates.mode = Mode::Relative;
+        p.columns.dates.days = 3;
+        p.columns.dates.pattern = Pattern::parse("yyyy-MM-dd").unwrap();
+        p.curve = Curve::Bezier;
+        p.lane = 48.0;
+        p.row = 32.0;
+        p.save(&file).unwrap();
+        assert_eq!(Profile::load(&file).unwrap(), p);
+        p.columns = Columns::default();
+        p.save(&file).unwrap();
+        assert_eq!(Profile::load(&file).unwrap(), p);
+        fs::write(
+            &file,
+            r#"{"curve":"bad","lane":50,"columns":{"dates":{"pattern":"zz","days":0}}}"#,
+        )
+        .unwrap();
+        let loaded = Profile::load(&file).unwrap();
+        assert_eq!(loaded.lane, 50.0);
+        assert_eq!(loaded.curve, Curve::Rounded);
+        assert_eq!(loaded.columns.dates, Dates::default());
+    }
+}
