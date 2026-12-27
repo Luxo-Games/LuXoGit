@@ -38,6 +38,19 @@ pub struct Diff {
 }
 
 impl Diff {
+    /// Use the same immutable endpoints as the patch, including the old name
+    /// for a rename. Never read a similarly named working file.
+    pub(crate) fn texts(&self, repo: &Repository, file: &Change) -> Result<[String; 2]> {
+        let Some(base) = &self.base else {
+            return Err(Error::other("No previous version."));
+        };
+        let before = file.from.as_ref().unwrap_or(&file.path);
+        Ok([
+            repo.commit_text(base, before)?,
+            repo.commit_text(&self.tip, &file.path)?,
+        ])
+    }
+
     pub fn between(base: &str, tip: &str) -> Self {
         Self {
             base: Some(base.into()),

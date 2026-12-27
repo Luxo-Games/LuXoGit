@@ -6,6 +6,67 @@ use super::*;
 pub(super) struct DiffPosition(pub(super) Vec2);
 
 impl DiffPosition {
+    pub(super) fn scroll(
+        &mut self,
+        ui: &mut Ui,
+        id: Id,
+        salt: Id,
+        content: Vec2,
+        paint: impl FnOnce(&mut Ui, Rect, Rect),
+    ) {
+        let area = ui.available_rect_before_wrap();
+        let limit = (content - area.size()).max(Vec2::ZERO);
+        let focus = ui.interact(area, id, Sense::focusable_noninteractive());
+        if ui.rect_contains_pointer(area) && ui.input(|i| i.pointer.primary_clicked()) {
+            focus.request_focus();
+        }
+        let mut offset = self.visible(limit);
+        if focus.has_focus() {
+            ui.memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    id,
+                    EventFilter {
+                        vertical_arrows: true,
+                        ..Default::default()
+                    },
+                )
+            });
+            ui.input_mut(|input| {
+                for (key, step) in [
+                    (Key::ArrowUp, -HEIGHT),
+                    (Key::ArrowDown, HEIGHT),
+                    (Key::PageUp, -(area.height() / HEIGHT).floor() * HEIGHT),
+                    (Key::PageDown, (area.height() / HEIGHT).floor() * HEIGHT),
+                    (Key::Home, -limit.y),
+                    (Key::End, limit.y),
+                ] {
+                    if input.consume_key(Modifiers::NONE, key) {
+                        offset.y = (offset.y + step).clamp(0.0, limit.y);
+                    }
+                }
+            });
+        }
+        // Unwrapped rows keep a fixed line height in every placement. Set
+        // the extent for the entire patch even when its longest line is offscreen.
+        let output = ScrollArea::both()
+            .id_salt((id, salt))
+            .auto_shrink(false)
+            .min_scrolled_height(0.0)
+            .scroll_offset(offset)
+            .show_viewport(ui, |ui, viewport| {
+                ui.set_min_size(content);
+                paint(ui, area, viewport);
+            });
+        self.record(
+            output.state.offset,
+            (output.content_size - output.inner_rect.size()).max(Vec2::ZERO),
+        );
+        if focus.has_focus() {
+            ui.painter()
+                .rect_stroke(output.inner_rect, 2, (1.0, TEAL), StrokeKind::Inside);
+        }
+    }
+
     pub(super) fn visible(&self, limit: Vec2) -> Vec2 {
         self.0.min(limit)
     }
@@ -29,6 +90,7 @@ pub(super) struct PatchLines {
     pub(super) removed: usize,
     digits: usize,
     pub(super) binary_size: Option<u64>,
+    pub(super) mode_changed: bool,
 }
 
 fn starts(line: &str) -> Option<[usize; 2]> {
@@ -110,6 +172,7 @@ impl PatchLines {
             removed,
             digits,
             binary_size: None,
+            mode_changed: patch.lines().any(|line| line.starts_with("old mode ")),
         }
     }
 }
@@ -119,6 +182,7 @@ pub(super) struct Patch {
     pub(super) file_id: Id,
     pub(super) data: Read<PatchLines>,
     pub(super) position: DiffPosition,
+    structural: structural::Preview,
 }
 
 impl Patch {
@@ -136,6 +200,7 @@ impl Patch {
             index,
             file_id,
             position: DiffPosition::default(),
+            structural: structural::Preview::new(repo.clone(), range.clone()),
             data: Read::Loading(Job::spawn(ctx, move || {
                 let (patch, binary_size) = range.inspect_patch(&repo, &file)?;
                 let mut lines = PatchLines::new(&patch);
@@ -152,18 +217,22 @@ impl Patch {
         id: Id,
         expanded: bool,
         can_open: bool,
+        structural: &mut bool,
     ) -> bool {
         let path = change.path.to_string_lossy();
         ui.spacing_mut().item_spacing.y = 0.0;
         let tall = ui.available_height() > 180.0;
-        let (header, hit) = ui.allocate_exact_size(
+        let (bar, _) = ui.allocate_exact_size(
             vec2(ui.available_width(), if tall { 48.0 } else { 34.0 }),
-            Sense::click(),
+            Sense::hover(),
         );
+        let header = structural::selector(ui, bar, structural);
+        let hit = ui.interact(header, id.with("path"), Sense::click());
         let lines = self.data.show(ui);
         let p = ui.painter();
         let mut right = header.right() - 12.0;
         if let Some(lines) = lines
+            && header.width() >= 170.
             && (lines.added > 0 || lines.removed > 0)
         {
             for (prefix, n, color) in [("-", lines.removed, CORAL), ("+", lines.added, GREEN)] {
@@ -234,6 +303,9 @@ impl Patch {
             ui.colored_label(MUTED, "No text changes.");
             return open;
         }
+        if self.structural.show(ui, id, change, lines, *structural) {
+            return open;
+        }
         let font = FontId::monospace(if ui.available_width() > 390.0 {
             14.0
         } else {
@@ -249,47 +321,8 @@ impl Patch {
         };
         let width = glyph * lines.columns as f32 + gutter + 25.0;
         let content = vec2(width, HEIGHT * lines.rows.len() as f32);
-        let area = ui.available_rect_before_wrap();
-        let limit = (content - area.size()).max(Vec2::ZERO);
-        let focus = ui.interact(area, id, Sense::focusable_noninteractive());
-        if ui.rect_contains_pointer(area) && ui.input(|i| i.pointer.primary_clicked()) {
-            focus.request_focus();
-        }
-        let mut offset = self.position.visible(limit);
-        if focus.has_focus() {
-            ui.memory_mut(|m| {
-                m.set_focus_lock_filter(
-                    id,
-                    EventFilter {
-                        vertical_arrows: true,
-                        ..Default::default()
-                    },
-                )
-            });
-            ui.input_mut(|input| {
-                for (key, step) in [
-                    (Key::ArrowUp, -HEIGHT),
-                    (Key::ArrowDown, HEIGHT),
-                    (Key::PageUp, -(area.height() / HEIGHT).floor() * HEIGHT),
-                    (Key::PageDown, (area.height() / HEIGHT).floor() * HEIGHT),
-                    (Key::Home, -limit.y),
-                    (Key::End, limit.y),
-                ] {
-                    if input.consume_key(Modifiers::NONE, key) {
-                        offset.y = (offset.y + step).clamp(0.0, limit.y);
-                    }
-                }
-            });
-        }
-        // Unwrapped rows keep a fixed line height in every placement. Set
-        // the extent for the entire patch even when its longest line is offscreen.
-        let output = ScrollArea::both()
-            .id_salt((id, self.file_id))
-            .auto_shrink(false)
-            .min_scrolled_height(0.0)
-            .scroll_offset(offset)
-            .show_viewport(ui, |ui, viewport| {
-                ui.set_min_size(content);
+        self.position
+            .scroll(ui, id, self.file_id, content, |ui, area, viewport| {
                 let top = ui.min_rect().min;
                 let start = (viewport.top() / HEIGHT).floor() as usize;
                 let end = ((viewport.bottom() / HEIGHT).ceil() as usize).min(lines.rows.len());
@@ -379,14 +412,6 @@ impl Patch {
                     }
                 }
             });
-        self.position.record(
-            output.state.offset,
-            (output.content_size - output.inner_rect.size()).max(Vec2::ZERO),
-        );
-        if focus.has_focus() {
-            ui.painter()
-                .rect_stroke(output.inner_rect, 2, (1.0, TEAL), StrokeKind::Inside);
-        }
         open
     }
 }

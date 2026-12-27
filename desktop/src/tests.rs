@@ -632,6 +632,49 @@ fn branch_gestures_review_real_files_and_keep_the_graph_intact() {
 }
 
 #[test]
+#[ignore = "requires Difftastic 0.72.0"]
+fn structural_review_follows_merge_base_and_swap_sides() {
+    let mut ui = BranchUi::new();
+    let path = ui._dir.path();
+    let run = |args: &[&str]| assert!(git(path).args(args).status().unwrap().success());
+    let commit = |value: &str| {
+        std::fs::write(path.join("toolbar.toml"), format!("item = \"{value}\"\n")).unwrap();
+        run(&["commit", "-qam", value]);
+    };
+    commit("Open");
+    run(&["switch", "-qc", "alternate"]);
+    commit("Share");
+    run(&["switch", "-q", "main"]);
+    commit("Print");
+    ui.app.tabs[0] = Session::open(path.into()).unwrap();
+    let head = ui.app.tabs[0].repo.head.clone();
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    ui.drag(ui.pill("alternate"), ui.pill("main"));
+    ui.click("Merge alternate into main");
+    ui.wait("1 predicted conflict");
+    ui.click("Incoming files");
+    ui.click("toolbar.toml");
+    ui.click("Structural");
+    ui.wait("TOML");
+    ui.wait("item = \"Open\"");
+    ui.wait("item = \"Share\"");
+    ui.click("Compare");
+    ui.click("toolbar.toml");
+    ui.wait("TOML");
+    let print = ui.wait("item = \"Print\"");
+    let share = ui.wait("item = \"Share\"");
+    assert!(print.x < share.x || print.y < share.y);
+    ui.click("Swap sides");
+    ui.click("toolbar.toml");
+    ui.wait("TOML");
+    let print = ui.wait("item = \"Print\"");
+    let share = ui.wait("item = \"Share\"");
+    assert!(share.x < print.x || share.y < print.y);
+    assert_eq!(ui.app.tabs[0].repo.head, head);
+}
+
+#[test]
 fn sidebar_cancel_keyboard_and_narrow_toolbar() {
     let mut ui = BranchUi::new();
     let sidebar = |name: &str| {

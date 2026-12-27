@@ -99,6 +99,7 @@ pub struct Preferences {
     pub expanded_width: f32,
     pub tree: bool,
     pub file_order: FileOrder,
+    pub structural: bool,
 }
 
 impl Preferences {
@@ -108,6 +109,7 @@ impl Preferences {
             sidebar: self.sidebar,
             tree: self.tree,
             file_order: self.file_order,
+            structural: self.structural,
             ..Self::default()
         };
     }
@@ -126,6 +128,7 @@ impl Default for Preferences {
             expanded_width: 440.0,
             tree: true,
             file_order: FileOrder::default(),
+            structural: false,
         }
     }
 }
@@ -475,6 +478,7 @@ mod tests {
         use std::path::Path;
         let old: Preferences = serde_json::from_str(r#"{"tree":false}"#).unwrap();
         assert_eq!(old.file_order, FileOrder::default());
+        assert!(!old.structural);
         let mut files = [
             (Path::new("web/config"), 'A'),
             (Path::new("lib/config"), 'A'),
@@ -526,6 +530,7 @@ mod tests {
             sidebar_width: 240.0,
             sidebar: false,
             tree: false,
+            structural: true,
             file_order: FileOrder {
                 column: Column::Status,
                 descending: true,

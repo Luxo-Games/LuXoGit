@@ -85,6 +85,143 @@ fn wait_for_read(ctx: &Context, tab: &mut Session) {
     }
 }
 
+fn click_mode(ctx: &Context, tab: &mut Session, label: &str) {
+    let output = frame(ctx, tab, vec![]);
+    let pos = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == label => {
+                let pos = t.pos + t.galley.rect.center().to_vec2();
+                assert!(s.clip_rect.contains(pos));
+                Some(pos)
+            }
+            _ => None,
+        })
+        .unwrap();
+    for pressed in [true, false] {
+        frame(
+            ctx,
+            tab,
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+    }
+}
+
+fn shows(output: &FullOutput, value: &str) -> bool {
+    output
+        .shapes
+        .iter()
+        .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == value))
+}
+
+#[test]
+fn structural_toggle_keeps_the_git_patch_for_a_new_file() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::tests::fixture(dir.path());
+    let ctx = Context::default();
+    crate::theme::setup(&ctx);
+    let mut tab = Session::open(dir.path().into()).unwrap();
+    tab.select(&ctx, 255, true);
+    tab.workspace.view = View::Files;
+    wait_for_read(&ctx, &mut tab);
+    assert!(!tab.workspace.prefs.structural);
+    click_mode(&ctx, &mut tab, "Structural");
+    assert!(tab.workspace.prefs.structural);
+    let output = frame(&ctx, &mut tab, vec![]);
+    assert!(shows(&output, "Unified · This change needs the Git patch."));
+    assert!(shows(&output, "+abc"));
+    click_mode(&ctx, &mut tab, "Unified");
+    assert!(!tab.workspace.prefs.structural);
+    assert!(shows(&frame(&ctx, &mut tab, vec![]), "+abc"));
+}
+
+#[test]
+#[ignore = "requires Difftastic 0.72.0"]
+fn structural_rename_uses_committed_blobs_and_caches_highlights_across_layouts() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let out = crate::tests::git(dir.path()).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init", "-q", "-b", "main"]);
+    let file = dir.path().join("new.rs");
+    std::fs::write(
+        dir.path().join("old.rs"),
+        "fn main() {\n    draw(1);\n    finish();\n}\n",
+    )
+    .unwrap();
+    git(&["add", "old.rs"]);
+    git(&["commit", "-qm", "Base"]);
+    git(&["mv", "old.rs", "new.rs"]);
+    std::fs::write(&file, "fn main() {\n    draw(2);\n    finish();\n}\n").unwrap();
+    git(&["commit", "-qam", "Edit and rename"]);
+    std::fs::write(&file, "uncommitted").unwrap();
+    let ctx = Context::default();
+    crate::theme::setup(&ctx);
+    let mut tab = Session::open(dir.path().into()).unwrap();
+    tab.select(&ctx, 0, true);
+    tab.workspace.view = View::Files;
+    tab.workspace.prefs.sidebar = false;
+    wait_for_read(&ctx, &mut tab);
+    click_mode(&ctx, &mut tab, "Structural");
+    let start = Instant::now();
+    let output = loop {
+        let output = frame(&ctx, &mut tab, vec![]);
+        if shows(&output, "Rust") {
+            break output;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert!(shows(&output, "− Before · old.rs"));
+    let positions = |output: &FullOutput| {
+        [("    draw(1);", CORAL), ("    draw(2);", GREEN)].map(|(line, color)| {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == line => {
+                        let ranges: Vec<_> = t
+                            .galley
+                            .job
+                            .sections
+                            .iter()
+                            .filter(|s| s.format.color == color)
+                            .map(|s| s.byte_range.clone())
+                            .collect();
+                        assert_eq!(ranges.len(), 1);
+                        assert_eq!(ranges[0], 9..10);
+                        Some(t.pos)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        })
+    };
+    let [a, b] = positions(&output);
+    assert!(a.x < b.x && a.y == b.y);
+    click_mode(&ctx, &mut tab, "Unified");
+    assert!(shows(&frame(&ctx, &mut tab, vec![]), "+    draw(2);"));
+    click_mode(&ctx, &mut tab, "Structural");
+    tab.workspace.view = View::Details;
+    let [a, b] = positions(&frame(&ctx, &mut tab, vec![]));
+    assert!(a.x == b.x && a.y < b.y);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "uncommitted");
+}
+
 #[test]
 fn beside_wraps_only_long_titles_and_keeps_metadata_separate() {
     let dir = tempfile::tempdir().unwrap();

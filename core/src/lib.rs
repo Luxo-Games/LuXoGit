@@ -28,4 +28,5 @@ pub use review::{
 pub mod clone;
 pub mod file;
 pub mod stash;
+pub mod structural;
 pub mod sync;

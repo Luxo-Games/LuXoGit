@@ -138,14 +138,18 @@ fn index(repo: &Repository, file: &Path) -> Result<Option<String>> {
 }
 
 impl Repository {
-    pub fn commit_file(&self, id: &str, file: &Path) -> Result<Snapshot> {
+    pub(crate) fn commit_text(&self, id: &str, file: &Path) -> Result<String> {
         if !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(invalid());
         }
         let bytes = run(git(&self.root).args(["ls-tree", "-z", id, "--"]).arg(file))?;
         let id = entry(&bytes, file)?
             .ok_or_else(|| Error::other("This path is absent from the selected commit."))?;
-        self.snapshot(file, &id)
+        self.blob_text(&id)
+    }
+
+    pub fn commit_file(&self, id: &str, file: &Path) -> Result<Snapshot> {
+        self.snapshot(file, self.commit_text(id, file)?)
     }
 
     pub fn change_file(
@@ -171,7 +175,7 @@ impl Repository {
             ChangeSide::Staged => {
                 let id = index(self, file)?
                     .ok_or_else(|| Error::other("This path is deleted in the index."))?;
-                let snapshot = self.snapshot(file, &id)?;
+                let snapshot = self.snapshot(file, self.blob_text(&id)?)?;
                 if &self.working_changes()? != seen {
                     return Err(changed());
                 }
@@ -181,7 +185,7 @@ impl Repository {
         }
     }
 
-    fn snapshot(&self, file: &Path, id: &str) -> Result<Snapshot> {
+    fn blob_text(&self, id: &str) -> Result<String> {
         let size = run(git(&self.root).args(["cat-file", "-s", id]))?;
         if String::from_utf8_lossy(&size)
             .trim()
@@ -191,7 +195,10 @@ impl Repository {
         {
             return Err(large());
         }
-        let contents = text(run(git(&self.root).args(["cat-file", "blob", id]))?)?;
+        text(run(git(&self.root).args(["cat-file", "blob", id]))?)
+    }
+
+    fn snapshot(&self, file: &Path, contents: String) -> Result<Snapshot> {
         Ok(Snapshot {
             path: file.into(),
             text: contents,

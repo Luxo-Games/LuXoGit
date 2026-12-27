@@ -35,6 +35,16 @@ On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the
 
 Browsing reads local branches, remote-tracking refs, tags and HEAD without fetching. Patch previews and the whole-file viewer have a 512 KiB limit.
 
+### Review code with Difftastic
+
+Select **Structural** beside the filename in a commit, branch comparison or merge preview. A narrow header puts the choice in the **Unified** dropdown. Wide panes align the two revisions side by side. Narrow panes show changes inline. The highlights follow syntax, so reformatting a call and changing one argument can highlight just that argument.
+
+**Unified** is the default and shows the complete Git patch, including whitespace and final newlines. LuXoGit remembers the choice per worktree. Counts always come from Git. Working Changes, staging and conflict resolution use their existing views.
+
+On Windows x64, run `./tools/install-difftastic.ps1` from the workspace root in PowerShell to install the optional [Difftastic 0.72.0](https://github.com/Wilfred/difftastic/releases/tag/0.72.0) helper. The script verifies the download and puts `difft.exe` under `%LOCALAPPDATA%\LuXoGit\tools\difftastic\0.72.0`. You can also put that version of `difft` on PATH or set `LUXOGIT_DIFFT` to its absolute path before launching the client. The override takes priority. The supported version is pinned because the JSON format is experimental.
+
+Structural compares two local Git snapshots in a temporary directory, up to 512 KiB per side. The Git patch stays available during loading and takes over for unsupported files, formatting-only edits, a missing helper or a timeout. Switch back to Unified to inspect every change.
+
 ## Stage, edit and commit
 
 - Open **Working Changes** immediately above HEAD, or choose **Changes**. Select a file to inspect its patch. **Esc** returns to the graph, then closes the panel. **Enter** reopens the focused row.

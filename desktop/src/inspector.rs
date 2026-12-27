@@ -1,6 +1,7 @@
 mod list;
 mod message;
 mod patch;
+mod structural;
 use crate::icons;
 use crate::workspace::{Preferences, Side, View, pane, split};
 use crate::{session::Job, theme::*};
@@ -670,6 +671,7 @@ impl FileView {
                     id.with("diff"),
                     view == View::Files && !beside,
                     self.is_commit,
+                    &mut prefs.structural,
                 ) {
                     self.open_file = Some(patch.index);
                 }
