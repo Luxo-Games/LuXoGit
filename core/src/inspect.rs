@@ -33,8 +33,8 @@ pub(super) fn path(bytes: &[u8]) -> Result<PathBuf> {
 /// Immutable snapshots for both the file list and its on-demand patches.
 #[derive(Clone, Debug, Hash)]
 pub struct Diff {
-    base: Option<String>,
-    tip: String,
+    pub(crate) base: Option<String>,
+    pub(crate) tip: String,
 }
 
 impl Diff {

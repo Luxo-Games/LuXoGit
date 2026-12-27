@@ -32,12 +32,17 @@ pub(super) fn show(
     action: &mut Action,
 ) -> Option<Transplant> {
     let squash = op == Transplant::Squash;
+    let revert = matches!(op, Transplant::Revert(_));
     let mut next = None;
     ui.horizontal_centered(|ui| {
-        if let Transplant::CherryPick(parent) = op
+        if let Transplant::CherryPick(parent) | Transplant::Revert(parent) = op
             && plan.parents.len() > 1
         {
-            ui.label("Compare against");
+            ui.label(if revert {
+                "Keep changes from"
+            } else {
+                "Compare against"
+            });
             let label = parent.map_or_else(
                 || "Choose parent…".into(),
                 |index| format!("Parent {index}   {}", &plan.parents[index - 1][..8]),
@@ -54,11 +59,22 @@ pub(super) fn show(
                             .on_hover_text(id)
                             .clicked()
                         {
-                            next = Some(Transplant::CherryPick(Some(i + 1)));
+                            next = Some(if revert {
+                                Transplant::Revert(Some(i + 1))
+                            } else {
+                                Transplant::CherryPick(Some(i + 1))
+                            });
                         }
                     }
                 });
-            ui.add(Label::new("Replay changes relative to this parent.").truncate());
+            ui.add(
+                Label::new(if revert {
+                    "Reverse the merge relative to this parent."
+                } else {
+                    "Replay changes relative to this parent."
+                })
+                .truncate(),
+            );
         } else {
             ui.colored_label(BLUE, format!("Source   {}", &pair.source.id()[..8]))
                 .on_hover_text(pair.source.id());
@@ -83,6 +99,12 @@ pub(super) fn show(
             format!("Checkout {target}"),
             "Checkout only switches branches.",
             "Review the patch again after switching.",
+        )
+    } else if revert {
+        (
+            "Revert commit".into(),
+            "Record the inverse patch in a new commit.",
+            "A conflict pauses the revert. Resolve or abort in Changes.",
         )
     } else if squash {
         (
@@ -145,6 +167,8 @@ pub(super) fn comparison(
     });
     let projection = if op == Transplant::Squash {
         overview::Projection::Squash
+    } else if matches!(op, Transplant::Revert(_)) {
+        overview::Projection::Revert
     } else {
         overview::Projection::CherryPick
     };

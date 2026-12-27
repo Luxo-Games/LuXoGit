@@ -79,6 +79,11 @@ fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, re
         session.changes.open = false;
     }
     right -= 30.;
+    if status.is_some_and(|s| s.operations.is_empty() && !s.files.iter().any(|f| f.unmerged)) {
+        let rect = Rect::from_center_size(pos2(right - 39., center), vec2(78., 28.));
+        edit::actions(ui, session, rect);
+        right -= 86.;
+    }
     let mut heading = match status {
         Some(s) if !s.operations.is_empty() => s.operations.join(" · "),
         _ => "Changes".to_owned(),
@@ -88,6 +93,7 @@ fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, re
         let action = match s.transplant {
             Some(luxogit_core::Transplant::Squash) => "squash merge",
             Some(luxogit_core::Transplant::CherryPick(_)) => "cherry-pick",
+            Some(luxogit_core::Transplant::Revert(_)) => "revert",
             None => "merge",
         };
         let label = format!("Abort {action}…");
@@ -115,6 +121,7 @@ fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, re
             .unwrap_or(match s.transplant {
                 Some(luxogit_core::Transplant::Squash) => "Squash merge",
                 Some(luxogit_core::Transplant::CherryPick(_)) => "Cherry-pick",
+                Some(luxogit_core::Transplant::Revert(_)) => "Revert",
                 None => "Merge",
             })
             .to_owned();

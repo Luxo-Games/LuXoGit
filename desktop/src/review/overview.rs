@@ -138,6 +138,7 @@ pub(super) enum Projection {
     Replay { count: usize, complete: bool },
     Forward,
     CherryPick,
+    Revert,
     Squash,
 }
 
@@ -223,7 +224,7 @@ pub(super) fn history(
     let pad = if compact { 34.0 } else { 55.0 };
     let ax = x + pad;
     let bx = area.right() - pad;
-    if source_id == target_id {
+    if source_id == target_id && projection != Projection::Revert {
         let c = area.center();
         caption(c, &format!("{source}   ·   {target}"), TEXT, w - 10.0);
         node(c, TEAL, source_id);
@@ -272,7 +273,7 @@ pub(super) fn history(
         caption(a, "Base", MUTED, w * 0.21);
     }
     match projection {
-        Projection::Merge | Projection::Squash | Projection::CherryPick => {
+        Projection::Merge | Projection::Squash | Projection::CherryPick | Projection::Revert => {
             link(p, b, end, GREEN, true);
             if projection == Projection::Merge {
                 link(p, c, end, BLUE, true);
@@ -285,6 +286,7 @@ pub(super) fn history(
                 match projection {
                     Projection::Merge => "Merge commit",
                     Projection::Squash => "Squash commit",
+                    Projection::Revert => "Revert commit",
                     _ => "Cherry-pick",
                 },
                 GREEN,

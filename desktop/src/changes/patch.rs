@@ -154,13 +154,25 @@ fn arrow(p: &Painter, center: Pos2, side: ChangeSide, color: Color32) {
     ));
 }
 
-fn hunk(ui: &mut Ui, r: Rect, side: ChangeSide, range: &str, index: usize, enabled: bool) -> bool {
+fn hunk(
+    ui: &mut Ui,
+    r: Rect,
+    side: ChangeSide,
+    range: &str,
+    index: usize,
+    enabled: bool,
+    discard: bool,
+) -> bool {
     let p = ui.painter();
     p.rect_filled(r, 0, Color32::from_rgb(30, 41, 54));
     let line = Color32::from_rgb(41, 56, 73);
     p.hline(r.x_range(), r.top() + 0.5, (1., line));
     p.hline(r.x_range(), r.bottom() - 0.5, (1., line));
-    let width = if side == Staged { 118. } else { 103. };
+    let width = if side == Staged || discard {
+        118.
+    } else {
+        103.
+    };
     let button = Rect::from_center_size(
         pos2(r.right() - 11. - width / 2., r.center().y),
         vec2(width, 27.),
@@ -188,7 +200,11 @@ fn hunk(ui: &mut Ui, r: Rect, side: ChangeSide, range: &str, index: usize, enabl
         hit.scroll_to_me(None);
     }
     let hot = hit.hovered() || hit.has_focus();
-    let ink = Color32::from_rgb(188, 225, 255);
+    let ink = if discard {
+        CORAL
+    } else {
+        Color32::from_rgb(188, 225, 255)
+    };
     p.rect_filled(
         button,
         5,
@@ -212,7 +228,7 @@ fn hunk(ui: &mut Ui, r: Rect, side: ChangeSide, range: &str, index: usize, enabl
         StrokeKind::Inside,
     );
     arrow(p, button.left_center() + vec2(17., 0.), side, ink);
-    let caption = format!("{} hunk", verb(side));
+    let caption = format!("{} hunk", if discard { "Discard" } else { verb(side) });
     p.text(
         button.left_center() + vec2(32., 0.),
         Align2::LEFT_CENTER,
@@ -224,13 +240,21 @@ fn hunk(ui: &mut Ui, r: Rect, side: ChangeSide, range: &str, index: usize, enabl
     hit.clicked()
 }
 
-fn line(ui: &mut Ui, r: Rect, row: &Row, index: usize, diff: &WorkingDiff, columns: usize) -> bool {
+fn line(
+    ui: &mut Ui,
+    r: Rect,
+    row: &Row,
+    index: usize,
+    diff: &WorkingDiff,
+    columns: usize,
+    discard: bool,
+) -> bool {
     let line = &diff.lines[index];
     let enabled = line.selection.is_some();
     let code = line.text.as_bytes().first();
     let side = diff.side;
     if code == Some(&b'@') {
-        return hunk(ui, r, side, &line.text, index, enabled);
+        return hunk(ui, r, side, &line.text, index, enabled, discard);
     }
     let hit = ui.interact(
         r,
@@ -327,15 +351,20 @@ fn line(ui: &mut Ui, r: Rect, row: &Row, index: usize, diff: &WorkingDiff, colum
     if !enabled {
         return false;
     }
-    arrow(
-        p,
-        r.right_center() - vec2(if narrow { 16. } else { 22. }, 0.),
-        side,
-        if hot { TEAL } else { ink.gamma_multiply(0.7) },
-    );
+    let at = r.right_center() - vec2(if narrow { 16. } else { 22. }, 0.);
+    if discard {
+        p.text(at, Align2::CENTER_CENTER, "×", bold(17.), CORAL);
+    } else {
+        arrow(
+            p,
+            at,
+            side,
+            if hot { TEAL } else { ink.gamma_multiply(0.7) },
+        );
+    }
     let description = format!(
         "{} {} line {}",
-        verb(side),
+        if discard { "Discard" } else { verb(side) },
         if code == Some(&b'+') {
             "added"
         } else {
@@ -371,6 +400,14 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
     let p = ui.painter();
     p.hline(head.x_range(), head.bottom() - 0.5, (1., LINE));
     let mut right = head.right() - 15.;
+    if !conflict && !saved && c.snapshot.as_ref().is_some_and(|s| s.operations.is_empty()) {
+        let width = if c.discard_mode { 80. } else { 58. };
+        let rect =
+            Rect::from_center_size(pos2(right - width / 2., head.center().y), vec2(width, 28.));
+        edit::file_menu(ui, session, rect);
+        right -= width + 10.;
+    }
+    let c = &mut session.changes;
     if conflict || saved {
         let label = if saved { "Edit result" } else { "Resolve" };
         let size = vec2(80., 30.);
@@ -559,7 +596,7 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
                 origin + vec2(0., row.y),
                 vec2(ui.available_width(), row.height),
             );
-            if line(ui, r, row, i, diff, columns)
+            if line(ui, r, row, i, diff, columns, c.discard_mode)
                 && let Some(choice) = diff.lines[i].selection
                 // Focus follows a keyboard action after refresh. Repeating
                 // the held key must not also move the next change.
@@ -577,6 +614,10 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
                     })
                 })
             {
+                if c.discard_mode {
+                    session.branches.edit = Some(EditReview::discard(diff.clone(), Some(choice)));
+                    continue;
+                }
                 let mut anchor = Anchor::new(row, side, viewport.top());
                 anchor.kind = Some(choice);
                 anchor.keyboard =

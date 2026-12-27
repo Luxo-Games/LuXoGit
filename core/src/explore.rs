@@ -1,0 +1,292 @@
+//! Snapshot and history reads use object IDs and literal repository paths.
+//! The sole live name here is the reflog being listed. Recovery goes through
+//! the normal branch operation with a pinned commit, never a reflog ordinal.
+use crate::{
+    Change, Diff, Repository,
+    git::{git, run},
+    inspect::path,
+};
+use std::{
+    io::{Error, Result},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+mod blame;
+pub use blame::Attribution;
+
+#[derive(Default, Debug, Clone)]
+pub struct Filters {
+    /// Inclusive UTC Unix timestamps, applied to commit dates.
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+    pub path: Option<PathBuf>,
+    pub patch: String,
+}
+
+impl Filters {
+    pub(crate) fn configure(&self, command: &mut Command) -> Result<()> {
+        if let (Some(a), Some(b)) = (self.since, self.until)
+            && a > b
+        {
+            return Err(Error::other("The start date is after the end date."));
+        }
+        if let Some(t) = self.since {
+            // Do not stop walking at the first out-of-order timestamp.
+            command.arg(format!("--since-as-filter=@{t}"));
+        }
+        if let Some(t) = self.until {
+            command.arg(format!("--until=@{t}"));
+        }
+        if !self.patch.is_empty() {
+            if self.patch.contains(['\n', '\r', '\0']) {
+                return Err(Error::other("Search one line of patch text at a time."));
+            }
+            // -G checks removed and added lines, including a move with no
+            // net change in occurrence count. Quote the POSIX ERE operators.
+            let mut pattern = String::from("-G");
+            for ch in self.patch.chars() {
+                if r"\.^$|?*+()[]{}".contains(ch) {
+                    pattern.push('\\');
+                }
+                pattern.push(ch);
+            }
+            command
+                .args(["--no-textconv", "--no-ext-diff", "--root"])
+                .arg(pattern);
+        }
+        Ok(())
+    }
+}
+
+fn malformed() -> Error {
+    Error::other("Incomplete Git history or tree record.")
+}
+
+fn object_id(bytes: &[u8]) -> Result<String> {
+    if !matches!(bytes.len(), 40 | 64) || !bytes.iter().all(u8::is_ascii_hexdigit) {
+        return Err(Error::other("Expected a complete Git object ID."));
+    }
+    Ok(String::from_utf8_lossy(bytes).into_owned())
+}
+
+// -z produces a trailing delimiter and may include legitimate empty
+// subjects. Only the final empty field is disposable.
+fn fields(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    let mut parts = bytes.split(|&b| b == 0);
+    parts.next_back();
+    parts
+}
+
+fn display(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+#[derive(Debug, Clone)]
+pub struct TreeEntry {
+    pub path: PathBuf,
+    pub mode: String,
+    pub id: String,
+    pub size: Option<u64>,
+}
+
+fn entries(data: &[u8]) -> Result<Vec<TreeEntry>> {
+    data.split(|&b| b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|record| {
+            let tab = record
+                .iter()
+                .position(|&b| b == b'\t')
+                .ok_or_else(malformed)?;
+            let info = std::str::from_utf8(&record[..tab]).map_err(Error::other)?;
+            let fields: Vec<_> = info.split_ascii_whitespace().collect();
+            let [mode, _, id, length] = fields[..] else {
+                return Err(malformed());
+            };
+            Ok(TreeEntry {
+                path: path(&record[tab + 1..])?,
+                mode: mode.into(),
+                id: object_id(id.as_bytes())?,
+                size: (length != "-")
+                    .then(|| length.parse().map_err(Error::other))
+                    .transpose()?,
+            })
+        })
+        .collect()
+}
+
+#[derive(Clone, Debug)]
+pub struct FileRevision {
+    pub id: String,
+    pub author: String,
+    pub date: String,
+    pub subject: String,
+    pub change: Change,
+}
+
+#[derive(Debug)]
+pub struct LogEntry {
+    pub id: String,
+    pub selector: String,
+    pub action: String,
+    pub subject: String,
+}
+
+impl Repository {
+    pub fn tracked_files(&self, id: &str) -> Result<Vec<TreeEntry>> {
+        object_id(id.as_bytes())?;
+        entries(&run(git(&self.root).args([
+            "ls-tree",
+            "-rlz",
+            "--full-tree",
+            id,
+            "--",
+        ]))?)
+    }
+
+    /// The size and ID come from the same immutable tree record. Never fetch
+    /// unknown-length data or follow a submodule into another repository.
+    pub fn snapshot_bytes(&self, id: &str, file: &Path) -> Result<Vec<u8>> {
+        object_id(id.as_bytes())?;
+        let data = run(git(&self.root).args(["ls-tree", "-lz", id, "--"]).arg(file))?;
+        let list = entries(&data)?;
+        let [entry] = list.as_slice() else {
+            return Err(Error::other(
+                "This file is absent from the selected commit.",
+            ));
+        };
+        if entry.path.as_os_str() != file.as_os_str() || entry.size.is_none() {
+            return Err(Error::other("Only tracked blobs have a file preview."));
+        }
+        if entry.size.is_some_and(|n| n > 12 * 1024 * 1024) {
+            return Err(Error::other("This blob exceeds the 12 MiB preview limit."));
+        }
+        run(git(&self.root).args(["cat-file", "blob", &entry.id]))
+    }
+
+    /// Ask Git to follow the selected name backwards across renames.
+    /// Carry each historical name through to snapshot and patch reads.
+    pub fn file_history(&self, id: &str, file: &Path) -> Result<Vec<FileRevision>> {
+        object_id(id.as_bytes())?;
+        let data = run(git(&self.root)
+            .args([
+                "log",
+                "--follow",
+                "-M",
+                "--name-status",
+                "-z",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-notes",
+                "--no-show-signature",
+                "--encoding=UTF-8",
+                "--format=%H%x00%an%x00%cI%x00%s",
+                id,
+                "--",
+            ])
+            .arg(file))?;
+        let mut records = fields(&data);
+        let mut result = Vec::new();
+        while let Some(oid) = records.next() {
+            let mut next = || records.next().ok_or_else(malformed);
+            let id = object_id(oid)?;
+            let author = display(next()?);
+            let date = display(next()?);
+            let subject = display(next()?);
+            let status = next()?
+                .strip_prefix(b"\n")
+                .and_then(|s| s.first())
+                .copied()
+                .ok_or_else(malformed)?;
+            let from = matches!(status, b'R' | b'C')
+                .then(|| path(next()?))
+                .transpose()?;
+            let change = Change {
+                status: char::from(status),
+                path: path(next()?)?,
+                from,
+            };
+            result.push(FileRevision {
+                id,
+                author,
+                date,
+                subject,
+                change,
+            });
+        }
+        Ok(result)
+    }
+
+    /// A path-limited history walk can simplify parents. Always recover the
+    /// original parent from the commit before displaying a selected patch.
+    pub fn file_diff(&self, id: &str, file: &Path) -> Result<(Diff, Change)> {
+        object_id(id.as_bytes())?;
+        let parents = run(git(&self.root).args([
+            "log",
+            "-1",
+            "--no-show-signature",
+            "--no-notes",
+            "--format=%P",
+            id,
+            "--",
+        ]))?;
+        let range = Diff {
+            base: parents
+                .split(|b| b.is_ascii_whitespace())
+                .next()
+                .filter(|s| !s.is_empty())
+                .map(object_id)
+                .transpose()?,
+            tip: id.into(),
+        };
+        let change = range
+            .changes(self)?
+            .into_iter()
+            .find(|c| c.path.as_os_str() == file.as_os_str())
+            .ok_or_else(|| Error::other("No change for this path against the first parent."))?;
+        Ok((range, change))
+    }
+
+    pub fn head_reflog(&self) -> Result<Vec<LogEntry>> {
+        if self.head.is_none() {
+            return Ok(vec![]);
+        }
+        let bytes = run(git(&self.root).args([
+            "log",
+            "-g",
+            "-z",
+            "--date=iso-strict",
+            "--no-show-signature",
+            "--no-notes",
+            "--encoding=UTF-8",
+            "--format=%H%x00%gD%x00%gs%x00%s",
+            "HEAD",
+            "--",
+        ]))?;
+        let mut fields = fields(&bytes);
+        let mut result = Vec::new();
+        while let Some(oid) = fields.next() {
+            let mut next = || fields.next().map(display).ok_or_else(malformed);
+            result.push(LogEntry {
+                id: object_id(oid)?,
+                selector: next()?,
+                action: next()?,
+                subject: next()?,
+            });
+        }
+        Ok(result)
+    }
+}
+
+impl Diff {
+    pub fn binary_sides(&self, repo: &Repository, file: &Change) -> [Option<Result<Vec<u8>>>; 2] {
+        let before = self
+            .base
+            .as_ref()
+            .filter(|_| file.status != 'A')
+            .map(|id| repo.snapshot_bytes(id, file.from.as_deref().unwrap_or(&file.path)));
+        let after = (file.status != 'D').then(|| repo.snapshot_bytes(&self.tip, &file.path));
+        [before, after]
+    }
+}

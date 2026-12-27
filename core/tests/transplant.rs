@@ -1,7 +1,7 @@
 use luxogit_core::{
     ChangeSide::Unstaged,
     Repository, Revision,
-    Transplant::{CherryPick, Squash},
+    Transplant::{CherryPick, Revert, Squash},
 };
 use std::{fs, path::Path, process::Command};
 
@@ -245,6 +245,115 @@ fn root_pick_uses_the_empty_tree_and_retains_authorship() {
     repo.transplant(&root, &b, CherryPick(None), false).unwrap();
     assert_eq!(git(p, &["show", "-s", "--format=%an"]), "Folio Guest");
     assert_eq!(git(p, &["show", "-s", "--format=%P"]), b.id());
+}
+
+#[test]
+fn revert_merge_requires_mainline_and_previews_the_inverse_patch() {
+    let (dir, _, _, _) = fixture(false);
+    let p = dir.path();
+    git(p, &["merge", "--no-ff", "--no-edit", "feature/share"]);
+    let merge = Revision::Commit(git(p, &["rev-parse", "HEAD"]));
+    fs::write(p.join("later"), "untouched").unwrap();
+    git(p, &["add", "later"]);
+    git(p, &["commit", "-m", "Later"]);
+    let repo = Repository::open(p).unwrap();
+    let dest = Revision::Named(
+        repo.refs
+            .iter()
+            .find(|r| r.short() == "main")
+            .unwrap()
+            .clone(),
+    );
+    assert!(repo.transplant(&merge, &dest, Revert(None), false).is_err());
+    let plan = repo
+        .transplant_preview(&merge, &dest, Revert(Some(1)))
+        .unwrap();
+    assert!(plan.blockers.is_empty(), "{plan:?}");
+    let changes = plan.diff.unwrap().changes(&repo).unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].status, 'D');
+    assert_eq!(changes[0].path, Path::new("share.rs"));
+    repo.transplant(&merge, &dest, Revert(Some(1)), false)
+        .unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD^"]), dest.id());
+    assert!(!p.join("share.rs").exists());
+    assert_eq!(git(p, &["show", "HEAD:later"]), "untouched");
+}
+
+#[test]
+fn revert_root_uses_an_empty_tree_for_the_inverse_patch() {
+    let (dir, _, _, _) = fixture(false);
+    let p = dir.path();
+    git(p, &["switch", "-c", "root-only", "main^"]);
+    let repo = Repository::open(p).unwrap();
+    let dest = Revision::Named(
+        repo.refs
+            .iter()
+            .find(|r| r.short() == "root-only")
+            .unwrap()
+            .clone(),
+    );
+    let source = Revision::Commit(dest.id().to_owned());
+    let plan = repo
+        .transplant_preview(&source, &dest, Revert(None))
+        .unwrap();
+    assert!(plan.blockers.is_empty(), "{plan:?}");
+    assert_eq!(plan.diff.unwrap().changes(&repo).unwrap()[0].status, 'D');
+    repo.transplant(&source, &dest, Revert(None), false)
+        .unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD^"]), dest.id());
+    assert!(!p.join("toolbar").exists());
+}
+
+#[test]
+fn revert_conflict_survives_reopen_and_allows_abort_or_resolution() {
+    let (dir, _, _, b) = fixture(false);
+    let p = dir.path();
+    fs::write(p.join("toolbar"), "Another change\n").unwrap();
+    git(p, &["commit", "-am", "Later change"]);
+    let source = Revision::Commit(b.id().to_owned());
+    let repo = Repository::open(p).unwrap();
+    let dest = Revision::Named(
+        repo.refs
+            .iter()
+            .find(|r| r.short() == "main")
+            .unwrap()
+            .clone(),
+    );
+    for abort in [true, false] {
+        repo.transplant(&source, &dest, Revert(None), false)
+            .unwrap();
+        let reopened = Repository::open(p).unwrap();
+        let changes = reopened.working_changes().unwrap();
+        assert_eq!(changes.transplant, Some(Revert(None)));
+        assert!(changes.merge_message.starts_with("Revert"));
+        let file = Path::new("toolbar");
+        let draft = reopened.resolution(file).unwrap();
+        assert_eq!(draft.operation, "Revert");
+        if abort {
+            reopened.abort_transplant(&changes).unwrap();
+            assert_eq!(git(p, &["rev-parse", "HEAD"]), dest.id());
+            assert_eq!(git(p, &["show", ":toolbar"]), "Another change");
+        } else {
+            reopened.save_resolution(&draft, "Resolved\n").unwrap();
+            reopened
+                .stage_file(&reopened.working_changes().unwrap(), file, Unstaged)
+                .unwrap();
+            reopened
+                .commit_staged(&reopened.working_changes().unwrap(), "Revert Print", "")
+                .unwrap();
+            assert_eq!(git(p, &["show", "HEAD:toolbar"]), "Resolved");
+            assert_eq!(git(p, &["rev-parse", "HEAD^"]), dest.id());
+        }
+        assert!(
+            Repository::open(p)
+                .unwrap()
+                .working_changes()
+                .unwrap()
+                .operations
+                .is_empty()
+        );
+    }
 }
 
 #[test]

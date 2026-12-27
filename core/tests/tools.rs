@@ -1,0 +1,621 @@
+use luxogit_core::{
+    Repository,
+    tools::{self, Access, Action, Flow, Sequence, Target},
+};
+use std::{fs, path::Path, process::Command};
+
+fn git(root: &Path, args: &[&str]) -> String {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{args:?} {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap().trim_end().into()
+}
+fn init(dir: &Path) -> Repository {
+    fs::create_dir(dir).unwrap();
+    fs::write(dir.join("readme"), "hello\n").unwrap();
+    let empty = tools::initialize(dir, "main").unwrap();
+    assert!(empty.head.is_none());
+    assert_eq!(git(dir, &["status", "--short"]), "?? readme");
+    assert!(tools::initialize(dir, "other").is_err());
+    for (key, value) in [
+        ("user.name", "Example"),
+        ("user.email", "tests@example.org"),
+        ("commit.gpgSign", "false"),
+        ("core.autocrlf", "false"),
+    ] {
+        git(dir, &["config", key, value]);
+    }
+    git(
+        dir,
+        &[
+            "config",
+            "core.hooksPath",
+            dir.join(".git/hooks").to_str().unwrap(),
+        ],
+    );
+    change(dir, "readme", "hello");
+    Repository::open(dir).unwrap()
+}
+fn change(dir: &Path, file: &str, content: &str) -> String {
+    fs::write(dir.join(file), format!("{content}\n")).unwrap();
+    git(dir, &["add", "--", file]);
+    git(dir, &["commit", "-m", content]);
+    git(dir, &["rev-parse", "HEAD"])
+}
+fn apply(repo: &Repository, action: Action) -> String {
+    action.review(repo).unwrap().apply(repo).unwrap()
+}
+fn access(remote: &Path) -> Access {
+    Access {
+        name: "origin".into(),
+        endpoint: remote.to_str().unwrap().into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn failed_signer_keeps_the_index_and_an_ephemeral_ssh_identity_can_sign() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let repo = init(&p);
+    git(&p, &["config", "gpg.format", "ssh"]);
+    git(&p, &["config", "gpg.ssh.program", "ssh-keygen"]);
+    fs::write(p.join("readme"), "signed\n").unwrap();
+    git(&p, &["add", "readme"]);
+    let key = tmp.path().join("ephemeral");
+    let action = Action::Sign {
+        key: key.to_str().unwrap().into(),
+        message: "Sign this change".into(),
+    };
+    assert!(action.clone().review(&repo).unwrap().apply(&repo).is_err());
+    assert_eq!(git(&p, &["show", ":readme"]), "signed");
+    assert_eq!(
+        git(&p, &["rev-parse", "HEAD"]),
+        *repo.head.as_ref().unwrap()
+    );
+    let status = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&key)
+        .status();
+    if matches!(&status,Err(e) if e.kind()==std::io::ErrorKind::NotFound) {
+        return;
+    }
+    assert!(status.unwrap().success());
+    let allowed = tmp.path().join("allowed");
+    fs::write(
+        &allowed,
+        format!(
+            "tests@example.org {}",
+            fs::read_to_string(key.with_extension("pub")).unwrap()
+        ),
+    )
+    .unwrap();
+    git(
+        &p,
+        &[
+            "config",
+            "gpg.ssh.allowedSignersFile",
+            allowed.to_str().unwrap(),
+        ],
+    );
+    let receipt = apply(&repo, action);
+    assert!(receipt.contains("Signature status   G"), "{receipt}");
+    assert!(git(&p, &["status", "--short"]).is_empty());
+}
+
+#[test]
+fn git_flow_release_preserves_the_topic_and_updates_both_branches_and_tag() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["branch", "develop"]);
+    let repo = Repository::open(&p).unwrap();
+    let mut flow = Flow {
+        develop: "develop".into(),
+        production: "main".into(),
+        prefix: "release/".into(),
+        name: "1.2".into(),
+        release: true,
+        finish: false,
+    };
+    apply(&repo, Action::Flow(flow.clone()));
+    let tip = change(&p, "notes", "release notes");
+    flow.finish = true;
+    apply(&Repository::open(&p).unwrap(), Action::Flow(flow));
+    for rev in ["main", "develop", "release/1.2", "refs/tags/1.2^{}"] {
+        assert_eq!(git(&p, &["rev-parse", rev]), tip);
+    }
+}
+
+#[test]
+fn lfs_review_preserves_attributes_until_confirmation_and_detects_a_missing_object() {
+    if !Command::new("git")
+        .args(["lfs", "version"])
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let repo = init(&p);
+    let action = Action::External(tools::External::LfsTrack("*.sample".into()));
+    let plan = action.review(&repo).unwrap();
+    assert!(!p.join(".gitattributes").exists());
+    plan.apply(&repo).unwrap();
+    assert!(
+        fs::read_to_string(p.join(".gitattributes"))
+            .unwrap()
+            .contains("*.sample filter=lfs")
+    );
+    let pointer = format!(
+        "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize 100\n",
+        "a".repeat(64)
+    );
+    fs::write(p.join("sample.sample"), pointer).unwrap();
+    git(&p, &["add", ".gitattributes", "sample.sample"]);
+    assert!(
+        tools::lfs_files(&repo)
+            .unwrap()
+            .contains("Missing in standard cache")
+    );
+}
+
+#[test]
+fn submodule_update_reviews_the_gitlink_and_refuses_new_local_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    init(&root);
+    let original = tmp.path().join("child");
+    let base = init(&original).head.unwrap();
+    let tip = change(&original, "readme", "new");
+    git(
+        &root,
+        &[
+            "clone",
+            "-q",
+            "--no-hardlinks",
+            original.to_str().unwrap(),
+            "lib",
+        ],
+    );
+    let child = root.join("lib");
+    let url = "https://example.invalid/fixture/lib.git";
+    git(&child, &["remote", "set-url", "origin", url]);
+    fs::write(
+        root.join(".gitmodules"),
+        format!("[submodule \"lib\"]\n\tpath = lib\n\turl = {url}\n"),
+    )
+    .unwrap();
+    git(&root, &["add", ".gitmodules", "lib"]);
+    git(&root, &["commit", "-m", "Add library"]);
+    git(&child, &["switch", "--detach", &base]);
+    let repo = Repository::open(&root).unwrap();
+    let action = Action::External(tools::External::Submodule("lib".into()));
+    let plan = action.clone().review(&repo).unwrap();
+    assert!(plan.summary().contains(&tip) && plan.summary().contains(&base));
+    fs::write(child.join("readme"), "draft").unwrap();
+    assert!(plan.apply(&repo).is_err());
+    assert_eq!(fs::read_to_string(child.join("readme")).unwrap(), "draft");
+    git(&child, &["restore", "readme"]);
+    apply(&repo, action);
+    assert_eq!(git(&child, &["rev-parse", "HEAD"]), tip);
+}
+
+#[test]
+fn external_tools_receive_copies_and_merge_requires_an_unchanged_conflict() {
+    let tmp = tempfile::tempdir().unwrap();
+    // A real process exercises the argument order and the lifetime of the
+    // temporary files on both Windows and Unix without an installed GUI.
+    let source = tmp.path().join("editor.rs");
+    let program = tmp
+        .path()
+        .join(format!("test editor{}", std::env::consts::EXE_SUFFIX));
+    fs::write(
+        &source,
+        r#"
+        use std::{env, fs};
+        fn main() {
+            let args: Vec<_> = env::args_os().skip(1).collect();
+            let read = |i: usize| fs::read_to_string(&args[i]).unwrap();
+            if args.len() == 2 {
+                assert_eq!((read(0), read(1)), ("hello\n".into(), "ours\n".into()));
+                fs::write(&args[1], "on a copy").unwrap();
+            } else {
+                assert_eq!(read(0), "hello\n");
+                assert_eq!(read(1), "ours\n");
+                assert_eq!(read(2), "theirs\n");
+                assert!(read(3).contains("<<<<<<<"));
+                fs::write(&args[3], "resolved\n").unwrap();
+            }
+        }"#,
+    )
+    .unwrap();
+    assert!(
+        Command::new("rustc")
+            .arg(&source)
+            .arg("-o")
+            .arg(&program)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "incoming"]);
+    change(&p, "readme", "theirs");
+    git(&p, &["switch", "main"]);
+    change(&p, "readme", "ours");
+    let repo = Repository::open(&p).unwrap();
+    let result = apply(
+        &repo,
+        Action::External(tools::External::Diff {
+            program: program.clone(),
+            file: "readme".into(),
+            old: "HEAD^".into(),
+            new: "HEAD".into(),
+        }),
+    );
+    assert!(result.ends_with('0'), "{result}");
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "ours\n");
+    let merge = Command::new("git")
+        .current_dir(&p)
+        .args(["-c", "rerere.enabled=false", "merge", "incoming"])
+        .output()
+        .unwrap();
+    assert_eq!(merge.status.code(), Some(1));
+    let conflict = p.join("readme");
+    let original = fs::read(&conflict).unwrap();
+    let stages = git(&p, &["ls-files", "-u"]);
+    let open = || tools::MergeResult::open(&repo, &program, Path::new("readme")).unwrap();
+    let preview = open();
+    assert_eq!(preview.text, "resolved\n");
+    drop(preview);
+    assert_eq!(fs::read(&conflict).unwrap(), original);
+    let stale = open();
+    fs::write(&conflict, "another editor\n").unwrap();
+    assert!(stale.save(&repo).is_err());
+    assert_eq!(fs::read_to_string(&conflict).unwrap(), "another editor\n");
+    fs::write(&conflict, original).unwrap();
+    open().save(&repo).unwrap();
+    assert_eq!(fs::read_to_string(&conflict).unwrap(), "resolved\n");
+    assert_eq!(git(&p, &["ls-files", "-u"]), stages);
+}
+
+#[test]
+fn custom_program_uses_the_worktree_and_reports_its_status() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = init(&tmp.path().join("repo"));
+    let action = tools::External::Custom {
+        name: "Test list".into(),
+        program: std::env::current_exe().unwrap(),
+        args: vec!["--list".into()],
+    };
+    let plan = Action::External(action).review(&repo).unwrap();
+    assert!(plan.summary().contains(&repo.root.display().to_string()));
+    assert!(
+        plan.apply(&repo)
+            .unwrap()
+            .contains("custom_program_uses_the_worktree")
+    );
+}
+
+#[test]
+fn init_identity_remote_and_tag_lifecycle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let repo = init(&p);
+    let server = tmp.path().join("server");
+    git(
+        tmp.path(),
+        &["init", "--bare", "-b", "main", server.to_str().unwrap()],
+    );
+    let access = access(&server);
+    apply(
+        &repo,
+        Action::Identity(Some(("Folio".into(), "folio@example.org".into()))),
+    );
+    assert!(tools::identity(&repo).unwrap().contains("Folio"));
+    apply(
+        &repo,
+        Action::AddRemote("local".into(), access.endpoint.clone()),
+    );
+    apply(&repo, Action::RenameRemote("local".into(), "origin".into()));
+    apply(
+        &repo,
+        Action::EditRemote("origin".into(), access.endpoint.clone()),
+    );
+    for (name, msg) in [("snapshot", ""), ("v1", "First release")] {
+        apply(
+            &repo,
+            Action::Tag {
+                name: name.into(),
+                commit: "HEAD".into(),
+                message: msg.into(),
+            },
+        );
+        assert_eq!(
+            git(&p, &["cat-file", "-t", name]),
+            if msg.is_empty() { "commit" } else { "tag" }
+        );
+    }
+    let publish = |target| Action::Publish {
+        access: access.clone(),
+        target,
+    };
+    apply(&repo, publish(Target::PushTag("v1".into())));
+    apply(&repo, Action::DeleteTag("v1".into()));
+    assert_eq!(git(&server, &["tag"]), "v1");
+    apply(&repo, publish(Target::DeleteTag("v1".into())));
+    assert_eq!(git(&server, &["tag"]), "");
+    assert_eq!(git(&p, &["tag"]), "snapshot");
+    apply(&repo, Action::RemoveRemote("origin".into()));
+    assert!(git(&p, &["remote"]).is_empty());
+    apply(&repo, Action::Identity(None));
+    assert!(
+        !tools::identity(&repo)
+            .unwrap()
+            .contains("folio@example.org")
+    );
+}
+#[test]
+fn lease_stays_pinned_even_after_a_fetch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let repo = init(&p);
+    let server = tmp.path().join("server");
+    git(
+        tmp.path(),
+        &["init", "--bare", "-b", "main", server.to_str().unwrap()],
+    );
+    let access = access(&server);
+    apply(
+        &repo,
+        Action::AddRemote("origin".into(), access.endpoint.clone()),
+    );
+    git(&p, &["switch", "-c", "other"]);
+    let old = change(&p, "remote", "first");
+    git(&p, &["push", "origin", "HEAD:main"]);
+    git(&p, &["switch", "main"]);
+    let action = Action::Publish {
+        access,
+        target: Target::ForceBranch("main".into()),
+    };
+    let plan = action.clone().review(&repo).unwrap();
+    assert!(plan.summary().contains(&old));
+    git(&p, &["switch", "other"]);
+    let competing = change(&p, "remote", "second");
+    git(&p, &["push", "origin", "HEAD:main"]);
+    git(&p, &["switch", "main"]);
+    git(&p, &["fetch", "origin"]);
+    assert!(plan.apply(&repo).is_err());
+    assert_eq!(git(&server, &["rev-parse", "main"]), competing);
+    apply(&repo, action);
+    assert_eq!(git(&server, &["rev-parse", "main"]), repo.head.unwrap());
+}
+
+#[test]
+fn linked_worktree_refuses_dirty_removal_and_patch_rechecks_bytes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let repo = init(&p);
+    let other = tmp.path().join("second checkout");
+    git(&p, &["branch", "topic"]);
+    apply(
+        &repo,
+        Action::AddWorktree {
+            path: other.clone(),
+            branch: "topic".into(),
+        },
+    );
+    let target = Repository::open(&other).unwrap();
+    let remove = Action::RemoveWorktree(other.clone());
+    let deletion = remove.clone().review(&repo).unwrap();
+    fs::write(p.join("readme"), "modified\n").unwrap();
+    git(&p, &["add", "readme"]);
+    let patch = tmp.path().join("sample.patch");
+    apply(
+        &repo,
+        Action::Export {
+            path: patch.clone(),
+            file: "readme".into(),
+            commit: None,
+        },
+    );
+    let import = Action::Apply(patch.clone());
+    let plan = import.clone().review(&target).unwrap();
+    let original = fs::read(&patch).unwrap();
+    fs::write(&patch, "invalid").unwrap();
+    assert!(plan.apply(&target).is_err());
+    fs::write(&patch, original).unwrap();
+    apply(&target, import.clone());
+    assert_eq!(
+        fs::read_to_string(other.join("readme")).unwrap(),
+        "modified\n"
+    );
+    assert!(import.review(&target).is_err());
+    assert!(deletion.apply(&repo).is_err());
+    git(&other, &["restore", "readme"]);
+    apply(&repo, remove);
+    assert!(!other.exists());
+}
+
+#[test]
+fn interactive_reorder_fixup_and_drop_only_the_reviewed_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    let a = change(&p, "a", "one");
+    let b = change(&p, "b", "two");
+    let c = change(&p, "c", "three");
+    let repo = Repository::open(&p).unwrap();
+    let action = |todo| {
+        Action::Sequence(Sequence::Interactive {
+            base: base.clone(),
+            todo,
+        })
+    };
+    assert!(
+        action(format!("pick {a}\nexec {b}\ndrop {c}"))
+            .review(&repo)
+            .is_err()
+    );
+    let result = apply(&repo, action(format!("pick {b}\nfixup {a}\ndrop {c}")));
+    assert_eq!(git(&p, &["log", "--format=%s"]), "two\nhello", "{result}");
+    assert!(p.join("a").exists() && p.join("b").exists() && !p.join("c").exists());
+}
+
+#[test]
+fn reword_stop_can_amend_and_continue_or_abort() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    let a = change(&p, "a", "one");
+    let b = change(&p, "b", "two");
+    for abort in [true, false] {
+        let repo = Repository::open(&p).unwrap();
+        let pause = apply(
+            &repo,
+            Action::Sequence(Sequence::Interactive {
+                base: base.clone(),
+                todo: format!("reword {a}\npick {b}"),
+            }),
+        );
+        assert!(pause.contains("Paused"), "{pause}");
+        if !abort {
+            apply(
+                &Repository::open(&p).unwrap(),
+                Action::Sequence(Sequence::AmendStop("updated".into())),
+            );
+        }
+        apply(
+            &Repository::open(&p).unwrap(),
+            Action::Sequence(Sequence::Resume {
+                rebase: true,
+                abort,
+            }),
+        );
+        if abort {
+            assert_eq!(git(&p, &["rev-parse", "HEAD"]), b);
+        }
+    }
+    assert_eq!(git(&p, &["log", "--format=%s"]), "two\nupdated\nhello");
+}
+
+#[test]
+fn cherry_pick_sequence_stops_on_second_and_can_abort_or_continue() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "topic"]);
+    let a = change(&p, "a", "first");
+    let b = change(&p, "readme", "conflicting");
+    let c = change(&p, "c", "last");
+    git(&p, &["switch", "main"]);
+    let initial = change(&p, "readme", "ours");
+    for abort in [true, false] {
+        let repo = Repository::open(&p).unwrap();
+        let result = apply(
+            &repo,
+            Action::Sequence(Sequence::CherryPick(vec![a.clone(), b.clone(), c.clone()])),
+        );
+        assert!(
+            result.contains("first") && result.contains("Paused"),
+            "{result}"
+        );
+        if !abort {
+            let paused = Repository::open(&p).unwrap();
+            let path = Path::new("readme");
+            let editor = paused.resolution(path).unwrap();
+            paused.save_resolution(&editor, "resolved\n").unwrap();
+            paused
+                .stage_file(
+                    &paused.working_changes().unwrap(),
+                    path,
+                    luxogit_core::ChangeSide::Unstaged,
+                )
+                .unwrap();
+        }
+        apply(
+            &Repository::open(&p).unwrap(),
+            Action::Sequence(Sequence::Resume {
+                rebase: false,
+                abort,
+            }),
+        );
+        if abort {
+            assert_eq!(git(&p, &["rev-parse", "HEAD"]), initial);
+        }
+    }
+    assert!(p.join("a").exists() && p.join("c").exists());
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "resolved\n");
+}
+
+#[test]
+fn bisect_preserves_ignored_files_even_when_only_a_middle_revision_tracks_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let good = init(&p).head.unwrap();
+    change(&p, "generated", "tracked temporarily");
+    git(&p, &["rm", "generated"]);
+    git(&p, &["commit", "-m", "last"]);
+    fs::create_dir_all(p.join(".git/info")).unwrap();
+    fs::write(p.join(".git/info/exclude"), "generated\n").unwrap();
+    fs::write(p.join("generated"), "keep me").unwrap();
+    let repo = Repository::open(&p).unwrap();
+    let action = Action::Sequence(Sequence::BisectStart {
+        good,
+        bad: "HEAD".into(),
+    });
+    assert!(action.review(&repo).is_err());
+    assert_eq!(fs::read_to_string(p.join("generated")).unwrap(), "keep me");
+    assert!(!p.join(".git/BISECT_LOG").exists());
+}
+
+#[test]
+fn flow_preview_and_bisect_return_to_the_selected_branch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let repo = init(&p);
+    let base = repo.head.clone().unwrap();
+    let mut flow = Flow {
+        develop: "main".into(),
+        production: "".into(),
+        prefix: "feature/".into(),
+        name: "docs".into(),
+        release: false,
+        finish: false,
+    };
+    apply(&repo, Action::Flow(flow.clone()));
+    change(&p, "a", "first");
+    let tip = change(&p, "b", "last");
+    flow.finish = true;
+    apply(&Repository::open(&p).unwrap(), Action::Flow(flow));
+    let current = Repository::open(&p).unwrap();
+    assert_eq!(current.head.as_ref(), Some(&tip));
+    apply(
+        &current,
+        Action::Sequence(Sequence::BisectStart {
+            good: base,
+            bad: tip.clone(),
+        }),
+    );
+    let result = apply(
+        &Repository::open(&p).unwrap(),
+        Action::Sequence(Sequence::Good),
+    );
+    assert!(result.contains(&tip), "{result}");
+    apply(
+        &Repository::open(&p).unwrap(),
+        Action::Sequence(Sequence::Reset),
+    );
+    assert_eq!(git(&p, &["branch", "--show-current"]), "main");
+}

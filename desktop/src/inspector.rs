@@ -1,3 +1,6 @@
+mod browse;
+pub(crate) use browse::Browser;
+mod images;
 mod list;
 mod message;
 mod patch;
@@ -41,7 +44,7 @@ impl<T: Send + 'static> Read<T> {
 #[serde(default)]
 pub(super) struct Inspection {
     parent: usize,
-    file: Option<(PathBuf, [f32; 2])>,
+    pub(super) file: Option<(PathBuf, [f32; 2])>,
     filter: String,
     status: Option<char>,
 }
@@ -53,6 +56,7 @@ pub struct Inspector {
     view: FileView,
     menu: Option<(Id, Pos2)>,
     jump: Option<String>,
+    browse: bool,
 }
 
 pub struct FileView {
@@ -121,6 +125,7 @@ impl Inspector {
             },
             menu: None,
             jump: None,
+            browse: false,
         }
     }
 
@@ -211,7 +216,7 @@ impl Inspector {
             {
                 action = Some(View::Details);
             }
-            if !expanded {
+            if !expanded && row.width() >= 320. {
                 ui.colored_label(MUTED, "Commit");
             }
             let current = commit.id.as_str();
@@ -227,6 +232,15 @@ impl Inspector {
             }
             if icons::button(ui, "Copy", "Copy full commit ID", false).clicked() {
                 ui.ctx().copy_text(current.to_owned());
+            }
+            let hint = "Browse this snapshot, follow a file’s history or see line blame";
+            let browse = if ui.available_width() >= 145. {
+                ui.button("Browse").on_hover_text(hint)
+            } else {
+                icons::button(ui, "Folder", hint, false)
+            };
+            if browse.clicked() {
+                self.browse = true;
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if icons::button(ui, "Close", "Hide details   Esc", false).clicked() {

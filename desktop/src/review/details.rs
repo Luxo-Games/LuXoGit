@@ -103,7 +103,8 @@ pub(super) fn button(ui: &mut Ui, pair: &Pair, mode: Mode, data: &Read<Content>)
                         }
                     }
                     for (next, label) in [(Mode::Merge, "Merge"), (Mode::Rebase, "Rebase")] {
-                        if mode != Mode::CherryPick && !pair.supports(next) {
+                        if !matches!(mode, Mode::CherryPick | Mode::Revert) && !pair.supports(next)
+                        {
                             warning(ui, format!("{label} unavailable. {}", unavailable(next)));
                         }
                     }

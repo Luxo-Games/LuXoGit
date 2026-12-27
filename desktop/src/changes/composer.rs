@@ -17,6 +17,7 @@ fn label(session: &Session, status: &WorkingChanges) -> String {
     match status.transplant {
         Some(luxogit_core::Transplant::Squash) => "Create squash commit",
         Some(luxogit_core::Transplant::CherryPick(_)) => "Continue cherry-pick",
+        Some(luxogit_core::Transplant::Revert(_)) => "Continue revert",
         None => "Finish merge",
     }
     .into()

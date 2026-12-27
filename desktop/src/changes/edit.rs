@@ -1,0 +1,632 @@
+//! Reviews shared by the graph and Changes. A switch of mode, message or
+//! staged scope invalidates the proposed result before enabling confirmation.
+use super::*;
+use crate::{
+    branches::{Branches, Mode, Pair},
+    inspector::Read,
+    review::ReviewView,
+};
+use luxogit_core::{Amendment, IgnoreReview, ResetMode, Revision, TipEdit, TipReview};
+
+pub enum Action {
+    Discard(Arc<WorkingDiff>, Option<StageSelection>),
+    Delete(Arc<WorkingDiff>),
+    Ignore(Arc<IgnoreReview>, String),
+    Untrack(Arc<WorkingChanges>, PathBuf),
+    Reset(Arc<TipReview>),
+    Amend(Arc<TipReview>, Arc<Amendment>),
+}
+
+impl Action {
+    pub(super) fn label(&self) -> &'static str {
+        match self {
+            Self::Discard(..) => "Restoring from the index…",
+            Self::Delete(_) => "Deleting untracked file…",
+            Self::Ignore(..) => "Updating .gitignore…",
+            Self::Untrack(..) => "Stopping tracking…",
+            Self::Reset(review) if review.edit == TipEdit::Undo => "Undoing last commit…",
+            Self::Reset(_) => "Resetting branch…",
+            Self::Amend(..) => "Amending commit…",
+        }
+    }
+
+    pub(super) fn perform(&self, repo: &Repository) -> io::Result<()> {
+        match self {
+            Self::Discard(view, selection) => repo.discard(view, *selection),
+            Self::Delete(view) => repo.delete_untracked(view),
+            Self::Ignore(review, rule) => repo.add_ignore_rule(review, rule),
+            Self::Untrack(snapshot, path) => repo.stop_tracking(snapshot, path),
+            Self::Reset(review) => repo.reset_tip(review),
+            Self::Amend(review, proposal) => repo.amend_tip(review, proposal),
+        }
+    }
+
+    pub(super) fn apply(self, session: &mut Session) {
+        let changes = &mut session.changes;
+        let note = match self {
+            Self::Discard(view, _) => {
+                format!("Discarded unstaged edits in {}", view.path.display())
+            }
+            Self::Delete(view) => format!("Deleted untracked file {}", view.path.display()),
+            Self::Ignore(_, rule) => format!("Added {rule} to .gitignore"),
+            Self::Untrack(_, path) => {
+                format!("Staged removal of {} · File kept on disk", path.display())
+            }
+            Self::Reset(review) if review.edit == TipEdit::Undo => {
+                changes.clear_file();
+                changes.open = true;
+                changes.filter.clear();
+                let mut lines = review.message.lines();
+                let summary = lines.next().unwrap_or_default().into();
+                let description = lines.collect::<Vec<_>>().join("\n").trim().to_owned();
+                // Preserve any pending draft separately. The next ordinary
+                // commit will restore it, just as when finishing a merge.
+                changes.paused_message = std::mem::take(&mut changes.message);
+                changes.message = CommitMessage {
+                    summary,
+                    description,
+                    edited: true,
+                    refocus: true,
+                    ..Default::default()
+                };
+                session.sync.reset_commit();
+                format!("Undid {} · Changes staged", &review.old[..8])
+            }
+            Self::Reset(review) => {
+                changes.clear_file();
+                session.sync.reset_commit();
+                format!(
+                    "Reset {} → {}",
+                    &review.old[..8],
+                    &review.destination().unwrap()[..8]
+                )
+            }
+            Self::Amend(review, proposal) => {
+                changes.clear_file();
+                session.sync.reset_commit();
+                format!("Amended {} → {}", &review.old[..8], &proposal.id()[..8])
+            }
+        };
+        session.branches.receipt = Some(note);
+    }
+}
+
+enum Form {
+    Discard(Arc<WorkingDiff>, Option<StageSelection>),
+    Ignore {
+        review: Read<Arc<IgnoreReview>>,
+        path: Option<PathBuf>,
+        pattern: String,
+    },
+    Untrack(Arc<WorkingChanges>, Option<PathBuf>, String),
+    Tip(Box<TipForm>),
+}
+
+struct TipForm {
+    edit: TipEdit,
+    review: Read<Arc<TipReview>>,
+    message: Option<String>,
+    staged: bool,
+    amendment: Option<Read<Arc<Amendment>>>,
+}
+
+pub struct EditReview {
+    form: Form,
+    confirmed: bool,
+}
+
+enum Outcome {
+    Apply(Action),
+    Revert(String),
+}
+
+impl EditReview {
+    fn new(form: Form) -> Self {
+        Self {
+            form,
+            confirmed: false,
+        }
+    }
+
+    pub fn tip(ctx: &Context, repo: &Arc<Repository>, edit: TipEdit) -> Self {
+        let review = load_tip(ctx, repo, edit.clone());
+        Self::new(Form::Tip(Box::new(TipForm {
+            edit,
+            review,
+            message: None,
+            staged: false,
+            amendment: None,
+        })))
+    }
+
+    pub(super) fn discard(diff: Arc<WorkingDiff>, selection: Option<StageSelection>) -> Self {
+        Self::new(Form::Discard(diff, selection))
+    }
+
+    fn ignore(
+        ctx: &Context,
+        repo: &Arc<Repository>,
+        snapshot: Arc<WorkingChanges>,
+        path: Option<PathBuf>,
+    ) -> Self {
+        let repo = repo.clone();
+        let pattern = path
+            .as_deref()
+            .and_then(|p| IgnoreReview::literal(p, false).ok())
+            .unwrap_or_default();
+        let review = Read::Loading(Job::spawn(ctx, move || {
+            repo.ignore_review(&snapshot).map(Arc::new)
+        }));
+        Self::new(Form::Ignore {
+            review,
+            path,
+            pattern,
+        })
+    }
+
+    fn show(&mut self, ui: &mut Ui, repo: &Arc<Repository>) -> Option<Outcome> {
+        match &mut self.form {
+            Form::Discard(diff, selection) => {
+                let untracked = diff.untracked();
+                let label = match selection {
+                    _ if untracked => "Delete untracked file",
+                    Some(StageSelection::Hunk(_)) => "Discard hunk",
+                    Some(StageSelection::Line(_)) => "Discard line",
+                    None => "Discard unstaged changes",
+                };
+                ui.heading(format!("{label}?"));
+                ui.monospace(diff.path.display().to_string());
+                if untracked {
+                    ui.colored_label(CORAL, "This permanently deletes the file from disk. Git has no staged copy to restore.");
+                    ui.checkbox(
+                        &mut self.confirmed,
+                        "Delete this untracked file permanently",
+                    );
+                } else {
+                    ui.label(
+                        "Restore the selected changes from the index. Staged content stays intact.",
+                    );
+                }
+                let index = match selection {
+                    Some(StageSelection::Line(i) | StageSelection::Hunk(i)) => *i,
+                    None => 0,
+                };
+                let limit = match selection {
+                    Some(StageSelection::Line(_)) => 1,
+                    Some(StageSelection::Hunk(_)) => diff
+                        .lines
+                        .iter()
+                        .skip(index + 1)
+                        .position(|l| matches!(l.selection, Some(StageSelection::Hunk(_))))
+                        .map_or(diff.lines.len() - index, |i| i + 1),
+                    None => diff.lines.len(),
+                };
+                if let Some(note) = &diff.notice {
+                    ui.label(note);
+                }
+                ScrollArea::both()
+                    .max_height(190.)
+                    .show_rows(ui, 18., limit, |ui, rows| {
+                        for i in rows {
+                            let text = &diff.lines[index + i].text;
+                            let ink = if text.starts_with('+') {
+                                GREEN
+                            } else if text.starts_with('-') {
+                                CORAL
+                            } else {
+                                TEXT
+                            };
+                            ui.label(RichText::new(text).monospace().color(ink));
+                        }
+                    });
+                confirm(ui, label, !untracked || self.confirmed).then(|| {
+                    Outcome::Apply(if untracked {
+                        Action::Delete(diff.clone())
+                    } else {
+                        Action::Discard(diff.clone(), *selection)
+                    })
+                })
+            }
+            Form::Ignore {
+                review,
+                path,
+                pattern,
+            } => {
+                ui.heading("Add a rule to .gitignore");
+                if let Some(path) = path {
+                    ui.horizontal_wrapped(|ui| {
+                        if let Ok(rule) = IgnoreReview::literal(path, false)
+                            && ui.button("This file").clicked()
+                        {
+                            *pattern = rule;
+                        }
+                        if let Some(folder) = path.parent()
+                            && let Ok(rule) = IgnoreReview::literal(folder, true)
+                            && ui.button("Containing folder").clicked()
+                        {
+                            *pattern = rule;
+                        }
+                    });
+                }
+                ui.label("Rule appended to the root .gitignore");
+                ui.add(
+                    TextEdit::singleline(pattern)
+                        .desired_width(f32::INFINITY)
+                        .hint_text("*.tmp"),
+                );
+                ui.colored_label(
+                    MUTED,
+                    "Tracked files stay tracked. Use Stop tracking separately to stage removal.",
+                );
+                let ready = review.show(ui)?;
+                confirm(
+                    ui,
+                    "Add rule",
+                    !pattern.trim().is_empty() && !pattern.starts_with('#'),
+                )
+                .then(|| Outcome::Apply(Action::Ignore(ready.clone(), pattern.clone())))
+            }
+            Form::Untrack(snapshot, selected, input) => {
+                ui.heading("Stop tracking this file?");
+                let path = if let Some(path) = selected {
+                    ui.monospace(path.display().to_string());
+                    path.clone()
+                } else {
+                    ui.label("File path relative to the repository root");
+                    ui.add(
+                        TextEdit::singleline(input)
+                            .desired_width(f32::INFINITY)
+                            .hint_text("config/local.toml"),
+                    );
+                    PathBuf::from(input.as_str())
+                };
+                ui.label("Stage its removal from the repository and keep the working file on disk. A matching ignore rule will then take effect.");
+                confirm(ui, "Stop tracking", !path.as_os_str().is_empty())
+                    .then(|| Outcome::Apply(Action::Untrack(snapshot.clone(), path)))
+            }
+            Form::Tip(form) => form.show(ui, repo, &mut self.confirmed),
+        }
+    }
+}
+
+fn confirm(ui: &mut Ui, label: &str, enabled: bool) -> bool {
+    ui.add_space(6.);
+    ui.add_enabled(enabled, Button::new(RichText::new(label).strong()))
+        .clicked()
+}
+
+fn load_tip(ctx: &Context, repo: &Arc<Repository>, edit: TipEdit) -> Read<Arc<TipReview>> {
+    let repo = repo.clone();
+    Read::Loading(Job::spawn(ctx, move || repo.review_tip(edit).map(Arc::new)))
+}
+
+impl TipForm {
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        repo: &Arc<Repository>,
+        confirmed: &mut bool,
+    ) -> Option<Outcome> {
+        let label = match self.edit {
+            TipEdit::Amend => "Amend commit",
+            TipEdit::Undo => "Undo last commit",
+            TipEdit::Reset(_, _) => "Reset to commit",
+        };
+        ui.heading(format!("Review · {label}"));
+        ui.colored_label(
+            TEAL,
+            repo.branch
+                .as_deref()
+                .unwrap_or_default()
+                .trim_start_matches("refs/heads/"),
+        );
+        if let TipEdit::Reset(mode, _) = &mut self.edit {
+            let previous = *mode;
+            ui.horizontal_wrapped(|ui| {
+                ui.selectable_value(mode, ResetMode::Soft, "Soft");
+                ui.selectable_value(mode, ResetMode::Mixed, "Mixed");
+                ui.selectable_value(mode, ResetMode::Hard, "Hard");
+            });
+            ui.label(match mode {
+                ResetMode::Soft => "Move the branch. Keep the index and working files.",
+                ResetMode::Mixed => "Move the branch and replace the index. Keep working files.",
+                ResetMode::Hard => "Move the branch and replace both the index and working files.",
+            });
+            if previous != *mode {
+                *confirmed = false;
+                self.review = load_tip(ui.ctx(), repo, self.edit.clone());
+            }
+        }
+        let review = self.review.show(ui)?;
+        ui.monospace(format!("Current    {}", review.old));
+        if let Some(id) = review.destination() {
+            ui.monospace(format!("Proposed   {id}"));
+        }
+        if review.published > 0 {
+            let count = review.published;
+            let text = if count == 1 {
+                "One displaced commit is on a remote-tracking branch.".to_owned()
+            } else {
+                format!("{count} displaced commits are on remote-tracking branches.")
+            };
+            ui.colored_label(
+                AMBER,
+                format!("{text} Rewriting can disrupt collaborators."),
+            );
+            if ui.button("Review a revert of the current tip…").clicked() {
+                return Some(Outcome::Revert(review.old.clone()));
+            }
+        } else {
+            ui.colored_label(
+                MUTED,
+                "No displaced commits found on local remote-tracking refs.",
+            );
+        }
+        if let Some(reason) = &review.blocked {
+            ui.colored_label(AMBER, reason);
+            return None;
+        }
+        let hard = matches!(review.edit, TipEdit::Reset(ResetMode::Hard, _));
+        let staged_count = review.files().iter().filter(|f| f.staged.is_some()).count();
+        if self.edit == TipEdit::Undo {
+            ui.label("The patch returns to the index and the message to the composer.");
+            ui.monospace(&review.message);
+        } else if self.edit == TipEdit::Amend {
+            ui.label("Keep the original author and parents. Unstaged edits stay on disk.");
+            let text = self.message.get_or_insert_with(|| review.message.clone());
+            if ui
+                .add(
+                    TextEdit::multiline(text)
+                        .desired_rows(4)
+                        .desired_width(f32::INFINITY),
+                )
+                .changed()
+                || staged_count > 0
+                    && ui
+                        .checkbox(
+                            &mut self.staged,
+                            format!("Include {staged_count} staged file(s)"),
+                        )
+                        .changed()
+            {
+                self.amendment = None;
+                *confirmed = false;
+            }
+        }
+        if hard || self.staged || matches!(self.edit, TipEdit::Reset(ResetMode::Mixed, _)) {
+            ui.separator();
+            ui.strong(if hard {
+                "Working changes and obstructions at risk"
+            } else {
+                "Staged paths"
+            });
+            for file in review.files() {
+                let unstaged = hard && file.unstaged.is_some_and(|s| s != '?');
+                if file.staged.is_some() || unstaged {
+                    let state = match (file.staged.is_some(), unstaged) {
+                        (true, true) => "Staged and unstaged",
+                        (true, false) => "Staged",
+                        _ => "Unstaged",
+                    };
+                    ui.label(format!("{state}   {}", file.path.display()));
+                }
+            }
+            for item in &review.obstructions {
+                ui.colored_label(CORAL, format!("Untracked obstruction   {}", item.display()));
+            }
+        }
+        let proposal = if let Some(message) = &self.message {
+            if ui
+                .add_enabled(
+                    !message.trim().is_empty(),
+                    Button::new("Preview replacement"),
+                )
+                .clicked()
+            {
+                let repo = repo.clone();
+                let current = review.clone();
+                let text = message.clone();
+                let staged = self.staged;
+                *confirmed = false;
+                self.amendment = Some(Read::Loading(Job::spawn(ui.ctx(), move || {
+                    repo.plan_amendment(&current, &text, staged).map(Arc::new)
+                })));
+            }
+            let proposal = self.amendment.as_mut()?.show(ui)?;
+            ui.monospace(format!("Proposed   {}", proposal.id()));
+            Some(proposal.clone())
+        } else {
+            None
+        };
+        let needs_ack = hard || review.published > 0;
+        if needs_ack {
+            ui.checkbox(
+                confirmed,
+                if hard {
+                    "I understand these edits and obstructions may be lost."
+                } else {
+                    "I understand this rewrites published history."
+                },
+            );
+        }
+        confirm(ui, label, !needs_ack || *confirmed).then(|| {
+            Outcome::Apply(match proposal {
+                Some(proposal) => Action::Amend(review.clone(), proposal),
+                None => Action::Reset(review.clone()),
+            })
+        })
+    }
+}
+
+impl Branches {
+    pub fn review_revert(&mut self, ctx: &Context, repo: &Arc<Repository>, id: &str) {
+        if let Some(branch) = repo
+            .refs
+            .iter()
+            .find(|r| Some(&r.name) == repo.branch.as_ref())
+        {
+            let pair = Pair {
+                source: Revision::Commit(id.into()),
+                target: Revision::Named(branch.clone()),
+            };
+            self.review = Some(ReviewView::new(ctx, repo, pair, Mode::Revert));
+        }
+    }
+
+    pub fn edit_overlay(&mut self, ctx: &Context, repo: &Arc<Repository>) {
+        let Some(mut review) = self.edit.take() else {
+            return;
+        };
+        let response = Modal::new(Id::new(("changes review", &repo.root))).show(ctx, |ui| {
+            ui.set_width((ctx.content_rect().width() - 62.).clamp(210., 525.));
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    ui.close();
+                }
+                let path = repo.root.display().to_string();
+                ui.add(Label::new(RichText::new(&path).small().color(MUTED)).truncate())
+                    .on_hover_text(path);
+            });
+            ui.separator();
+            // Reserve enough room for async review details after the spinner.
+            let height = (ctx.content_rect().height() - 126.).max(95.);
+            ScrollArea::vertical()
+                .max_height(height)
+                .min_scrolled_height(height)
+                .show(ui, |ui| review.show(ui, repo))
+                .inner
+        });
+        if response.should_close() {
+            ctx.request_repaint();
+            return;
+        }
+        match response.inner {
+            None => {
+                self.edit = Some(review);
+                return;
+            }
+            Some(Outcome::Apply(action)) => {
+                self.request = Some(Request::Changes(Box::new(Write::Edit(action))))
+            }
+            Some(Outcome::Revert(id)) => self.review_revert(ctx, repo, &id),
+        }
+        ctx.request_repaint();
+    }
+}
+
+pub(super) fn actions(ui: &mut Ui, session: &mut Session, rect: Rect) {
+    let Some(status) = session.changes.snapshot.clone() else {
+        return;
+    };
+    let hit = panel::outlined(ui, rect, "Actions ▾", TEAL);
+    Popup::from_toggle_button_response(&hit).show(|ui| {
+        ui.set_min_width(180.);
+        if let Some(head) = &session.repo.head
+            && session.repo.branch.is_some()
+        {
+            for (name, action) in [
+                ("Amend commit…", TipEdit::Amend),
+                ("Undo last commit…", TipEdit::Undo),
+            ] {
+                if ui.button(name).clicked() {
+                    session.branches.edit = Some(EditReview::tip(ui.ctx(), &session.repo, action));
+                    ui.close();
+                }
+            }
+            if ui.button("Revert last commit…").clicked() {
+                session
+                    .branches
+                    .review_revert(ui.ctx(), &session.repo, head);
+                ui.close();
+            }
+            ui.separator();
+        }
+        if session.repo.head.is_some() && ui.button("Stop tracking…").clicked() {
+            session.branches.edit = Some(EditReview::new(Form::Untrack(
+                status.clone(),
+                None,
+                String::new(),
+            )));
+            ui.close();
+        }
+        if ui.button("Add ignore pattern…").clicked() {
+            session.branches.edit = Some(EditReview::ignore(ui.ctx(), &session.repo, status, None));
+            ui.close();
+        }
+    });
+}
+
+pub(super) fn file_menu(ui: &mut Ui, session: &mut Session, rect: Rect) {
+    let Some(status) = session.changes.snapshot.clone() else {
+        return;
+    };
+    let c = &mut session.changes;
+    let Some((path, side)) = &c.selection else {
+        return;
+    };
+    let Some(file) = status.files.iter().find(|f| &f.path == path) else {
+        return;
+    };
+    let hit = panel::outlined(
+        ui,
+        rect,
+        if c.discard_mode {
+            "Discard ▾"
+        } else {
+            "File ▾"
+        },
+        if c.discard_mode { CORAL } else { TEAL },
+    );
+    Popup::from_toggle_button_response(&hit).show(|ui| {
+        ui.set_min_width(190.);
+        if let Some(diff) = c.diff.as_ref()
+            && *side == Unstaged
+        {
+            if ui
+                .button(if diff.untracked() {
+                    "Delete untracked file…"
+                } else {
+                    "Discard unstaged file…"
+                })
+                .clicked()
+            {
+                session.branches.edit = Some(EditReview::discard(diff.clone(), None));
+                ui.close();
+            }
+            if !diff.untracked()
+                && !diff.lines.is_empty()
+                && ui
+                    .button(if c.discard_mode {
+                        "Switch to staging"
+                    } else {
+                        "Discard hunks or lines…"
+                    })
+                    .clicked()
+            {
+                c.discard_mode = !c.discard_mode;
+                ui.close();
+            }
+            ui.separator();
+        }
+        if ui.button("Ignore file, folder or pattern…").clicked() {
+            session.branches.edit = Some(EditReview::ignore(
+                ui.ctx(),
+                &session.repo,
+                status.clone(),
+                Some(path.clone()),
+            ));
+            ui.close();
+        }
+        if !matches!(file.staged, Some('A' | 'D'))
+            && !matches!(file.unstaged, Some('?' | 'D'))
+            && ui.button("Stop tracking…").clicked()
+        {
+            session.branches.edit = Some(EditReview::new(Form::Untrack(
+                status.clone(),
+                Some(path.clone()),
+                String::new(),
+            )));
+            ui.close();
+        }
+    });
+}

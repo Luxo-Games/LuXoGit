@@ -1,0 +1,544 @@
+//! Git owns the sequencer. Only a validated list of verbs and full object IDs
+//! reaches the sequence editor, never a free-form command or a commit subject.
+use super::*;
+use crate::{Checkout, Ref, Revision};
+use std::collections::BTreeSet;
+
+#[derive(Clone, Debug)]
+pub enum Sequence {
+    Interactive { base: String, todo: String },
+    CherryPick(Vec<String>),
+    Resume { rebase: bool, abort: bool },
+    AmendStop(String),
+    BisectStart { good: String, bad: String },
+    Good,
+    Bad,
+    Skip,
+    Reset,
+}
+
+const MARKER: &str = "luxogit-sequence";
+
+pub fn todo(repo: &Repository, base: &str) -> Result<String> {
+    repo.check_head()?;
+    let root = &repo.root;
+    let base = commit(root, base)?;
+    let head = repo.head.as_deref().ok_or_else(stale)?;
+    let range = format!("{base}..{head}");
+    if read(root, &["merge-base", &base, head])? != base
+        || !read(root, &["rev-list", "--merges", &range])?.is_empty()
+    {
+        return Err(invalid(
+            "Choose an ancestor with a linear range of commits.",
+        ));
+    }
+    let list = read(
+        root,
+        &[
+            "log",
+            "--no-show-signature",
+            "--no-notes",
+            "--reverse",
+            "--format=pick %H %s",
+            &range,
+            "--",
+        ],
+    )?;
+    if list.is_empty() || list.lines().count() > 256 {
+        return Err(invalid("Select between one and 256 commits."));
+    }
+    Ok(list)
+}
+
+fn plan(original: &str, edited: &str) -> Result<String> {
+    let mut remaining: BTreeSet<_> = original
+        .lines()
+        .filter_map(|line| line.split_ascii_whitespace().nth(1))
+        .collect();
+    let mut data = String::new();
+    let mut prior = false;
+    for line in edited.lines().filter(|l| !l.trim().is_empty()) {
+        let mut words = line.split_ascii_whitespace();
+        let verb = words.next().ok_or_else(stale)?;
+        let id = words.next().ok_or_else(stale)?;
+        if !matches!(
+            verb,
+            "pick" | "edit" | "drop" | "reword" | "squash" | "fixup"
+        ) || !oid(id)
+            || !remaining.remove(id)
+        {
+            return Err(invalid(
+                "Use one supported action per original commit. Keep its full ID exactly once.",
+            ));
+        }
+        if !prior && matches!(verb, "squash" | "fixup") {
+            return Err(invalid("Keep a commit before a squash or fixup."));
+        }
+        prior |= verb != "drop";
+        // A reword is an explicit stop. The message is supplied in the
+        // Amend stopped commit review so it can also be edited after restart.
+        let op = if verb == "reword" { "edit" } else { verb };
+        data.push_str(&format!("{op} {id}\n"));
+    }
+    if !prior || !remaining.is_empty() {
+        return Err(invalid(
+            "Include every original commit, using drop for omissions. Keep at least one.",
+        ));
+    }
+    Ok(data)
+}
+
+fn directory(repo: &Repository, rebase: bool) -> Result<PathBuf> {
+    Ok(
+        git_path(&repo.root, &["--absolute-git-dir"])?.join(if rebase {
+            "rebase-merge"
+        } else {
+            "sequencer"
+        }),
+    )
+}
+
+fn progress(repo: &Repository, rebase: bool) -> Result<String> {
+    let dir = directory(repo, rebase)?;
+    let marker = dir.join(MARKER);
+    if !marker.is_file() {
+        return Err(invalid("No matching LuXoGit sequence is paused."));
+    }
+    let original = fs::read_to_string(marker)?;
+    let left = fs::read_to_string(dir.join(if rebase { "git-rebase-todo" } else { "todo" }))?;
+    for line in left
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        if !matches!(
+            line.split_ascii_whitespace().next(),
+            Some("pick" | "edit" | "drop" | "squash" | "fixup")
+        ) {
+            return Err(invalid(
+                "The sequencer now contains other commands. Review it in Git.",
+            ));
+        }
+    }
+    let start = original
+        .lines()
+        .next()
+        .filter(|id| oid(id))
+        .ok_or_else(stale)?;
+    let completed = read(
+        &repo.root,
+        &[
+            "log",
+            "--format=%h %s",
+            "--reverse",
+            &format!("{start}..HEAD"),
+            "--",
+        ],
+    )?;
+    Ok(format!(
+        "Original tip and plan\n{original}\nCreated since start\n{completed}\nRemaining\n{left}"
+    ))
+}
+
+fn no_local_edits(root: &Path) -> Result<()> {
+    if !read(root, &["status", "--short", "--untracked-files=normal"])?.is_empty() {
+        return Err(invalid(
+            "Save or move local edits before changing the bisect checkout.",
+        ));
+    }
+    Ok(())
+}
+
+// Bisect can visit an intermediate tree whose added paths occur at neither
+// endpoint. Check the entire candidate range before Git chooses the next one.
+fn bisect_paths(root: &Path, head: &str, bad: &str, good: &[&str]) -> Result<()> {
+    if good.is_empty() || !oid(bad) || !good.iter().all(|id| oid(id)) {
+        return Err(invalid("Review the current bisect range in Git."));
+    }
+    if run(git(root).args([
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+        "-z",
+    ]))?
+    .is_empty()
+    {
+        return Ok(());
+    }
+    for tip in good.iter().copied().chain([bad]) {
+        crate::forward::check_ignored(root, head, tip, &mut git(root))?;
+    }
+    let additions = run(git(root)
+        .args([
+            "log",
+            "--full-history",
+            "-m",
+            "--root",
+            "--no-renames",
+            "--no-show-signature",
+            "--no-notes",
+            "--format=",
+            "--diff-filter=A",
+            "--name-only",
+            "-z",
+            bad,
+            "--not",
+        ])
+        .args(good)
+        .arg("--"))?;
+    crate::forward::check_ignored_additions(root, &additions)
+}
+
+impl Sequence {
+    pub(super) fn review(&self, repo: &Repository, state: &mut State) -> Result<String> {
+        use Sequence::*;
+        let root = &repo.root;
+        let head = repo.head.as_deref().ok_or_else(stale)?;
+        match self {
+            Interactive { base, todo: edited } => {
+                clean(repo)?;
+                if repo.branch.is_none() {
+                    return Err(invalid("Check out a branch before rewriting it."));
+                }
+                let original = todo(repo, base)?;
+                let checked = plan(&original, edited)?;
+                let base = commit(root, base)?;
+                state.payload = format!("{base}\n{checked}").into_bytes();
+                let published = read(
+                    root,
+                    &["rev-list", &format!("{base}..{head}"), "--not", "--remotes"],
+                )?;
+                let warning = if published.lines().count() != original.lines().count() {
+                    "Some commits are on remote-tracking branches. Rewriting them may disrupt collaborators.\n"
+                } else {
+                    ""
+                };
+                Ok(format!(
+                    "{warning}Rewrite {head} after {base}\nBefore\n{original}\n\nProposed order\n{edited}\nEdit and reword pause. Use Amend stopped commit, then Continue."
+                ))
+            }
+            CherryPick(ids) => {
+                clean(repo)?;
+                if ids.len() < 2 || ids.len() > 256 {
+                    return Err(invalid("Choose 2–256 commits in replay order."));
+                }
+                let mut summary = format!("Cherry-pick onto {head} in this order\n");
+                let mut seen = BTreeSet::new();
+                for value in ids {
+                    let id = commit(root, value)?;
+                    if !seen.insert(id.clone())
+                        || read(root, &["show", "-s", "--format=%P", &id])?
+                            .split_whitespace()
+                            .count()
+                            > 1
+                    {
+                        return Err(invalid("Choose distinct non-merge commits."));
+                    }
+                    summary.push_str(&read(root, &["show", "-s", "--format=%H %s", &id])?);
+                    summary.push('\n');
+                    state
+                        .payload
+                        .extend_from_slice(format!("{id}\n").as_bytes());
+                }
+                Ok(summary)
+            }
+            Resume { .. } | AmendStop(_) => {
+                let rebase = !matches!(self, Resume { rebase: false, .. });
+                let status = progress(repo, rebase)?;
+                let marker = fs::read_to_string(directory(repo, rebase)?.join(MARKER))?;
+                state.payload = marker.into_bytes();
+                state.changes = Some(repo.working_changes()?);
+                let action = match self {
+                    Resume { abort: true, .. } => {
+                        "Abort and restore the original checkout. Resolution edits and staged changes may be lost.".into()
+                    }
+                    AmendStop(msg) => {
+                        if !directory(repo, true)?.join("amend").is_file() || msg.trim().is_empty() {
+                            return Err(invalid(
+                                "Pause at edit or reword and enter a replacement message.",
+                            ));
+                        }
+                        format!("Amend the stopped commit with staged changes and this message\n{msg}")
+                    }
+                    _ => "Continue with staged resolutions.".into(),
+                };
+                Ok(format!(
+                    "{action}\n{status}\nCurrent paths\n{}",
+                    read(root, &["status", "--short"])?
+                ))
+            }
+            BisectStart { good, bad } => {
+                clean(repo)?;
+                let good = commit(root, good)?;
+                let bad = commit(root, bad)?;
+                if good == bad || read(root, &["merge-base", &good, &bad])? != good {
+                    return Err(invalid(
+                        "Choose an earlier good ancestor and a later bad commit.",
+                    ));
+                }
+                bisect_paths(root, head, &bad, &[&good])?;
+                state.payload = format!("{bad}\n{good}").into_bytes();
+                Ok(format!(
+                    "Start bisect from {head}\nGood   {good}\nBad   {bad}\nGit checks out a candidate for you to test."
+                ))
+            }
+            Good | Bad | Skip | Reset => {
+                no_local_edits(root)?;
+                let log = read(root, &["bisect", "log"])?;
+                let dir = git_path(root, &["--absolute-git-dir"])?;
+                let start = fs::read_to_string(dir.join("BISECT_START"))?;
+                let initial = commit(root, start.trim_end())?;
+                if matches!(self, Reset) {
+                    crate::forward::check_ignored(root, head, &initial, &mut git(root))?;
+                } else {
+                    let bad = commit(root, "refs/bisect/bad")?;
+                    let good = read(
+                        root,
+                        &[
+                            "for-each-ref",
+                            "--format=%(objectname)",
+                            "refs/bisect/good-*",
+                        ],
+                    )?;
+                    bisect_paths(root, head, &bad, &good.lines().collect::<Vec<_>>())?;
+                }
+                Ok(format!("{self:?}   {head}\nReturn to {initial}\n{log}"))
+            }
+        }
+    }
+
+    pub(super) fn execute(&self, repo: &Repository, state: &State) -> Result<String> {
+        use Sequence::*;
+        let root = &repo.root;
+        let head = repo.head.as_deref().ok_or_else(stale)?;
+        let data = std::str::from_utf8(&state.payload).map_err(Error::other)?;
+        let target = data.lines().next().unwrap_or(head);
+        let guard = crate::replay::guard(root, head, target)?;
+        for id in data
+            .lines()
+            .filter_map(|l| l.split_ascii_whitespace().next_back())
+            .filter(|id| oid(id))
+        {
+            crate::forward::check_ignored(root, head, id, &mut git(root))?;
+        }
+        let mut cmd = guard.command(root);
+        cmd.env("GIT_EDITOR", ":")
+            .env("GIT_SEQUENCE_EDITOR", ":")
+            .args([
+                "-c",
+                "rerere.enabled=false",
+                "-c",
+                "rebase.updateRefs=false",
+                "-c",
+                "rebase.autoStash=false",
+                "-c",
+                "rebase.abbreviateCommands=false",
+                "-c",
+                "rebase.instructionFormat=%s",
+            ]);
+        let mut input = None;
+        match self {
+            Interactive { .. } => {
+                let (base, todo) = data.split_once('\n').ok_or_else(stale)?;
+                let mut file = tempfile::NamedTempFile::new()?;
+                file.write_all(todo.as_bytes())?;
+                cmd.env("LUXOGIT_PLAN", file.path())
+                    .env(
+                        "GIT_SEQUENCE_EDITOR",
+                        r#"sh -c 'cat "$LUXOGIT_PLAN" > "$1"' --"#,
+                    )
+                    .args([
+                        "rebase",
+                        "--interactive",
+                        "--no-autostash",
+                        "--no-update-refs",
+                        "--no-rebase-merges",
+                        base,
+                    ]);
+                input = Some(file);
+            }
+            CherryPick(_) => {
+                cmd.args(["cherry-pick", "--no-edit", "--no-walk=unsorted"])
+                    .args(data.lines());
+            }
+            Resume { rebase, abort } => {
+                cmd.args([
+                    if *rebase { "rebase" } else { "cherry-pick" },
+                    if *abort { "--abort" } else { "--continue" },
+                ]);
+            }
+            AmendStop(message) => {
+                cmd.args(["commit", "--amend", "-m", message]);
+            }
+            BisectStart { .. } => {
+                cmd.args(["bisect", "start"]).args(data.lines());
+            }
+            Good | Bad | Skip | Reset => {
+                cmd.args([
+                    "bisect",
+                    match self {
+                        Good => "good",
+                        Bad => "bad",
+                        Skip => "skip",
+                        _ => "reset",
+                    },
+                ]);
+            }
+        }
+        let out = cmd.output()?;
+        drop(input);
+        let response = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let rebase = matches!(
+            self,
+            Interactive { .. } | Resume { rebase: true, .. } | AmendStop(_)
+        );
+        if rebase || matches!(self, CherryPick(_) | Resume { .. }) {
+            let dir = directory(repo, rebase)?;
+            if dir.is_dir() {
+                if matches!(self, Interactive { .. } | CherryPick(_)) {
+                    let mut marker = fs::File::create_new(dir.join(MARKER))?;
+                    writeln!(marker, "{head}\n{data}")?;
+                }
+                return Ok(format!(
+                    "Paused. Resolve and stage changes before continuing, or abort.\n{response}\n{}",
+                    progress(repo, rebase)?
+                ));
+            }
+        }
+        if !out.status.success() {
+            return Err(Error::other(response));
+        }
+        let current = read(root, &["log", "-1", "--format=%H %s"])?;
+        let result = if matches!(
+            self,
+            Interactive { .. } | CherryPick(_) | Resume { abort: false, .. }
+        ) {
+            read(
+                root,
+                &[
+                    "log",
+                    "--max-count=256",
+                    "--format=%h %s",
+                    &format!("{head}..HEAD"),
+                    "--",
+                ],
+            )?
+        } else {
+            String::new()
+        };
+        Ok(format!("{response}\nHEAD   {current}\n{result}"))
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Flow {
+    pub develop: String,
+    pub production: String,
+    pub prefix: String,
+    pub name: String,
+    pub release: bool,
+    pub finish: bool,
+}
+
+fn local(repo: &Repository, name: &str) -> Result<Ref> {
+    let full = reference(&repo.root, "heads", name)?;
+    let branch = repo
+        .refs
+        .iter()
+        .find(|r| r.name == full)
+        .ok_or_else(|| Error::other(format!("Missing local branch {name}.")))?;
+    Revision::Named(branch.clone()).verify(&repo.root)?;
+    Ok(branch.clone())
+}
+
+impl Flow {
+    fn topic(&self) -> String {
+        format!("{}{}", self.prefix, self.name)
+    }
+
+    pub(super) fn review(&self, repo: &Repository) -> Result<String> {
+        clean(repo)?;
+        one_line(&self.name)?;
+        let topic = self.topic();
+        let develop = local(repo, &self.develop)?;
+        if !self.finish {
+            repo.check_new_branch(&topic)?;
+            reference(&repo.root, "heads", &topic)?;
+            return Ok(format!(
+                "Create and check out {topic} from {} at {}",
+                self.develop, develop.tip
+            ));
+        }
+        let from = local(repo, &topic)?;
+        if topic == self.develop {
+            return Err(invalid("Choose a distinct topic branch."));
+        }
+        let mut plan = format!("Keep {topic} at {}.\n", from.tip);
+        if self.release {
+            let production = local(repo, &self.production)?;
+            if production.name == from.name || production.name == develop.name {
+                return Err(invalid(
+                    "Choose distinct release, production and development branches.",
+                ));
+            }
+            let tag = reference(&repo.root, "tags", &self.name)?;
+            if lookup(&repo.root, &["rev-parse", "--verify", "-q", &tag])?.is_some() {
+                return Err(invalid("That release tag already exists."));
+            }
+            plan.push_str(&format!(
+                "Merge {topic} into {} at {} and tag the result {}.\n",
+                self.production, production.tip, self.name
+            ));
+        }
+        Ok(format!(
+            "{plan}Merge {topic} into {} at {}. Stay there. Each step requires a clean merge. Completed steps remain if a later step stops.",
+            self.develop, develop.tip
+        ))
+    }
+
+    pub(super) fn execute(&self, repo: &Repository) -> Result<String> {
+        let topic = self.topic();
+        if !self.finish {
+            repo.checkout(&Checkout::Create {
+                name: topic.clone(),
+                at: Revision::Named(local(repo, &self.develop)?),
+            })?;
+            return Ok(format!("Created and checked out {topic}."));
+        }
+        let source = Revision::Named(local(repo, &topic)?);
+        let integrate = |target: &str| -> Result<Repository> {
+            let branch = local(repo, target)?;
+            let current = Repository::open(&repo.root)?;
+            if current.branch.as_ref() != Some(&branch.name) {
+                current.checkout_local(&branch)?;
+            }
+            let current = Repository::open(&repo.root)?;
+            let dest = Revision::Named(branch);
+            if read(&repo.root, &["merge-base", source.id(), dest.id()])? != source.id()
+                && current.merge_if_clean(&source, &dest)?.is_none()
+            {
+                return Err(invalid(
+                    "Git Flow stopped. Compare the branches and review the merge in this checkout.",
+                ));
+            }
+            Repository::open(&repo.root)
+        };
+        if self.release {
+            let production = integrate(&self.production)?;
+            Action::Tag {
+                name: self.name.clone(),
+                commit: production.head.clone().ok_or_else(stale)?,
+                message: format!("Release {}", self.name),
+            }
+            .review(&production)?
+            .apply(&production)?;
+        }
+        integrate(&self.develop)?;
+        Ok(format!("Integrated {topic} and kept the source branch."))
+    }
+}

@@ -1,4 +1,4 @@
-//! Single-commit cherry-picks and one-parent squash merges. Git has no
+//! Single-commit cherry-picks, reverts and one-parent squash merges. Git has no
 //! SQUASH_HEAD. Bind our pending operation to the lifetime of SQUASH_MSG
 //! (or CHERRY_PICK_HEAD) and remember the paths eligible for an abort.
 use crate::{
@@ -21,6 +21,8 @@ pub enum Transplant {
     Squash,
     /// Mainline parent number (1-based), required only for a merge commit.
     CherryPick(Option<usize>),
+    /// For merge commits, choose the 1-based parent whose changes to keep.
+    Revert(Option<usize>),
 }
 
 #[derive(Debug)]
@@ -46,6 +48,7 @@ impl Transplant {
         match self {
             Self::Squash => "SQUASH_MSG",
             Self::CherryPick(_) => "CHERRY_PICK_HEAD",
+            Self::Revert(_) => "REVERT_HEAD",
         }
     }
 }
@@ -123,6 +126,7 @@ impl Repository {
         let root = &self.root;
         let id = source.id();
         let checkout = self.branch.as_ref() != Some(&dest.name);
+        let revert = matches!(op, Transplant::Revert(_));
         let mut blockers = worktree_blockers(root)?;
         let mut parents = vec![];
         let message;
@@ -143,7 +147,7 @@ impl Repository {
                     Some(bases)
                 }
             }
-            (Transplant::CherryPick(parent), Revision::Commit(_)) => {
+            (Transplant::CherryPick(parent) | Transplant::Revert(parent), Revision::Commit(_)) => {
                 let selected = lookup(
                     root,
                     &["rev-parse", "--verify", "-q", &format!("{id}^{{commit}}")],
@@ -163,7 +167,14 @@ impl Repository {
                 ]))?;
                 let description = String::from_utf8_lossy(&description);
                 let (list, body) = description.split_once('\0').ok_or_else(stale)?;
-                message = body.trim().to_owned();
+                message = if revert {
+                    format!(
+                        "Revert \"{}\"\n\nThis reverts commit {id}.",
+                        body.lines().next().unwrap_or_default()
+                    )
+                } else {
+                    body.trim().to_owned()
+                };
                 parents = list.split_whitespace().map(str::to_owned).collect();
                 match (parents.as_slice(), parent) {
                     ([], None) => Some(
@@ -190,14 +201,24 @@ impl Repository {
             }
             _ => return Err(stale()),
         };
-        let diff = base.as_ref().map(|base| Diff::between(base, id));
-        let forecast = if let Some(base) = base {
-            let from = if op == Transplant::Squash {
-                None
+        // Reverting applies the original commit → chosen parent patch.
+        // The commit itself becomes the three-way merge base.
+        let diff = base.as_ref().map(|base| {
+            if revert {
+                Diff::between(id, base)
             } else {
-                Some(base.as_str())
+                Diff::between(base, id)
+            }
+        });
+        let forecast = if let Some(base) = base {
+            let (incoming, from) = if revert {
+                (base.as_str(), Some(id))
+            } else if op == Transplant::Squash {
+                (id, None)
+            } else {
+                (id, Some(base.as_str()))
             };
-            match forecast_patch(root, &dest.tip, id, from) {
+            match forecast_patch(root, &dest.tip, incoming, from) {
                 Ok((tree, forecast)) => {
                     if lookup(
                         root,
@@ -281,9 +302,13 @@ impl Repository {
                     &format!("{id}^{{commit}}"),
                 ]);
             }
-            Transplant::CherryPick(parent) => {
+            Transplant::CherryPick(parent) | Transplant::Revert(parent) => {
                 command.args([
-                    "cherry-pick",
+                    if matches!(op, Transplant::Revert(_)) {
+                        "revert"
+                    } else {
+                        "cherry-pick"
+                    },
                     "--strategy=ort",
                     "--no-edit",
                     "--no-gpg-sign",
@@ -300,7 +325,7 @@ impl Repository {
         self.check_head()?;
         self.verify_pair(source, target)?;
         let out = command.output()?;
-        if out.status.success() && matches!(op, Transplant::CherryPick(_)) {
+        if out.status.success() && op != Transplant::Squash {
             if lookup(root, &["symbolic-ref", "-q", "HEAD"])?.as_ref() != Some(&dest.name)
                 || lookup(
                     root,
@@ -346,7 +371,7 @@ impl Repository {
         let mut marker = tempfile::NamedTempFile::new_in(&dir)?;
         let number = match op {
             Transplant::Squash => 0,
-            Transplant::CherryPick(n) => n.unwrap_or(0),
+            Transplant::CherryPick(n) | Transplant::Revert(n) => n.unwrap_or(0),
         };
         write!(
             marker,
@@ -387,6 +412,7 @@ impl Repository {
         cmd.args(["-c", "rerere.enabled=false"]);
         match pending.op {
             Transplant::CherryPick(_) => cmd.args(["cherry-pick", "--abort"]),
+            Transplant::Revert(_) => cmd.args(["revert", "--abort"]),
             Transplant::Squash => cmd.args(["reset", "--merge", "HEAD"]),
         };
         run(&mut cmd)?;
@@ -419,14 +445,18 @@ pub(crate) struct Pending {
 
 fn pending_file_active(root: &Path) -> Result<bool> {
     let dir = git_path(root, &["--absolute-git-dir"])?;
-    Ok(dir.join("SQUASH_MSG").try_exists()? || dir.join("CHERRY_PICK_HEAD").try_exists()?)
+    Ok(dir.join("SQUASH_MSG").try_exists()?
+        || dir.join("CHERRY_PICK_HEAD").try_exists()?
+        || dir.join("REVERT_HEAD").try_exists()?)
 }
 
 pub(crate) fn pending(repo: &Repository) -> Result<Option<Pending>> {
     let dir = git_path(&repo.root, &["--absolute-git-dir"])?;
     let file = dir.join(MARKER);
     if !file.try_exists()?
-        || (!dir.join("SQUASH_MSG").try_exists()? && !dir.join("CHERRY_PICK_HEAD").try_exists()?)
+        || (!dir.join("SQUASH_MSG").try_exists()?
+            && !dir.join("CHERRY_PICK_HEAD").try_exists()?
+            && !dir.join("REVERT_HEAD").try_exists()?)
     {
         return Ok(None);
     }
@@ -447,6 +477,7 @@ pub(crate) fn pending(repo: &Repository) -> Result<Option<Pending>> {
     let op = match kind {
         "SQUASH_MSG" => Transplant::Squash,
         "CHERRY_PICK_HEAD" => Transplant::CherryPick((parent != 0).then_some(parent)),
+        "REVERT_HEAD" => Transplant::Revert((parent != 0).then_some(parent)),
         _ => return Err(stale()),
     };
     let active = dir.join(kind);
@@ -455,7 +486,7 @@ pub(crate) fn pending(repo: &Repository) -> Result<Option<Pending>> {
         || stamp(&active)? != time
         || Some(head) != repo.head.as_deref()
         || Some(branch) != repo.branch.as_deref()
-        || (kind == "CHERRY_PICK_HEAD" && fs::read_to_string(active)?.trim() != id)
+        || (kind != "SQUASH_MSG" && fs::read_to_string(active)?.trim() != id)
     {
         return Ok(None);
     }

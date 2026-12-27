@@ -195,6 +195,17 @@ impl Repository {
     /// The scope is a full local branch name from this snapshot. Pin its
     /// observed commit just like the unfiltered history walk.
     pub fn history_for(&self, scope: Option<&str>) -> Result<History> {
+        self.filtered_history(scope, &Default::default())
+    }
+
+    fn filtered_history(
+        &self,
+        scope: Option<&str>,
+        filter: &crate::explore::Filters,
+    ) -> Result<History> {
+        let mut command = git(&self.root);
+        command.arg("log");
+        filter.configure(&mut command)?;
         let mut tips = Vec::new();
         if let Some(name) = scope {
             let branch = self
@@ -214,9 +225,8 @@ impl Repository {
         if tips.is_empty() {
             return Ok(History(None));
         }
-        let mut child = git(&self.root)
+        let mut child = command
             .args([
-                "log",
                 "--topo-order",
                 "--stdin",
                 "-z",
@@ -228,6 +238,7 @@ impl Repository {
                 "--format=%H%x00%P%x00%an%x00%aI%x00%cn%x00%cI%x00%s",
                 "--",
             ])
+            .args(&filter.path)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -255,6 +266,16 @@ impl Repository {
         &self,
         scope: Option<&str>,
         text: &str,
+        emit: impl FnMut(Vec<Commit>) -> bool,
+    ) -> Result<()> {
+        self.search_filtered(scope, text, &Default::default(), emit)
+    }
+
+    pub fn search_filtered(
+        &self,
+        scope: Option<&str>,
+        text: &str,
+        filter: &crate::explore::Filters,
         mut emit: impl FnMut(Vec<Commit>) -> bool,
     ) -> Result<()> {
         let query = text.trim().to_lowercase();
@@ -264,7 +285,7 @@ impl Repository {
             .filter(|r| r.short().to_lowercase().contains(&query))
             .map(|r| r.tip.as_str())
             .collect();
-        let mut history = self.history_for(scope)?;
+        let mut history = self.filtered_history(scope, filter)?;
         loop {
             let mut page = history.next_page(512)?;
             let last = page.len() < 512;

@@ -320,6 +320,7 @@ impl BranchUi {
             exit: Default::default(),
             opening: None,
             operation: None,
+            tools: Default::default(),
             error: None,
             settings,
         };
@@ -1027,9 +1028,9 @@ fn keyboard_checkout_switches_the_focused_branch() {
     ui.key(Key::F10, Modifiers::SHIFT);
     ui.wait("Checkout feature/share");
     ui.wait("Squash merge feature/share into main…");
-    // Advance past the four branch actions and Copy short ID to Checkout.
-    for _ in 0..5 {
-        ui.key(Key::ArrowDown, Modifiers::NONE);
+    // Move from Merge back through the navigation group to Checkout.
+    for _ in 0..4 {
+        ui.key(Key::ArrowUp, Modifiers::NONE);
     }
     ui.key(Key::Enter, Modifiers::NONE);
     ui.wait_for_operation();
@@ -1372,6 +1373,7 @@ mod abort_review;
 mod accessibility;
 #[path = "accounts/tests.rs"]
 mod account_forms;
+mod branch_admin;
 mod compact;
 mod conflict_entry;
 mod exit;
@@ -1380,6 +1382,7 @@ mod integration;
 mod layout_preview;
 mod navigation;
 mod pull;
+mod repository_tools;
 mod restart;
 mod staging_keys;
 #[path = "tabs/tests.rs"]

@@ -23,13 +23,16 @@ use std::{
 
 mod abort;
 mod composer;
+mod edit;
 mod panel;
 mod patch;
+pub use edit::EditReview;
 
 type FileKey = (PathBuf, ChangeSide);
 type Snapshot = (Arc<WorkingChanges>, Vec<PathBuf>, Option<ReplayState>);
 
 pub enum Write {
+    Edit(edit::Action),
     Group(Arc<WorkingChanges>, ChangeSide),
     File(Arc<WorkingChanges>, FileKey),
     Partial(Arc<WorkingDiff>, StageSelection),
@@ -47,6 +50,7 @@ pub enum Write {
 impl Write {
     pub fn label(&self) -> String {
         match self {
+            Self::Edit(action) => action.label(),
             Self::Abort(_) => "Aborting operation…",
             Self::File(_, (_, side)) => {
                 if *side == Staged {
@@ -63,6 +67,7 @@ impl Write {
     }
     pub fn perform(&mut self, repo: &Repository) -> io::Result<()> {
         match self {
+            Self::Edit(action) => action.perform(repo),
             Self::Abort(snapshot) => {
                 if repo.working_changes()? != **snapshot {
                     return Err(io::Error::other(
@@ -101,6 +106,7 @@ impl Write {
     }
     pub fn apply(self, session: &mut Session, result: io::Result<()>) {
         match self {
+            Self::Edit(action) if result.is_ok() => action.apply(session),
             Self::Commit {
                 created: Some(id),
                 route,
@@ -182,6 +188,7 @@ pub struct Changes {
     diff: Option<Arc<WorkingDiff>>,
     diff_job: Option<Job<WorkingDiff>>,
     diff_error: Option<String>,
+    discard_mode: bool,
     message: CommitMessage,
     paused_message: CommitMessage,
     parents: Vec<String>,
@@ -300,6 +307,7 @@ impl Changes {
     }
 
     fn clear_file(&mut self) {
+        self.discard_mode = false;
         self.layout.clear();
         self.focus_file = None;
         self.focus_stage = false;
@@ -457,6 +465,7 @@ impl Changes {
     }
 
     fn load_file(&mut self, ctx: &Context, repo: &Arc<Repository>, key: FileKey) {
+        self.discard_mode = false;
         self.layout.invalidate();
         self.diff = None;
         self.diff_job = None;

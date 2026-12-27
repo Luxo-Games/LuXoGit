@@ -49,7 +49,7 @@ fn text(bytes: Vec<u8>) -> Result<String> {
 
 // Reject directory links and junctions too. Creating a missing version is
 // explicit and never recreates a path inside .git or through a symlink.
-fn checked(root: &Path, path: &Path, create: bool) -> Result<Option<fs::Metadata>> {
+pub(crate) fn checked(root: &Path, path: &Path, create: bool) -> Result<Option<fs::Metadata>> {
     if path.as_os_str().is_empty() {
         return Err(invalid());
     }
@@ -211,7 +211,7 @@ impl Repository {
         })
     }
 
-    fn work_file(&self, file: &Path, seed: Option<&str>) -> Result<Snapshot> {
+    pub(crate) fn work_file(&self, file: &Path, seed: Option<&str>) -> Result<Snapshot> {
         self.check_head()?;
         index(self, file)?;
         let meta = checked(&self.root, file, false)?;

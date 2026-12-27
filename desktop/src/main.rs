@@ -35,6 +35,7 @@ mod tabs;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod tools;
 mod viewer;
 mod welcome;
 mod workspace;
@@ -109,6 +110,7 @@ fn main() -> DesktopResult {
             active: 0,
             opening,
             operation: None,
+            tools: Default::default(),
             error: error.or(restore_error),
             settings,
         };
@@ -173,6 +175,7 @@ struct App {
     active: usize,
     opening: Option<Opening>,
     operation: Option<operation::Operation>,
+    tools: tools::Workbench,
     error: Option<String>,
     settings: Settings,
 }
@@ -465,6 +468,14 @@ impl App {
                         session.sync.request_account();
                         ui.close();
                     }
+                    if item(ui, "Tools", "Repository tools…", false).clicked() {
+                        self.tools.open(session);
+                        ui.close();
+                    }
+                    if item(ui, "Folder", "Terminal", self.tools.terminal_open(session)).clicked() {
+                        self.tools.toggle_terminal(session);
+                        ui.close();
+                    }
                     if item(ui, "Fetch", "Refresh   F5", false).clicked() {
                         refresh = true;
                         ui.close();
@@ -626,6 +637,7 @@ impl Client for App {
             self.error = Some(error);
         }
         self.poll(ctx);
+        self.show_tools(ctx);
         self.show_clone(ctx);
         self.account_dialog(ctx);
         self.tab_shortcuts(ctx);
@@ -648,7 +660,8 @@ impl Client for App {
                 .and_then(|url| self.settings.view.accounts.connection(url, user.as_deref()));
             session.sync.set_account(user, required, connection);
         }
-        let working = self.operation.is_some()
+        let working = self.tools.busy()
+            || self.operation.is_some()
             || self
                 .opening
                 .as_ref()
@@ -883,6 +896,7 @@ impl Client for App {
                     });
                 });
         }
+        self.tools.terminal(ctx, session, working || editing);
         let review_target = CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
             .show(ctx, |ui| {
@@ -908,6 +922,9 @@ impl Client for App {
         session
             .branches
             .overlay(ctx, &session.repo, self.settings.view.always_preview_merges);
+        session
+            .branches
+            .admin_dialog(ctx, &session.repo, &self.settings.view.accounts);
         viewer::show(ctx, session);
         let workspaces = &mut self.settings.view.workspaces;
         let prefs = &session.workspace.prefs;
@@ -949,6 +966,8 @@ impl Client for App {
         }
         if let Some(request) = session.branches.request.take() {
             self.begin_operation(ctx, request);
+        } else if !working && !editing {
+            self.scheduled_fetch(ctx);
         }
     }
 }

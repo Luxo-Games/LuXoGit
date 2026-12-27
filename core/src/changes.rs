@@ -16,7 +16,11 @@ use std::{
 };
 
 mod partial;
+mod tip;
+mod work;
 pub use partial::{StageSelection, WorkingDiff, WorkingLine};
+pub use tip::{Amendment, ResetMode, TipEdit, TipReview};
+pub use work::IgnoreReview;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum ChangeSide {
@@ -189,6 +193,7 @@ impl Repository {
         let operations = active_operations(root)?;
         let pending = if operations == ["Squash merge in progress"]
             || operations == ["Cherry-pick in progress"]
+            || operations == ["Revert in progress"]
         {
             crate::transplant::pending(self)?
         } else {
@@ -539,6 +544,26 @@ impl Repository {
         summary: &str,
         description: &str,
     ) -> Result<String> {
+        self.commit_index(changes, summary, description, None)
+    }
+
+    pub(crate) fn commit_staged_signed(
+        &self,
+        changes: &WorkingChanges,
+        summary: &str,
+        description: &str,
+        key: &str,
+    ) -> Result<String> {
+        self.commit_index(changes, summary, description, Some(key))
+    }
+
+    fn commit_index(
+        &self,
+        changes: &WorkingChanges,
+        summary: &str,
+        description: &str,
+        key: Option<&str>,
+    ) -> Result<String> {
         if summary.trim().is_empty()
             || summary.contains(['\n', '\r', '\0'])
             || description.contains('\0')
@@ -547,11 +572,12 @@ impl Repository {
         }
         self.check_head()?;
         let root = &self.root;
-        if lookup(root, &["config", "--bool", "--get", "commit.gpgSign"])?.as_deref()
-            == Some("true")
+        if key.is_none()
+            && lookup(root, &["config", "--bool", "--get", "commit.gpgSign"])?.as_deref()
+                == Some("true")
         {
             return Err(Error::other(
-                "This checkout requires signed commits. Commit in Git.",
+                "This checkout requires signed commits. Use Repository tools → Sign commit.",
             ));
         }
         let guard = self.changes_guard(&[
@@ -583,7 +609,7 @@ impl Repository {
             .command(root)
             .args([
                 "commit",
-                "--no-gpg-sign",
+                &key.map_or_else(|| "--no-gpg-sign".to_owned(), |k| format!("--gpg-sign={k}")),
                 "--no-edit",
                 "--cleanup=whitespace",
                 "--file=-",

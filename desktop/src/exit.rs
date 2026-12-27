@@ -160,6 +160,7 @@ impl App {
             return false;
         }
         if self.operation.is_some()
+            || self.tools.running()
             || self.clone.transferring()
             || self.tabs.iter().any(|session| {
                 session.changes.exporting()

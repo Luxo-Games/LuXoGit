@@ -40,6 +40,28 @@ fn start(p: &Path, content: &str) -> Repository {
 }
 
 #[test]
+fn drop_follows_the_reviewed_object_without_applying_or_losing_local_work() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "base\n");
+    let save = |text: &str| {
+        fs::write(p.join("toolbar"), text).unwrap();
+        git(p, &["stash", "push", "-m", text]);
+        repo.stash_review().unwrap()
+    };
+    let first = save("first");
+    let second = save("second");
+    fs::write(p.join("toolbar"), "index").unwrap();
+    git(p, &["add", "toolbar"]);
+    fs::write(p.join("toolbar"), "disk").unwrap();
+    first.restore(&repo, 0, Action::Drop).unwrap();
+    assert_eq!(repo.stashes().unwrap(), second.entries[..1]);
+    assert!(first.restore(&repo, 0, Action::Drop).is_err());
+    assert_eq!(git(p, &["show", ":toolbar"]), "index");
+    assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "disk");
+}
+
+#[test]
 fn save_inspect_pin_apply_and_pop_a_specific_stash() {
     let dir = fixture();
     let p = dir.path();

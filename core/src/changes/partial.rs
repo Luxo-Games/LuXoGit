@@ -22,8 +22,11 @@ pub struct WorkingDiff {
     pub lines: Vec<WorkingLine>,
     pub notice: Option<String>,
     pub(super) changes: WorkingChanges,
+    // Keep exact bytes for destructive rechecks, even if Git normalizes
+    // two different working copies to the same blob.
+    pub(super) disk: Option<Vec<u8>>,
     before: String,
-    after: String,
+    pub(super) after: String,
 }
 
 fn blob(root: &Path, id: &str, objects: Option<&Path>) -> Result<Vec<u8>> {
@@ -51,25 +54,27 @@ fn read_entry(root: &Path, entry: Option<&Entry>) -> Result<Vec<u8>> {
 
 // Read exactly what git add would store, including the repository's EOL
 // conversion. Keep the temporary blob outside the checkout's object store.
-fn read_work(root: &Path, file: &WorkingFile) -> Result<Vec<u8>> {
+fn read_work(root: &Path, file: &WorkingFile, disk: &mut Option<Vec<u8>>) -> Result<Vec<u8>> {
     if file.work_mode == "000000" {
         return Ok(vec![]);
     }
     let full = root.join(&file.path);
-    let meta = fs::symlink_metadata(&full)?;
+    let meta = crate::file::checked(root, &file.path, false)?.ok_or_else(stale)?;
     if !meta.is_file() || meta.len() > LIMIT {
         return Err(Error::other(
             "Partial staging needs a regular file up to 512 KiB.",
         ));
     }
     let scratch = tempfile::tempdir()?;
+    let raw = fs::read(full)?;
     let id = run(git(root)
         .args(filter_overrides(root)?)
         .env("GIT_OBJECT_DIRECTORY", scratch.path())
         .args(["hash-object", "-w", "--path"])
         .arg(&file.path)
         .arg("--stdin")
-        .stdin(fs::File::open(full)?))?;
+        .stdin(input(&raw)?))?;
+    *disk = Some(raw);
     blob(
         root,
         std::str::from_utf8(&id).map_err(Error::other)?.trim(),
@@ -92,6 +97,7 @@ impl Repository {
             lines: vec![],
             notice: None,
             changes: changes.clone(),
+            disk: None,
             before: String::new(),
             after: String::new(),
         };
@@ -142,7 +148,7 @@ impl Repository {
         let before = read_entry(&self.root, old)?;
         let after = match side {
             ChangeSide::Staged => read_entry(&self.root, file.index.as_ref())?,
-            ChangeSide::Unstaged => read_work(&self.root, file)?,
+            ChangeSide::Unstaged => read_work(&self.root, file, &mut diff.disk)?,
         };
         if [&before, &after]
             .iter()
@@ -221,6 +227,10 @@ impl WorkingDiff {
     // replacement, retaining an unselected '-' keeps that original line
     // before any selected additions. Reversing uses the same coordinates.
     pub(super) fn selected(&self, selection: StageSelection) -> Result<String> {
+        self.rebuild(selection, self.side == ChangeSide::Unstaged)
+    }
+
+    pub(super) fn rebuild(&self, selection: StageSelection, forward: bool) -> Result<String> {
         let index = match selection {
             StageSelection::Hunk(i) | StageSelection::Line(i) => i,
         };
@@ -236,7 +246,6 @@ impl WorkingDiff {
         let mut b = start(ranges.next(), '+')?;
         let old: Vec<_> = self.before.split_inclusive('\n').collect();
         let new: Vec<_> = self.after.split_inclusive('\n').collect();
-        let forward = self.side == ChangeSide::Unstaged;
         let (source, begin) = if forward { (&old, a) } else { (&new, b) };
         let mut result = source.get(..begin).ok_or_else(stale)?.to_vec();
         for line in &self.lines[hunk + 1..] {

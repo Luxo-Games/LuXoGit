@@ -96,9 +96,11 @@ impl ReviewView {
         mode: Mode,
         limit: usize,
     ) -> Read<Content> {
-        if matches!(mode, Mode::CherryPick | Mode::Squash) {
+        if matches!(mode, Mode::CherryPick | Mode::Squash | Mode::Revert) {
             let op = if mode == Mode::Squash {
                 luxogit_core::Transplant::Squash
+            } else if mode == Mode::Revert {
+                luxogit_core::Transplant::Revert(None)
             } else {
                 luxogit_core::Transplant::CherryPick(None)
             };
@@ -457,7 +459,8 @@ fn controls(
         {
             result = Control::Recheck;
         }
-        if mode != Mode::CherryPick && ui.button("Swap sides").clicked() {
+        let picked = matches!(mode, Mode::CherryPick | Mode::Revert);
+        if !picked && ui.button("Swap sides").clicked() {
             result = Control::Swap;
         }
         let shortcut = if mode == Mode::Compare {
@@ -470,10 +473,7 @@ fn controls(
             (Mode::Merge, "Merge preview", TEAL),
             (Mode::Compare, "Compare", BLUE),
         ] {
-            if next == mode
-                || (narrow && next != shortcut)
-                || (mode == Mode::CherryPick && next != Mode::Compare)
-            {
+            if next == mode || (narrow && next != shortcut) || (picked && next != Mode::Compare) {
                 continue;
             }
             if ui

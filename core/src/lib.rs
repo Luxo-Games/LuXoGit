@@ -1,7 +1,9 @@
 //! Local Git history, checked branch switching and toolkit-independent graph layout.
 
+pub mod branch_admin;
 mod changes;
 mod checkout;
+pub mod explore;
 mod forward;
 mod git;
 pub mod graph;
@@ -30,3 +32,4 @@ pub mod file;
 pub mod stash;
 pub mod structural;
 pub mod sync;
+pub mod tools;

@@ -157,6 +157,16 @@ pub struct Profile {
     pub lane: f32,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub workspaces: BTreeMap<PathBuf, Preferences>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub fetch_schedules: BTreeMap<PathBuf, crate::tools::Schedule>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub actions: BTreeMap<String, crate::tools::SavedCommand>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub flow: BTreeMap<PathBuf, crate::tools::FlowSettings>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub diff_tool: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_tool: Option<String>,
 }
 
 impl Default for Profile {
@@ -173,6 +183,11 @@ impl Default for Profile {
             row: 24.0,
             lane: 29.0,
             workspaces: BTreeMap::new(),
+            fetch_schedules: BTreeMap::new(),
+            actions: BTreeMap::new(),
+            flow: BTreeMap::new(),
+            diff_tool: None,
+            merge_tool: None,
         }
     }
 }

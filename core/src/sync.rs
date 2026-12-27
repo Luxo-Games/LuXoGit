@@ -39,7 +39,7 @@ impl Remote {
         }
     }
 
-    fn parse(name: String, endpoint: String) -> Result<Self> {
+    pub(crate) fn parse(name: String, endpoint: String) -> Result<Self> {
         let unsupported = || {
             Error::other(format!(
                 "Check {name} in Git. Choose one HTTPS, SSH or local URL without passwords or tokens."
@@ -164,7 +164,7 @@ impl Config {
     }
 }
 
-fn valid_branch(name: &str) -> bool {
+pub(crate) fn valid_branch(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('-')
         && !name.starts_with("refs/")
@@ -270,6 +270,33 @@ impl Routes {
             .as_deref()
             .filter(|s| valid_branch(s))
             .ok_or_else(|| Error::other("Check out a local branch before pushing."))?;
+        self.destination_from(repo, local, name, branch, account)
+    }
+
+    /// An explicit branch-menu push is independent of the checked-out
+    /// branch. Pin its object ID and leave both tracking settings untouched.
+    pub fn branch_destination(
+        &self,
+        repo: &Repository,
+        source: &crate::Ref,
+        name: &str,
+        branch: &str,
+        account: Option<String>,
+    ) -> Result<Destination> {
+        repo.check_local_snapshot(source)?;
+        let mut dest = self.destination_from(repo, source.short(), name, branch, account)?;
+        dest.selected_tip = Some(source.tip.clone());
+        Ok(dest)
+    }
+
+    fn destination_from(
+        &self,
+        repo: &Repository,
+        local: &str,
+        name: &str,
+        branch: &str,
+        account: Option<String>,
+    ) -> Result<Destination> {
         if !valid_branch(branch) {
             return Err(Error::other(
                 "Enter a remote branch name, such as feature/share.",
@@ -295,6 +322,7 @@ impl Routes {
         Ok(Destination {
             routes: self.clone(),
             local: local.to_owned(),
+            selected_tip: None,
             remote: remote.clone(),
             branch: branch.to_owned(),
             observed,
@@ -303,7 +331,7 @@ impl Routes {
         })
     }
 
-    fn verify(&self, repo: &Repository, after_commit: bool) -> Result<()> {
+    pub(crate) fn verify(&self, repo: &Repository, after_commit: bool) -> Result<()> {
         repo.check_head()?;
         let mut current = Self::read(repo)?;
         if after_commit {
@@ -401,10 +429,10 @@ impl Routes {
 }
 
 /// Refuse hooks instead of bypassing a project's publication policy.
-struct Transfer(tempfile::TempDir);
+pub(crate) struct Transfer(tempfile::TempDir);
 
 impl Transfer {
-    fn new(root: &Path, push: bool) -> Result<Self> {
+    pub(crate) fn new(root: &Path, push: bool) -> Result<Self> {
         let hooks = git_path(root, &["--path-format=absolute", "--git-path", "hooks"])?;
         for hook in ["reference-transaction", "post-index-change"]
             .into_iter()
@@ -428,7 +456,7 @@ impl Transfer {
         Ok(Self(tempfile::tempdir()?))
     }
 
-    fn command(&self, root: &Path, remote: &Remote, account: Option<&str>) -> Command {
+    pub(crate) fn command(&self, root: &Path, remote: &Remote, account: Option<&str>) -> Command {
         let mut command = git(root);
         command
             .env(
@@ -476,6 +504,7 @@ impl Transfer {
 pub struct Destination {
     routes: Routes,
     local: String,
+    selected_tip: Option<String>,
     remote: Remote,
     branch: String,
     observed: Option<String>,
@@ -542,6 +571,15 @@ impl Destination {
     }
 
     fn verify_tracking(&self, repo: &Repository) -> Result<()> {
+        if let Some(tip) = &self.selected_tip {
+            crate::Revision::Named(crate::Ref {
+                name: format!("refs/heads/{}", self.local),
+                kind: RefKind::Local,
+                tip: tip.clone(),
+                upstream: None,
+            })
+            .verify(&repo.root)?;
+        }
         let observed = crate::git::lookup(
             &repo.root,
             &[
@@ -566,7 +604,7 @@ impl Destination {
     }
 
     pub fn push_commit(&self, repo: &Repository, id: &str) -> Result<String> {
-        if repo.head.as_deref() != Some(id) {
+        if self.selected_tip.is_some() || repo.head.as_deref() != Some(id) {
             return Err(Error::other(
                 "The checkout changed after committing. Review the local commit before pushing.",
             ));
@@ -585,9 +623,10 @@ impl Destination {
     }
 
     fn send(&self, repo: &Repository, after_commit: bool) -> Result<String> {
-        let id = repo
-            .head
+        let id = self
+            .selected_tip
             .as_ref()
+            .or(repo.head.as_ref())
             .ok_or_else(|| Error::other("Create a commit before pushing."))?;
         let guard = Transfer::new(&repo.root, true)?;
 
@@ -688,7 +727,7 @@ impl Destination {
         } else {
             "Pushed"
         };
-        if self.routes.upstream.is_none() {
+        if self.selected_tip.is_none() && self.routes.upstream.is_none() {
             let remember = || -> Result<()> {
                 self.routes.verify(repo, after_commit)?;
                 run(command().args([

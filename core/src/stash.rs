@@ -294,14 +294,28 @@ impl Review {
         let retained = self.retained.as_deref() == Some(entry.id());
         let file = marker(root)?;
         if action == Action::Drop {
-            if !retained {
+            // Stash numbers are volatile. A newer push may have shifted this
+            // object down the list. Never guess between duplicate entries.
+            repo.check_head()?;
+            let current = repo.stash_review()?;
+            let mut matching = current
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, other)| other.id() == entry.id());
+            let (now, found) = matching.next().ok_or_else(stale)?;
+            if matching.next().is_some() || entry != found || self.retained != current.retained {
                 return Err(stale());
             }
-            self.verify(repo)?;
+            if let Some(reason) = current.blocker() {
+                return Err(Error::other(reason));
+            }
             let head = repo.head.as_deref().ok_or_else(stale)?;
             let guard = WriteGuard::new(root, head, head, &[])?;
-            self.drop_entry(repo, index, &guard)?;
-            fs::remove_file(file)?;
+            current.drop_entry(repo, now, &guard)?;
+            if retained {
+                fs::remove_file(file)?;
+            }
             return Ok(());
         }
         if retained {

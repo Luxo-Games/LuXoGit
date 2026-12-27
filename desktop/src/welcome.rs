@@ -72,12 +72,20 @@ impl App {
             self.recent_tabs(ui, recent, count);
         }
         let divider = pos2(center.x, open.bottom() + history + 38.);
-        ui.painter()
-            .vline(divider.x, divider.y - 7. ..=divider.y + 7., (1., LINE));
-        if settings_link(ui, divider - vec2(88., 0.), "Remote", "Hosting accounts…").clicked() {
+        for offset in [-85., 85.] {
+            ui.painter().vline(
+                divider.x + offset,
+                divider.y - 7. ..=divider.y + 7.,
+                (1., LINE),
+            );
+        }
+        if settings_link(ui, divider - vec2(171., 0.), "Remote", "Hosting accounts…").clicked() {
             self.manage_accounts(false);
         }
-        if settings_link(ui, divider + vec2(88., 0.), "Tools", "Cloning settings…").clicked() {
+        if settings_link(ui, divider, "Plus", "Create repository…").clicked() {
+            self.tools.create();
+        }
+        if settings_link(ui, divider + vec2(171., 0.), "Tools", "Cloning settings…").clicked() {
             self.clone_settings();
         }
     }

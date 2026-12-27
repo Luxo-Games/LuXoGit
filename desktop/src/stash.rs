@@ -397,9 +397,6 @@ impl StashView {
                 AMBER,
                 "This stash was applied with conflicts. Review the resolution in Changes.",
             );
-            if self.confirm {
-                ui.label("Remove this saved copy from the stash list? Working files will stay as they are.");
-            }
         } else {
             if !clean {
                 ui.colored_label(
@@ -415,6 +412,9 @@ impl StashView {
                 "Apply keeps a copy. Pop removes the stash after a successful apply.",
             );
         }
+        if self.confirm {
+            ui.colored_label(CORAL, format!("Delete stash {} without applying it? This removes the saved copy. Your index and files stay as they are.", &entry.id()[..10]));
+        }
         ui.separator();
         let mut action = None;
         let compact = ui.available_width() < 290.;
@@ -428,7 +428,7 @@ impl StashView {
                 ui.close();
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if retained {
+                if retained || self.confirm {
                     let label = if self.confirm {
                         "Confirm drop"
                     } else {
@@ -458,6 +458,15 @@ impl StashView {
                         .min_size(vec2(if compact { 45. } else { 78. }, 36.));
                     if ui.add_enabled(allowed && clean, apply).clicked() {
                         action = Some(Action::Apply);
+                    }
+                    if ui
+                        .add_enabled(
+                            allowed,
+                            Button::new(RichText::new("Delete stash…").color(CORAL)),
+                        )
+                        .clicked()
+                    {
+                        self.confirm = true;
                     }
                 }
             });

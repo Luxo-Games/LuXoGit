@@ -1,5 +1,7 @@
 //! Search and graph scope are per-worktree. Search uses its own pinned log
 //! reader, and dropping the dialog cancels it at the next page boundary.
+mod filters;
+mod reflog;
 use crate::{Job, Session, theme::*};
 use eframe::egui::*;
 use luxogit_core::{Commit, RefKind, Repository};
@@ -30,11 +32,17 @@ struct Search {
 }
 
 impl Search {
-    fn start(ctx: &Context, repo: Arc<Repository>, scope: Option<String>, query: String) -> Self {
+    fn start(
+        ctx: &Context,
+        repo: Arc<Repository>,
+        scope: Option<String>,
+        query: String,
+        filters: luxogit_core::explore::Filters,
+    ) -> Self {
         let (sender, pages) = mpsc::channel();
         let wake = ctx.clone();
         let done = Job::spawn(ctx, move || {
-            repo.search_history(scope.as_deref(), &query, |page| {
+            repo.search_filtered(scope.as_deref(), &query, &filters, |page| {
                 let update = !page.is_empty();
                 let sent = sender.send(page.iter().map(Hit::commit).collect()).is_ok();
                 if update && sent {
@@ -58,6 +66,8 @@ struct Dialog {
     search: Option<Search>,
     hits: Vec<Hit>,
     error: Option<String>,
+    filters: filters::Fields,
+    reflog: Option<reflog::Viewer>,
 }
 
 impl Dialog {
@@ -89,12 +99,21 @@ impl Dialog {
             if let Some(selected) = self.hits.iter_mut().find(|row| row.id == active) {
                 selected.title.insert_str(0, "✓  ");
             }
-        } else if !self.query.trim().is_empty() {
+        } else if !self.query.trim().is_empty() || self.filters.active() {
+            let filters = match self.filters.parse() {
+                Ok(filters) => filters,
+                Err(error) => {
+                    self.error = Some(error.into());
+                    self.accept = false;
+                    return;
+                }
+            };
             self.search = Some(Search::start(
                 ctx,
                 session.repo.clone(),
                 session.find.scope.clone(),
                 self.query.clone(),
+                filters,
             ));
         }
     }
@@ -123,6 +142,13 @@ impl Dialog {
 
     fn show(&mut self, ui: &mut Ui, session: &mut Session) -> Option<String> {
         let ctx = ui.ctx().clone();
+        if let Some(viewer) = &mut self.reflog {
+            if viewer.show(ui, session) {
+                self.reflog = None;
+                self.focus = true;
+            }
+            return None;
+        }
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(22.), Sense::hover());
             crate::icons::paint(
@@ -161,10 +187,17 @@ impl Dialog {
                 })
                 .desired_width(f32::INFINITY),
         );
-        let fresh = input.changed() || self.focus;
-        if fresh {
+        let changed = !self.branches && self.advanced(ui, &session.repo);
+        if self.reflog.is_some() {
+            self.search = None;
+            return None;
+        }
+        let fresh = input.changed() || self.focus || changed;
+        if self.focus {
             input.request_focus();
             self.focus = false;
+        }
+        if fresh {
             self.cursor = 0;
             self.search = None;
             self.accept = false;
@@ -174,6 +207,8 @@ impl Dialog {
                 Instant::now()
                     + if self.branches {
                         Duration::ZERO
+                    } else if self.filters.active() {
+                        Duration::from_millis(450)
                     } else {
                         Duration::from_millis(150)
                     },
@@ -181,7 +216,7 @@ impl Dialog {
         }
         self.accept |= enter;
         self.poll(&ctx, session);
-        let initial = !self.branches && self.query.trim().is_empty();
+        let initial = !self.branches && self.query.trim().is_empty() && !self.filters.active();
         let len = if initial {
             session.entries.len()
         } else {
@@ -222,7 +257,10 @@ impl Dialog {
         let mut more = false;
         let mut area = ScrollArea::vertical()
             .id_salt("find results")
-            .max_height((ctx.content_rect().height() - 230.0).clamp(60.0, 352.0))
+            .max_height(
+                (ctx.content_rect().height() - if self.filters.open { 360. } else { 250. })
+                    .clamp(60.0, 352.0),
+            )
             .auto_shrink([false, true]);
         if fresh {
             area = area.vertical_scroll_offset(0.0);
@@ -328,11 +366,12 @@ pub struct Find {
     pub trail: std::collections::VecDeque<crate::session::Location>,
     pub back_requested: bool,
     dialog: Option<Dialog>,
+    browser: Option<Box<crate::inspector::Browser>>,
 }
 
 impl Find {
     pub fn busy(&self) -> bool {
-        self.dialog.is_some()
+        self.dialog.is_some() || self.browser.is_some()
     }
 
     pub fn open(&mut self) {
@@ -353,6 +392,7 @@ impl Find {
 
     pub fn close(&mut self) {
         self.dialog = None;
+        self.browser = None;
     }
 
     fn title(&self) -> &str {
@@ -447,6 +487,15 @@ pub fn button(ui: &mut Ui, session: &mut Session) {
 }
 
 pub fn dialogs(ctx: &Context, session: &mut Session) {
+    if let Some(browser) = session.inspector.as_mut().and_then(|i| i.take_browser(ctx)) {
+        session.find.browser = Some(Box::new(browser));
+    }
+    if let Some(browser) = &mut session.find.browser {
+        if !browser.show(ctx, &session.repo) {
+            session.find.browser = None;
+        }
+        return;
+    }
     let Some(mut dialog) = session.find.dialog.take() else {
         return;
     };

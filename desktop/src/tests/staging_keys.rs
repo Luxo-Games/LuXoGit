@@ -106,3 +106,129 @@ fn ctrl_enter_in_commit_push_mode_never_submits_the_message() {
         "toolbar.toml"
     );
 }
+
+#[test]
+fn change_review_discard_line_preserves_staged_and_other_lines() {
+    let mut ui = BranchUi::new();
+    let path = ui._dir.path().join("toolbar.toml");
+    std::fs::write(&path, "Print\nStaged\n").unwrap();
+    output(&ui, &["add", "toolbar.toml"]);
+    std::fs::write(&path, "Print\nStaged\nDiscard\nKeep\n").unwrap();
+    ui.app.tabs[0] = Session::open(ui._dir.path().into()).unwrap();
+    ui.click("1 file · 1 staged");
+    ui.click("toolbar.toml");
+    ui.wait("+Discard");
+    ui.click("File ▾");
+    ui.click("Discard hunks or lines…");
+    ui.wait("Discard hunk");
+    ui.click("+Discard");
+    ui.wait("Discard line?");
+    assert_idle(&ui);
+    ui.click("Discard line");
+    ui.wait_for_operation();
+    ui.wait("+Keep");
+    assert_eq!(output(&ui, &["show", ":toolbar.toml"]), "Print\nStaged");
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        "Print\nStaged\nKeep\n"
+    );
+}
+
+#[test]
+fn change_review_undo_returns_tip_message_and_patch_to_composer() {
+    let mut ui = BranchUi::new();
+    let first = ui.commit_id("Start");
+    ui.app.tabs[0].changes.open = true;
+    ui.click("Actions ▾");
+    ui.click("Undo last commit…");
+    ui.wait(&format!("Proposed   {first}"));
+    assert_idle(&ui);
+    ui.click("Undo last commit");
+    ui.wait_for_operation();
+    ui.wait("1 file staged");
+    assert_eq!(
+        ui.app.tabs[0].changes.message_draft().as_deref(),
+        Some("Print")
+    );
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), first);
+}
+
+#[test]
+fn change_review_graph_reset_and_revert_wait_for_explicit_confirmation() {
+    let mut ui = BranchUi::new();
+    let first = ui.commit_id("Start");
+    let tip = ui.commit_id("Print");
+    let pos = ui.wait("Start");
+    ui.context(pos);
+    ui.click("Reset to commit…");
+    ui.wait(&format!("Proposed   {first}"));
+    ui.click("Hard");
+    ui.wait("Working changes and obstructions at risk");
+    ui.click("Reset to commit");
+    assert_idle(&ui);
+    ui.click("Cancel");
+    ui.frame(vec![]);
+    let pos = ui.wait("Print");
+    ui.context(pos);
+    ui.click("Revert commit…");
+    ui.wait("No conflicts predicted");
+    assert_idle(&ui);
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), tip);
+}
+
+#[test]
+fn change_review_amend_preserves_unstaged_work_and_rechecks_after_edit() {
+    let mut ui = BranchUi::new();
+    output(&ui, &["config", "user.name", "Test"]);
+    output(&ui, &["config", "user.email", "user@example.org"]);
+    output(&ui, &["config", "commit.gpgsign", "false"]);
+    let tip = ui.commit_id("Print");
+    let path = ui._dir.path().join("toolbar.toml");
+    std::fs::write(&path, "Staged\n").unwrap();
+    output(&ui, &["add", "toolbar.toml"]);
+    std::fs::write(&path, "Local\n").unwrap();
+    ui.app.tabs[0] = Session::open(ui._dir.path().into()).unwrap();
+    ui.click("1 file · 1 staged");
+    ui.click("Actions ▾");
+    ui.click("Amend commit…");
+    ui.wait("Preview replacement");
+    ui.click("Include 1 staged file(s)");
+    ui.wait("Staged   toolbar.toml");
+    ui.click("Preview replacement");
+    ui.wait("Amend commit");
+    assert_idle(&ui);
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), tip);
+    ui.click("Amend commit");
+    ui.wait_for_operation();
+    assert_eq!(output(&ui, &["show", "HEAD:toolbar.toml"]), "Staged");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "Local\n");
+}
+
+#[test]
+fn change_review_ignore_and_untrack_are_independent() {
+    let mut ui = BranchUi::new();
+    let path = ui._dir.path().join("toolbar.toml");
+    std::fs::write(&path, "Local\n").unwrap();
+    ui.app.tabs[0] = Session::open(ui._dir.path().into()).unwrap();
+    ui.click("1 file · 0 staged");
+    ui.click("toolbar.toml");
+    ui.wait("+Local");
+    ui.click("File ▾");
+    ui.click("Ignore file, folder or pattern…");
+    ui.wait("/toolbar.toml");
+    ui.click("Add rule");
+    ui.wait_for_operation();
+    assert_eq!(output(&ui, &["ls-files", "toolbar.toml"]), "toolbar.toml");
+    ui.wait("+Local");
+    ui.click("File ▾");
+    ui.click("Stop tracking…");
+    ui.wait("Stop tracking this file?");
+    assert_idle(&ui);
+    ui.click("Stop tracking");
+    ui.wait_for_operation();
+    assert_eq!(
+        output(&ui, &["diff", "--cached", "--name-status"]),
+        "D\ttoolbar.toml"
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "Local\n");
+}

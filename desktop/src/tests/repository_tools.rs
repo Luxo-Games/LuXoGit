@@ -1,0 +1,186 @@
+use super::*;
+
+fn press(ui: &mut BranchUi, text: &str) {
+    ui.wait(text);
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    ui.click(text);
+}
+
+fn enter(ui: &mut BranchUi, label: &str, value: &str) {
+    ui.wait(label);
+    ui.frame(vec![]);
+    let at = ui.wait(label);
+    ui.click_at(at + vec2(12., 24.));
+    ui.key(Key::A, Modifiers::COMMAND);
+    ui.frame(vec![Event::Text(value.into())]);
+}
+
+#[test]
+fn repository_tools_preview_cancel_confirm_and_inspect() {
+    let mut ui = BranchUi::new();
+    ui.click_icon("More");
+    press(&mut ui, "Repository tools…");
+    ui.wait("Review remote");
+    ui.frame(vec![]);
+    let tags_button = ui
+        .labels
+        .iter()
+        .find(|(s, p)| s == "Tags" && p.x > 200.)
+        .unwrap()
+        .1;
+    ui.click_at(tags_button);
+    enter(&mut ui, "Tag name", "demo-tag");
+    press(&mut ui, "Review tag");
+    press(&mut ui, "Back");
+    let tags = || git(ui._dir.path()).arg("tag").output().unwrap().stdout;
+    assert!(tags().is_empty());
+    press(&mut ui, "Review tag");
+    press(&mut ui, "Create tag");
+    ui.wait_for_operation();
+    ui.wait("Completed. The repository has been refreshed.");
+    assert!(
+        ui.app.tabs[0]
+            .repo
+            .refs
+            .iter()
+            .any(|r| r.name == "refs/tags/demo-tag")
+    );
+    press(&mut ui, "Advanced");
+    press(&mut ui, "Interactive rebase");
+    ui.wait("Load commits");
+    press(&mut ui, "Integrations");
+    press(&mut ui, "Branch protection");
+    ui.wait("Read protection rules");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(!ui.app.tools.busy());
+}
+
+#[test]
+fn remembers_worktree_flow_settings_and_distinct_external_tools() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("settings.json");
+    let diff = dir.path().join("example-diff");
+    let merge = dir.path().join("example-merge");
+    ui.click_icon("More");
+    press(&mut ui, "Repository tools…");
+    press(&mut ui, "Advanced");
+    press(&mut ui, "Git Flow");
+    enter(&mut ui, "Development branch", "next");
+    press(&mut ui, "Remember these branches and prefix");
+    press(&mut ui, "Integrations");
+    press(&mut ui, "Diff and merge tools");
+    let label = "Trusted executable that waits until closed";
+    enter(&mut ui, label, diff.to_str().unwrap());
+    press(&mut ui, "Remember tool");
+    press(&mut ui, "Resolve conflict");
+    enter(&mut ui, label, merge.to_str().unwrap());
+    press(&mut ui, "Remember tool");
+    ui.app.settings.view.save(&profile).unwrap();
+    let saved = crate::profile::Profile::load(&profile).unwrap();
+    assert_eq!(saved.diff_tool.as_deref(), diff.to_str());
+    assert_eq!(saved.merge_tool.as_deref(), merge.to_str());
+    assert_eq!(saved.flow.len(), 1);
+    assert!(saved.flow.contains_key(&ui.app.tabs[0].repo.root));
+    ui.app.settings.view = saved;
+    press(&mut ui, "Advanced");
+    press(&mut ui, "Git Flow");
+    ui.wait("next");
+}
+
+#[test]
+fn new_folder_keeps_existing_files_and_opens_a_tab() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("draft.txt"), "draft").unwrap();
+    ui.click_icon("Plus");
+    press(&mut ui, "Create repository…");
+    enter(&mut ui, "Folder", dir.path().to_str().unwrap());
+    enter(&mut ui, "Initial branch", "trunk");
+    press(&mut ui, "Create and open");
+    ui.wait_for_branch("trunk");
+    assert_eq!(ui.app.tabs.len(), 2);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("draft.txt")).unwrap(),
+        "draft"
+    );
+    assert_eq!(
+        git(dir.path())
+            .args(["status", "--short"])
+            .output()
+            .unwrap()
+            .stdout,
+        b"?? draft.txt\n"
+    );
+}
+
+#[test]
+fn automatic_fetch_can_be_enabled_and_paused_per_worktree() {
+    let mut ui = BranchUi::new();
+    let path = ui.app.tabs[0].repo.root.clone();
+    let server = tempfile::tempdir().unwrap();
+    assert!(
+        git(server.path())
+            .args(["init", "--bare", "-q"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(
+        git(&path)
+            .args(["remote", "add", "origin"])
+            .arg(server.path())
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.app.tabs[0] = Session::open(path.clone()).unwrap();
+    let start = Instant::now();
+    while ui.app.tabs[0].sync.routes().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(8));
+        ui.frame(vec![]);
+    }
+    ui.click_icon("More");
+    press(&mut ui, "Repository tools…");
+    press(&mut ui, "Automatic fetch");
+    press(&mut ui, "Enable automatic fetch");
+    assert!(ui.app.settings.view.fetch_schedules.contains_key(&path));
+    ui.key(Key::Escape, Modifiers::NONE);
+    let old = ui.app.tabs[0].repo.head.clone();
+    assert!(
+        git(&path)
+            .arg("push")
+            .arg(server.path())
+            .arg("feature/share:main")
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.app.tools.fetch_now(path.clone());
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    ui.wait_for_operation();
+    assert!(
+        ui.app.tabs[0]
+            .repo
+            .refs
+            .iter()
+            .any(|r| r.name == "refs/remotes/origin/main")
+    );
+    assert_eq!(ui.app.tabs[0].repo.head, old);
+    assert_eq!(
+        std::fs::read_to_string(path.join("toolbar.toml")).unwrap(),
+        "Print\n"
+    );
+    ui.click_icon("More");
+    press(&mut ui, "Repository tools…");
+    press(&mut ui, "Automatic fetch");
+    press(&mut ui, "Pause");
+    assert!(!ui.app.settings.view.fetch_schedules.contains_key(&path));
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.app.tools.fetch_now(path);
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    assert!(ui.app.operation.is_none());
+}

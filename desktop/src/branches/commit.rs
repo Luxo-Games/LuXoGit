@@ -30,6 +30,8 @@ enum Action {
     Switch(Checkout),
     CreateOnly,
     CherryPick(Ref),
+    Revert,
+    Reset,
     Compare(String),
     Copy,
 }
@@ -95,7 +97,7 @@ impl Branches {
             let pos = visuals::place(
                 ctx.content_rect(),
                 Rect::from_min_size(anchor, Vec2::ZERO),
-                vec2(372.0, 379.0),
+                vec2(372.0, 449.0),
             );
             modal = modal.area(
                 Area::new(id)
@@ -133,6 +135,15 @@ impl Branches {
                         target: Revision::Named(target),
                     };
                     self.review = Some(ReviewView::new(ctx, repo, pair, Mode::CherryPick));
+                }
+                Some(Action::Revert) => self.review_revert(ctx, repo, menu.at.id()),
+                Some(Action::Reset) => {
+                    use luxogit_core::{ResetMode, TipEdit};
+                    self.edit = Some(crate::changes::EditReview::tip(
+                        ctx,
+                        repo,
+                        TipEdit::Reset(ResetMode::Soft, menu.at.id().to_owned()),
+                    ));
                 }
                 Some(Action::Compare(head)) => {
                     let pair = Pair {
@@ -230,7 +241,13 @@ impl Menu {
             .on_hover_text(&self.subject);
         ui.separator();
         match self.page {
-            Page::Actions => self.actions(ui, repo),
+            Page::Actions => {
+                ScrollArea::vertical()
+                    .max_height((ui.ctx().content_rect().height() - 130.).max(96.))
+                    .min_scrolled_height((ui.ctx().content_rect().height() - 130.).max(96.))
+                    .show(ui, |ui| self.actions(ui, repo))
+                    .inner
+            }
             Page::Confirm => self.confirm(ui),
             Page::Create => self.create(ui, repo),
         }
@@ -289,6 +306,19 @@ impl Menu {
             && let Some(branch) = current
         {
             choice = Some(Action::CherryPick(branch.clone()));
+        }
+        let local = repo.branch.is_some() && repo.head.is_some();
+        if item(ui, "Revert commit…", Icon::Commit, local)
+            .on_hover_text("Review the inverse patch in a new commit on the current branch")
+            .clicked()
+        {
+            choice = Some(Action::Revert);
+        }
+        if item(ui, "Reset to commit…", Icon::Branch, local)
+            .on_hover_text("Review a soft, mixed or hard reset of the current branch")
+            .clicked()
+        {
+            choice = Some(Action::Reset);
         }
         if let Some(head) = &repo.head
             && item(ui, "Compare with HEAD", Icon::Compare, self.at.id() != head)

@@ -73,6 +73,8 @@ fn identity(repo: &Repository, dir: &Path) -> Result<(String, String)> {
         "MERGE_HEAD"
     } else if dir.join("CHERRY_PICK_HEAD").try_exists()? {
         "CHERRY_PICK_HEAD"
+    } else if dir.join("REVERT_HEAD").try_exists()? {
+        "REVERT_HEAD"
     } else if dir.join("SQUASH_MSG").try_exists()? {
         "SQUASH_MSG"
     } else if dir.join("rebase-merge").try_exists()? {
@@ -107,13 +109,25 @@ fn operation(repo: &Repository, dir: &Path) -> Result<Option<&'static str>> {
         if active_operations(&repo.root)? == ["Merge in progress"] {
             return Ok(Some("Merge"));
         }
-    } else if dir.join("rebase-merge").try_exists()? && repo.replay_state()?.is_some() {
+    } else if dir.join("rebase-merge").try_exists()?
+        && (repo.replay_state()?.is_some()
+            || (dir.join("rebase-merge/luxogit-sequence").is_file()
+                && active_operations(&repo.root)? == ["Rebase in progress"]))
+    {
         return Ok(Some("Rebase"));
-    } else if (dir.join("CHERRY_PICK_HEAD").try_exists()? || dir.join("SQUASH_MSG").try_exists()?)
+    } else if dir.join("sequencer/luxogit-sequence").is_file()
+        && active_operations(&repo.root)? == ["Cherry-pick in progress", "Sequencer in progress"]
+    {
+        return Ok(Some("Cherry-pick"));
+    } else if (dir.join("CHERRY_PICK_HEAD").try_exists()?
+        || dir.join("SQUASH_MSG").try_exists()?
+        || dir.join("REVERT_HEAD").try_exists()?)
         && let Some(pending) = crate::transplant::pending(repo)?
     {
         let title = if pending.op == crate::Transplant::Squash {
             "Squash merge"
+        } else if matches!(pending.op, crate::Transplant::Revert(_)) {
+            "Revert"
         } else {
             "Cherry-pick"
         };
@@ -384,6 +398,8 @@ impl Repository {
         };
         let incoming = if operation == "Rebase" {
             format!("Commit being replayed · {}", &tip[..8])
+        } else if operation == "Revert" {
+            format!("Before {}", &tip[..8])
         } else if operation == "Cherry-pick" {
             format!("Cherry-pick {}", &tip[..8])
         } else if operation == "Stash" {

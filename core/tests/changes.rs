@@ -300,3 +300,255 @@ fn accepting_current_side_only_can_finish_with_an_unchanged_tree() {
     );
     assert_eq!(git(p, &["status", "--short"]), "?? scratch.txt");
 }
+
+#[test]
+fn discard_only_reviewed_parts_preserves_index_and_separates_untracked_deletion() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "old\n");
+    let context = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+    let staged = format!("staged\n{context}original\n");
+    fs::write(p.join("toolbar"), &staged).unwrap();
+    git(p, &["add", "toolbar"]);
+    fs::write(
+        p.join("toolbar"),
+        format!("staged\nextra\n{context}later\n"),
+    )
+    .unwrap();
+    let view = diff(&repo, Unstaged);
+    let line = view
+        .lines
+        .iter()
+        .find(|l| l.text == "+extra")
+        .unwrap()
+        .selection;
+    repo.discard(&view, line).unwrap();
+    assert_eq!(
+        fs::read_to_string(p.join("toolbar")).unwrap(),
+        format!("staged\n{context}later\n")
+    );
+    assert!(repo.discard(&view, None).is_err());
+    let view = diff(&repo, Unstaged);
+    repo.discard(&view, view.lines[0].selection).unwrap();
+    assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), staged);
+    fs::remove_file(p.join("toolbar")).unwrap();
+    repo.discard(&diff(&repo, Unstaged), None).unwrap();
+    assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), staged);
+    assert_eq!(git(p, &["show", ":toolbar"]), staged.trim_end());
+    let extra = Path::new("tmp");
+    fs::write(p.join(extra), b"\0binary").unwrap();
+    let load = || {
+        repo.working_diff(&repo.working_changes().unwrap(), extra, Unstaged)
+            .unwrap()
+    };
+    let review = load();
+    assert!(repo.discard(&review, None).is_err());
+    fs::write(p.join(extra), b"\0edited").unwrap();
+    assert!(repo.delete_untracked(&review).is_err());
+    repo.delete_untracked(&load()).unwrap();
+    assert!(!p.join(extra).exists());
+}
+
+#[test]
+fn ignore_escapes_literals_and_stop_tracking_is_a_separate_write() {
+    use luxogit_core::IgnoreReview;
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "one");
+    fs::create_dir(p.join("local")).unwrap();
+    fs::write(p.join("local/a[1]"), "local").unwrap();
+    fs::write(p.join("local/a1"), "other").unwrap();
+    let rule = IgnoreReview::literal(Path::new("local/a[1]"), false).unwrap();
+    let add = |rule: &str| {
+        let review = repo
+            .ignore_review(&repo.working_changes().unwrap())
+            .unwrap();
+        repo.add_ignore_rule(&review, rule).unwrap();
+    };
+    add(&rule);
+    assert_eq!(
+        git(p, &["ls-files", "--others", "--exclude-standard", "local"]),
+        "local/a1"
+    );
+    add(&IgnoreReview::literal(Path::new("local"), true).unwrap());
+    assert_eq!(
+        git(p, &["ls-files", "--others", "--exclude-standard", "local"]),
+        ""
+    );
+    add("*.tmp");
+    let seen = repo
+        .ignore_review(&repo.working_changes().unwrap())
+        .unwrap();
+    assert!(repo.add_ignore_rule(&seen, "*.txt\n*").is_err());
+    add("/toolbar");
+    assert!(repo.add_ignore_rule(&seen, "*").is_err());
+    assert!(
+        fs::read_to_string(p.join(".gitignore"))
+            .unwrap()
+            .ends_with("*.tmp\n/toolbar\n")
+    );
+    assert_eq!(git(p, &["ls-files", "toolbar"]), "toolbar");
+    fs::write(p.join("toolbar"), "changed").unwrap();
+    repo.stop_tracking(&repo.working_changes().unwrap(), Path::new("toolbar"))
+        .unwrap();
+    assert_eq!(git(p, &["diff", "--cached", "--name-status"]), "D\ttoolbar");
+    assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "changed");
+}
+
+#[test]
+fn stop_tracking_accepts_clean_exact_paths_and_rejects_directories() {
+    let dir = fixture();
+    let root = dir.path();
+    let repo = start(root, "unchanged");
+    let clean = repo.working_changes().unwrap();
+    assert!(clean.files.is_empty());
+    assert!(
+        repo.stop_tracking(&clean, Path::new(".git/config"))
+            .is_err()
+    );
+    assert!(repo.stop_tracking(&clean, Path::new(".")).is_err());
+    repo.stop_tracking(&clean, Path::new("toolbar")).unwrap();
+    assert_eq!(
+        git(root, &["diff", "--cached", "--name-status"]),
+        "D\ttoolbar"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("toolbar")).unwrap(),
+        "unchanged"
+    );
+}
+
+#[test]
+fn amendment_previews_exact_id_and_optional_staged_tree() {
+    use luxogit_core::TipEdit;
+    let dir = fixture();
+    let p = dir.path();
+    start(p, "root");
+    fs::write(p.join("toolbar"), "original").unwrap();
+    git(
+        p,
+        &[
+            "commit",
+            "-am",
+            "Latest",
+            "--author=Author <author@example.com>",
+        ],
+    );
+    let parent = git(p, &["rev-parse", "HEAD^"]);
+    fs::write(p.join("toolbar"), "staged").unwrap();
+    git(p, &["add", "toolbar"]);
+    fs::write(p.join("toolbar"), "unstaged").unwrap();
+    for staged in [false, true] {
+        let repo = Repository::open(p).unwrap();
+        let review = repo.review_tip(TipEdit::Amend).unwrap();
+        let proposal = repo
+            .plan_amendment(&review, "Corrected\n\nDetails", staged)
+            .unwrap();
+        assert_eq!(git(p, &["rev-parse", "HEAD"]), review.old);
+        repo.amend_tip(&review, &proposal).unwrap();
+        assert_eq!(git(p, &["rev-parse", "HEAD"]), proposal.id());
+        assert_eq!(git(p, &["show", "-s", "--format=%an"]), "Author");
+        assert_eq!(git(p, &["show", "-s", "--format=%P"]), parent);
+        assert_eq!(
+            git(p, &["show", "HEAD:toolbar"]),
+            if staged { "staged" } else { "original" }
+        );
+        assert_eq!(git(p, &["show", ":toolbar"]), "staged");
+        assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "unstaged");
+    }
+}
+
+#[test]
+fn undo_rechecks_publication_and_keeps_message_and_patch() {
+    use luxogit_core::TipEdit;
+    let dir = fixture();
+    let p = dir.path();
+    let first = start(p, "root").head.unwrap();
+    fs::write(p.join("toolbar"), "latest").unwrap();
+    git(p, &["commit", "-am", "Latest", "-m", "Body"]);
+    let repo = Repository::open(p).unwrap();
+    let review = repo.review_tip(TipEdit::Undo).unwrap();
+    assert_eq!(review.message, "Latest\n\nBody");
+    let remote = "refs/remotes/origin/main";
+    git(p, &["update-ref", remote, "HEAD"]);
+    assert!(repo.reset_tip(&review).is_err());
+    assert!(repo.review_tip(TipEdit::Undo).unwrap().blocked.is_some());
+    git(p, &["update-ref", remote, &first]);
+    repo.reset_tip(&review).unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), first);
+    assert_eq!(git(p, &["status", "--short"]), "M  toolbar");
+}
+
+#[test]
+fn reset_flags_a_published_ancestor_beneath_an_unpublished_tip() {
+    use luxogit_core::{ResetMode, TipEdit};
+    let dir = fixture();
+    let p = dir.path();
+    let target = start(p, "root").head.unwrap();
+    git(p, &["commit", "--allow-empty", "-m", "Shared"]);
+    git(p, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(p, &["commit", "--allow-empty", "-m", "Local"]);
+    let repo = Repository::open(p).unwrap();
+    assert_eq!(repo.review_tip(TipEdit::Undo).unwrap().published, 0);
+    let plan = repo
+        .review_tip(TipEdit::Reset(ResetMode::Soft, target))
+        .unwrap();
+    assert_eq!(plan.published, 1);
+    git(p, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    assert!(repo.reset_tip(&plan).is_err());
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), plan.old);
+}
+
+#[test]
+fn reset_modes_preserve_only_the_reviewed_layers_and_detect_obstructions() {
+    use luxogit_core::{ResetMode::*, TipEdit};
+    for mode in [Soft, Mixed, Hard] {
+        let dir = fixture();
+        let p = dir.path();
+        start(p, "root");
+        fs::write(p.join("collision"), "tracked").unwrap();
+        fs::write(p.join("ignored"), "tracked").unwrap();
+        git(p, &["add", "."]);
+        git(p, &["commit", "-m", "Target"]);
+        let target = git(p, &["rev-parse", "HEAD"]);
+        git(p, &["rm", "collision", "ignored"]);
+        fs::write(p.join("toolbar"), "latest").unwrap();
+        git(p, &["commit", "-am", "Latest"]);
+        let repo = Repository::open(p).unwrap();
+        fs::write(p.join("toolbar"), "staged").unwrap();
+        git(p, &["add", "toolbar"]);
+        fs::write(p.join("toolbar"), "unstaged").unwrap();
+        fs::write(p.join("collision"), "local").unwrap();
+        fs::write(p.join(".git/info/exclude"), "ignored\n").unwrap();
+        fs::write(p.join("ignored"), "local").unwrap();
+        fs::write(p.join("keep"), "unrelated").unwrap();
+        let edit = TipEdit::Reset(mode, target.clone());
+        let review = repo.review_tip(edit.clone()).unwrap();
+        if mode == Hard {
+            assert_eq!(
+                review.obstructions,
+                [Path::new("collision"), Path::new("ignored")]
+            );
+            fs::write(p.join("ignored"), "new edit").unwrap();
+            assert!(repo.reset_tip(&review).is_err());
+            assert_eq!(git(p, &["rev-parse", "HEAD"]), review.old);
+            assert_eq!(fs::read_to_string(p.join("ignored")).unwrap(), "new edit");
+        }
+        let review = repo.review_tip(edit).unwrap();
+        repo.reset_tip(&review).unwrap();
+        assert_eq!(git(p, &["rev-parse", "HEAD"]), target);
+        assert_eq!(
+            git(p, &["show", ":toolbar"]),
+            if mode == Soft { "staged" } else { "root" }
+        );
+        assert_eq!(
+            fs::read_to_string(p.join("toolbar")).unwrap(),
+            if mode == Hard { "root" } else { "unstaged" }
+        );
+        assert_eq!(
+            fs::read_to_string(p.join("collision")).unwrap(),
+            if mode == Hard { "tracked" } else { "local" }
+        );
+        assert_eq!(fs::read_to_string(p.join("keep")).unwrap(), "unrelated");
+    }
+}

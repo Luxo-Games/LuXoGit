@@ -90,6 +90,7 @@ pub(super) struct PatchLines {
     pub(super) removed: usize,
     digits: usize,
     pub(super) binary_size: Option<u64>,
+    images: Option<images::Images>,
     pub(super) mode_changed: bool,
 }
 
@@ -172,6 +173,7 @@ impl PatchLines {
             removed,
             digits,
             binary_size: None,
+            images: None,
             mode_changed: patch.lines().any(|line| line.starts_with("old mode ")),
         }
     }
@@ -183,6 +185,7 @@ pub(super) struct Patch {
     pub(super) data: Read<PatchLines>,
     pub(super) position: DiffPosition,
     structural: structural::Preview,
+    zoom: Option<f32>,
 }
 
 impl Patch {
@@ -196,8 +199,10 @@ impl Patch {
     ) -> Self {
         let file_id = path_id(id, file);
         let (repo, range, file) = (repo.clone(), range.clone(), file.clone());
+        let textures = ctx.clone();
         Self {
             index,
+            zoom: None,
             file_id,
             position: DiffPosition::default(),
             structural: structural::Preview::new(repo.clone(), range.clone()),
@@ -205,6 +210,9 @@ impl Patch {
                 let (patch, binary_size) = range.inspect_patch(&repo, &file)?;
                 let mut lines = PatchLines::new(&patch);
                 lines.binary_size = binary_size;
+                if binary_size.is_some() {
+                    lines.images = images::Images::load(&textures, &repo, &range, &file);
+                }
                 Ok(lines)
             })),
         }
@@ -272,6 +280,10 @@ impl Patch {
             return open;
         };
         if let Some(size) = lines.binary_size {
+            if let Some(images) = &lines.images {
+                images.show(ui, self.file_id, &mut self.zoom);
+                return false;
+            }
             let kind = change
                 .path
                 .extension()

@@ -1,4 +1,5 @@
 //! Per-worktree branch interactions. A drop can only open a menu or comparison.
+pub(crate) mod admin;
 mod commit;
 pub(crate) mod quick;
 pub(crate) mod visuals;
@@ -40,6 +41,7 @@ pub enum Mode {
     Rebase,
     Squash,
     CherryPick,
+    Revert,
 }
 
 #[derive(Clone)]
@@ -55,7 +57,9 @@ impl Pair {
 
     pub fn supports(&self, mode: Mode) -> bool {
         match mode {
-            Mode::CherryPick => matches!(self.source, Revision::Commit(_)) && self.target.local(),
+            Mode::CherryPick | Mode::Revert => {
+                matches!(self.source, Revision::Commit(_)) && self.target.local()
+            }
             Mode::Squash => self.source.local() && self.target.local(),
             Mode::Compare => true,
             Mode::Merge => matches!(self.source, Revision::Named(_)) && self.target.local(),
@@ -69,6 +73,7 @@ impl Pair {
         match mode {
             Mode::Squash => format!("Squash merge {a} into {b}"),
             Mode::CherryPick => format!("Cherry-pick {} onto {b}", &self.source.id()[..8]),
+            Mode::Revert => format!("Revert {} on {b}", &self.source.id()[..8]),
             Mode::Merge => format!("Merge {a} into {b}"),
             Mode::Compare => format!("Compare {b} → {a}"),
             Mode::Rebase => format!("Rebase {a} onto {b}"),
@@ -110,6 +115,8 @@ struct Menu {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Choice {
+    Manage(admin::Action),
+    CopyName,
     Preview(Mode),
     Checkout,
     Pick,
@@ -120,6 +127,7 @@ enum Choice {
 
 #[derive(Default)]
 pub struct Branches {
+    admin: Option<admin::Dialog>,
     click: Option<LabelClick>,
     pub request: Option<Request>,
     pub receipt: Option<String>,
@@ -131,6 +139,7 @@ pub struct Branches {
     menu: Option<Menu>,
     restore_focus: Option<Id>,
     pub review: Option<ReviewView>,
+    pub edit: Option<crate::changes::EditReview>,
 }
 
 impl Branches {
@@ -212,7 +221,11 @@ impl Branches {
     }
 
     pub fn busy(&self) -> bool {
-        self.drag.is_some() || self.menu.is_some() || self.commit.is_some()
+        self.admin.is_some()
+            || self.edit.is_some()
+            || self.drag.is_some()
+            || self.menu.is_some()
+            || self.commit.is_some()
     }
 
     pub fn dragging(&self) -> bool {
@@ -435,6 +448,10 @@ impl Branches {
     }
 
     pub fn overlay(&mut self, ctx: &Context, repo: &Arc<Repository>, always_preview: bool) {
+        if self.edit.is_some() {
+            self.edit_overlay(ctx, repo);
+            return;
+        }
         // The modal still owns input for one frame after dismissal. Wait
         // until the underlying graph and sidebar have registered again.
         if let Some(origin) = self.restore_focus.take() {
@@ -457,7 +474,7 @@ impl Branches {
             let size = if menu.at.is_some() {
                 vec2(356., 230.)
             } else {
-                vec2(378., 388.)
+                vec2(378., 700_f32.min(ctx.content_rect().height() - 24.))
             };
             let pos = visuals::place(ctx.content_rect(), rect, size);
             modal = modal.area(
@@ -469,7 +486,21 @@ impl Branches {
                     .constrain(true),
             );
         }
-        let result = modal.show(ctx, |ui| menu.show(ui, repo, automatic));
+        let result = modal.show(ctx, |ui| {
+            if menu.anchor.is_some() {
+                ui.set_width(346.);
+                // The first pass can contain only the tip-check spinner.
+                // Don't limit subsequent passes to that cached tiny height.
+                let height = (ctx.content_rect().height() - 52.).max(125.);
+                ui.set_max_height(height);
+                ScrollArea::vertical()
+                    .max_height(height)
+                    .show(ui, |ui| menu.show(ui, repo, automatic))
+                    .inner
+            } else {
+                menu.show(ui, repo, automatic)
+            }
+        });
         if result.should_close() || !ctx.input(|i| i.focused) {
             self.restore_focus = menu.origin;
             ctx.request_repaint();
@@ -487,6 +518,13 @@ impl Branches {
                     let origin = menu.origin.unwrap_or(id);
                     if let Revision::Named(branch) = menu.pair.source {
                         match other {
+                            Choice::Manage(action) => {
+                                self.manage(ctx, repo, action, branch, origin)
+                            }
+                            Choice::CopyName => {
+                                ctx.copy_text(branch.short().to_owned());
+                                self.restore_focus = Some(origin);
+                            }
                             Choice::Checkout => self.activate(branch, origin),
                             Choice::Pick => self.picker(ctx, repo, Some(&branch), Some(origin)),
                             Choice::Create => self.create_here(ctx, &branch.tip, origin),
@@ -552,7 +590,7 @@ impl Menu {
         let context = self.anchor.is_some();
         let quick = self.at.is_some() || context;
         ui.set_width(if quick { 346. } else { 410. });
-        ui.spacing_mut().item_spacing.y = 2.;
+        ui.spacing_mut().item_spacing.y = if context { 1. } else { 2. };
         let title = if context {
             format!(
                 "{} · {}",
@@ -637,7 +675,13 @@ impl Menu {
             add(ui, "Checkout commit…", "History", Choice::Snapshot, true);
             add(ui, "New branch here…", "Plus", Choice::Create, true);
             ui.separator();
-            add(ui, "Branch actions with…", "Branch", Choice::Pick, true);
+            add(
+                ui,
+                "Compare or integrate with…",
+                "Branch",
+                Choice::Pick,
+                true,
+            );
         }
 
         if same(&self.pair.source, &self.pair.target) {
@@ -676,8 +720,69 @@ impl Menu {
             }
         }
         if context {
+            use admin::Action::*;
             ui.separator();
+            if let Revision::Named(r) = &self.pair.source {
+                if r.kind == RefKind::Local {
+                    add(ui, "Push branch…", "Push", Choice::Manage(Push), true);
+                    add(ui, "Set upstream…", "Remote", Choice::Manage(Set), true);
+                    add(
+                        ui,
+                        "Unset upstream",
+                        "Remote",
+                        Choice::Manage(Unset),
+                        r.upstream.is_some(),
+                    );
+                    if r.upstream.is_none() {
+                        ui.small("         No upstream configured");
+                    }
+                    ui.separator();
+                    add(ui, "Rename branch…", "Branch", Choice::Manage(Rename), true);
+                }
+                if r.kind != RefKind::Tag {
+                    add(ui, "Copy branch name", "Copy", Choice::CopyName, true);
+                }
+            }
             add(ui, "Copy short ID", "Copy", Choice::Copy, true);
+            if let Revision::Named(r) = &self.pair.source {
+                match r.kind {
+                    RefKind::Local => {
+                        ui.separator();
+                        add(
+                            ui,
+                            "Bulk branch cleanup…",
+                            "Local",
+                            Choice::Manage(Bulk),
+                            true,
+                        );
+                        add(
+                            ui,
+                            "Delete local branch…",
+                            "Close",
+                            Choice::Manage(Delete),
+                            true,
+                        );
+                    }
+                    RefKind::Remote => {
+                        ui.separator();
+                        add(
+                            ui,
+                            "Prune stale branches…",
+                            "Remote",
+                            Choice::Manage(Prune),
+                            true,
+                        );
+                        add(
+                            ui,
+                            "Delete remote branch…",
+                            "Close",
+                            Choice::Manage(DeleteRemote),
+                            true,
+                        );
+                    }
+                    RefKind::Tag => (),
+                }
+            }
         }
         let mut focus = self.focus_action.take().map(Choice::Preview);
         if !actions.is_empty() && !Popup::is_any_open(ui.ctx()) {
@@ -701,6 +806,7 @@ impl Menu {
         for (choice, response) in actions {
             if focus == Some(choice) {
                 response.request_focus();
+                response.scroll_to_me(None);
                 ui.ctx().request_repaint();
             }
             if response.clicked() {

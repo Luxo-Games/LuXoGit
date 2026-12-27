@@ -1,0 +1,188 @@
+use luxogit_core::{Repository, Revision, explore::Filters};
+use std::{fs, path::Path, process::Command};
+
+struct Fixture(tempfile::TempDir);
+
+impl Fixture {
+    fn new() -> Self {
+        let f = Self(tempfile::tempdir().unwrap());
+        f.git(&["init", "-b", "main"]);
+        f
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let result = Command::new("git")
+            .current_dir(self.0.path())
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .args([
+                "-c",
+                "user.name=Folio",
+                "-c",
+                "user.email=folio@example.org",
+                "-c",
+                "core.autocrlf=false",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        String::from_utf8(result.stdout).unwrap().trim().to_owned()
+    }
+
+    fn write(&self, file: &str, data: impl AsRef<[u8]>) {
+        fs::write(self.0.path().join(file), data).unwrap();
+    }
+
+    fn commit(&self, subject: &str) -> String {
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "-qm", subject]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    fn repo(&self) -> Repository {
+        Repository::open(self.0.path()).unwrap()
+    }
+}
+
+#[test]
+fn unchanged_tree_rename_and_blame_use_historical_paths_after_deletion() {
+    let f = Fixture::new();
+    let before = "café [1].txt";
+    let after = "menu [1].txt";
+    f.write(before, "alpha\nbeta\ngamma\ndelta\n");
+    let base = f.commit("Root");
+    f.write("untouched", "held");
+    f.commit("Between");
+    f.git(&["mv", before, after]);
+    f.write(after, "alpha\nBETA\ngamma\ndelta\n");
+    let renamed = f.commit("Rename");
+    f.git(&["rm", after]);
+    let tip = f.commit("Removed");
+    f.write(after, "working copy");
+    let repo = f.repo();
+    let files = repo.tracked_files(&renamed).unwrap();
+    assert_eq!(files.len(), 2);
+    assert!(
+        files
+            .iter()
+            .any(|e| e.path == Path::new("untouched") && e.size == Some(4))
+    );
+    let old = Path::new(before);
+    let new = Path::new(after);
+    let history = repo.file_history(&renamed, new).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].change.from.as_deref(), Some(old));
+    assert_eq!(history[1].id, base);
+    assert_eq!(history[1].change.path, old);
+    let (text, blame) = repo.file_blame(&renamed, new).unwrap();
+    assert_eq!(text, "alpha\nBETA\ngamma\ndelta\n");
+    assert_eq!(blame[0].id, base);
+    assert_eq!(blame[0].path, old);
+    assert_eq!(blame[1].id, renamed);
+    assert_eq!(blame[1].author, "Folio");
+    assert_eq!(blame[2].first, 3);
+    assert_eq!(blame[2].count, 2);
+    let (diff, change) = repo.file_diff(&blame[0].id, &blame[0].path).unwrap();
+    assert!(diff.patch(&repo, &change).unwrap().contains("+beta"));
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), tip);
+    assert_eq!(
+        fs::read_to_string(f.0.path().join(after)).unwrap(),
+        "working copy"
+    );
+    assert!(repo.tracked_files("--all").is_err());
+    assert!(repo.file_history("HEAD", old).is_err());
+}
+
+#[test]
+fn binary_sides_are_immutable_and_size_bounded() {
+    let f = Fixture::new();
+    let file = Path::new("icon.png");
+    f.write("icon.png", [0, 1, 2]);
+    let a = f.commit("Add");
+    f.write("icon.png", [0, 3, 4]);
+    let b = f.commit("Edit");
+    f.write("icon.png", vec![0; 12 * 1024 * 1024 + 1]);
+    let c = f.commit("Large");
+    let repo = f.repo();
+    let (diff, change) = repo.file_diff(&b, file).unwrap();
+    let [old, new] = diff.binary_sides(&repo, &change);
+    assert_eq!(old.unwrap().unwrap(), [0, 1, 2]);
+    assert_eq!(new.unwrap().unwrap(), [0, 3, 4]);
+    let (diff, change) = repo.file_diff(&a, file).unwrap();
+    assert!(diff.binary_sides(&repo, &change)[0].is_none());
+    assert!(
+        repo.snapshot_bytes(&c, file)
+            .unwrap_err()
+            .to_string()
+            .contains("12 MiB")
+    );
+}
+
+#[test]
+fn reflog_recovery_pins_the_reviewed_tip_across_later_moves() {
+    let f = Fixture::new();
+    f.write("file", "before");
+    let base = f.commit("Root");
+    f.write("file", "after");
+    let lost = f.commit("Lost");
+    f.git(&["reset", "--hard", &base]);
+    let log = f.repo().head_reflog().unwrap();
+    assert!(log[0].action.contains("reset"));
+    assert_eq!(log[1].id, lost);
+    f.write("file", "later");
+    let head = f.commit("Later");
+    let repo = f.repo();
+    repo.create_branch("recover", &Revision::Commit(log[1].id.clone()))
+        .unwrap();
+    assert_eq!(f.git(&["rev-parse", "recover"]), lost);
+    assert_eq!(f.git(&["rev-parse", "HEAD"]), head);
+    assert_eq!(f.git(&["branch", "--show-current"]), "main");
+    assert_eq!(f.git(&["status", "--porcelain"]), "");
+    f.git(&["reflog", "expire", "--expire=all", "--all"]);
+    assert!(repo.head_reflog().unwrap().is_empty());
+}
+
+#[test]
+fn advanced_search_combines_literal_patch_path_and_commit_dates() {
+    let f = Fixture::new();
+    let needle = "[a].*";
+    f.write("menu [1]", "[a].*\n");
+    let add = f.commit("Root");
+    f.write("menu [1]", "ordinary\n");
+    let remove = f.commit("Remove");
+    f.write("menu [1]", "ordinary\naXY\n");
+    f.commit(needle);
+    f.write("other", needle);
+    f.commit("Elsewhere");
+    let secs: i64 = f.git(&["log", "-1", "--format=%ct"]).parse().unwrap();
+    let repo = f.repo();
+    let mut filter = Filters {
+        path: Some("menu [1]".into()),
+        patch: needle.into(),
+        since: Some(secs - 120),
+        until: Some(secs),
+    };
+    let search = |filter: &Filters, text| {
+        let mut ids = Vec::new();
+        repo.search_filtered(Some("refs/heads/main"), text, filter, |hits| {
+            ids.extend(hits.into_iter().map(|c| c.id));
+            true
+        })
+        .unwrap();
+        ids
+    };
+    assert_eq!(search(&filter, ""), [remove.clone(), add]);
+    assert_eq!(search(&filter, "remove"), [remove]);
+    filter.until = Some(secs - 90);
+    assert!(search(&filter, "").is_empty());
+    filter.since = Some(secs);
+    assert!(repo.search_filtered(None, "", &filter, |_| true).is_err());
+}

@@ -69,6 +69,10 @@ pub struct SyncView {
 }
 
 impl SyncView {
+    pub fn routes(&self) -> Option<&Routes> {
+        self.routes.as_ref()
+    }
+
     pub fn new(repo: &Arc<Repository>) -> Self {
         let snapshot = repo.clone();
         let job = Job::start(None, move || {
@@ -540,6 +544,15 @@ enum Task {
 pub struct Command(Box<Task>);
 
 impl Command {
+    pub fn scheduled(
+        routes: &Routes,
+        remote: &str,
+        user: Option<String>,
+        connection: Option<Connection>,
+    ) -> Self {
+        Self::fetch(routes, remote, user, connection, Next::Receipt)
+    }
+
     fn fetch(
         routes: &Routes,
         remote: &str,

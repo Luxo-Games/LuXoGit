@@ -1,0 +1,123 @@
+//! Decode committed PNG/JPEG bytes on the patch worker. Limit compressed
+//! input in core, then bound dimensions, allocation and texture upload here.
+use super::*;
+use ::image::{ImageFormat, ImageReader, Limits};
+use std::io::Cursor;
+
+pub(super) fn decode(ctx: &Context, bytes: &[u8]) -> Option<TextureHandle> {
+    let format @ (ImageFormat::Png | ImageFormat::Jpeg) = ::image::guess_format(bytes).ok()? else {
+        return None;
+    };
+    let max = ctx.input(|i| i.max_texture_side.min(4096)) as u32;
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(max);
+    limits.max_image_height = Some(max);
+    limits.max_alloc = Some(48 * 1024 * 1024);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
+    if image.width() * image.height() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let rgba = image.into_rgba8();
+    let size = [rgba.width() as usize, rgba.height() as usize];
+    Some(ctx.load_texture(
+        "Git snapshot",
+        ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()),
+        TextureOptions::LINEAR,
+    ))
+}
+
+pub(super) struct Images([Option<TextureHandle>; 2]);
+
+impl Images {
+    pub(super) fn load(
+        ctx: &Context,
+        repo: &Repository,
+        range: &Diff,
+        change: &Change,
+    ) -> Option<Self> {
+        let path = change.path.extension()?.to_str()?.to_ascii_lowercase();
+        if !matches!(path.as_str(), "png" | "jpg" | "jpeg") {
+            return None;
+        }
+        let mut sides = [None, None];
+        for (slot, blob) in sides.iter_mut().zip(range.binary_sides(repo, change)) {
+            if let Some(result) = blob {
+                *slot = Some(decode(ctx, &result.ok()?)?);
+            }
+        }
+        sides.iter().any(Option::is_some).then_some(Self(sides))
+    }
+
+    pub(super) fn show(&self, ui: &mut Ui, id: Id, zoom: &mut Option<f32>) {
+        let available = ui.available_size();
+        let columns = self.0.iter().flatten().count();
+        let width = ((available.x - 12.) / columns as f32).max(1.);
+        let height = (available.y - 56.).max(1.);
+        let fit = self.0.iter().flatten().fold(1_f32, |scale, texture| {
+            let size = texture.size_vec2();
+            scale.min(width / size.x).min(height / size.y)
+        });
+        let mut scale = zoom.unwrap_or(fit);
+        ui.horizontal(|ui| {
+            ui.add_space(5.);
+            if ui.button("Fit").clicked() {
+                *zoom = None;
+                scale = fit;
+            }
+            if ui.button("−").on_hover_text("Zoom out").clicked() {
+                scale = (scale / 1.25).max(0.001);
+                *zoom = Some(scale);
+            }
+            if ui.button("+").on_hover_text("Zoom in").clicked() {
+                scale = (scale * 1.25).min(8.);
+                *zoom = Some(scale);
+            }
+            if ui
+                .button(format!("{:.0}%", scale * 100.))
+                .on_hover_text("Actual size")
+                .clicked()
+            {
+                scale = 1.;
+                *zoom = Some(scale);
+            }
+        });
+        ui.columns(columns, |panes| {
+            let mut panes = panes.iter_mut();
+            for (name, image) in ["Before", "After"].into_iter().zip(&self.0) {
+                let Some(texture) = image else { continue };
+                let panel = panes.next().unwrap();
+                let [w, h] = texture.size();
+                let title = format!("{name} · {w} × {h}");
+                panel
+                    .add(Label::new(RichText::new(&title).color(MUTED)).truncate())
+                    .on_hover_text(title);
+                ScrollArea::both()
+                    .id_salt((id, name))
+                    .min_scrolled_height(0.)
+                    .show(panel, |ui| {
+                        ui.image((texture.id(), texture.size_vec2() * scale));
+                    });
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn png_and_jpeg_use_native_dimensions_and_bad_data_falls_back() {
+        let ctx = Context::default();
+        for format in [ImageFormat::Png, ImageFormat::Jpeg] {
+            let mut bytes = Cursor::new(Vec::new());
+            ::image::DynamicImage::new_rgb8(7, 5)
+                .write_to(&mut bytes, format)
+                .unwrap();
+            assert_eq!(decode(&ctx, bytes.get_ref()).unwrap().size(), [7, 5]);
+        }
+        assert!(decode(&ctx, b"not an image").is_none());
+        assert!(decode(&ctx, b"\x89PNG\r\n\x1a\n").is_none());
+    }
+}

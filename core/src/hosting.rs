@@ -5,6 +5,7 @@ use base64::{
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use serde_json::Value;
+pub(crate) mod reviews;
 use std::{
     io::{self, Error, Result},
     process::Command,
@@ -276,6 +277,10 @@ impl Credential {
 }
 
 fn request(url: &str, header: &[u8]) -> Result<Vec<u8>> {
+    api_request(url, header, "GET", None)
+}
+
+fn api_request(url: &str, header: &[u8], method: &str, body: Option<&Value>) -> Result<Vec<u8>> {
     let isolated = tempfile::tempdir()?;
     let mut cmd = Command::new("curl");
     cmd.current_dir(isolated.path());
@@ -300,6 +305,19 @@ fn request(url: &str, header: &[u8]) -> Result<Vec<u8>> {
     if !header.is_empty() {
         cmd.args(["--header", "@-"]);
     }
+    if method != "GET" {
+        cmd.args(["--request", method]);
+    }
+    if let Some(body) = body {
+        let payload = isolated.path().join("request.json");
+        std::fs::write(&payload, serde_json::to_vec(body)?)?;
+        cmd.args([
+            "--header",
+            "Content-Type: application/json",
+            "--data-binary",
+            "@request.json",
+        ]);
+    }
     // No --location. Never send credentials on redirects or asset requests.
     let mut data = pipe(cmd.args(["--url", url]), header).map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
@@ -308,7 +326,10 @@ fn request(url: &str, header: &[u8]) -> Result<Vec<u8>> {
             failed()
         }
     })?;
-    if !data.ends_with(b"200") || data.len() > LIMIT + 3 {
+    if !(data.ends_with(b"200")
+        || (method != "GET" && (data.ends_with(b"201") || data.ends_with(b"204"))))
+        || data.len() > LIMIT + 3
+    {
         return Err(failed());
     }
     data.truncate(data.len() - 3);
@@ -615,6 +636,119 @@ mod tests {
         r#"{"login":"sam","id":9}200"#,
     );
     const GET: Reply = ("generic get", SECRET);
+
+    #[test]
+    fn provider_reviews_and_protection_use_the_bound_project_and_reread_the_rules() {
+        let account = Connection::from_profile(GITHUB, "sam", 9).unwrap();
+        let info = (
+            "https://api.github.com/repos/studio/Folio",
+            r#"{"permissions":{"admin":true}}200"#,
+        );
+        let rules = "https://api.github.com/repos/studio/Folio/branches/feature%2Fshare/protection";
+        expect(&[
+            GET,
+            USER,
+            (
+                "https://api.github.com/repos/studio/Folio/pulls",
+                r#"{"number":12,"html_url":"https://github.com/studio/Folio/pull/12"}201"#,
+            ),
+            (
+                "https://api.github.com/repos/studio/Folio/pulls/12",
+                r#"{"head":{"ref":"share","sha":"abc"},"base":{"ref":"main"},"title":"Share"}200"#,
+            ),
+            (
+                "https://api.github.com/repos/studio/Folio/pulls/12/files?per_page=100&page=1",
+                r#"[{"filename":"file","patch":"+one"}]200"#,
+            ),
+            (
+                "https://api.github.com/repos/studio/Folio/pulls/12/reviews",
+                "{}200",
+            ),
+            info,
+            (rules, r#"{"enforce_admins":{"enabled":false}}200"#),
+            (
+                "https://api.github.com/repos/studio/Folio/branches/feature%2Fshare/protection/enforce_admins",
+                "{}200",
+            ),
+            info,
+            (rules, r#"{"enforce_admins":{"enabled":true}}200"#),
+        ]);
+        let project =
+            reviews::Project::new(&account, "https://github.com/studio/Folio.git", Some("sam"))
+                .unwrap();
+        assert!(
+            project
+                .create("share", "main", "Share")
+                .unwrap()
+                .contains("#12")
+        );
+        let (diff, tip) = project.inspect(12).unwrap();
+        assert!(diff.contains("+one"));
+        project.comment(12, &tip, "Looks good").unwrap();
+        assert!(project.rules("feature/share").unwrap().1);
+        assert!(
+            project
+                .protect("feature/share", true)
+                .unwrap()
+                .contains("Admin enforcement   true")
+        );
+        expect(&[]);
+    }
+
+    #[test]
+    fn gitlab_reviews_use_nested_namespace_and_restrict_protection_controls() {
+        let account = Connection::from_profile("https://gitlab.com", "sam", 9).unwrap();
+        expect(&[
+            GET,
+            (
+                "https://gitlab.com/api/v4/user",
+                r#"{"username":"sam","id":9}200"#,
+            ),
+            (
+                "https://gitlab.com/api/v4/projects/group%2Fstudio%2FFolio/merge_requests",
+                r#"{"iid":5,"web_url":"https://gitlab.com/group/studio/Folio/-/merge_requests/5"}201"#,
+            ),
+            (
+                "https://gitlab.com/api/v4/projects/group%2Fstudio%2FFolio/merge_requests/5",
+                r#"{"source_branch":"share","target_branch":"main","sha":"abc","title":"Share"}200"#,
+            ),
+            (
+                "https://gitlab.com/api/v4/projects/group%2Fstudio%2FFolio/merge_requests/5/diffs?per_page=100&page=1",
+                r#"[{"new_path":"toolbar","diff":"+share"}]200"#,
+            ),
+            (
+                "https://gitlab.com/api/v4/projects/group%2Fstudio%2FFolio/merge_requests/5/notes",
+                "{}201",
+            ),
+            (
+                "https://gitlab.com/api/v4/projects/group%2Fstudio%2FFolio",
+                r#"{"permissions":{"project_access":{"access_level":30}}}200"#,
+            ),
+            (
+                "https://gitlab.com/api/v4/projects/group%2Fstudio%2FFolio/protected_branches/main",
+                r#"{"allow_force_push":false}200"#,
+            ),
+        ]);
+        let project = reviews::Project::new(
+            &account,
+            "https://gitlab.com/group/studio/Folio",
+            Some("sam"),
+        )
+        .unwrap();
+        assert!(
+            project
+                .create("share", "main", "Share")
+                .unwrap()
+                .contains("#5")
+        );
+        let (diff, tip) = project.inspect(5).unwrap();
+        assert!(diff.contains("+share"));
+        project.comment(5, &tip, "Review").unwrap();
+        let (rules, can_edit) = project.rules("main").unwrap();
+        assert!(!can_edit);
+        assert!(rules.contains("blocks force pushes"));
+        expect(&[]);
+    }
 
     #[test]
     fn sign_in_projects_and_owner_use_the_bound_identity_and_public_image_request() {

@@ -124,3 +124,97 @@ fn binary_size_comes_from_the_selected_revision_even_after_deletion() {
         assert!(ui.app.tabs[0].viewer.is_none());
     }
 }
+
+#[test]
+fn browse_history_and_blame_keep_the_inspected_file_and_checkout() {
+    let mut ui = BranchUi::new();
+    let tab = &mut ui.app.tabs[0];
+    let head = tab.repo.head.clone().unwrap();
+    let row = (0..tab.entries.len())
+        .find(|&i| tab.entries[i].commit.id == head)
+        .unwrap();
+    tab.select(&ui.ctx, row, true);
+    ui.wait("+Print");
+    ui.click("Browse");
+    ui.wait("1 of 1 tracked path");
+    ui.click("File history");
+    ui.wait("2 changes · following renames");
+    let old = ui.labels.iter().rev().find(|(t, _)| t == "Open").unwrap().1;
+    ui.click_at(old);
+    ui.wait("    1   Start");
+    ui.click("Blame");
+    ui.wait("Select a line to inspect its last change.");
+    let pos = ui
+        .labels
+        .iter()
+        .find(|(t, _)| t.contains("Folio Tester") && t.ends_with("Start"))
+        .unwrap()
+        .1;
+    ui.click_at(pos);
+    ui.click("Open patch");
+    ui.wait("+Start");
+    ui.click("‹ Back");
+    ui.wait("Open patch");
+    ui.click("‹ Back");
+    ui.wait("2 changes · following renames");
+    ui.click("Done");
+    ui.wait("+Print");
+    assert!(!ui.app.tabs[0].find.busy());
+    assert_eq!(ui.app.tabs[0].selected, Some(row));
+    assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&head));
+}
+
+#[test]
+fn reflog_recovery_keeps_checkout_and_search_filters_exclude_subject_matches() {
+    let mut ui = BranchUi::new();
+    let lost = ui.app.tabs[0].repo.head.clone().unwrap();
+    run(&ui, &["reset", "--hard", "HEAD~1"]);
+    run(&ui, &["commit", "-q", "--allow-empty", "-m", "Print"]);
+    ui.app.tabs[0] = Session::open(ui._dir.path().into()).unwrap();
+    let head = ui.app.tabs[0].repo.head.clone().unwrap();
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.click("Filters");
+    ui.click("Literal text added or removed · case sensitive");
+    ui.frame(vec![Event::Text("Print".into())]);
+    ui.wait("No matching commits");
+    ui.click("Reflog");
+    let recover = format!("HEAD@{{2}}   {}   commit: Print", &lost[..8]);
+    ui.wait(&recover);
+    ui.click(&recover);
+    ui.click("New local branch name");
+    ui.frame(vec![Event::Text("recovery".into())]);
+    ui.click("Create recovery branch");
+    ui.wait("recovery");
+    let repo = luxogit_core::Repository::open(ui._dir.path()).unwrap();
+    assert_eq!(repo.branch.as_deref(), Some("refs/heads/main"));
+    assert_eq!(repo.head.as_ref(), Some(&head));
+    assert!(
+        repo.refs
+            .iter()
+            .any(|r| r.short() == "recovery" && r.tip == lost)
+    );
+}
+
+#[test]
+fn png_diff_shows_both_dimensions_and_a_common_zoom() {
+    let mut ui = BranchUi::new();
+    for (width, height) in [(7, 5), (11, 6)] {
+        ::image::DynamicImage::new_rgb8(width, height)
+            .save(ui._dir.path().join("button.png"))
+            .unwrap();
+        run(&ui, &["add", "button.png"]);
+        run(&ui, &["commit", "-qm", "Button"]);
+    }
+    let mut tab = Session::open(ui._dir.path().into()).unwrap();
+    let row = (0..tab.entries.len())
+        .find(|&i| Some(&tab.entries[i].commit.id) == tab.repo.head.as_ref())
+        .unwrap();
+    tab.select(&ui.ctx, row, true);
+    ui.app.tabs[0] = tab;
+    ui.wait("Before · 7 × 5");
+    ui.wait("After · 11 × 6");
+    ui.click("+");
+    ui.wait("125%");
+    ui.click("Fit");
+    ui.wait("100%");
+}

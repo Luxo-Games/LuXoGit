@@ -1,0 +1,658 @@
+//! Explicit reviews for repository administration and less frequent Git operations.
+//! The plan owns the exact inputs. On confirmation, read Git again before writing.
+mod extensions;
+mod sequence;
+mod transfer;
+
+use crate::{
+    Repository, WorkingChanges,
+    checkout::WriteGuard,
+    git::{git, lookup, run},
+    hosting::Connection,
+    review::{active_operations, git_path},
+    sync::{Remote, Routes},
+};
+use std::{
+    fs,
+    io::{Error, Result, Write},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+pub use extensions::{External, Hosted, MergeResult, lfs_files, submodules};
+pub use sequence::{Flow, Sequence, todo};
+
+#[derive(Clone, Debug)]
+pub enum Action {
+    AddRemote(String, String),
+    RenameRemote(String, String),
+    EditRemote(String, String),
+    RemoveRemote(String),
+    Tag {
+        name: String,
+        commit: String,
+        message: String,
+    },
+    DeleteTag(String),
+    Publish {
+        access: Access,
+        target: Target,
+    },
+    Identity(Option<(String, String)>),
+    AddWorktree {
+        path: PathBuf,
+        branch: String,
+    },
+    RemoveWorktree(PathBuf),
+    Export {
+        path: PathBuf,
+        commit: Option<String>,
+        file: String,
+    },
+    Apply(PathBuf),
+    Sign {
+        key: String,
+        message: String,
+    },
+    Sequence(Sequence),
+    Flow(Flow),
+    External(External),
+    Hosted(Access, Hosted),
+}
+
+#[derive(Clone, Debug)]
+pub enum Target {
+    PushTag(String),
+    DeleteTag(String),
+    ForceBranch(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Access {
+    pub name: String,
+    pub endpoint: String,
+    pub user: Option<String>,
+    pub connection: Option<Connection>,
+}
+
+pub struct Plan {
+    action: Action,
+    root: PathBuf,
+    head: Option<String>,
+    branch: Option<String>,
+    state: State,
+}
+
+#[derive(Default, PartialEq, Eq)]
+struct State {
+    summary: String,
+    payload: Vec<u8>,
+    changes: Option<WorkingChanges>,
+    routes: Option<Routes>,
+}
+
+fn invalid(reason: &str) -> Error {
+    Error::other(reason.to_owned())
+}
+
+fn stale() -> Error {
+    invalid("The repository or reviewed inputs changed. Refresh and review again.")
+}
+
+fn text(cmd: &mut Command) -> Result<String> {
+    Ok(String::from_utf8(run(cmd)?)
+        .map_err(Error::other)?
+        .trim_end()
+        .to_owned())
+}
+
+fn read(root: &Path, args: &[&str]) -> Result<String> {
+    text(git(root).args(args))
+}
+
+fn one_line(value: &str) -> Result<()> {
+    if value.trim().is_empty() || value.chars().any(char::is_control) {
+        return Err(invalid(
+            "Enter a nonempty value without line breaks or control characters.",
+        ));
+    }
+    Ok(())
+}
+
+fn reference(root: &Path, namespace: &str, name: &str) -> Result<String> {
+    one_line(name)?;
+    if name.starts_with('-') || name.starts_with("refs/") || name.eq_ignore_ascii_case("HEAD") {
+        return Err(invalid("Choose a short ref name."));
+    }
+    let full = format!("refs/{namespace}/{name}");
+    read(root, &["check-ref-format", &full])?;
+    Ok(full)
+}
+
+fn oid(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn commit(root: &Path, value: &str) -> Result<String> {
+    one_line(value)?;
+    let id = read(
+        root,
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{value}^{{commit}}"),
+        ],
+    )?;
+    if !oid(&id) {
+        return Err(invalid("Choose a single commit."));
+    }
+    Ok(id)
+}
+
+fn clean(repo: &Repository) -> Result<()> {
+    let blockers = crate::review::worktree_blockers(&repo.root)?;
+    if !blockers.is_empty() {
+        return Err(Error::other(format!(
+            "A clean checkout is required. {}",
+            blockers.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+fn checked_folder(path: &Path, branch: &str) -> Result<()> {
+    if !path.is_absolute() || !path.is_dir() {
+        return Err(invalid("Choose an existing folder by its absolute path."));
+    }
+    let root = path.canonicalize()?;
+    // Refuse broken gitfiles, bare repositories and subfolders of another checkout.
+    for dir in root.ancestors() {
+        if dir.join(".git").symlink_metadata().is_ok()
+            || (dir.join("HEAD").is_file()
+                && dir.join("objects").is_dir()
+                && dir.join("refs").is_dir())
+        {
+            return Err(invalid(
+                "This folder is already in a repository. Use Open repository instead.",
+            ));
+        }
+    }
+    if git(path)
+        .args(["rev-parse", "--git-dir"])
+        .output()?
+        .status
+        .success()
+    {
+        return Err(invalid("This folder is already a Git repository."));
+    }
+    reference(path, "heads", branch)?;
+    Ok(())
+}
+
+pub fn initialize(path: &Path, branch: &str) -> Result<Repository> {
+    checked_folder(path, branch)?;
+    run(git(path).args(["init", "--template=", "--initial-branch", branch]))?;
+    Repository::open(path)
+}
+
+pub fn identity(repo: &Repository) -> Result<String> {
+    let mut summary = String::new();
+    for key in ["user.name", "user.email", "user.signingkey", "gpg.format"] {
+        let value = lookup(
+            &repo.root,
+            &["config", "--show-scope", "--show-origin", "--get", key],
+        )?
+        .unwrap_or_else(|| "unset".into());
+        summary.push_str(&format!("{key}   {value}\n"));
+    }
+    Ok(summary)
+}
+
+pub fn signing_key(repo: &Repository) -> Result<Option<String>> {
+    lookup(&repo.root, &["config", "--get", "user.signingkey"])
+}
+
+pub fn worktrees(repo: &Repository) -> Result<String> {
+    read(&repo.root, &["worktree", "list", "--porcelain"])
+}
+
+fn removal(repo: &Repository, path: &Path) -> Result<String> {
+    if !path.is_absolute() || path.symlink_metadata()?.file_type().is_symlink() {
+        return Err(invalid("Choose the absolute path of a linked worktree."));
+    }
+    let child = Repository::open(path)?;
+    if child.root.canonicalize()? != path.canonicalize()?
+        || child.root.canonicalize()? == repo.root.canonicalize()?
+        || !child.root.join(".git").is_file()
+        || git_path(&child.root, &["--path-format=absolute", "--git-common-dir"])?
+            != git_path(&repo.root, &["--path-format=absolute", "--git-common-dir"])?
+    {
+        return Err(invalid(
+            "Choose another linked worktree of this repository.",
+        ));
+    }
+    let edits = read(
+        path,
+        &["status", "--short", "--ignored", "--untracked-files=all"],
+    )?;
+    if !edits.is_empty() || !active_operations(path)?.is_empty() {
+        return Err(Error::other(format!(
+            "Cannot remove {}. Check for local edits, ignored files or active operations.\n{edits}",
+            path.display()
+        )));
+    }
+    Ok(format!(
+        "Remove the clean linked checkout and its folder\n{}\n{} at {}\nThe branch stays in the repository.",
+        child.root.display(),
+        child.branch.as_deref().unwrap_or("Detached HEAD"),
+        child.head.as_deref().unwrap_or("unborn")
+    ))
+}
+
+fn patch(repo: &Repository, revision: Option<&str>, file: &str) -> Result<Vec<u8>> {
+    let mut cmd = git(&repo.root);
+    if let Some(rev) = revision {
+        let id = commit(&repo.root, rev)?;
+        cmd.args([
+            "show",
+            "--format=",
+            "--first-parent",
+            "--no-show-signature",
+            "--no-notes",
+            &id,
+        ]);
+    } else {
+        cmd.args(["diff", "--cached"]);
+    }
+    cmd.args([
+        "--binary",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        "--",
+    ]);
+    if !file.is_empty() {
+        cmd.arg(file);
+    }
+    let bytes = run(&mut cmd)?;
+    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
+        return Err(invalid("Choose a nonempty change up to 8 MiB."));
+    }
+    Ok(bytes)
+}
+
+fn patch_input(data: &[u8]) -> Result<fs::File> {
+    use std::io::Seek;
+    let mut input = tempfile::tempfile()?;
+    input.write_all(data)?;
+    input.rewind()?;
+    Ok(input)
+}
+
+fn display_patch(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn validate_url(root: &Path, name: &str, url: &str) -> Result<()> {
+    let remote = Remote::parse(name.to_owned(), url.to_owned())?;
+    if remote.host().is_none() && !Path::new(url).is_absolute() && !url.starts_with("file:///") {
+        return Err(invalid(
+            "Use an HTTPS or SSH address or an absolute local path.",
+        ));
+    }
+    if read(
+        root,
+        &[
+            "-c",
+            &format!("remote.{name}.url={url}"),
+            "ls-remote",
+            "--get-url",
+            "--",
+            url,
+        ],
+    )? != url
+    {
+        return Err(invalid(
+            "This URL would be rewritten by Git. Check the URL mappings.",
+        ));
+    }
+    Ok(())
+}
+
+fn remote_review(
+    repo: &Repository,
+    action: &Action,
+    name: &str,
+    state: &mut State,
+) -> Result<String> {
+    let root = &repo.root;
+    reference(root, "remotes", name)?;
+    if name.contains('/') {
+        return Err(invalid("Choose a remote name without slashes."));
+    }
+    let routes = Routes::read(repo)?;
+    let existing = routes.remote(name);
+    let summary = if let Action::AddRemote(_, url) = action {
+        if existing.is_some() {
+            return Err(invalid("That remote already exists."));
+        }
+        validate_url(root, name, url)?;
+        format!("Add {name} → {url}\nNo fetch will run.")
+    } else {
+        let remote = existing.ok_or_else(|| invalid("Select a configured remote."))?;
+        let tracking = read(
+            root,
+            &[
+                "for-each-ref",
+                "--format=%(refname)  %(objectname)",
+                &format!("refs/remotes/{name}/"),
+            ],
+        )?;
+        let affected = read(
+            root,
+            &[
+                "for-each-ref",
+                "--format=%(refname)  %(upstream)",
+                "refs/heads/",
+            ],
+        )?
+        .lines()
+        .filter(|l| l.contains(&format!("  refs/remotes/{name}/")))
+        .collect::<Vec<_>>()
+        .join("\n");
+        let change = match action {
+            Action::RenameRemote(_, new) => {
+                reference(root, "remotes", new)?;
+                if new.contains('/') || routes.remote(new).is_some() {
+                    return Err(invalid("Choose a new, unused remote name."));
+                }
+                format!("Rename {name} to {new}")
+            }
+            Action::EditRemote(_, url) => {
+                validate_url(root, name, url)?;
+                if lookup(
+                    root,
+                    &["config", "--get", &format!("remote.{name}.pushurl")],
+                )?
+                .is_some()
+                {
+                    return Err(invalid(
+                        "Remove the separate push URL in Git before changing this destination.",
+                    ));
+                }
+                format!("Change {name} to {url}\nReview the account before the next transfer.")
+            }
+            _ => {
+                format!("Remove {name} and its local tracking records. The server stays unchanged.")
+            }
+        };
+        format!(
+            "{change}\nCurrent address   {}\nTracking branches\n{tracking}\nLocal upstreams\n{affected}",
+            remote.endpoint()
+        )
+    };
+    state.routes = Some(routes);
+    Ok(summary)
+}
+
+impl Action {
+    pub fn review(self, repo: &Repository) -> Result<Plan> {
+        repo.check_head()?;
+        let state = self.snapshot(repo)?;
+        Ok(Plan {
+            action: self,
+            root: repo.root.clone(),
+            head: repo.head.clone(),
+            branch: repo.branch.clone(),
+            state,
+        })
+    }
+
+    fn snapshot(&self, repo: &Repository) -> Result<State> {
+        use Action::*;
+        let root = &repo.root;
+        let mut state = State::default();
+        state.summary = match self {
+            AddRemote(name, _)
+            | RenameRemote(name, _)
+            | EditRemote(name, _)
+            | RemoveRemote(name) => remote_review(repo, self, name, &mut state)?,
+            Tag {
+                name,
+                commit: at,
+                message,
+            } => {
+                let tag = reference(root, "tags", name)?;
+                if lookup(root, &["rev-parse", "--verify", "-q", &tag])?.is_some() {
+                    return Err(invalid("This tag already exists."));
+                }
+                let id = commit(root, at)?;
+                state.payload = id.as_bytes().to_vec();
+                format!(
+                    "Create {} {tag} at {id}\n{message}",
+                    if message.is_empty() {
+                        "lightweight tag"
+                    } else {
+                        "annotated tag"
+                    }
+                )
+            }
+            DeleteTag(name) => {
+                let tag = reference(root, "tags", name)?;
+                let id = read(root, &["show-ref", "--verify", "--hash", &tag])?;
+                state.payload = id.as_bytes().to_vec();
+                format!("Delete local {tag} at {id}. Remote tags stay unchanged.")
+            }
+            Publish { access, target } => transfer::review(repo, access, target, &mut state)?,
+            Identity(values) => {
+                let current = identity(repo)?;
+                let change = if let Some((name, email)) = values {
+                    one_line(name)?;
+                    one_line(email)?;
+                    format!("Set local author to {name} <{email}>")
+                } else {
+                    "Remove local author overrides and inherit Git settings".to_owned()
+                };
+                format!("{change}\n\nEffective configuration\n{current}")
+            }
+            AddWorktree { path, branch } => {
+                if !path.is_absolute()
+                    || path.symlink_metadata().is_ok()
+                    || !path.parent().is_some_and(Path::is_dir)
+                {
+                    return Err(invalid(
+                        "Choose an unused absolute folder name in an existing parent.",
+                    ));
+                }
+                let name = reference(root, "heads", branch)?;
+                let id = read(root, &["show-ref", "--verify", "--hash", &name])?;
+                format!(
+                    "Create and open {}\n{name} at {id}\n\n{}",
+                    path.display(),
+                    worktrees(repo)?
+                )
+            }
+            RemoveWorktree(path) => removal(repo, path)?,
+            Export { path, commit, file } => {
+                if !path.is_absolute() || path.symlink_metadata().is_ok() {
+                    return Err(invalid("Select a new absolute file path."));
+                }
+                state.payload = patch(repo, commit.as_deref(), file)?;
+                format!(
+                    "Export to {}\n{}",
+                    path.display(),
+                    display_patch(&state.payload)
+                )
+            }
+            Apply(path) => {
+                if !path.is_absolute()
+                    || !path.symlink_metadata()?.is_file()
+                    || path.metadata()?.len() > 8 * 1024 * 1024
+                {
+                    return Err(invalid("Choose a regular patch file up to 8 MiB."));
+                }
+                state.payload = fs::read(path)?;
+                run(git(root)
+                    .args(["apply", "--check", "--whitespace=nowarn", "-"])
+                    .stdin(patch_input(&state.payload)?))?;
+                format!(
+                    "Apply to working files only. Staging stays unchanged.\n{}",
+                    display_patch(&state.payload)
+                )
+            }
+            Sign { key, message } => {
+                one_line(key)?;
+                if message.trim().is_empty() {
+                    return Err(invalid("Enter a commit message."));
+                }
+                let changes = repo.working_changes()?;
+                if !changes.operations.is_empty() {
+                    return Err(invalid("Finish the current operation before signing."));
+                }
+                if let Some(reason) = changes.commit_blocker() {
+                    return Err(Error::other(reason));
+                }
+                state.changes = Some(changes);
+                format!(
+                    "Sign staged changes using {key}\n{}\n{message}\n\n{}",
+                    identity(repo)?,
+                    read(
+                        root,
+                        &[
+                            "diff",
+                            "--cached",
+                            "--no-ext-diff",
+                            "--no-textconv",
+                            "--stat"
+                        ]
+                    )?
+                )
+            }
+            Sequence(sequence) => sequence.review(repo, &mut state)?,
+            Flow(flow) => flow.review(repo)?,
+            External(tool) => tool.review(repo, &mut state)?,
+            Hosted(access, action) => action.review(repo, access, &mut state)?,
+        };
+        Ok(state)
+    }
+}
+
+impl Plan {
+    pub fn summary(&self) -> &str {
+        &self.state.summary
+    }
+
+    pub fn apply(self, repo: &Repository) -> Result<String> {
+        use Action::*;
+        let root = &repo.root;
+        repo.check_head()?;
+        if self.root != *root
+            || self.branch != repo.branch
+            || self.head != repo.head
+            || self.state != self.action.snapshot(repo)?
+        {
+            return Err(stale());
+        }
+        let guard = WriteGuard::new(root, "", "", &[])?;
+        let command = || guard.command(root);
+        let id = || std::str::from_utf8(&self.state.payload).map_err(Error::other);
+        match &self.action {
+            AddRemote(name, url) => run(command().args(["remote", "add", "--", name, url]))?,
+            RenameRemote(name, new) => run(command().args(["remote", "rename", "--", name, new]))?,
+            EditRemote(name, url) => run(command().args(["remote", "set-url", "--", name, url]))?,
+            RemoveRemote(name) => run(command().args(["remote", "remove", "--", name]))?,
+            Tag { name, message, .. } => {
+                let mut cmd = command();
+                cmd.args(["-c", "tag.gpgSign=false", "tag", "--no-sign"]);
+                if !message.is_empty() {
+                    cmd.args(["-a", "-m", message]);
+                }
+                run(cmd.args(["--", name, id()?]))?
+            }
+            DeleteTag(name) => run(command().args([
+                "update-ref",
+                "--no-deref",
+                "-d",
+                &format!("refs/tags/{name}"),
+                id()?,
+            ]))?,
+            Publish { access, target } => {
+                return transfer::publish(repo, access, target, &self.state);
+            }
+            Identity(values) => {
+                for (key, value) in [
+                    ("user.name", values.as_ref().map(|v| &v.0)),
+                    ("user.email", values.as_ref().map(|v| &v.1)),
+                ] {
+                    if let Some(value) = value {
+                        run(command().args(["config", "--local", "--replace-all", key, value]))?;
+                    } else if lookup(root, &["config", "--local", "--get", key])?.is_some() {
+                        run(command().args(["config", "--local", "--unset-all", key]))?;
+                    }
+                }
+                return identity(repo);
+            }
+            AddWorktree { path, branch } => {
+                let tip = commit(root, &format!("refs/heads/{branch}"))?;
+                let guard = WriteGuard::new(
+                    root,
+                    repo.head.as_deref().unwrap_or(&tip),
+                    &tip,
+                    &["post-checkout"],
+                )?;
+                run(guard
+                    .command(root)
+                    .args(["worktree", "add", "--"])
+                    .arg(path)
+                    .arg(branch))?
+            }
+            RemoveWorktree(path) => run(command().args(["worktree", "remove", "--"]).arg(path))?,
+            Export { path, .. } => {
+                fs::File::create_new(path)?.write_all(&self.state.payload)?;
+                return Ok(format!(
+                    "Exported {} bytes to {}",
+                    self.state.payload.len(),
+                    path.display()
+                ));
+            }
+            Apply(_) => run(command()
+                .args(["apply", "--whitespace=nowarn", "-"])
+                .stdin(patch_input(&self.state.payload)?))?,
+            Sign { key, message } => {
+                let (summary, body) = message.split_once('\n').unwrap_or((message, ""));
+                let id = repo.commit_staged_signed(
+                    self.state.changes.as_ref().ok_or_else(stale)?,
+                    summary,
+                    body,
+                    key,
+                )?;
+                return Ok(format!(
+                    "Created {id}\n{}",
+                    signature(repo, &id).unwrap_or_else(|e| e.to_string())
+                ));
+            }
+            Sequence(sequence) => return sequence.execute(repo, &self.state),
+            Flow(flow) => return flow.execute(repo),
+            External(tool) => return tool.execute(repo, &self.state),
+            Hosted(access, action) => return action.execute(repo, access, &self.state),
+        };
+        Ok("Completed. The repository has been refreshed.".into())
+    }
+}
+
+pub fn signature(repo: &Repository, revision: &str) -> Result<String> {
+    let id = commit(&repo.root, revision)?;
+    read(
+        &repo.root,
+        &[
+            "show",
+            "-s",
+            "--no-notes",
+            "--format=%H%nSignature status   %G?%nSigner   %GS%nKey   %GK%n%GG",
+            &id,
+        ],
+    )
+}

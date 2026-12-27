@@ -327,7 +327,7 @@ pub fn update(ctx: &Context, images: &mut Images) -> Option<String> {
     None
 }
 
-pub(super) fn header(ui: &mut Ui, hit: &Response, rect: Rect, session: &Session, name: &str) {
+pub(super) fn header(ui: &mut Ui, hit: &Response, rect: Rect, session: &mut Session, name: &str) {
     let root = &session.repo.root;
     let endpoint = session.sync.remote_endpoint(name);
     let id = endpoint.and_then(|url| lookup(ui.ctx(), root, name, url));
@@ -340,7 +340,7 @@ pub(super) fn header(ui: &mut Ui, hit: &Response, rect: Rect, session: &Session,
         TEXT,
     );
     let tip = format!(
-        "{}\n{}\nShift+F10 for owner image options",
+        "{}\n{}\nShift+F10 for remote options",
         endpoint.unwrap_or("Remote address unavailable"),
         owner.as_deref().unwrap_or("No owner image")
     );
@@ -373,6 +373,22 @@ pub(super) fn header(ui: &mut Ui, hit: &Response, rect: Rect, session: &Session,
         || (hit.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F10)));
     let contents = |ui: &mut Ui| {
         ui.set_width(229.);
+        if ui.button("Prune stale branches…").clicked()
+            && let Some(r) =
+                session.repo.refs.iter().find(|r| {
+                    r.kind == RefKind::Remote && r.short().starts_with(&format!("{name}/"))
+                })
+        {
+            session.branches.manage(
+                ui.ctx(),
+                &session.repo,
+                crate::branches::admin::Action::Prune,
+                r.clone(),
+                hit.id,
+            );
+            ui.close();
+        }
+        ui.separator();
         ui.label(RichText::new(format!("Owner image · {name}")).font(bold(14.)));
         if let Some(owner) = owner {
             ui.colored_label(MUTED, owner);

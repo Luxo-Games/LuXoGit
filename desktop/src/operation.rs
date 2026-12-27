@@ -16,6 +16,8 @@ use std::{
 };
 
 pub enum Request {
+    Tool(Box<crate::tools::Write>),
+    BranchAdmin(Box<crate::branches::admin::Command>),
     CreateBranch { name: String, at: Revision },
     Transplant(Pair, Transplant, bool),
     Rebase(Pair, RebaseAction),
@@ -36,6 +38,7 @@ pub(super) struct Operation {
 }
 
 struct Completed {
+    siblings: Vec<(Arc<Repository>, io::Result<Session>)>,
     session: Session,
     request: Request,
     result: io::Result<()>,
@@ -59,11 +62,18 @@ fn message(error: Error) -> String {
 }
 
 impl Request {
+    fn refresh_siblings(&self) -> bool {
+        matches!(self, Self::BranchAdmin(_) | Self::Tool(_) | Self::Sync(_))
+    }
+
     fn label(&self) -> String {
         match self {
+            Self::BranchAdmin(op) => op.label(),
+            Self::Tool(_) => "Running repository tool…".into(),
             Self::CreateBranch { name, .. } => format!("Creating {name}…"),
             Self::Transplant(pair, _, true) => format!("Switching to {}…", name(&pair.target)),
             Self::Transplant(_, Transplant::Squash, false) => "Preparing squash merge…".into(),
+            Self::Transplant(_, Transplant::Revert(_), false) => "Reverting commit…".into(),
             Self::Transplant(_, Transplant::CherryPick(_), false) => {
                 "Cherry-picking commit…".into()
             }
@@ -98,6 +108,8 @@ impl Request {
 
     fn perform(mut self, repo: &Repository) -> io::Result<Completed> {
         let result = match &mut self {
+            Self::BranchAdmin(op) => op.perform(repo),
+            Self::Tool(op) => op.perform(repo),
             Self::CreateBranch { name, at } => repo.create_branch(name, at),
             Self::Transplant(pair, op, checkout) => {
                 repo.transplant(&pair.source, &pair.target, *op, *checkout)
@@ -145,6 +157,7 @@ impl Request {
             ));
         }
         Ok(Completed {
+            siblings: Vec::new(),
             session,
             request: self,
             result,
@@ -207,6 +220,20 @@ impl Completed {
                 | Request::Transplant(_, _, true)
         ) && self.result.is_ok();
         match self.request {
+            Request::Tool(_) => {
+                fresh.restore(ctx, tab);
+                *tab = self.session;
+                return;
+            }
+            Request::BranchAdmin(op) => {
+                if self.result.is_ok() {
+                    op.follow_rename(tab);
+                }
+                fresh.restore(ctx, tab);
+                op.apply(fresh, self.result);
+                *tab = self.session;
+                return;
+            }
             Request::CreateBranch { name, .. } => match self.result {
                 Ok(()) => {
                     fresh.branches.receipt = Some(format!("Created {name} · Checkout unchanged"))
@@ -216,6 +243,8 @@ impl Completed {
             Request::Transplant(pair, op, checkout) => {
                 let mode = if op == Transplant::Squash {
                     Mode::Squash
+                } else if matches!(op, Transplant::Revert(_)) {
+                    Mode::Revert
                 } else {
                     Mode::CherryPick
                 };
@@ -231,11 +260,13 @@ impl Completed {
                     return;
                 } else {
                     select_head = true;
-                    fresh.branches.receipt = Some(format!(
-                        "Cherry-picked {} onto {}",
-                        &pair.source.id()[..8],
-                        name(&pair.target)
-                    ));
+                    let source = &pair.source.id()[..8];
+                    let target = name(&pair.target);
+                    fresh.branches.receipt = Some(if mode == Mode::Revert {
+                        format!("Reverted {source} on {target}")
+                    } else {
+                        format!("Cherry-picked {source} onto {target}")
+                    });
                 }
             }
             Request::Rebase(pair, RebaseAction::Checkout) => match self.result {
@@ -272,6 +303,13 @@ impl Completed {
             }
             Request::Changes(op) => {
                 fresh.restore(ctx, tab);
+                if self.result.is_ok()
+                    && matches!(&*op, crate::changes::Write::Edit(_))
+                    && fresh.repo.head != tab.repo.head
+                    && let Some(id) = fresh.repo.head.clone()
+                {
+                    fresh.seek(ctx, id, false);
+                }
                 let completed_merge = matches!(&*op,
                     crate::changes::Write::Commit {snapshot, created: Some(_), ..} if !snapshot.merge_parents.is_empty()
                 );
@@ -421,6 +459,10 @@ impl Completed {
 
 impl App {
     pub(super) fn begin_operation(&mut self, ctx: &Context, request: Request) {
+        self.begin_at(ctx, self.active, request);
+    }
+
+    pub(super) fn begin_at(&mut self, ctx: &Context, index: usize, request: Request) {
         if self.operation.is_some() {
             return;
         }
@@ -430,10 +472,29 @@ impl App {
             return;
         }
         self.error = None;
-        let original = self.tabs[self.active].repo.clone();
+        let original = self.tabs[index].repo.clone();
         let repo = original.clone();
         let label = request.label();
-        let job = Job::spawn(ctx, move || request.perform(&repo));
+        let siblings: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|t| request.refresh_siblings() && !Arc::ptr_eq(&t.repo, &original))
+            .map(|t| t.repo.clone())
+            .collect();
+        let job = Job::spawn(ctx, move || {
+            let mut completed = request.perform(&repo)?;
+            if !siblings.is_empty()
+                && let Ok(common) = repo.common_directory()
+            {
+                for other in siblings {
+                    if other.common_directory().is_ok_and(|dir| dir == common) {
+                        let fresh = Session::open(other.root.clone());
+                        completed.siblings.push((other, fresh));
+                    }
+                }
+            }
+            Ok(completed)
+        });
         self.operation = Some(Operation {
             original,
             label,
@@ -443,10 +504,46 @@ impl App {
     }
 
     pub(super) fn finish_operation(&mut self, ctx: &Context) {
-        let Some(result) = self.operation.as_ref().and_then(|op| op.job.poll()) else {
+        let Some(mut result) = self.operation.as_ref().and_then(|op| op.job.poll()) else {
             return;
         };
         let op = self.operation.take().unwrap();
+        if let Ok(completed) = &mut result
+            && let Request::Tool(tool) = &mut completed.request
+        {
+            let receipt = match &completed.result {
+                Ok(()) => Ok(std::mem::take(&mut tool.output)),
+                Err(error) => Err(error.to_string()),
+            };
+            if let Some(path) = self.tools.complete(receipt) {
+                self.open(ctx, path);
+            }
+        }
+        if let Ok(completed) = &mut result {
+            for (other, fresh) in completed.siblings.drain(..) {
+                let Some(tab) = self.tabs.iter_mut().find(|t| Arc::ptr_eq(&t.repo, &other)) else {
+                    continue;
+                };
+                match fresh {
+                    Ok(mut fresh) if fresh.repo.root == other.root => {
+                        if let Request::BranchAdmin(op) = &completed.request
+                            && completed.result.is_ok()
+                        {
+                            op.follow_rename(tab);
+                        }
+                        fresh.restore(ctx, tab);
+                        fresh.branches.review = tab.branches.review.take();
+                        *tab = fresh;
+                    }
+                    _ => {
+                        tab.warning = Some(
+                            "Could not reload this linked worktree. Refresh before continuing."
+                                .into(),
+                        )
+                    }
+                }
+            }
+        }
         let Some(tab) = self
             .tabs
             .iter_mut()

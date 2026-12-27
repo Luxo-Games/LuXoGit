@@ -230,6 +230,7 @@ pub(super) fn recent_height(count: usize) -> f32 {
 impl App {
     pub(super) fn tab_shortcuts(&mut self, ctx: &Context) {
         if self.operation.is_some()
+            || self.tools.busy()
             || self.opening.is_some()
             || self.accounts.open
             || self.clone.busy()
@@ -771,6 +772,9 @@ impl App {
                     if item(ui, "Fetch", "Clone repository…") {
                         self.start_clone();
                     }
+                    if item(ui, "Plus", "Create repository…") {
+                        self.tools.create();
+                    }
                     ui.separator();
                     if recent>0 {
                         let (_,rect)=ui.allocate_space(vec2(ui.available_width(),recent_height(recent)));
@@ -822,6 +826,7 @@ impl App {
                 return;
             }
             let mut closed = self.tabs.remove(i);
+            self.tools.closed(&closed.repo.root);
             closed.suspend();
             self.closed.push(resume::Closed::Live(Box::new(closed)));
             if self.active > i || self.active == self.tabs.len() {

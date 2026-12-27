@@ -44,7 +44,7 @@ fn stale() -> Error {
     )
 }
 
-fn guard(root: &Path, head: &str, tip: &str) -> Result<WriteGuard> {
+pub(crate) fn guard(root: &Path, head: &str, tip: &str) -> Result<WriteGuard> {
     if lookup(
         root,
         &[
