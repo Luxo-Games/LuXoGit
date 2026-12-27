@@ -20,7 +20,10 @@ pub fn draw(p: &Painter, name: &str, center: Pos2, size: f32, color: Color32) {
             handle
         });
     let y = |i: usize| i as f32 / NAMES.len() as f32;
-    let uv = Rect::from_min_max(pos2(0., y(index)), pos2(1., y(index + 1)));
+    // Sample within the outer texel centers. At fractional screen positions
+    // Direct3D can otherwise blend the sampler's white border into the icon.
+    let uv = Rect::from_min_max(pos2(0., y(index)), pos2(1., y(index + 1)))
+        .shrink2(vec2(0.5 / 64., 0.5 / (64. * NAMES.len() as f32)));
     p.image(
         handle.id(),
         Rect::from_center_size(center, Vec2::splat(size)),

@@ -86,6 +86,66 @@ fn wait_for_read(ctx: &Context, tab: &mut Session) {
 }
 
 #[test]
+fn beside_wraps_only_long_titles_and_keeps_metadata_separate() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::tests::fixture(dir.path());
+    let ctx = Context::default();
+    crate::theme::setup(&ctx);
+    let mut tab = Session::open(dir.path().into()).unwrap();
+    tab.select(&ctx, 255, true);
+    wait_for_read(&ctx, &mut tab);
+    let details = tab.inspector.as_mut().unwrap();
+    let author = "A long author name ".repeat(12);
+    details.commit.author = author.clone();
+    for width in [260.0, 410.0] {
+        for (subject, rows) in [
+            ("Share".to_owned(), 1),
+            (
+                "Anchor working changes at HEAD, refine file inspection and improve previews"
+                    .to_owned(),
+                2,
+            ),
+        ] {
+            details.commit.subject = subject.clone();
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width + 64., 680.))),
+                ..Default::default()
+            };
+            let output = ctx.run(input, |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    ui.set_width(width);
+                    details.show(ui, &mut Preferences::default(), true, View::Details);
+                });
+            });
+            let shape = |value: &str| {
+                output
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        Shape::Text(t) if t.galley.text() == value => Some(t),
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let title = shape(&subject);
+            let name = shape(&author);
+            let timestamp = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text().ends_with(" UTC") => Some(t),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(title.galley.rows.len(), rows);
+            assert!(title.pos.y + title.galley.size().y <= name.pos.y);
+            assert!(name.pos.x + name.galley.size().x < timestamp.pos.x);
+            assert!(timestamp.pos.y + timestamp.galley.size().y < shape("Parent 1").pos.y);
+        }
+    }
+}
+
+#[test]
 fn list_headers_reorder_with_mouse_and_keyboard_without_changing_the_patch() {
     let dir = tempfile::tempdir().unwrap();
     crate::tests::fixture(dir.path());

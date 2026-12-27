@@ -204,6 +204,60 @@ struct BranchUi {
 }
 
 #[test]
+fn reset_pane_sizes_keeps_the_repository_view_and_graph_spacing() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(760., 480.);
+    let prefs: workspace::Preferences = serde_json::from_str(
+        r#"{
+        "sidebar_width":282, "beside_width":410, "files_width":410,
+        "tree":false, "sidebar":false, "dock":"below",
+        "file_order":{"column":"status","descending":true}
+    }"#,
+    )
+    .unwrap();
+    ui.app.tabs[0].workspace.prefs = prefs;
+    ui.app.settings.view.row = 31.;
+    ui.click_icon("Layout");
+    let at = ui.wait("Reset pane sizes");
+    assert!(at.y < ui.size.y - 5.);
+    ui.click_at(at);
+    let expected: workspace::Preferences = serde_json::from_str(
+        r#"{
+        "tree":false, "sidebar":false, "dock":"below",
+        "file_order":{"column":"status","descending":true}
+    }"#,
+    )
+    .unwrap();
+    assert_eq!(ui.app.tabs[0].workspace.prefs, expected);
+    assert_eq!(ui.app.settings.view.row, 31.);
+    assert_eq!(
+        ui.app
+            .settings
+            .view
+            .workspaces
+            .get(&ui.app.tabs[0].repo.root),
+        Some(&expected)
+    );
+}
+
+#[test]
+fn welcome_keeps_both_actions_available_above_the_fold_after_a_failed_open() {
+    let mut ui = BranchUi::new();
+    ui.app.tabs.clear();
+    ui.app.error = Some(format!(
+        "Could not open repository\n{}",
+        "Error details ".repeat(120)
+    ));
+    ui.size = vec2(760., 480.);
+    let open = ui.wait("Open repository…");
+    let clone = ui.wait("Clone repository…");
+    assert!(open.x < clone.x && open.y == clone.y);
+    assert!(ui.wait("Cloning settings…").y < ui.size.y - 10.);
+    ui.click_at(clone);
+    assert!(ui.app.clone.busy());
+}
+
+#[test]
 fn keyboard_tabs_follow_worktrees_and_resume_after_closing() {
     let mut ui = BranchUi::new();
     let other = tempfile::tempdir().unwrap();

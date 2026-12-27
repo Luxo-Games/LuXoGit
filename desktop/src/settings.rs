@@ -83,7 +83,7 @@ impl Settings {
             .map(|e| format!("Couldn't save graph settings. {e}"))
     }
 
-    pub fn layout_menu(&mut self, ui: &mut Ui) {
+    pub fn layout_menu(&mut self, ui: &mut Ui, session: &mut Session) {
         if crate::branches::quick::item(ui, "Layout", "Graph columns…", false).clicked() {
             self.open_columns();
             ui.close();
@@ -112,10 +112,22 @@ impl Settings {
                 .integer()
                 .suffix(" px"),
         );
-        if ui.button("Reset spacing").clicked() {
-            self.view.row = 24.0;
-            self.view.lane = 29.0;
-        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().button_padding.x = 6.;
+            if ui.button("Reset spacing").clicked() {
+                self.view.row = 24.0;
+                self.view.lane = 29.0;
+            }
+            if ui
+                .button("Reset pane sizes")
+                .on_hover_text("Restore default pane sizes for this repository")
+                .clicked()
+            {
+                session.workspace.prefs.reset_sizes();
+                session.changes.reset_sizes();
+                ui.close();
+            }
+        });
     }
 
     pub fn open_columns(&mut self) {

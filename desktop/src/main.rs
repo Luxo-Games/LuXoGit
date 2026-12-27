@@ -32,6 +32,7 @@ mod tabs;
 mod tests;
 mod theme;
 mod viewer;
+mod welcome;
 mod workspace;
 
 use eframe::egui::*;
@@ -426,7 +427,7 @@ impl App {
                     ui.spacing_mut().slider_width = 180.;
                     ui.style_mut().visuals.slider_trailing_fill = true;
                     workspace::menu(ui, session);
-                    self.settings.layout_menu(ui);
+                    self.settings.layout_menu(ui, session);
                 });
             find::button(ui, session);
         }
@@ -712,29 +713,7 @@ impl Client for App {
             });
         }
         let Some(session) = self.tabs.get_mut(self.active) else {
-            CentralPanel::default().show(ctx, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space((ui.available_height() * 0.5 - 140.0).max(0.0));
-                    ui.image((self.logo.id(), vec2(104.0, 104.0)));
-                    ui.label(RichText::new("LuXoGit").size(30.0).strong());
-                    ui.colored_label(MUTED, "Explore the history of a local Git repository.");
-                    ui.add_space(16.0);
-                    if primary(ui, "Open repository…").clicked() {
-                        self.pick(ctx);
-                    }
-                    ui.add_space(3.0);
-                    ui.colored_label(MUTED, "Ctrl+O   ·   or drop a folder here");
-                    if ui.button("Clone repository…").clicked() {
-                        self.start_clone();
-                    }
-                    if ui.button("Hosting accounts…").clicked() {
-                        self.manage_accounts(false);
-                    }
-                    if ui.button("Cloning settings…").clicked() {
-                        self.clone_settings();
-                    }
-                });
-            });
+            CentralPanel::default().show(ctx, |ui| self.welcome(ui));
             if let Some(error) = self.settings.persist(ctx) {
                 self.error = Some(error);
             }

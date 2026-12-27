@@ -52,6 +52,29 @@ fn remote_double_click_can_create_then_offer_an_existing_tracking_branch() {
 }
 
 #[test]
+fn narrow_graph_preserves_remote_names_and_disambiguates_long_local_prefixes() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let local = "team/a-very-long-namespace/share";
+    let remote = "mirror/a-very-long-namespace/export";
+    for args in [
+        &["branch", "-m", "feature/share", local][..],
+        &["update-ref", &format!("refs/remotes/{remote}"), "HEAD~1"],
+    ] {
+        assert!(git(&root).args(args).status().unwrap().success());
+    }
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.size = eframe::egui::vec2(760., 480.);
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    assert!(ui.labels.iter().any(|(s, _)| s == "…/share"));
+    assert!(ui.labels.iter().any(|(s, _)| s == remote));
+    let point = ui.pill(local);
+    ui.context(point);
+    ui.wait(&format!("Checkout {local}"));
+}
+
+#[test]
 fn new_branch_without_checkout_starts_at_the_clicked_commit() {
     let mut ui = BranchUi::new();
     let share = ui.commit_id("Share");

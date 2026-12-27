@@ -121,8 +121,16 @@ impl Inspector {
         self.jump.take()
     }
 
-    fn header(&mut self, ui: &mut Ui, area: Rect, compact: bool, expanded: bool) -> Option<View> {
+    fn header(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        compact: bool,
+        expanded: bool,
+        beside: bool,
+    ) -> (Option<View>, f32) {
         let mut action = None;
+        let mut extra_height = 0.0;
         let padding = if area.width() > 350.0 { 18.0 } else { 12.0 };
         let mut ui = pane(ui, area.shrink2(vec2(padding, 0.0)), "metadata");
         let commit = &self.commit;
@@ -181,15 +189,27 @@ impl Inspector {
         row = row.translate(vec2(0.0, if compact { 31.0 } else { 43.0 }));
         if !compact {
             let size = if area.width() >= 345.0 { 20.0 } else { 17.0 };
-            let mut line = pane(&mut ui, row, "title");
+            let mut job =
+                text::LayoutJob::simple(commit.subject.clone(), bold(size), INK, row.width());
+            if beside {
+                job.wrap.max_rows = 2;
+            } else {
+                job.wrap = text::TextWrapping::truncate_at_width(row.width());
+            }
+            let subject = ui.painter().layout_job(job);
+            // Reserve only the measured second row. Short subjects retain the
+            // original 30 px title and the same author and parent positions.
+            if let Some(second) = subject.rows.get(1) {
+                extra_height = second.rect().height().ceil();
+            }
+            let mut title = row;
+            title.max.y += extra_height;
+            let mut line = pane(&mut ui, title, "title");
             line.horizontal_centered(|ui| {
-                ui.add(
-                    Label::new(RichText::new(&commit.subject).font(bold(size)).color(INK))
-                        .truncate(),
-                )
-                .on_hover_text(&commit.subject);
+                ui.add(Label::new(subject).show_tooltip_when_elided(false))
+                    .on_hover_text(&commit.subject);
             });
-            row = row.translate(vec2(0.0, 32.0));
+            row = row.translate(vec2(0.0, 32.0 + extra_height));
         }
         let previous = self.parent;
         let details = if compact {
@@ -222,7 +242,7 @@ impl Inspector {
                 .layout_no_wrap(time.clone(), FontId::proportional(size), MUTED)
                 .size()
                 .x;
-            let name_width = (ui.available_width() - width - 8.0).max(38.0);
+            let name_width = (ui.available_width() - width - 8.0).max(0.0);
             let info = format!(
                 "Authored by {}  {}\nCommitted by {}  {}",
                 commit.author, commit.authored, commit.committer, commit.committed
@@ -230,7 +250,7 @@ impl Inspector {
             let (author_rect, author) =
                 ui.allocate_exact_size(vec2(name_width, 20.0), Sense::hover());
             text(
-                ui.painter(),
+                &ui.painter().with_clip_rect(author_rect),
                 author_rect.left(),
                 author_rect.center().y,
                 name_width,
@@ -335,7 +355,7 @@ impl Inspector {
             self.view
                 .change(ui.ctx(), Diff::for_commit(commit, self.parent).unwrap());
         }
-        action
+        (action, extra_height)
     }
 
     pub fn show(
@@ -349,16 +369,21 @@ impl Inspector {
         let expanded = view == View::Files;
         let columns = !expanded && !beside && area.width() >= 900.0;
         let compact = !beside && !columns;
-        let (meta, files) = if columns {
+        let mut meta = area;
+        let mut files = area;
+        if columns {
             let x = (area.left() + area.width() * 0.31).round();
             ui.painter().rect_filled(
                 Rect::from_min_size(pos2(x, area.top()), vec2(1.0, area.height())),
                 0,
                 LINE,
             );
-            area.split_left_right_at_x(x)
-        } else {
+            (meta, files) = area.split_left_right_at_x(x);
+        }
+        let (action, extra_height) = self.header(ui, meta, compact, expanded, beside);
+        if !columns {
             let y = area.top()
+                + extra_height
                 + if compact {
                     70.0
                 } else if area.height() >= 580.0 {
@@ -371,9 +396,8 @@ impl Inspector {
                 0,
                 LINE,
             );
-            area.split_top_bottom_at_y(y)
-        };
-        let action = self.header(ui, meta, compact, expanded);
+            files.min.y = y;
+        }
         let mut content = pane(ui, files, "changes");
         self.view.show(&mut content, prefs, beside, view).or(action)
     }

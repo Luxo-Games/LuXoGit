@@ -26,6 +26,28 @@ fn symbol(p: &Painter, center: Pos2, kind: RefKind, color: Color32) {
     }
 }
 
+fn describe_ref(hit: Response, r: &Ref, checked: bool, paired: bool) -> Response {
+    let mut description = r.name.clone();
+    if checked {
+        description.push_str("\nChecked out");
+    }
+    if let Some(upstream) = &r.upstream {
+        description.push_str(&format!("\nTracks {upstream}"));
+        if paired {
+            description.push_str(" · Tips match");
+        }
+    }
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, hit.enabled(), &description));
+    let hint = match r.kind {
+        RefKind::Local if checked => "Drag to compare, merge or rebase",
+        RefKind::Local => "Double-click to check out",
+        RefKind::Remote => "Double-click to track this remote branch",
+        RefKind::Tag => "Double-click for checkout options",
+    };
+    hit.on_hover_cursor(CursorIcon::Grab)
+        .on_hover_text(format!("{description}\n{hint} · Shift+F10 for actions"))
+}
+
 fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, label: &str) -> Response {
     let response = ui.interact(rect, ui.id().with(&r.name), Sense::click_and_drag());
     let p = ui.painter();
@@ -65,22 +87,7 @@ fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, label: &str) -> Re
         },
         color,
     );
-    let mut tooltip = r.name.clone();
-    if let Some(upstream) = &r.upstream {
-        tooltip.push_str(&format!("\nTracks {upstream}"));
-    }
-    if checked {
-        tooltip.push_str("\nChecked out");
-    } else if r.kind == RefKind::Local {
-        tooltip.push_str("\nDouble-click to check out · Shift+F10 for actions");
-    } else if r.kind == RefKind::Remote {
-        tooltip.push_str("\nDouble-click to track this remote branch");
-    } else if r.kind == RefKind::Tag {
-        tooltip.push_str("\nDouble-click for checkout options");
-    }
     response
-        .on_hover_cursor(CursorIcon::Grab)
-        .on_hover_text(tooltip)
 }
 
 fn edge_scroll(ui: &Ui) {
@@ -226,13 +233,18 @@ fn ref_rows(
             label = label.split_once('/').map_or(label, |(_, name)| name);
         }
         let current = Some(&r.name) == session.repo.branch.as_ref();
-        let response = reference(ui, rect, r, current, label);
         let style = Pill {
             kind: Some(r.kind),
             dual: paired(session, r),
             checked: current,
             color: if current { GREEN } else { BLUE },
         };
+        let response = describe_ref(
+            reference(ui, rect, r, current, label),
+            r,
+            current,
+            style.dual,
+        );
         session
             .branches
             .reference(ui, &session.repo, r, &response, style);
@@ -435,7 +447,13 @@ fn labels(
         kind: Some(r.kind),
         dual,
         checked: head && !detached,
-        color: if detached { BLUE } else { color },
+        color: if r.kind == RefKind::Remote {
+            TEXT
+        } else if detached {
+            BLUE
+        } else {
+            color
+        },
     };
     let count = |right: f32, n: usize| {
         let bounds = p.text(
@@ -452,9 +470,22 @@ fn labels(
     } else {
         18. + extra.ilog10() as f32 * 7.
     };
-    let width = style
-        .width(p, r.short())
-        .min(x - rect.left() - 6.0 - extra_space);
+    let mut label = r.short();
+    let mut width = style.width(p, label);
+    let room = x - rect.left() - 6.0 - extra_space;
+    // Keep sibling branches distinguishable when a long common namespace
+    // would otherwise consume most of a pill. Hover still shows the full ref.
+    let abbreviated;
+    if width > room
+        && r.kind == RefKind::Local
+        && let Some((prefix, leaf)) = label.rsplit_once('/')
+        && prefix.chars().count() > 2
+    {
+        abbreviated = format!("…/{leaf}");
+        label = &abbreviated;
+        width = style.width(p, label);
+    }
+    let width = width.min(room);
     if width < style.icons() + 16.0 {
         return Labels {
             primary: None,
@@ -463,7 +494,7 @@ fn labels(
     }
     x -= width;
     let pill = Rect::from_min_size(pos2(x, y - 10.0), vec2(width, 20.0));
-    style.paint(p, pill, r.short());
+    style.paint(p, pill, label);
     Labels {
         primary: Some((pill, index, style)),
         more: (extra > 0).then(|| count(x, extra)),
@@ -637,18 +668,8 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                         }
                         if let Some((pill, i, style)) = pill.primary {
                             let r = &session.repo.refs[i];
-                            let hit = ui
-                                .interact(pill, response.id.with(&r.name), Sense::click_and_drag())
-                                .on_hover_cursor(CursorIcon::Grab)
-                                .on_hover_text(format!(
-                                    "{}{}\nDrag to compare or preview a merge or rebase · Shift+F10",
-                                    r.name, match r.kind {
-                                        RefKind::Local if !style.checked => "\nDouble-click to check out",
-                                        RefKind::Tag => "\nDouble-click for checkout options",
-                                        RefKind::Remote=>"\nDouble-click for tracking options",
-                                        _ => "",
-                                    }
-                                ));
+                            let hit = ui.interact(pill, response.id.with(&r.name), Sense::click_and_drag());
+                            let hit = describe_ref(hit, r, style.checked, style.dual);
                             session
                                 .branches
                                 .reference(ui, &session.repo, r, &hit, style);

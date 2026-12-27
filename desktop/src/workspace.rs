@@ -101,6 +101,18 @@ pub struct Preferences {
     pub file_order: FileOrder,
 }
 
+impl Preferences {
+    pub fn reset_sizes(&mut self) {
+        *self = Self {
+            dock: self.dock,
+            sidebar: self.sidebar,
+            tree: self.tree,
+            file_order: self.file_order,
+            ..Self::default()
+        };
+    }
+}
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {

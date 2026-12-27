@@ -177,6 +177,12 @@ pub struct Changes {
 }
 
 impl Changes {
+    pub fn reset_sizes(&mut self) {
+        self.width = 0.;
+        self.height = 0.;
+        self.split = None;
+    }
+
     pub fn restore(&mut self, old: &mut Self) {
         *self = std::mem::take(old);
         self.confirm_abort = false;
