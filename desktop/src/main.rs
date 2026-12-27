@@ -4,6 +4,7 @@
 )]
 
 mod branches;
+mod changes;
 mod columns;
 mod dates;
 #[cfg(windows)]
@@ -15,9 +16,12 @@ mod inspector;
 mod lanes;
 mod operation;
 mod profile;
+mod resolve;
 mod review;
 mod session;
 mod settings;
+mod stash;
+mod sync;
 mod tabs;
 #[cfg(test)]
 mod tests;
@@ -176,6 +180,7 @@ impl App {
         let session = &mut self.tabs[self.active];
         let mut pick = false;
         let mut refresh = false;
+        let compact = ui.available_width() < 1160.0;
         ui.horizontal(|ui| {
             ui.set_height(48.0);
             ui.add_space(8.0);
@@ -253,8 +258,10 @@ impl App {
                     .branches
                     .picker(ui.ctx(), &session.repo, None, Some(actions.id));
             }
-            if !detached || ui.available_width() > 610.0 {
-                unavailable_actions(ui);
+            if !compact {
+                session.sync.toolbar(ui, &session.repo);
+                ui.separator();
+                session.stash.toolbar(ui, &session.repo);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(8.0);
@@ -271,6 +278,14 @@ impl App {
                 });
             });
         });
+        if compact {
+            ui.horizontal(|ui| {
+                ui.add_space(8.0);
+                session.sync.toolbar(ui, &session.repo);
+                ui.separator();
+                session.stash.toolbar(ui, &session.repo);
+            });
+        }
         if refresh {
             let path = session.repo.root.clone();
             self.open(ui.ctx(), path);
@@ -284,11 +299,9 @@ impl App {
         if self.settings.editing() || Popup::is_any_open(ctx) {
             return;
         }
-        if self
-            .tabs
-            .get(self.active)
-            .is_some_and(|s| s.branches.busy())
-        {
+        if self.tabs.get(self.active).is_some_and(|s| {
+            s.branches.busy() || s.stash.busy() || s.sync.busy() || s.changes.editor.is_some()
+        }) {
             return;
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
@@ -310,6 +323,12 @@ impl App {
             return;
         }
         let session = &mut self.tabs[self.active];
+        if session.changes.open && session.branches.review.is_none() {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                session.changes.escape();
+            }
+            return;
+        }
         if session.entries.is_empty() {
             return;
         }
@@ -393,6 +412,15 @@ impl Client for App {
     fn update(&mut self, ctx: &Context, _previous_cpu_seconds: f32) {
         self.poll(ctx);
         let working = self.operation.is_some();
+        let editing = self
+            .tabs
+            .get(self.active)
+            .is_some_and(|s| s.changes.editor.is_some());
+        let saving = self
+            .tabs
+            .get(self.active)
+            .and_then(|s| s.changes.editor.as_ref())
+            .is_some_and(resolve::Editor::saving);
         if !working {
             if let Some(session) = self.tabs.get_mut(self.active)
                 && let Some(id) = session.branches.single_click(ctx)
@@ -410,14 +438,14 @@ impl Client for App {
             TopBottomPanel::top("tabs")
                 .frame(Frame::NONE.fill(Color32::from_rgb(19, 22, 28)))
                 .show(ctx, |ui| {
-                    ui.add_enabled_ui(!working, |ui| self.tab_bar(ui));
+                    ui.add_enabled_ui(!working && !saving, |ui| self.tab_bar(ui));
                 });
         }
         if !self.tabs.is_empty() {
             TopBottomPanel::top("toolbar")
                 .frame(Frame::NONE.fill(TOOLBAR))
                 .show(ctx, |ui| {
-                    ui.add_enabled_ui(!working, |ui| self.toolbar(ui));
+                    ui.add_enabled_ui(!working && !editing, |ui| self.toolbar(ui));
                 });
         }
         if let Some(session) = self.tabs.get_mut(self.active)
@@ -601,6 +629,18 @@ impl Client for App {
         self.settings.dialogs(ctx, session);
         if let Some(error) = self.settings.persist(ctx) {
             self.error = Some(error);
+        }
+        if !working
+            && !editing
+            && let Some(cmd) = sync::dialogs(ctx, session)
+        {
+            session.branches.request = Some(operation::Request::Sync(cmd));
+        }
+        if !working
+            && !editing
+            && let Some(cmd) = session.stash.dialogs(ctx, &session.repo)
+        {
+            session.branches.request = Some(operation::Request::Stash(cmd));
         }
         if let Some(request) = session.branches.request.take() {
             self.begin_operation(ctx, request);

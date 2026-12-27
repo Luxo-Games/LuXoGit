@@ -229,6 +229,17 @@ pub fn pane(ui: &mut Ui, rect: Rect, name: &str) -> Ui {
 }
 
 pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
+    if let Some(editor) = &mut session.changes.editor {
+        match editor.show(ui) {
+            crate::resolve::Action::Stay => {}
+            crate::resolve::Action::Close => session.changes.editor = None,
+            crate::resolve::Action::Saved(path) => {
+                session.changes.editor = None;
+                session.changes.saved(ui.ctx(), &session.repo, path);
+            }
+        }
+        return;
+    }
     if let Some(review) = &mut session.branches.review {
         let action = review.show(ui, &session.repo, &mut session.workspace.prefs);
         match action {
@@ -252,7 +263,11 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
             .max_rect(area),
     );
     let ui = &mut body;
-    let placement = session.workspace.placement(area.size());
+    let placement = if session.changes.open {
+        Placement::Beside
+    } else {
+        session.workspace.placement(area.size())
+    };
     let prefs = &mut session.workspace.prefs;
     if prefs.sidebar && placement != Placement::Full {
         let keep = match placement {
@@ -290,6 +305,10 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
     }
 
     let prefs = &mut session.workspace.prefs;
+    if session.changes.open {
+        crate::changes::show(ui, area, session, settings);
+        return;
+    }
     let (graph, inspector) = match placement {
         Placement::Hidden => (Some(area), None),
         Placement::Full => (None, Some(area)),

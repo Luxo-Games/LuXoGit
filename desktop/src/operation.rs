@@ -13,6 +13,9 @@ use std::{
 };
 
 pub enum Request {
+    Sync(crate::sync::Command),
+    Stash(crate::stash::Command),
+    Changes(Box<crate::changes::Write>),
     Checkout(Checkout),
     Merge(Pair, MergeStep),
     Refresh(Pair),
@@ -50,6 +53,10 @@ fn message(error: Error) -> String {
 impl Request {
     fn label(&self) -> String {
         match self {
+            Self::Changes(op) => op.label(),
+            Self::Sync(op) => op.label(),
+            Self::Stash(op) => op.label(),
+            Self::Merge(pair, MergeStep::Merge) => format!("Merging into {}…", name(&pair.target)),
             Self::Checkout(request) => format!("Switching to {}…", destination(request)),
             Self::Merge(pair, MergeStep::Checkout) => {
                 format!("Switching to {}…", name(&pair.target))
@@ -61,8 +68,11 @@ impl Request {
         }
     }
 
-    fn perform(self, repo: &Repository) -> io::Result<Completed> {
-        let result = match &self {
+    fn perform(mut self, repo: &Repository) -> io::Result<Completed> {
+        let result = match &mut self {
+            Self::Changes(op) => op.perform(repo),
+            Self::Sync(op) => op.perform(repo),
+            Self::Stash(op) => op.perform(repo),
             Self::Checkout(request) => repo.checkout(request),
             Self::Merge(pair, step) => repo.merge_step(&pair.source, &pair.target, *step),
             Self::Refresh(_) => Ok(()),
@@ -121,6 +131,41 @@ impl Completed {
         let mut review = None;
         let mut select_head = false;
         match self.request {
+            Request::Changes(op) => {
+                fresh.restore(ctx, tab);
+                op.apply(fresh, self.result);
+                *tab = self.session;
+                return;
+            }
+            Request::Stash(op) => {
+                fresh.restore(ctx, tab);
+                op.apply(fresh, self.result);
+                *tab = self.session;
+                return;
+            }
+            Request::Sync(op) => {
+                fresh.restore(ctx, tab);
+                op.apply(fresh, self.result);
+                *tab = self.session;
+                return;
+            }
+            Request::Merge(pair, MergeStep::Merge) => {
+                let paused = repo.head.as_deref() == Some(pair.target.id());
+                if !paused && self.result.is_ok() {
+                    select_head = true;
+                    fresh.branches.receipt = Some(format!(
+                        "Merged {} into {}",
+                        name(&pair.source),
+                        name(&pair.target)
+                    ));
+                } else {
+                    fresh.restore(ctx, tab);
+                    fresh.changes.open = true;
+                    fresh.warning = self.result.err().map(message);
+                    *tab = self.session;
+                    return;
+                }
+            }
             Request::Checkout(request) => {
                 if let Err(error) = self.result {
                     fresh.warning = Some(format!(
@@ -147,6 +192,7 @@ impl Completed {
                     unreachable!()
                 };
                 let expected = match step {
+                    MergeStep::Merge => unreachable!(),
                     MergeStep::Checkout => dest.tip.as_str(),
                     MergeStep::FastForward => pair.source.id(),
                 };

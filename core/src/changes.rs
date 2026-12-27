@@ -1,0 +1,510 @@
+//! Reviewed comparisons between HEAD, the index and the working copy.
+use crate::{
+    Repository,
+    checkout::WriteGuard,
+    git::{git, lookup, run},
+    inspect::path,
+    review::{active_operations, filter_overrides, git_path},
+};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{Error, ErrorKind, Result, Seek, Write},
+    path::{Path, PathBuf},
+    process::Command,
+    time::SystemTime,
+};
+
+mod partial;
+pub use partial::{StageSelection, WorkingDiff, WorkingLine};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum ChangeSide {
+    Staged,
+    Unstaged,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorkingChanges {
+    pub files: Vec<WorkingFile>,
+    pub operations: Vec<String>,
+    pub merge_parents: Vec<String>,
+    pub merge_message: String,
+    unstaged_merge_file: bool,
+    root: PathBuf,
+    head: Option<String>,
+    branch: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct WorkingFile {
+    pub path: PathBuf,
+    pub staged: Option<char>,
+    pub unstaged: Option<char>,
+    pub unmerged: bool,
+    head: Option<Entry>,
+    index: Option<Entry>,
+    work_mode: String,
+    conflict: String,
+    work_stamp: Option<(u64, SystemTime)>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Entry {
+    mode: String,
+    id: String,
+}
+
+fn entry(mode: &str, id: &str) -> Option<Entry> {
+    (mode != "000000").then(|| Entry {
+        mode: mode.into(),
+        id: id.into(),
+    })
+}
+
+fn stale() -> Error {
+    Error::other(
+        "The checkout, index or working file changed. Refresh Changes and review it again.",
+    )
+}
+
+impl WorkingChanges {
+    pub fn commit_blocker(&self) -> Option<String> {
+        if !self.operations.is_empty() && self.operations != ["Merge in progress"] {
+            return Some(format!(
+                "{}. Continue the operation in Git.",
+                self.operations.join(", ")
+            ));
+        }
+        if self.files.iter().any(|f| f.unmerged) {
+            return Some("Resolve and stage all conflicts first.".into());
+        }
+        if self.unstaged_merge_file {
+            return Some("Stage the remaining merge changes before finishing.".into());
+        }
+        // Choosing the current side for every conflict can leave an
+        // unchanged tree. Recording the other parent is still meaningful.
+        if self.merge_parents.is_empty() && self.files.iter().all(|f| f.staged.is_none()) {
+            return Some("Stage a change before committing.".into());
+        }
+        None
+    }
+
+    fn file(&self, path: &Path, side: ChangeSide) -> Result<&WorkingFile> {
+        self.files
+            .iter()
+            .find(|f| {
+                f.path.as_os_str() == path.as_os_str()
+                    && match side {
+                        ChangeSide::Staged => f.staged.is_some(),
+                        ChangeSide::Unstaged => f.unstaged.is_some(),
+                    }
+            })
+            .ok_or_else(stale)
+    }
+}
+
+fn parse_status(root: &Path, bytes: &[u8]) -> Result<Vec<WorkingFile>> {
+    let bad = || Error::other("Incomplete Git working changes record.");
+    let mut files = BTreeMap::new();
+    for record in bytes.split(|&v| v == 0).filter(|r| !r.is_empty()) {
+        // Renames are deliberately two paths. Either half can be staged
+        // independently, including a replacement of a staged deletion.
+        let n = match record.first() {
+            Some(b'?') => 1,
+            Some(b'1') => 8,
+            Some(b'u') => 10,
+            _ => return Err(bad()),
+        };
+        let mut fields = record.splitn(n + 1, |&b| b == b' ');
+        let header = fields
+            .by_ref()
+            .take(n)
+            .map(std::str::from_utf8)
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|_| bad())?;
+        let name = path(fields.next().ok_or_else(bad)?)?;
+        let file = files.entry(name.clone()).or_insert_with(|| WorkingFile {
+            path: name.clone(),
+            ..Default::default()
+        });
+        let status = |c: u8| (c != b'.').then_some(char::from(c));
+        match header.as_slice() {
+            ["?"] => file.unstaged = Some('?'),
+            ["1", xy, _, mh, mi, mw, h, i] if xy.len() == 2 => {
+                file.staged = status(xy.as_bytes()[0]);
+                file.unstaged = status(xy.as_bytes()[1]).or(file.unstaged);
+                file.head = entry(mh, h);
+                file.index = entry(mi, i);
+                file.work_mode = (*mw).into();
+            }
+            ["u", _, _, _, ours, _, mw, _, id, _] => {
+                file.unmerged = true;
+                file.unstaged = Some('U');
+                file.head = entry(ours, id);
+                file.work_mode = (*mw).into();
+                file.conflict = header.join(" ");
+            }
+            _ => return Err(bad()),
+        }
+    }
+    for file in files.values_mut().filter(|f| f.unstaged.is_some()) {
+        match fs::symlink_metadata(root.join(&file.path)) {
+            Ok(meta) => {
+                file.work_stamp = Some((meta.len(), meta.modified()?));
+                if file.unstaged == Some('?') {
+                    file.work_mode = untracked_mode(&meta).into();
+                }
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(files.into_values().collect())
+}
+
+fn untracked_mode(meta: &fs::Metadata) -> &'static str {
+    if !meta.is_file() {
+        return "unsupported";
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 != 0 {
+            return "100755";
+        }
+    }
+    "100644"
+}
+
+impl Repository {
+    pub fn working_changes(&self) -> Result<WorkingChanges> {
+        self.check_head()?;
+        let root = &self.root;
+        let operations = active_operations(root)?;
+        let mut merge_parents = vec![];
+        let mut merge_message = String::new();
+        if operations.iter().any(|op| op == "Merge in progress") {
+            let dir = git_path(root, &["--absolute-git-dir"])?;
+            let head = self.head.as_ref().ok_or_else(stale)?;
+            merge_parents.push(head.clone());
+            let other = fs::read_to_string(dir.join("MERGE_HEAD"))?;
+            for id in other.lines() {
+                if id.len() != head.len() || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err(Error::other("Invalid merge parent."));
+                }
+                merge_parents.push(id.into());
+            }
+            if merge_parents.len() < 2 {
+                return Err(stale());
+            }
+            merge_message = fs::read_to_string(dir.join("MERGE_MSG"))?
+                .lines()
+                .filter(|s| !s.starts_with('#'))
+                .collect::<Vec<_>>()
+                .join("\n")
+                .trim()
+                .into();
+        }
+        let status = run(git(root).args(filter_overrides(root)?).args([
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignore-submodules=none",
+        ]))?;
+        let files = parse_status(root, &status)?;
+        let mut unstaged_merge_file = false;
+        if !merge_parents.is_empty() {
+            // An unstaged addition from the incoming tree becomes an
+            // untracked file. Don't require staging unrelated scratch files.
+            let untracked = files
+                .iter()
+                .filter(|f| f.unstaged == Some('?'))
+                .map(|f| &f.path)
+                .collect::<std::collections::BTreeSet<_>>();
+            unstaged_merge_file = files.iter().any(|f| {
+                f.unstaged.is_some_and(|s| s != '?') || (f.staged.is_some() && f.unstaged.is_some())
+            });
+            if !untracked.is_empty() {
+                for parent in &merge_parents[1..] {
+                    let paths = run(git(root).args([
+                        "diff-tree",
+                        "-r",
+                        "--name-only",
+                        "-z",
+                        "--no-renames",
+                        "--no-ext-diff",
+                        "--no-textconv",
+                        &merge_parents[0],
+                        parent,
+                        "--",
+                    ]))?;
+                    for raw in paths.split(|&v| v == 0).filter(|s| !s.is_empty()) {
+                        unstaged_merge_file |= untracked.contains(&path(raw)?);
+                    }
+                }
+            }
+        }
+        Ok(WorkingChanges {
+            files,
+            unstaged_merge_file,
+            operations,
+            merge_parents,
+            merge_message,
+            root: root.clone(),
+            head: self.head.clone(),
+            branch: self.branch.clone(),
+        })
+    }
+
+    fn check_changes(&self, seen: &WorkingChanges) -> Result<()> {
+        if self.working_changes()? != *seen {
+            return Err(stale());
+        }
+        Ok(())
+    }
+
+    fn changes_guard(&self, hooks: &[&str]) -> Result<WriteGuard> {
+        let head = self.head.as_deref().unwrap_or("HEAD");
+        WriteGuard::new(&self.root, head, head, hooks)
+    }
+}
+
+// Prepare changes in a private index while holding Git's conventional
+// index.lock. A rejected operation drops the lock and leaves every staged
+// entry intact. Only successful staging replaces the real index.
+struct Index {
+    guard: WriteGuard,
+    lock: tempfile::NamedTempFile,
+    real: PathBuf,
+    work: tempfile::TempDir,
+}
+
+impl Index {
+    fn new(root: &Path, guard: WriteGuard) -> Result<Self> {
+        let real = git_path(root, &["--path-format=absolute", "--git-path", "index"])?;
+        let parent = real.parent().ok_or_else(stale)?;
+        let lock = tempfile::Builder::new()
+            .prefix("index.lock")
+            .rand_bytes(0)
+            .tempfile_in(parent)
+            .map_err(|e| Error::other(format!("Could not lock the Git index. {e}")))?;
+        let work = tempfile::tempdir()?;
+        if real.try_exists()? {
+            if !fs::symlink_metadata(&real)?.is_file() {
+                return Err(stale());
+            }
+            fs::copy(&real, work.path().join("index"))?;
+        }
+        Ok(Self {
+            guard,
+            lock,
+            real,
+            work,
+        })
+    }
+
+    fn command(&self, root: &Path) -> Command {
+        let mut cmd = self.guard.command(root);
+        cmd.env("GIT_INDEX_FILE", self.work.path().join("index"))
+            .args(["-c", "core.splitIndex=false"]);
+        cmd
+    }
+
+    fn set(&self, root: &Path, path: &Path, entry: Option<&Entry>) -> Result<()> {
+        let mut cmd = self.command(root);
+        cmd.arg("update-index");
+        if let Some(entry) = entry {
+            cmd.args(["--add", "--cacheinfo", &entry.mode, &entry.id]);
+        } else {
+            cmd.args(["--force-remove", "--"]);
+        }
+        run(cmd.arg(path))?;
+        Ok(())
+    }
+
+    fn install(mut self) -> Result<()> {
+        let mut input = fs::File::open(self.work.path().join("index"))?;
+        std::io::copy(&mut input, self.lock.as_file_mut())?;
+        self.lock.as_file().sync_all()?;
+        self.lock.persist(&self.real).map_err(|e| e.error)?;
+        Ok(())
+    }
+}
+
+fn check_attributes(root: &Path, path: &Path) -> Result<()> {
+    let attrs = run(git(root)
+        .args(["check-attr", "-z", "filter", "--"])
+        .arg(path))?;
+    if !matches!(
+        attrs.split(|&v| v == 0).nth(2),
+        Some(b"unspecified" | b"unset")
+    ) {
+        return Err(Error::other(
+            "This path uses a Git content filter. Review and stage it in Git.",
+        ));
+    }
+    Ok(())
+}
+
+fn input(bytes: &[u8]) -> Result<fs::File> {
+    let mut file = tempfile::tempfile()?;
+    file.write_all(bytes)?;
+    file.rewind()?;
+    Ok(file)
+}
+
+impl Repository {
+    pub fn stage_file(
+        &self,
+        changes: &WorkingChanges,
+        path: &Path,
+        side: ChangeSide,
+    ) -> Result<()> {
+        self.stage(changes, path, side, None)
+    }
+
+    pub fn stage_selection(&self, diff: &WorkingDiff, selection: StageSelection) -> Result<()> {
+        self.stage(
+            &diff.changes,
+            &diff.path,
+            diff.side,
+            Some((diff, selection)),
+        )
+    }
+
+    fn stage(
+        &self,
+        changes: &WorkingChanges,
+        path: &Path,
+        side: ChangeSide,
+        partial: Option<(&WorkingDiff, StageSelection)>,
+    ) -> Result<()> {
+        self.check_head()?;
+        let root = &self.root;
+        let index = Index::new(root, self.changes_guard(&[])?)?;
+        self.check_changes(changes)?;
+        let file = changes.file(path, side)?;
+        if file.unmerged && !self.resolution_saved(path)? {
+            return Err(Error::other(
+                "Resolve and save this conflict before staging.",
+            ));
+        }
+        if file.work_mode == "unsupported"
+            || file.work_mode == "160000"
+            || file.index.as_ref().is_some_and(|e| e.mode == "160000")
+        {
+            return Err(Error::other(
+                "Review and stage this special file or submodule in Git.",
+            ));
+        }
+        if side == ChangeSide::Unstaged {
+            check_attributes(root, path)?;
+        }
+        if let Some((reviewed, selection)) = partial {
+            let current = self.working_diff(changes, path, side)?;
+            if *reviewed != current {
+                return Err(stale());
+            }
+            let text = current.selected(selection)?;
+            let target = match side {
+                ChangeSide::Staged => file.head.as_ref().map(|e| e.mode.as_str()),
+                ChangeSide::Unstaged => {
+                    (file.work_mode != "000000").then_some(file.work_mode.as_str())
+                }
+            };
+            let entry = if text.is_empty() && target.is_none() {
+                None
+            } else {
+                let mode = file
+                    .index
+                    .as_ref()
+                    .map(|e| e.mode.as_str())
+                    .or(target)
+                    .ok_or_else(stale)?;
+                let id = run(index
+                    .command(root)
+                    .args(["hash-object", "-w", "--stdin"])
+                    .stdin(input(text.as_bytes())?))?;
+                Some(Entry {
+                    mode: mode.into(),
+                    id: String::from_utf8(id).map_err(Error::other)?.trim().into(),
+                })
+            };
+            index.set(root, path, entry.as_ref())?;
+        } else if side == ChangeSide::Staged {
+            index.set(root, path, file.head.as_ref())?;
+        } else {
+            // update-index accepts an exact filename, never a recursive
+            // pathspec if a directory replaced the selected file.
+            run(index
+                .command(root)
+                .args(["update-index", "--add", "--remove", "--"])
+                .arg(path))?;
+        }
+        self.check_changes(changes)?;
+        index.install()
+    }
+
+    pub fn commit_staged(
+        &self,
+        changes: &WorkingChanges,
+        summary: &str,
+        description: &str,
+    ) -> Result<String> {
+        if summary.trim().is_empty()
+            || summary.contains(['\n', '\r', '\0'])
+            || description.contains('\0')
+        {
+            return Err(Error::other("Enter a one-line commit summary."));
+        }
+        self.check_head()?;
+        let root = &self.root;
+        if lookup(root, &["config", "--bool", "--get", "commit.gpgSign"])?.as_deref()
+            == Some("true")
+        {
+            return Err(Error::other(
+                "This checkout requires signed commits. Commit in Git.",
+            ));
+        }
+        let guard = self.changes_guard(&[
+            "pre-commit",
+            "prepare-commit-msg",
+            "commit-msg",
+            "post-commit",
+            "pre-merge-commit",
+        ])?;
+        let index = Index::new(root, guard)?;
+        self.check_changes(changes)?;
+        if let Some(reason) = changes.commit_blocker() {
+            return Err(Error::other(reason));
+        }
+        if !changes.merge_parents.is_empty() {
+            for saved in self.saved_resolutions()? {
+                if !self.resolution_saved(&saved)? {
+                    return Err(Error::other(format!(
+                        "{} changed after saving. Review and save the result again.",
+                        saved.display()
+                    )));
+                }
+            }
+        }
+        let message = format!("{}\n\n{}", summary.trim(), description);
+        // Keep the reviewed index locked and give Git its own identical
+        // copy. Let Git update the ref, reflog and merge metadata together.
+        run(index
+            .command(root)
+            .args([
+                "commit",
+                "--no-gpg-sign",
+                "--no-edit",
+                "--cleanup=whitespace",
+                "--file=-",
+            ])
+            .stdin(input(message.as_bytes())?))?;
+        lookup(root, &["rev-parse", "--verify", "HEAD^{commit}"])?
+            .ok_or_else(|| Error::other("Commit completed. Refresh to inspect the new tip."))
+    }
+}

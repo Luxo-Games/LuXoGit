@@ -101,53 +101,6 @@ pub fn checkmark(p: &Painter, center: Pos2) {
     ));
 }
 
-/// Reserve toolbar positions for operations that aren't implemented yet.
-pub fn unavailable_actions(ui: &mut Ui) {
-    let compact = ui.available_width() < 630.0;
-    for (name, up, tray) in [
-        ("Pull", false, false),
-        ("Push", true, false),
-        ("Stash", false, true),
-        ("Pop", true, true),
-    ] {
-        if name == "Stash" {
-            ui.separator();
-        }
-        let response = ui.add_enabled(
-            false,
-            Button::new(format!("     {name}"))
-                .frame(false)
-                .min_size(vec2(if compact { 50.0 } else { 68.0 }, 30.0)),
-        );
-        let p = ui.painter();
-        let center = response.rect.left_center() + vec2(13.0, if tray { -2.0 } else { 0.0 });
-        let stroke = Stroke::new(1.4_f32, MUTED.gamma_multiply(0.65));
-        let dir = if up { -1.0 } else { 1.0 };
-        let tip = center + vec2(0.0, dir * 6.0);
-        p.line_segment([center - vec2(0.0, dir * 6.0), tip], stroke);
-        p.add(Shape::line(
-            vec![
-                tip + vec2(-4.0, -dir * 4.0),
-                tip,
-                tip + vec2(4.0, -dir * 4.0),
-            ],
-            stroke,
-        ));
-        if tray {
-            p.add(Shape::line(
-                vec![
-                    center + vec2(-7.0, 5.0),
-                    center + vec2(-7.0, 9.0),
-                    center + vec2(7.0, 9.0),
-                    center + vec2(7.0, 5.0),
-                ],
-                stroke,
-            ));
-        }
-        response.on_disabled_hover_text(format!("{name} is unavailable in this build."));
-    }
-}
-
 pub fn text(p: &Painter, left: f32, y: f32, width: f32, value: &str, font: FontId, color: Color32) {
     if width < 4.0 {
         return;

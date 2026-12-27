@@ -128,6 +128,9 @@ impl Reader {
 }
 
 pub struct Session {
+    pub changes: crate::changes::Changes,
+    pub sync: crate::sync::SyncView,
+    pub stash: crate::stash::StashView,
     pub branches: Branches,
     pub repo: Arc<Repository>,
     pub entries: Entries,
@@ -161,9 +164,13 @@ impl Session {
         for (i, r) in repo.refs.iter().enumerate() {
             tips.entry(r.tip.clone()).or_default().push(i);
         }
+        let repo = Arc::new(repo);
         let mut session = Self {
+            changes: Default::default(),
+            sync: crate::sync::SyncView::new(&repo),
+            stash: Default::default(),
             branches: Branches::default(),
-            repo: Arc::new(repo),
+            repo,
             tips,
             entries: Entries::default(),
             selected: None,
@@ -214,6 +221,7 @@ impl Session {
     }
 
     pub fn select(&mut self, ctx: &Context, index: usize, inspect: bool) {
+        self.changes.open = false;
         self.seeking = None;
         if self.selected != Some(index) {
             self.inspector = None;
@@ -261,6 +269,8 @@ impl Session {
     }
 
     pub fn restore(&mut self, ctx: &Context, previous: &mut Self) {
+        self.changes.restore(&mut previous.changes);
+        self.sync.restore(&previous.sync);
         self.workspace = std::mem::take(&mut previous.workspace);
         self.visible_rows = previous.visible_rows;
         let index = previous.selected.unwrap_or(previous.top as usize);
@@ -311,6 +321,7 @@ impl Session {
     }
 
     pub fn poll(&mut self, ctx: &Context) {
+        self.changes.poll(ctx, &self.repo);
         if let Some(result) = self.loading.as_ref().and_then(Job::poll) {
             self.loading = None;
             match result {

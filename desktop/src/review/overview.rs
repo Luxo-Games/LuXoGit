@@ -73,7 +73,7 @@ pub(super) fn show(ui: &mut Ui, pair: &Pair, data: &Review, scope: Scope) -> Opt
     let right = Rect::from_min_max(pos2(split + 18.0, area.top()), area.max - vec2(14.0, 0.0));
     let mut details = ui.new_child(UiBuilder::new().max_rect(right));
     if let Some(plan) = &data.plan
-        && plan.kind == MergeKind::FastForward
+        && matches!(plan.kind, MergeKind::FastForward | MergeKind::TwoParents)
     {
         return forward(&mut details, pair, plan, height);
     }
@@ -91,13 +91,40 @@ fn forward(ui: &mut Ui, pair: &Pair, plan: &MergePlan, height: f32) -> Option<Me
     let target = name(&pair.target);
     ui.spacing_mut().item_spacing.y = 4.0;
     ui.add_space((height - 86.0) * 0.5);
-    line(ui, "Fast-forward", 17.0, Color32::WHITE);
-    line(
-        ui,
-        &format!("{old} → {new}   ·   No new commit"),
-        14.0,
-        TEXT,
-    );
+    let diverged = plan.kind == MergeKind::TwoParents;
+    if diverged {
+        let (Revision::Named(a), Revision::Named(b)) = (&pair.source, &pair.target) else {
+            return None;
+        };
+        line(ui, &luxogit_core::merge_message(a, b), 17.0, Color32::WHITE);
+        let (forecast, color) = match &plan.forecast {
+            Forecast::Clean => ("No conflicts predicted · commits immediately".into(), GREEN),
+            Forecast::Conflicts(paths) => (
+                format!(
+                    "{} predicted conflict{}",
+                    paths.len(),
+                    if paths.len() == 1 { "" } else { "s" }
+                ),
+                AMBER,
+            ),
+            Forecast::Unavailable(reason) => {
+                (format!("Conflict check unavailable. {reason}"), AMBER)
+            }
+            Forecast::NotNeeded => ("No forecast".into(), AMBER),
+        };
+        ui.horizontal(|ui| {
+            line(ui, "Two-parent merge", 14.0, TEXT);
+            line(ui, &forecast, 14.0, color);
+        });
+    } else {
+        line(ui, "Fast-forward", 17.0, Color32::WHITE);
+        line(
+            ui,
+            &format!("{old} → {new}   ·   No new commit"),
+            14.0,
+            TEXT,
+        );
+    }
     let Some(step) = plan.step else {
         line(ui, &plan.blockers.join("  ·  "), 14.0, AMBER);
         line(ui, "Resolve the blocker, then choose Recheck.", 13.0, MUTED);
@@ -107,6 +134,10 @@ fn forward(ui: &mut Ui, pair: &Pair, plan: &MergePlan, height: f32) -> Option<Me
         MergeStep::Checkout => (
             format!("Checkout {target}"),
             "Review again before merging".into(),
+        ),
+        MergeStep::Merge => (
+            "Start merge".to_owned(),
+            format!("{} stays at {new}", name(&pair.source)),
         ),
         MergeStep::FastForward => (
             format!("Fast-forward {target}"),
@@ -123,7 +154,11 @@ fn forward(ui: &mut Ui, pair: &Pair, plan: &MergePlan, height: f32) -> Option<Me
                     .min_size(vec2(0.0, 32.0))
                     .truncate(),
             )
-            .on_hover_text(format!("{label}\n{target}   {old} → {new}\n{detail}"));
+            .on_hover_text(if diverged {
+                format!("{label}\n{detail}\nCreates a two-parent commit immediately if clean.")
+            } else {
+                format!("{label}\n{target}   {old} → {new}\n{detail}")
+            });
         if ui.available_width() > 84.0 && available > 335.0 {
             line(ui, &detail, 13.0, MUTED);
         }

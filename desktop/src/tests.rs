@@ -371,6 +371,117 @@ impl BranchUi {
 }
 
 #[test]
+fn changes_panel_stages_one_line_and_keeps_unstaged_work_on_commit() {
+    let mut ui = BranchUi::new();
+    let path = ui.app.tabs[0].repo.root.clone();
+    for (field, value) in [("user.name", "Test"), ("user.email", "test@example.org")] {
+        assert!(
+            git(&path)
+                .args(["config", field, value])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    std::fs::write(path.join("toolbar.toml"), "Print\nShare\nExport\n").unwrap();
+    ui.app.tabs[0] = Session::open(path.clone()).unwrap();
+    ui.click("Working Changes     1 file · 0 staged");
+    ui.click("toolbar.toml");
+    ui.click("+Share");
+    ui.wait("Partial  toolbar.toml");
+    ui.wait("+Export");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.wait("Working Changes     1 file · 1 staged");
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Add Share".into())]);
+    ui.click("Commit");
+    ui.wait("Add Share");
+    let started = Instant::now();
+    while ui.app.operation.is_some() {
+        assert!(started.elapsed() < Duration::from_secs(12));
+        ui.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(12));
+    }
+    let output = git(&path)
+        .args(["show", "HEAD:toolbar.toml"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout).replace("\r\n", "\n"),
+        "Print\nShare\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(path.join("toolbar.toml")).unwrap(),
+        "Print\nShare\nExport\n"
+    );
+    ui.wait("Working Changes     1 file · 0 staged");
+}
+
+#[test]
+fn changes_panel_separates_save_stage_and_finish_after_a_merge() {
+    let mut ui = BranchUi::new();
+    let path = ui.app.tabs[0].repo.root.clone();
+    for (field, value) in [("user.name", "Test"), ("user.email", "test@example.org")] {
+        assert!(
+            git(&path)
+                .args(["config", field, value])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let target = ui.app.tabs[0].repo.head.clone().unwrap();
+    let incoming = ui.app.tabs[0]
+        .repo
+        .refs
+        .iter()
+        .find(|r| r.short() == "feature/share")
+        .unwrap()
+        .tip
+        .clone();
+    ui.drag(ui.pill("feature/share"), ui.pill("main"));
+    ui.click("Merge feature/share into main…");
+    ui.click("Start merge");
+    ui.click("Resolve");
+    ui.click("Save result");
+    ui.wait("Edit result");
+    assert!(
+        !git(&path)
+            .args(["ls-files", "-u"])
+            .output()
+            .unwrap()
+            .stdout
+            .is_empty()
+    );
+    ui.click("Stage");
+    ui.wait("Unstaged   0");
+    assert!(
+        git(&path)
+            .args(["ls-files", "-u"])
+            .output()
+            .unwrap()
+            .stdout
+            .is_empty()
+    );
+    assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&target));
+    ui.click("Finish merge");
+    let started = Instant::now();
+    while ui.app.operation.is_some() {
+        assert!(started.elapsed() < Duration::from_secs(12));
+        ui.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(12));
+    }
+    let out = git(&path)
+        .args(["show", "--format=%P", "-s", "HEAD"])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).trim(),
+        format!("{target} {incoming}")
+    );
+}
+
+#[test]
 fn branch_gestures_review_real_files_and_keep_the_graph_intact() {
     let mut ui = BranchUi::new();
     let head = ui.app.tabs[0].repo.head.clone();

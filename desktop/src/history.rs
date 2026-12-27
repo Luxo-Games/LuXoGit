@@ -110,6 +110,20 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
     let mut jump = None;
     ui.add_space(6.0);
     ui.label(RichText::new("Repository").strong().size(16.0));
+    ui.horizontal_wrapped(|ui| {
+        if ui
+            .selectable_label(!session.changes.open, "History")
+            .clicked()
+        {
+            session.changes.open = false;
+        }
+        if ui
+            .selectable_label(session.changes.open, "Changes")
+            .clicked()
+        {
+            session.changes.open = true;
+        }
+    });
     ui.add_space(4.0);
     ui.separator();
     ScrollArea::vertical().id_salt("refs").show(ui, |ui| {
@@ -316,10 +330,16 @@ fn labels(
 
 pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
     if session.entries.is_empty() {
+        session
+            .changes
+            .row(ui, ui.available_width(), settings.view.row);
         ui.vertical_centered(|ui| {
             ui.add_space(90.0);
             ui.heading("No commits yet");
-            ui.colored_label(MUTED, "Create the first commit in Git, then refresh.");
+            ui.colored_label(
+                MUTED,
+                "Add files to the folder and use Changes to make your first commit.",
+            );
         });
         return;
     }
@@ -338,6 +358,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
         .show(ui, |ui| {
             let (header, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
             let columns = Grid::layout(ui, header, extent, &settings.view.columns);
+            session.changes.row(ui,width,settings.view.row);
             let area = ScrollArea::vertical()
                 .id_salt(("history", &session.repo.root))
                 .auto_shrink(false);

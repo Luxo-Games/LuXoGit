@@ -181,8 +181,10 @@ impl Repository {
                     .unwrap_or_else(|e| Forecast::Unavailable(e.to_string()));
                 (MergeKind::TwoParents, forecast)
             };
-            let (blockers, step) = if kind == MergeKind::FastForward {
-                self.forward_plan(source, dest)
+            let (blockers, step) = if kind == MergeKind::FastForward
+                || (kind == MergeKind::TwoParents && !matches!(forecast, Forecast::Unavailable(_)))
+            {
+                self.forward_plan(source, dest, kind == MergeKind::TwoParents)
             } else {
                 blockers(&self.root, dest).map(|reasons| (reasons, None))
             }
@@ -235,8 +237,16 @@ pub(crate) fn filter_overrides(root: &Path) -> Result<Vec<String>> {
     Ok(args)
 }
 
-fn forecast(root: &Path, target: &str, source: &str) -> Result<Forecast> {
-    let (_, forecast) = TreePreview::new(root)?.merge(target, source, None)?;
+pub(crate) fn forecast(root: &Path, target: &str, source: &str) -> Result<Forecast> {
+    let preview = TreePreview::new(root)?;
+    let (tree, forecast) = preview.merge(target, source, None)?;
+    // The merge tree includes rename and file/directory collision paths
+    // which do not necessarily exist on the incoming branch.
+    let mut command = git(root);
+    command
+        .env("GIT_OBJECT_DIRECTORY", preview.temp.path())
+        .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &preview.objects);
+    crate::forward::check_ignored(root, target, &tree, &mut command)?;
     Ok(forecast)
 }
 

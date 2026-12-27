@@ -1,0 +1,653 @@
+//! Explicit, single-branch publishing and remote-tracking updates for trusted checkouts.
+//! Read the route locally. Only an explicit transfer may contact a server.
+use crate::{
+    RefKind, Repository,
+    git::{git, run},
+    review::{active_operations, git_path},
+};
+use std::{
+    io::{Error, Result},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Remote {
+    pub name: String,
+    endpoint: String,
+    host: Option<String>,
+    ssh: bool,
+}
+
+impl Remote {
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    pub fn host(&self) -> Option<&str> {
+        self.host.as_deref()
+    }
+
+    pub fn method(&self) -> &'static str {
+        if self.ssh {
+            "SSH · login unverified"
+        } else if self.host.is_some() {
+            "HTTPS · Git credentials, login unverified"
+        } else {
+            "Local Git"
+        }
+    }
+
+    fn parse(name: String, endpoint: String) -> Result<Self> {
+        let unsupported = || {
+            Error::other(format!(
+                "Check {name} in Git. Choose one HTTPS, SSH or local URL without passwords or tokens."
+            ))
+        };
+        if endpoint.is_empty()
+            || endpoint.starts_with(['-', ' '])
+            || endpoint.trim() != endpoint
+            || endpoint.contains(['?', '#'])
+            || endpoint.chars().any(char::is_control)
+            || endpoint.contains("::")
+        {
+            return Err(unsupported());
+        }
+        let (host, ssh) = if let Some(rest) = endpoint.strip_prefix("https://") {
+            (Some(rest.split('/').next().unwrap()), false)
+        } else if let Some(rest) = endpoint.strip_prefix("ssh://") {
+            (Some(rest.split('/').next().unwrap()), true)
+        } else if endpoint.starts_with("file:///") || Path::new(&endpoint).is_absolute() {
+            (None, false)
+        } else if endpoint.contains("://") {
+            return Err(unsupported());
+        } else if let Some((authority, _)) = endpoint.split_once(':') {
+            (Some(authority), true)
+        } else {
+            (None, false)
+        };
+        let host = host
+            .map(|authority| {
+                let hostname = if ssh {
+                    match authority.split_once('@') {
+                        Some((login, name)) if !login.contains(':') && !login.is_empty() => name,
+                        _ => authority,
+                    }
+                } else {
+                    authority
+                };
+                if hostname.is_empty()
+                    || hostname.starts_with('-')
+                    || hostname.contains(['@', '\\', '%', ' '])
+                {
+                    return Err(unsupported());
+                }
+                Ok(hostname.to_ascii_lowercase())
+            })
+            .transpose()?;
+        Ok(Self {
+            name,
+            endpoint,
+            host,
+            ssh,
+        })
+    }
+}
+
+/// Use exact config keys (including branch names with dots) and retain duplicates.
+/// Never put unvalidated URL values or transfer diagnostics in user-visible errors.
+struct Config(Vec<(String, String)>);
+
+impl Config {
+    fn read(path: &Path) -> Result<Self> {
+        let out = git(path).args([
+            "config", "-z", "--get-regexp",
+            r"^(branch\..*\.(remote|merge|pushremote)|remote\..*|url\..*\.(insteadof|pushinsteadof))$"
+        ]).output()?;
+        if out.status.code() == Some(1) {
+            return Ok(Self(Vec::new()));
+        }
+        if !out.status.success() {
+            return Err(Error::other("Could not read the Git remote configuration."));
+        }
+        let data = std::str::from_utf8(&out.stdout)
+            .map_err(|_| Error::other("Remote configuration must use UTF-8."))?;
+        let mut entries = Vec::new();
+        for record in data.split_terminator('\0') {
+            let (key, value) = record.split_once('\n').unwrap_or((record, "true"));
+            entries.push((key.to_owned(), value.to_owned()));
+        }
+        Ok(Self(entries))
+    }
+
+    fn values(&self, key: &str) -> Vec<&str> {
+        self.0
+            .iter()
+            .filter(|(k, _)| k == key)
+            .map(|(_, v)| v.as_str())
+            .collect()
+    }
+
+    fn one(&self, key: &str) -> Result<Option<String>> {
+        match self.values(key).as_slice() {
+            [] => Ok(None),
+            [value] => Ok(Some(value.to_string())),
+            _ => Err(Error::other(format!(
+                "Multiple {key} settings. Choose one in Git."
+            ))),
+        }
+    }
+
+    fn remote(&self, name: &str) -> Result<Remote> {
+        let key = |k| format!("remote.{name}.{k}");
+        let url = self
+            .one(&key("url"))?
+            .ok_or_else(|| Error::other("Missing remote URL."))?;
+        let mapping = format!("+refs/heads/*:refs/remotes/{name}/*");
+        if !valid_branch(name)
+            || self.values(&key("fetch")) != [mapping.as_str()]
+            || self.one(&key("pushurl"))?.is_some_and(|push| push != url)
+            || ["push", "mirror", "receivepack", "uploadpack", "vcs"]
+                .iter()
+                .any(|k| !self.values(&key(k)).is_empty())
+            || self
+                .0
+                .iter()
+                .any(|(key, prefix)| key.starts_with("url.") && url.starts_with(prefix))
+        {
+            return Err(Error::other(format!(
+                "Review {name} in Git. LuXoGit needs a standard fetch mapping, one shared URL and no custom push or mirror settings."
+            )));
+        }
+        Remote::parse(name.to_owned(), url)
+    }
+}
+
+fn valid_branch(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && !name.starts_with("refs/")
+        && !name.eq_ignore_ascii_case("HEAD")
+        && name != "@"
+        && !name.contains("@{")
+        && !name.contains("..")
+        && !name.ends_with('.')
+        && !name.contains([' ', '~', '^', ':', '?', '*', '[', '\\'])
+        && !name.chars().any(char::is_control)
+        && name
+            .split('/')
+            .all(|s| !s.is_empty() && !s.starts_with('.') && !s.ends_with(".lock"))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Routes {
+    root: PathBuf,
+    branch: Option<String>,
+    head: Option<String>,
+    pub remotes: Vec<Remote>,
+    pub upstream: Option<(String, String)>,
+    pub preferred: Option<String>,
+}
+
+impl Routes {
+    pub fn read(repo: &Repository) -> Result<Self> {
+        let config = Config::read(&repo.root)?;
+        let mut names: Vec<_> = config
+            .0
+            .iter()
+            .filter_map(|(k, _)| k.strip_prefix("remote.")?.strip_suffix(".url"))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        let remotes = names
+            .iter()
+            .map(|name| config.remote(name))
+            .collect::<Result<Vec<_>>>()?;
+        let branch = repo
+            .branch
+            .as_deref()
+            .and_then(|b| b.strip_prefix("refs/heads/"))
+            .map(str::to_owned);
+        let mut upstream = None;
+        let mut preferred = None;
+        if let Some(b) = &branch {
+            let remote = config.one(&format!("branch.{b}.remote"))?;
+            let merge = config.one(&format!("branch.{b}.merge"))?;
+            preferred = config
+                .one(&format!("branch.{b}.pushremote"))?
+                .or(config.one("remote.pushdefault")?)
+                .or_else(|| remote.clone());
+            if let (Some(name), Some(reference)) = (remote, merge)
+                && let Some(dest) = reference.strip_prefix("refs/heads/")
+                && valid_branch(dest)
+                && names.contains(&name.as_str())
+            {
+                upstream = Some((name, dest.to_owned()));
+            }
+        }
+        if preferred.is_none() && names.len() == 1 {
+            preferred = Some(names[0].to_owned());
+        }
+        Ok(Self {
+            root: repo.root.clone(),
+            branch,
+            head: repo.head.clone(),
+            remotes,
+            upstream,
+            preferred,
+        })
+    }
+
+    pub fn remote(&self, name: &str) -> Option<&Remote> {
+        self.remotes.iter().find(|r| r.name == name)
+    }
+
+    pub fn tracked_push(&self) -> Option<(&str, &str)> {
+        let (name, branch) = self.upstream.as_ref()?;
+        (self.preferred.as_ref() == Some(name)).then_some((name, branch))
+    }
+
+    pub fn destination(
+        &self,
+        repo: &Repository,
+        name: &str,
+        branch: &str,
+        account: Option<String>,
+    ) -> Result<Destination> {
+        let local = self
+            .branch
+            .as_deref()
+            .filter(|s| valid_branch(s))
+            .ok_or_else(|| Error::other("Check out a local branch before pushing."))?;
+        if !valid_branch(branch) {
+            return Err(Error::other(
+                "Enter a remote branch name, such as feature/share.",
+            ));
+        }
+        let remote = self
+            .remote(name)
+            .ok_or_else(|| Error::other("Choose a remote."))?;
+        if account.as_ref().is_some_and(|a| {
+            a.is_empty()
+                || a.starts_with('-')
+                || a.contains(['@', ':', '/', '\\'])
+                || a.chars().any(char::is_whitespace)
+        }) {
+            return Err(Error::other("Choose a valid hosting account."));
+        }
+        let tracking = format!("refs/remotes/{name}/{branch}");
+        let observed = repo
+            .refs
+            .iter()
+            .find(|r| r.kind == RefKind::Remote && r.name == tracking)
+            .map(|r| r.tip.clone());
+        Ok(Destination {
+            routes: self.clone(),
+            local: local.to_owned(),
+            remote: remote.clone(),
+            branch: branch.to_owned(),
+            observed,
+            account,
+        })
+    }
+
+    fn verify(&self, repo: &Repository, after_commit: bool) -> Result<()> {
+        repo.check_head()?;
+        let mut current = Self::read(repo)?;
+        if after_commit {
+            current.head.clone_from(&self.head);
+        }
+        if self != &current {
+            return Err(Error::other(
+                "The branch or remote configuration changed. Refresh and review the route again.",
+            ));
+        }
+        let pending = active_operations(&repo.root)?;
+        if !pending.is_empty() {
+            return Err(Error::other(format!(
+                "Finish or abort the current operation first. {}",
+                pending.join(", ")
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn fetch(&self, repo: &Repository, name: &str) -> Result<()> {
+        self.fetch_as(repo, name, None, None)
+    }
+    /// For Pull and Compare, ask Git for the exact upstream so a deleted
+    /// branch cannot leave a stale remote-tracking ref eligible for review.
+    pub fn fetch_as(
+        &self,
+        repo: &Repository,
+        name: &str,
+        account: Option<&str>,
+        tracking: Option<&str>,
+    ) -> Result<()> {
+        let remote = self
+            .remote(name)
+            .ok_or_else(|| Error::other("Choose a remote."))?;
+        let guard = Transfer::new(&repo.root, false)?;
+        self.verify(repo, false)?;
+        let mapping = match tracking {
+            Some(reference) => {
+                let branch = reference
+                    .strip_prefix(&format!("refs/remotes/{name}/"))
+                    .filter(|branch| valid_branch(branch))
+                    .ok_or_else(|| Error::other("Choose a remote branch to fetch."))?;
+                format!("+refs/heads/{branch}:{reference}")
+            }
+            None => format!("+refs/heads/*:refs/remotes/{name}/*"),
+        };
+        let out = guard
+            .command(&repo.root, remote, account)
+            .args([
+                "fetch",
+                "--atomic",
+                "--no-tags",
+                "--no-prune",
+                "--no-recurse-submodules",
+                "--no-write-fetch-head",
+                "--refmap=",
+                "--",
+                name,
+                &mapping,
+            ])
+            .output()?;
+        if !out.status.success() {
+            return Err(Error::other(format!(
+                "Could not fetch {name}. Check the remote address, branch, access and connection."
+            )));
+        }
+        repo.check_head()
+    }
+
+    pub fn counts(&self, repo: &Repository) -> Option<(usize, usize)> {
+        let (name, branch) = self.upstream.as_ref()?;
+        let remote = repo
+            .refs
+            .iter()
+            .find(|r| r.name == format!("refs/remotes/{name}/{branch}"))?;
+        let range = format!("{}...{}", self.head.as_ref()?, remote.tip);
+        let raw = run(git(&self.root).args(["rev-list", "--left-right", "--count", &range, "--"]))
+            .ok()?;
+        let mut nums = std::str::from_utf8(&raw).ok()?.split_whitespace();
+        Some((nums.next()?.parse().ok()?, nums.next()?.parse().ok()?))
+    }
+}
+
+/// Refuse hooks instead of bypassing a project's publication policy.
+struct Transfer(tempfile::TempDir);
+
+impl Transfer {
+    fn new(root: &Path, push: bool) -> Result<Self> {
+        let hooks = git_path(root, &["--path-format=absolute", "--git-path", "hooks"])?;
+        for hook in ["reference-transaction", "post-index-change"]
+            .into_iter()
+            .chain(push.then_some("pre-push"))
+        {
+            if hooks.join(hook).try_exists()? {
+                return Err(Error::other(format!(
+                    "Review the {hook} hook and run this transfer in Git outside LuXoGit."
+                )));
+            }
+        }
+        let custom = git(root).args([
+            "config", "--local", "--get-regexp",
+            r"^(core\.(sshcommand|askpass)|credential(\..*)?\.helper|http(\..*)?\.extraheader|push\.(pushoption|gpgsign))$"
+        ]).output()?;
+        if custom.status.code() != Some(1) {
+            return Err(Error::other(
+                "Review custom transport, credentials or signing settings and transfer with Git outside LuXoGit.",
+            ));
+        }
+        Ok(Self(tempfile::tempdir()?))
+    }
+
+    fn command(&self, root: &Path, remote: &Remote, account: Option<&str>) -> Command {
+        let mut command = git(root);
+        command
+            .env(
+                "GIT_ALLOW_PROTOCOL",
+                if remote.ssh {
+                    "ssh"
+                } else if remote.host.is_some() {
+                    "https"
+                } else {
+                    "file"
+                },
+            )
+            .env("GCM_INTERACTIVE", "never")
+            .env(
+                "GIT_SSH_COMMAND",
+                "ssh -o BatchMode=yes -o StrictHostKeyChecking=yes",
+            )
+            .args([
+                "-c",
+                "credential.interactive=false",
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "submodule.recurse=false",
+                "-c",
+                "maintenance.auto=false",
+                "-c",
+                "gc.auto=0",
+            ])
+            .arg("-c")
+            .arg(format!("core.hooksPath={}", self.0.path().display()));
+        if !remote.ssh
+            && remote.host.is_some()
+            && let Some(account) = account
+        {
+            command
+                .arg("-c")
+                .arg(format!("credential.username={account}"));
+        }
+        command
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Destination {
+    routes: Routes,
+    local: String,
+    remote: Remote,
+    branch: String,
+    observed: Option<String>,
+    account: Option<String>,
+}
+
+impl Destination {
+    pub fn label(&self) -> String {
+        let account = self
+            .account
+            .as_deref()
+            .map(|name| format!(" · expected @{name}"))
+            .unwrap_or_default();
+        format!(
+            "{} → {}/{}{} · {}",
+            self.local,
+            self.remote.name,
+            self.branch,
+            account,
+            self.remote.method()
+        )
+    }
+
+    pub fn branch(&self) -> &str {
+        &self.branch
+    }
+
+    pub fn remote(&self) -> &Remote {
+        &self.remote
+    }
+
+    pub fn tracking(&self) -> String {
+        format!("refs/remotes/{}/{}", self.remote.name, self.branch)
+    }
+
+    pub fn known_branch(&self) -> bool {
+        self.observed.is_some()
+    }
+
+    pub fn validate(&self, repo: &Repository) -> Result<()> {
+        self.routes.verify(repo, false)?;
+        Transfer::new(&repo.root, true)?;
+        self.verify_tracking(repo)
+    }
+
+    fn verify_tracking(&self, repo: &Repository) -> Result<()> {
+        let observed = crate::git::lookup(
+            &repo.root,
+            &[
+                "rev-parse",
+                "--verify",
+                "-q",
+                "--end-of-options",
+                &self.tracking(),
+            ],
+        )?;
+        if observed != self.observed {
+            return Err(Error::other(format!(
+                "{} changed. Fetch and review before publishing.",
+                self.label()
+            )));
+        }
+        Ok(())
+    }
+
+    pub fn push(&self, repo: &Repository) -> Result<String> {
+        self.send(repo, false)
+    }
+
+    pub fn push_commit(&self, repo: &Repository, id: &str) -> Result<String> {
+        if repo.head.as_deref() != Some(id) {
+            return Err(Error::other(
+                "The checkout changed after committing. Review the local commit before pushing.",
+            ));
+        }
+        let line = run(git(&repo.root).args(["rev-list", "-1", "--parents", id, "--"]))?;
+        let expected = match self.routes.head.as_ref() {
+            Some(parent) => format!("{id} {parent}"),
+            None => id.to_owned(),
+        };
+        if String::from_utf8_lossy(&line).trim() != expected {
+            return Err(Error::other(
+                "Commit parents changed. Review the local commit before pushing.",
+            ));
+        }
+        self.send(repo, true)
+    }
+
+    fn send(&self, repo: &Repository, after_commit: bool) -> Result<String> {
+        let id = repo
+            .head
+            .as_ref()
+            .ok_or_else(|| Error::other("Create a commit before pushing."))?;
+        let guard = Transfer::new(&repo.root, true)?;
+        let command = || guard.command(&repo.root, &self.remote, self.account.as_deref());
+        let target = format!("refs/heads/{}", self.branch);
+        let remote = &self.remote.name;
+        let label = self.label();
+        self.routes.verify(repo, after_commit)?;
+        self.verify_tracking(repo)?;
+        // A deleted or moved destination needs a fresh review even when Git
+        // could fast-forward it. Never implicitly recreate a deleted branch.
+        let check = || -> Result<Option<String>> {
+            let out = command()
+                .args(["ls-remote", "--refs", "--", remote, &target])
+                .output()?;
+            if !out.status.success() {
+                return Err(Error::other(format!(
+                    "Cannot verify {label}. Check credentials, address and connection."
+                )));
+            }
+            if out.stdout.is_empty() {
+                return Ok(None);
+            }
+            let raw = String::from_utf8_lossy(&out.stdout);
+            let (oid, reference) = raw
+                .trim_end()
+                .split_once('\t')
+                .ok_or_else(|| Error::other("Unexpected remote response."))?;
+            if reference != target
+                || oid.len() != id.len()
+                || !oid.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                return Err(Error::other(
+                    "Ambiguous remote destination. Review it in Git.",
+                ));
+            }
+            Ok(Some(oid.to_owned()))
+        };
+        if check()? != self.observed {
+            return Err(Error::other(format!(
+                "Push stopped · {label}. The server branch changed. Fetch and compare before pushing."
+            )));
+        }
+        self.routes.verify(repo, after_commit)?;
+        self.verify_tracking(repo)?;
+        let refspec = format!("{id}:{target}");
+        let out = command()
+            .args([
+                "push",
+                "--porcelain",
+                "--no-follow-tags",
+                "--recurse-submodules=no",
+                "--",
+                remote,
+                &refspec,
+            ])
+            .output()?;
+        let response = String::from_utf8_lossy(&out.stdout);
+        let lines: Vec<_> = response
+            .lines()
+            .filter(|line| {
+                line.split('\t')
+                    .nth(1)
+                    .is_some_and(|field| field.ends_with(&format!(":{target}")))
+            })
+            .collect();
+        let status = match lines.as_slice() {
+            [line] => line.as_bytes().first().copied(),
+            _ => None,
+        };
+        if status == Some(b'!') {
+            return Err(Error::other(format!(
+                "Push rejected · {label}. Fetch and compare the tips. Integrate incoming changes before retrying."
+            )));
+        }
+        let outcome = if !out.status.success() || !matches!(status, Some(b' ' | b'*' | b'=')) {
+            if check().ok().flatten().as_ref() != Some(id) {
+                return Err(Error::other(format!(
+                    "Push unconfirmed · {label}. Check access, fetch and compare before retrying."
+                )));
+            }
+            "Remote tip verified"
+        } else if status == Some(b'=') {
+            "Already up to date"
+        } else {
+            "Pushed"
+        };
+        if self.routes.upstream.is_none() {
+            let remember = || -> Result<()> {
+                self.routes.verify(repo, after_commit)?;
+                run(command().args([
+                    "branch",
+                    "--set-upstream-to",
+                    &self.tracking(),
+                    "--",
+                    &self.local,
+                ]))?;
+                Ok(())
+            };
+            if remember().is_err() {
+                return Err(Error::other(format!(
+                    "{outcome} · {label}. Could not set the upstream. Refresh and check branch settings in Git."
+                )));
+            }
+        }
+        Ok(format!("{outcome} · {label}"))
+    }
+}

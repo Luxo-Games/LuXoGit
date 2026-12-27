@@ -1,0 +1,264 @@
+use luxogit_core::{MergeStep, Repository, Revision, sync::Routes};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args([
+            "-c",
+            "user.name=Folio",
+            "-c",
+            "user.email=folio@example.org",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "Git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
+
+fn commit(dir: &Path, path: &str) -> String {
+    fs::write(dir.join(path), path).unwrap();
+    git(dir, &["add", "--", path]);
+    git(dir, &["commit", "-m", path]);
+    git(dir, &["rev-parse", "HEAD"])
+}
+
+fn setup() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let fixture = tempfile::Builder::new()
+        .prefix("Folio sync ")
+        .tempdir()
+        .unwrap();
+    let local = fixture.path().join("checkout");
+    let remote = fixture.path().join("bare");
+    git(fixture.path(), &["init", "--bare", "-b", "trunk", "bare"]);
+    git(fixture.path(), &["init", "-b", "main", "checkout"]);
+    git(
+        &local,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    commit(&local, "base");
+    (fixture, local, remote)
+}
+
+fn publish(local: &Path) -> String {
+    let repo = Repository::open(local).unwrap();
+    let routes = Routes::read(&repo).unwrap();
+    let route = routes.destination(&repo, "origin", "trunk", None).unwrap();
+    route.push(&repo).unwrap()
+}
+
+#[test]
+fn first_push_sets_renamed_upstream_and_sends_only_reviewed_tip() {
+    let (_fixture, local, remote) = setup();
+    git(&local, &["branch", "feature"]);
+    commit(&local, "second");
+    fs::write(local.join("base"), "index").unwrap();
+    git(&local, &["add", "base"]);
+    fs::write(local.join("base"), "worktree").unwrap();
+    let index = fs::read(local.join(".git/index")).unwrap();
+    assert!(publish(&local).contains("main → origin/trunk"));
+    assert_eq!(
+        git(&local, &["rev-parse", "--symbolic-full-name", "@{u}"]),
+        "refs/remotes/origin/trunk"
+    );
+    assert_eq!(
+        git(&remote, &["for-each-ref", "--format=%(refname)"]),
+        "refs/heads/trunk"
+    );
+    assert_eq!(
+        git(&remote, &["rev-parse", "trunk"]),
+        git(&local, &["rev-parse", "main"])
+    );
+    assert!(publish(&local).contains("Already up to date"));
+    assert_eq!(index, fs::read(local.join(".git/index")).unwrap());
+    assert_eq!(fs::read_to_string(local.join("base")).unwrap(), "worktree");
+}
+
+#[test]
+fn fetch_then_reviewed_pull_and_divergence_preserve_both_tips() {
+    let (_fixture, local, remote) = setup();
+    publish(&local);
+    let other = local.with_file_name("other");
+    git(local.parent().unwrap(), &["clone", "bare", "other"]);
+    let incoming = commit(&other, "incoming");
+    git(&other, &["push"]);
+    let stale = Repository::open(&local).unwrap();
+    let stale_routes = Routes::read(&stale).unwrap();
+    let dest = stale_routes
+        .destination(&stale, "origin", "trunk", None)
+        .unwrap();
+    assert!(dest.push(&stale).unwrap_err().to_string().contains("Fetch"));
+    stale_routes.fetch(&stale, "origin").unwrap();
+    assert_eq!(git(&local, &["rev-parse", "HEAD"]), stale.head.unwrap());
+    assert!(!local.join("incoming").exists());
+    let forward = || {
+        let repo = Repository::open(&local).unwrap();
+        let routes = Routes::read(&repo).unwrap();
+        let from = repo
+            .refs
+            .iter()
+            .find(|r| r.name == "refs/remotes/origin/trunk")
+            .unwrap();
+        (
+            routes.counts(&repo),
+            repo.merge_step(
+                &Revision::Named(from.clone()),
+                &Revision::Named(repo.refs[0].clone()),
+                MergeStep::FastForward,
+            ),
+        )
+    };
+    let (counts, result) = forward();
+    assert_eq!(counts, Some((0, 1)));
+    result.unwrap();
+    assert_eq!(git(&local, &["rev-parse", "main"]), incoming);
+    let local_tip = commit(&local, "local");
+    let remote_tip = commit(&other, "other");
+    git(&other, &["push"]);
+    let repo = Repository::open(&local).unwrap();
+    Routes::read(&repo).unwrap().fetch(&repo, "origin").unwrap();
+    let (counts, result) = forward();
+    assert_eq!(counts, Some((1, 1)));
+    assert!(result.is_err());
+    let repo = Repository::open(&local).unwrap();
+    let dest = Routes::read(&repo)
+        .unwrap()
+        .destination(&repo, "origin", "trunk", None)
+        .unwrap();
+    let error = dest.push(&repo).unwrap_err().to_string();
+    assert!(
+        error.contains("rejected") && error.contains("origin/trunk"),
+        "{error}"
+    );
+    assert_eq!(git(&remote, &["rev-parse", "trunk"]), remote_tip);
+    assert_eq!(git(&local, &["rev-parse", "main"]), local_tip);
+}
+
+#[test]
+fn commit_and_push_binds_both_the_parent_and_result() {
+    let (_fixture, local, remote) = setup();
+    let repo = Repository::open(&local).unwrap();
+    let dest = Routes::read(&repo)
+        .unwrap()
+        .destination(&repo, "origin", "trunk", None)
+        .unwrap();
+    dest.validate(&repo).unwrap();
+    let tip = commit(&local, "publish");
+    let fresh = Repository::open(&local).unwrap();
+    assert!(dest.push(&fresh).is_err());
+    assert!(
+        dest.push_commit(&fresh, repo.head.as_ref().unwrap())
+            .is_err()
+    );
+    dest.push_commit(&fresh, &tip).unwrap();
+    assert_eq!(git(&remote, &["rev-parse", "trunk"]), tip);
+    let dest = Routes::read(&fresh)
+        .unwrap()
+        .destination(&fresh, "origin", "trunk", None)
+        .unwrap();
+    assert!(dest.validate(&fresh).is_err());
+}
+
+#[test]
+fn refuses_unsafe_routes_and_changed_configuration_without_sending() {
+    let (_fixture, local, remote) = setup();
+    let repo = Repository::open(&local).unwrap();
+    let routes = Routes::read(&repo).unwrap();
+    for bad in [
+        "+main:other",
+        "x:y",
+        "-f",
+        "refs/heads/other",
+        "*",
+        "HEAD",
+        "",
+    ] {
+        assert!(routes.destination(&repo, "origin", bad, None).is_err());
+    }
+    let dest = routes.destination(&repo, "origin", "trunk", None).unwrap();
+    fs::write(local.join(".git/hooks/pre-push"), "exit 1").unwrap();
+    assert!(
+        dest.validate(&repo)
+            .unwrap_err()
+            .to_string()
+            .contains("pre-push")
+    );
+    fs::remove_file(local.join(".git/hooks/pre-push")).unwrap();
+    git(&local, &["config", "remote.origin.mirror", "true"]);
+    assert!(dest.validate(&repo).is_err());
+    git(&local, &["config", "--unset", "remote.origin.mirror"]);
+    git(
+        &local,
+        &[
+            "config",
+            "remote.origin.url",
+            "https://name:secret@example.invalid/repo",
+        ],
+    );
+    assert!(
+        !Routes::read(&repo)
+            .unwrap_err()
+            .to_string()
+            .contains("secret")
+    );
+    git(
+        &local,
+        &[
+            "config",
+            "remote.origin.url",
+            "git@example.invalid:repo.git",
+        ],
+    );
+    let current = Routes::read(&repo).unwrap();
+    assert_eq!(current.remotes[0].host(), Some("example.invalid"));
+    assert!(current.remotes[0].method().contains("unverified"));
+    assert!(dest.validate(&repo).is_err());
+    git(&local, &["switch", "--detach"]);
+    let detached = Repository::open(&local).unwrap();
+    assert!(
+        Routes::read(&detached)
+            .unwrap()
+            .destination(&detached, "origin", "trunk", None)
+            .is_err()
+    );
+    assert!(git(&remote, &["for-each-ref"]).is_empty());
+}
+
+#[test]
+fn pull_does_not_integrate_deleted_upstream_or_mismatched_ref() {
+    let (_fixture, local, remote) = setup();
+    publish(&local);
+    let repo = Repository::open(&local).unwrap();
+    let routes = Routes::read(&repo).unwrap();
+    let upstream = Some("refs/remotes/origin/trunk");
+    routes.fetch_as(&repo, "origin", None, upstream).unwrap();
+    assert!(
+        routes
+            .fetch_as(&repo, "origin", None, Some("refs/heads/main"))
+            .is_err()
+    );
+    git(&remote, &["update-ref", "-d", "refs/heads/trunk"]);
+    assert!(routes.fetch_as(&repo, "origin", None, upstream).is_err());
+    let route = routes.destination(&repo, "origin", "trunk", None).unwrap();
+    assert!(route.push(&repo).is_err());
+    assert_eq!(git(&local, &["rev-parse", "HEAD"]), repo.head.unwrap());
+    assert!(git(&remote, &["for-each-ref"]).is_empty());
+}

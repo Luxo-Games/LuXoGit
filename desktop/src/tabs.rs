@@ -133,6 +133,21 @@ impl App {
                                     (2.0, if hit.has_focus() { BLUE } else { TEAL }),
                                 );
                             }
+                            if tab.changes.paused() {
+                                paint.text(
+                                    rect.left_center() + vec2(8.0, 0.0),
+                                    Align2::CENTER_CENTER,
+                                    "◆",
+                                    FontId::proportional(11.0),
+                                    CORAL,
+                                );
+                            } else if tab.changes.counts().is_some_and(|(n, _)| n > 0) {
+                                paint.circle_filled(
+                                    rect.left_center() + vec2(7.0, 0.0),
+                                    3.0,
+                                    AMBER,
+                                );
+                            }
                             text(
                                 paint,
                                 rect.left() + 14.0,

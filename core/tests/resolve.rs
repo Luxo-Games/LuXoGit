@@ -1,0 +1,184 @@
+use luxogit_core::{MergeStep, Repository, Revision};
+use std::{fs, path::Path, process::Command};
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "Git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
+
+fn fixture(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-b", "main"]);
+    for (name, value) in [
+        ("user.name", "Test"),
+        ("user.email", "test@example.org"),
+        ("core.autocrlf", "false"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(root, &["config", name, value]);
+    }
+    fs::write(root.join("toolbar"), "Open\nSave\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "Base"]);
+    git(root, &["switch", "-c", "feature/share"]);
+    fs::write(root.join("share.rs"), "Share\n").unwrap();
+    if conflict {
+        fs::write(root.join("toolbar"), "Open\nSave\nShare\n").unwrap();
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "Share"]);
+    git(root, &["switch", "main"]);
+    fs::write(root.join("toolbar"), "Open\nSave\nPrint\n").unwrap();
+    git(root, &["commit", "-am", "Print"]);
+    let repo = Repository::open(root).unwrap();
+    let get = |name| {
+        Revision::Named(
+            repo.refs
+                .iter()
+                .find(|r| r.short() == name)
+                .unwrap()
+                .clone(),
+        )
+    };
+    let (a, b) = (get("feature/share"), get("main"));
+    (dir, repo, a, b)
+}
+
+#[test]
+fn guarded_clean_merge_is_final_and_keeps_source() {
+    let (dir, repo, source, target) = fixture(false);
+    let p = dir.path();
+    let preview = || {
+        repo.review(&source, &target, true, 0)
+            .unwrap()
+            .plan
+            .unwrap()
+            .step
+    };
+    assert_eq!(preview(), Some(MergeStep::Merge));
+    git(p, &["config", "merge.custom.driver", "echo test"]);
+    assert_eq!(preview(), None);
+    assert!(repo.merge_step(&source, &target, MergeStep::Merge).is_err());
+    git(p, &["config", "--unset", "merge.custom.driver"]);
+    fs::write(p.join(".git/info/exclude"), "share.rs\n").unwrap();
+    fs::write(p.join("share.rs"), "local\n").unwrap();
+    assert_eq!(preview(), None);
+    assert!(repo.merge_step(&source, &target, MergeStep::Merge).is_err());
+    assert_eq!(fs::read_to_string(p.join("share.rs")).unwrap(), "local\n");
+    fs::remove_file(p.join("share.rs")).unwrap();
+    repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+    assert_eq!(
+        git(p, &["show", "-s", "--format=%P"]),
+        format!("{} {}", target.id(), source.id())
+    );
+    assert_eq!(
+        git(p, &["show", "-s", "--format=%s"]),
+        "Merge feature/share into main"
+    );
+    assert_eq!(git(p, &["rev-parse", "feature/share"]), source.id());
+    assert!(git(p, &["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn save_preserves_stages_and_reopens_after_staging() {
+    let (dir, repo, source, target) = fixture(true);
+    let root = dir.path();
+    repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+    let p = Path::new("toolbar");
+    let conflict = repo.resolution(p).unwrap();
+    assert_eq!(conflict.draft, "Open\nSave\nPrint\n");
+    let stages = git(root, &["ls-files", "-u"]);
+    assert!(!stages.is_empty());
+    assert!(repo.save_resolution(&conflict, "<<<<<<< HEAD\n").is_err());
+    let result = "Open\nSave\nPrint\n\nShare\n";
+    repo.save_resolution(&conflict, result).unwrap();
+    let repo = Repository::open(root).unwrap();
+    assert!(repo.resolution_saved(p).unwrap());
+    assert_eq!(git(root, &["ls-files", "-u"]), stages);
+    git(root, &["add", "--", "toolbar"]);
+    assert_eq!(repo.saved_resolutions().unwrap(), [p]);
+    let edit = repo.resolution(p).unwrap();
+    assert_eq!(edit.current, conflict.current);
+    assert_eq!(edit.incoming, conflict.incoming);
+    assert_eq!(edit.draft, result);
+    repo.save_resolution(&edit, "Share only\n").unwrap();
+    assert_eq!(git(root, &["show", ":toolbar"]), result.trim_end());
+    assert_eq!(git(root, &["rev-parse", "HEAD"]), target.id());
+    git(root, &["add", "toolbar"]);
+    assert!(repo.abort_merge(target.id()).is_err());
+    repo.abort_merge(source.id()).unwrap();
+    assert!(repo.saved_resolutions().unwrap().is_empty());
+    assert!(git(root, &["status", "--porcelain"]).is_empty());
+    assert_eq!(git(root, &["rev-parse", "HEAD"]), target.id());
+}
+
+#[test]
+fn external_edit_survives_and_old_merge_cannot_resume() {
+    let (dir, repo, source, target) = fixture(true);
+    let root = dir.path();
+    let p = Path::new("toolbar");
+    repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+    let draft = repo.resolution(p).unwrap();
+    fs::write(root.join(p), "other editor").unwrap();
+    assert!(repo.save_resolution(&draft, "result").is_err());
+    assert_eq!(fs::read_to_string(root.join(p)).unwrap(), "other editor");
+    assert!(!repo.resolution_saved(p).unwrap());
+    repo.abort_merge(source.id()).unwrap();
+    repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+    assert!(repo.save_resolution(&draft, "result").is_err());
+    repo.abort_merge(source.id()).unwrap();
+}
+
+#[test]
+fn explicit_stage_and_finish_after_reopening_and_resaving() {
+    use luxogit_core::ChangeSide::Unstaged;
+    let (dir, repo, source, target) = fixture(true);
+    let root = dir.path();
+    let path = Path::new("toolbar");
+    repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+    let changes = repo.working_changes().unwrap();
+    assert!(repo.stage_file(&changes, path, Unstaged).is_err());
+    let first = repo.resolution(path).unwrap();
+    repo.save_resolution(&first, "Print\nShare\n").unwrap();
+    let changes = repo.working_changes().unwrap();
+    assert!(changes.commit_blocker().is_some());
+    repo.stage_file(&changes, path, Unstaged).unwrap();
+    let edit = repo.resolution(path).unwrap();
+    let result = "Open\nSave\nPrint\nShare\n";
+    repo.save_resolution(&edit, result).unwrap();
+    let changes = repo.working_changes().unwrap();
+    assert!(changes.commit_blocker().is_some());
+    repo.stage_file(&changes, path, Unstaged).unwrap();
+    let ready = repo.working_changes().unwrap();
+    assert_eq!(ready.commit_blocker(), None);
+    assert!(repo.commit_staged(&ready, "", "").is_err());
+    assert_eq!(git(root, &["rev-parse", "HEAD"]), target.id());
+    repo.commit_staged(&ready, "Share and print", "Keep both actions")
+        .unwrap();
+    assert_eq!(
+        git(root, &["show", "-s", "--format=%P"]),
+        format!("{} {}", target.id(), source.id())
+    );
+    assert_eq!(git(root, &["show", "HEAD:toolbar"]), result.trim_end());
+    assert_eq!(git(root, &["show", "HEAD:share.rs"]), "Share");
+    assert!(git(root, &["status", "--porcelain"]).is_empty());
+}

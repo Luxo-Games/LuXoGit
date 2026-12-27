@@ -1,11 +1,11 @@
-//! Only fast-forward a checked-out local branch to a reviewed commit.
+//! Integrate a pinned source into a checked-out local branch.
 //! Checking out an inactive target is always a separate user action.
 use crate::{
     Checkout, Ref, RefKind, Repository, Revision,
     checkout::WriteGuard,
-    git::{git, lookup, run},
+    git::{diagnostic, git, lookup, run},
     inspect::path,
-    review::{git_path, worktree_blockers},
+    review::{active_operations, forecast, git_path, worktree_blockers},
 };
 use std::{
     collections::BTreeSet,
@@ -15,8 +15,13 @@ use std::{
 
 // Git's dry run may allow ignored files. Compare incoming additions with
 // ignored paths, including both directions of file/directory replacement.
-fn check_ignored(root: &Path, old: &str, new: &str) -> Result<()> {
-    let additions = run(git(root).args([
+pub(crate) fn check_ignored(
+    root: &Path,
+    old: &str,
+    new: &str,
+    command: &mut std::process::Command,
+) -> Result<()> {
+    let additions = run(command.args([
         "diff-tree",
         "-r",
         "--no-renames",
@@ -72,7 +77,7 @@ fn check_ignored(root: &Path, old: &str, new: &str) -> Result<()> {
                     break;
                 }
                 return Err(Error::other(format!(
-                    "Move the ignored file {} before fast-forwarding.",
+                    "Move the ignored file {} before merging.",
                     file.display()
                 )));
             }
@@ -88,6 +93,11 @@ fn check_ignored(root: &Path, old: &str, new: &str) -> Result<()> {
 pub enum MergeStep {
     Checkout,
     FastForward,
+    Merge,
+}
+
+pub fn merge_message(source: &Ref, target: &Ref) -> String {
+    format!("Merge {} into {}", source.short(), target.short())
 }
 
 impl Repository {
@@ -95,6 +105,7 @@ impl Repository {
         &self,
         source: &Revision,
         dest: &Ref,
+        diverged: bool,
     ) -> Result<(Vec<String>, Option<MergeStep>)> {
         self.check_head()?;
         let mut reasons = worktree_blockers(&self.root)?;
@@ -110,8 +121,12 @@ impl Repository {
             );
             clean.then_some(MergeStep::Checkout)
         } else if clean {
-            match self.prepare_forward(source, dest) {
-                Ok(_) => Some(MergeStep::FastForward),
+            match self.prepare_merge(source, dest, diverged) {
+                Ok(_) => Some(if diverged {
+                    MergeStep::Merge
+                } else {
+                    MergeStep::FastForward
+                }),
                 Err(error) => {
                     reasons.push(error.to_string());
                     None
@@ -123,7 +138,7 @@ impl Repository {
         Ok((reasons, step))
     }
 
-    fn prepare_forward(&self, source: &Revision, dest: &Ref) -> Result<WriteGuard> {
+    fn prepare_merge(&self, source: &Revision, dest: &Ref, diverged: bool) -> Result<WriteGuard> {
         if self.branch.as_ref() != Some(&dest.name) || self.head.as_ref() != Some(&dest.tip) {
             return Err(Error::other(
                 "The checked-out target changed. Refresh the preview.",
@@ -152,13 +167,35 @@ impl Repository {
                 "Custom merge options or required signature verification need a merge outside LuXoGit.",
             ));
         }
+        if diverged {
+            if lookup(root, &["config", "--bool", "--get", "commit.gpgSign"])?.as_deref()
+                == Some("true")
+            {
+                return Err(Error::other(
+                    "This repository requires signed commits. Merge outside LuXoGit.",
+                ));
+            }
+            return WriteGuard::new(
+                root,
+                &dest.tip,
+                source.id(),
+                &[
+                    "pre-merge-commit",
+                    "post-merge",
+                    "prepare-commit-msg",
+                    "commit-msg",
+                    "pre-commit",
+                    "post-commit",
+                ],
+            );
+        }
         let guard = WriteGuard::new(
             root,
             &dest.tip,
             source.id(),
             &["pre-merge-commit", "post-merge"],
         )?;
-        check_ignored(root, &dest.tip, source.id())?;
+        check_ignored(root, &dest.tip, source.id(), &mut git(root))?;
         // A two-tree dry run compares stat data too. Refresh a private
         // index so touched but clean files do not produce false refusals.
         let temp = tempfile::tempdir()?;
@@ -198,16 +235,18 @@ impl Repository {
         }
         self.check_head()?;
         self.verify_pair(source, target)?;
-        if from.tip == dest.tip
-            || lookup(
-                &self.root,
-                &["merge-base", "--is-ancestor", &dest.tip, &from.tip],
-            )?
-            .is_none()
+        let base = lookup(&self.root, &["merge-base", &dest.tip, &from.tip])?
+            .ok_or_else(|| Error::other("No verified shared history."))?;
+        let diverged = base != dest.tip;
+        if base == from.tip
+            || (step != MergeStep::Checkout && (step == MergeStep::Merge) != diverged)
         {
             return Err(Error::other(
-                "The target cannot advance by fast-forward. Refresh the preview.",
+                "The expected merge type changed. Refresh the preview.",
             ));
+        }
+        if diverged {
+            forecast(&self.root, &dest.tip, &from.tip)?;
         }
         let reasons = worktree_blockers(&self.root)?;
         if !reasons.is_empty() {
@@ -222,7 +261,7 @@ impl Repository {
             return self.checkout_checked(&Checkout::Branch(dest.clone()), Some(source));
         }
 
-        let guard = self.prepare_forward(source, dest)?;
+        let guard = self.prepare_merge(source, dest, diverged)?;
         let reasons = worktree_blockers(&self.root)?;
         if !reasons.is_empty() {
             return Err(Error::other(reasons.join(" · ")));
@@ -231,6 +270,69 @@ impl Repository {
         // ancestry and overwrite constraints again when updating the index.
         self.verify_pair(source, target)?;
         self.check_head()?;
+        if diverged {
+            let root = &self.root;
+            let out = guard
+                .command(root)
+                .args([
+                    "-c",
+                    "rerere.enabled=false",
+                    "-c",
+                    "merge.conflictStyle=merge",
+                    "-c",
+                    "commit.gpgSign=false",
+                    "merge",
+                    "--strategy=ort",
+                    "--no-ff",
+                    "--commit",
+                    "--no-overwrite-ignore",
+                    "--no-autostash",
+                    "--no-squash",
+                    "--no-edit",
+                    "--no-stat",
+                    "--no-progress",
+                    "--no-verify-signatures",
+                    "--no-log",
+                    "-m",
+                    &merge_message(from, dest),
+                    "--",
+                    &format!("{}^{{commit}}", from.tip),
+                ])
+                .output()?;
+            if !out.status.success() {
+                if out.status.code() == Some(1)
+                    && lookup(root, &["rev-parse", "--verify", "-q", "MERGE_HEAD"])?.as_ref()
+                        == Some(&from.tip)
+                    && !run(git(root).args(["ls-files", "-u", "-z"]))?.is_empty()
+                {
+                    self.check_head()?;
+                    return source.verify(root);
+                }
+                return Err(diagnostic(if out.stderr.is_empty() {
+                    &out.stdout
+                } else {
+                    &out.stderr
+                }));
+            }
+            if lookup(root, &["symbolic-ref", "-q", "HEAD"])?.as_ref() != Some(&dest.name)
+                || lookup(
+                    root,
+                    &[
+                        "show",
+                        "-s",
+                        "--format=%P",
+                        "--no-show-signature",
+                        "--no-notes",
+                        "HEAD",
+                    ],
+                )? != Some(format!("{} {}", dest.tip, from.tip))
+            {
+                return Err(Error::other(
+                    "The merge parents changed. Check the refreshed history.",
+                ));
+            }
+            return source.verify(root);
+        }
         run(guard.command(&self.root).args([
             "merge",
             "--ff-only",
@@ -254,6 +356,43 @@ impl Repository {
             return Err(Error::other(
                 "HEAD changed during the fast-forward. Check the refreshed history.",
             ));
+        }
+        Ok(())
+    }
+
+    /// The caller confirms loss of resolution work for this specific merge.
+    pub fn abort_merge(&self, incoming: &str) -> Result<()> {
+        self.check_head()?;
+        let root = &self.root;
+        let head = self
+            .head
+            .as_ref()
+            .ok_or_else(|| Error::other("Missing HEAD."))?;
+        let dir = git_path(root, &["--absolute-git-dir"])?;
+        let verify = || -> Result<()> {
+            if active_operations(root)? != ["Merge in progress"]
+                || dir.join("MERGE_AUTOSTASH").try_exists()?
+                || incoming.len() != head.len()
+                || !incoming.bytes().all(|b| b.is_ascii_hexdigit())
+                || std::fs::read_to_string(dir.join("MERGE_HEAD"))?.trim_end() != incoming
+                || lookup(root, &["rev-parse", "--verify", "-q", "ORIG_HEAD"])?.as_ref()
+                    != Some(head)
+            {
+                return Err(Error::other(
+                    "The active merge changed or requires external recovery. Refresh Changes.",
+                ));
+            }
+            self.check_head()
+        };
+        verify()?;
+        let guard = WriteGuard::new(root, head, incoming, &["post-checkout"])?;
+        verify()?;
+        run(guard
+            .command(root)
+            .args(["-c", "rerere.enabled=false", "merge", "--abort"]))?;
+        self.check_head()?;
+        if dir.join("MERGE_HEAD").try_exists()? {
+            return Err(Error::other("Merge is still active. Refresh Changes."));
         }
         Ok(())
     }

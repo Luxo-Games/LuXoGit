@@ -1,0 +1,363 @@
+//! Stash previews pin the checkout, changed paths and complete stash order.
+//! Apply by immutable object ID. Removing a reflog entry is a separate step.
+use crate::{
+    Repository, WorkingChanges,
+    checkout::WriteGuard,
+    git::{diagnostic, git, lookup, run},
+    inspect::path,
+    review::git_path,
+};
+use std::{
+    collections::BTreeSet,
+    fs,
+    io::{Error, Result, Seek, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub message: String,
+    id: String,
+    parents: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Review {
+    pub changes: WorkingChanges,
+    pub entries: Vec<Entry>,
+    pub retained: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Apply,
+    Pop,
+    Drop,
+}
+
+fn stale() -> Error {
+    Error::other("The stash list or checkout changed. Refresh and choose a stash again.")
+}
+
+fn valid(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+fn list(root: &Path) -> Result<Vec<Entry>> {
+    let output = run(git(root).args(["stash", "list", "--format=%H%x00%P%x00%gs", "-z"]))?;
+    let fields = String::from_utf8_lossy(&output);
+    let mut fields = fields.split_terminator('\0');
+    let mut entries = vec![];
+    while let Some(id) = fields.next() {
+        let parents = fields
+            .next()
+            .ok_or_else(stale)?
+            .split_ascii_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        let message = fields.next().ok_or_else(stale)?.to_owned();
+        if !valid(id) || !(2..=3).contains(&parents.len()) || parents.iter().any(|p| !valid(p)) {
+            return Err(Error::other(
+                "Unsupported stash entry. Inspect the stash list in Git.",
+            ));
+        }
+        entries.push(Entry {
+            id: id.into(),
+            message,
+            parents,
+        });
+    }
+    Ok(entries)
+}
+
+fn marker(root: &Path) -> Result<PathBuf> {
+    Ok(git_path(root, &["--absolute-git-dir"])?.join("LUXOGIT_STASH"))
+}
+
+impl Repository {
+    pub fn stash_review(&self) -> Result<Review> {
+        let changes = self.working_changes()?;
+        let entries = list(&self.root)?;
+        let file = marker(&self.root)?;
+        let retained = match fs::symlink_metadata(&file) {
+            Ok(meta) if meta.is_file() && meta.len() <= 66 => {
+                let id = fs::read_to_string(file)?.trim().to_owned();
+                entries.iter().any(|e| e.id == id).then_some(id)
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            _ => return Err(Error::other("Unexpected Git stash recovery file.")),
+        };
+        Ok(Review {
+            changes,
+            entries,
+            retained,
+        })
+    }
+}
+
+fn paths(bytes: &[u8]) -> impl Iterator<Item = Result<PathBuf>> {
+    bytes.split(|&v| v == 0).filter(|s| !s.is_empty()).map(path)
+}
+
+impl Entry {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub fn files(&self, repo: &Repository) -> Result<Vec<PathBuf>> {
+        let mut files = BTreeSet::new();
+        // Include index-only edits, even when the working file matched HEAD.
+        for tip in [&self.id, &self.parents[1]] {
+            let raw = run(git(&repo.root).args([
+                "diff-tree",
+                "-r",
+                "--no-renames",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--name-only",
+                "-z",
+                &self.parents[0],
+                tip,
+                "--",
+            ]))?;
+            for file in paths(&raw) {
+                files.insert(file?);
+            }
+        }
+        if let Some(tree) = self.parents.get(2) {
+            let raw =
+                run(git(&repo.root).args(["ls-tree", "-r", "--name-only", "-z", tree, "--"]))?;
+            for file in paths(&raw) {
+                files.insert(file?);
+            }
+        }
+        Ok(files.into_iter().collect())
+    }
+}
+
+fn guard(repo: &Repository, files: &[PathBuf], entry: Option<&Entry>) -> Result<WriteGuard> {
+    let root = &repo.root;
+    let head = repo
+        .head
+        .as_deref()
+        .ok_or_else(|| Error::other("Create a first commit before using stashes."))?;
+    let guard = WriteGuard::new(root, head, head, &["post-checkout", "post-merge"])?;
+    if lookup(
+        root,
+        &[
+            "config",
+            "--name-only",
+            "--get-regexp",
+            r"^merge\..*\.driver$",
+        ],
+    )?
+    .is_some()
+    {
+        return Err(Error::other(
+            "Custom merge drivers require stashing in Git.",
+        ));
+    }
+    // A hard reset inside stash push, or a checkout from the saved tree,
+    // must not replace an ignored file or silently bypass a content filter.
+    let mut input = tempfile::tempfile()?;
+    for file in files {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            input.write_all(file.as_os_str().as_bytes())?;
+        }
+        #[cfg(not(unix))]
+        input.write_all(file.to_str().ok_or_else(stale)?.as_bytes())?;
+        input.write_all(&[0])?;
+    }
+    for source in [None, Some(head)]
+        .into_iter()
+        .chain(entry.map(|e| Some(e.id())))
+    {
+        input.rewind()?;
+        let attrs = run(git(root)
+            .arg("check-attr")
+            .args(source.map(|id| format!("--source={id}")))
+            .args(["-z", "--stdin", "filter"])
+            .stdin(input.try_clone()?))?;
+        let mut fields = attrs.split(|&b| b == 0);
+        for _ in files {
+            if fields.next().is_none()
+                || fields.next() != Some(b"filter")
+                || !matches!(fields.next(), Some(b"unspecified" | b"unset"))
+            {
+                return Err(Error::other("Review and stash filtered content in Git."));
+            }
+        }
+    }
+    let key = |p: PathBuf| {
+        #[cfg(windows)]
+        let p = PathBuf::from(p.to_string_lossy().to_lowercase());
+        p
+    };
+    let affected = files.iter().cloned().map(key).collect::<BTreeSet<_>>();
+    let ignored = run(git(root).args([
+        "ls-files",
+        "-z",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+    ]))?;
+    for item in paths(&ignored) {
+        let name = key(item?);
+        if name.ancestors().any(|a| affected.contains(a))
+            || affected
+                .range(name.clone()..)
+                .next()
+                .is_some_and(|p| p.starts_with(&name))
+        {
+            return Err(Error::other(format!(
+                "Move the ignored file {} out of the way first.",
+                name.display()
+            )));
+        }
+    }
+    Ok(guard)
+}
+
+impl Review {
+    pub fn blocker(&self) -> Option<String> {
+        if !self.changes.operations.is_empty() {
+            return Some(self.changes.operations.join(", "));
+        }
+        if self.changes.files.iter().any(|f| f.unmerged) {
+            return Some(
+                "Resolve and stage conflicts in Changes. Your stash is still saved.".into(),
+            );
+        }
+        None
+    }
+
+    fn verify(&self, repo: &Repository) -> Result<()> {
+        if self != &repo.stash_review()? {
+            return Err(stale());
+        }
+        if let Some(reason) = self.blocker() {
+            return Err(Error::other(reason));
+        }
+        Ok(())
+    }
+
+    pub fn save(&self, repo: &Repository, message: &str, include_untracked: bool) -> Result<()> {
+        let files = self
+            .changes
+            .files
+            .iter()
+            .filter(|f| include_untracked || f.unstaged != Some('?') || f.staged.is_some())
+            .map(|f| f.path.clone())
+            .collect::<Vec<_>>();
+        if files.is_empty() {
+            return Err(Error::other("Choose changes to stash."));
+        }
+        if self
+            .changes
+            .files
+            .iter()
+            .any(|f| f.unstaged == Some('?') && f.staged.is_some())
+        {
+            return Err(Error::other(
+                "Review the untracked replacement of a staged deletion in Git.",
+            ));
+        }
+        let guard = guard(repo, &files, None)?;
+        self.verify(repo)?;
+        let mut cmd = guard.command(&repo.root);
+        // No path arguments here. Git's internal clean invokes its own pathspec.
+        cmd.args(["--no-literal-pathspecs", "stash", "push"]);
+        if include_untracked {
+            cmd.arg("--include-untracked");
+        }
+        if !message.trim().is_empty() {
+            cmd.arg("--message").arg(message.trim());
+        }
+        run(&mut cmd)?;
+        if list(&repo.root)? == self.entries {
+            return Err(Error::other(
+                "Git saved no stash. Check the remaining files.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn restore(&self, repo: &Repository, index: usize, action: Action) -> Result<()> {
+        let entry = self.entries.get(index).ok_or_else(stale)?;
+        let root = &repo.root;
+        let retained = self.retained.as_deref() == Some(entry.id());
+        let file = marker(root)?;
+        if action == Action::Drop {
+            if !retained {
+                return Err(stale());
+            }
+            self.verify(repo)?;
+            let head = repo.head.as_deref().ok_or_else(stale)?;
+            let guard = WriteGuard::new(root, head, head, &[])?;
+            self.drop_entry(repo, index, &guard)?;
+            fs::remove_file(file)?;
+            return Ok(());
+        }
+        if retained {
+            return Err(Error::other(
+                "This stash was already applied with conflicts. Review the saved copy before dropping it.",
+            ));
+        }
+        if !self.changes.files.is_empty() {
+            return Err(Error::other(
+                "Commit or stash local changes before restoring a stash.",
+            ));
+        }
+        let guard = guard(repo, &entry.files(repo)?, Some(entry))?;
+        self.verify(repo)?;
+        let output = guard
+            .command(root)
+            .args([
+                "-c",
+                "rerere.enabled=false",
+                "-c",
+                "stash.index=true",
+                "stash",
+                "apply",
+                "--index",
+                entry.id(),
+            ])
+            .output()?;
+        if !output.status.success() {
+            if !run(git(root).args(["ls-files", "--unmerged", "-z"]))?.is_empty() {
+                let mut record = tempfile::NamedTempFile::new_in(file.parent().ok_or_else(stale)?)?;
+                record.write_all(entry.id().as_bytes())?;
+                record.persist(file).map_err(|e| e.error)?;
+                return Err(Error::other(
+                    "Stash retained. Resolve and stage the conflicts in Changes, then use Pop → Drop saved copy.",
+                ));
+            }
+            return Err(Error::other(format!(
+                "Stash retained. Check the working copy. {}",
+                diagnostic(&output.stderr)
+            )));
+        }
+        if action == Action::Pop {
+            self.drop_entry(repo, index, &guard).map_err(|e| {
+                Error::other(format!(
+                    "Changes applied. The stash could not be dropped. {e}"
+                ))
+            })?;
+        }
+        Ok(())
+    }
+
+    fn drop_entry(&self, repo: &Repository, index: usize, guard: &WriteGuard) -> Result<()> {
+        repo.check_head()?;
+        // Never feed an old stash number to Git after an external push.
+        if list(&repo.root)? != self.entries {
+            return Err(stale());
+        }
+        run(guard
+            .command(&repo.root)
+            .args(["stash", "drop", &format!("stash@{{{index}}}")]))?;
+        Ok(())
+    }
+}

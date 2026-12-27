@@ -381,7 +381,7 @@ fn fast_forward_never_runs_custom_merge_behavior_or_merges_diverged_tips() {
     let diverged = commit(p, "different", "main", "Diverge");
     let repo = Repository::open(p).unwrap();
     assert_eq!(preview_forward(&repo).kind, MergeKind::TwoParents);
-    assert!(preview_forward(&repo).step.is_none());
+    assert_eq!(preview_forward(&repo).step, Some(MergeStep::Merge));
     assert!(
         repo.merge_step(&a, &named(&repo, "main"), MergeStep::FastForward)
             .is_err()

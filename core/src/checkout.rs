@@ -228,7 +228,7 @@ impl WriteGuard {
             }
         }
         let overrides = filter_overrides(root)?;
-        if !overrides.is_empty() {
+        if !overrides.is_empty() && head != tip {
             check_filters(root, head, tip)?;
         }
         Ok(Self {
