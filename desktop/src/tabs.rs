@@ -278,6 +278,7 @@ impl App {
             };
             self.active = next;
             self.error = None;
+            self.save_tab_change();
             ctx.memory_mut(|m| {
                 // egui also queues ordinary Tab navigation before the frame.
                 m.move_focus(FocusDirection::None);
@@ -799,6 +800,7 @@ impl App {
         if reorder.is_some() || switch.is_some() {
             ui.memory_mut(|m| m.move_focus(FocusDirection::None));
         }
+        let previous = self.active;
         if let Some(i) = close {
             if self.tabs[i].changes.exporting() {
                 return;
@@ -842,6 +844,9 @@ impl App {
             self.active = i;
             self.error = None;
             ui.memory_mut(|m| m.request_focus(strip.with(&self.tabs[i].repo.root)));
+        }
+        if close.is_some() || reorder.is_some() || self.active != previous {
+            self.save_tab_change();
         }
     }
 }

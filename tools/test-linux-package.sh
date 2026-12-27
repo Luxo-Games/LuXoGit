@@ -45,12 +45,23 @@ kill "$app"
 wait "$app" || [ $? -eq 143 ]
 app=
 
+check_tab() {
+    timeout 30 xdotool search --sync --onlyvisible --all --pid "$app" --name '^LuXoGit$'
+    timeout 30 sh -c 'until grep -Fq -- "$1" "$2" 2>/dev/null; do sleep 0.1; done' \
+        sh "$PWD/SampleRepository" "$1"
+    kill -HUP "$app"
+    wait "$app" || [ $? -eq 129 ]
+    app=
+}
+
+# A terminal hangup skips the window close handler. Check the saved tab,
+# then check that Git actually reads that worktree on a no-argument restart.
 ./luxogit SampleRepository &
 app=$!
-timeout 30 xdotool search --sync --onlyvisible --all --pid "$app" --name '^LuXoGit$'
-kill "$app"
-wait "$app" || [ $? -eq 143 ]
-app=
+check_tab "$XDG_CONFIG_HOME/LuXoGit/session.json"
+GIT_TRACE_SETUP="$work/restart.log" ./luxogit &
+app=$!
+check_tab "$work/restart.log"
 
 cd SampleRepository
 main=$(git rev-parse main)

@@ -29,6 +29,43 @@ fn roots(ui: &BranchUi) -> Vec<&Path> {
 }
 
 #[test]
+fn tab_changes_survive_a_restart_without_a_window_close_event() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("prefs/session.json");
+    let mut ui = BranchUi::new();
+    let first = ui.app.tabs[0].repo.root.clone();
+    let other = dir.path().join("second");
+    fs::create_dir(&other).unwrap();
+    fixture(&other);
+
+    // Drop the app state without running the quit handler, as on SIGTERM.
+    restart(&mut ui, &file, Some(&first));
+    restart(&mut ui, &file, Some(&other));
+    assert_eq!(ui.app.tabs.len(), 2);
+    let second = ui.app.tabs[1].repo.root.clone();
+    restart(&mut ui, &file, None);
+    assert_eq!(roots(&ui), [first.as_path(), &second]);
+    assert_eq!(ui.app.active, 1);
+
+    ui.key(Key::Tab, Modifiers::CTRL);
+    restart(&mut ui, &file, None);
+    assert_eq!(ui.app.active, 0);
+    ui.ctx
+        .memory_mut(|m| m.request_focus(Id::new("worktree tab").with(&first)));
+    ui.key(Key::ArrowRight, Modifiers::SHIFT);
+    restart(&mut ui, &file, None);
+    assert_eq!(roots(&ui), [second.as_path(), &first]);
+    assert_eq!(ui.app.active, 1);
+
+    ui.ctx
+        .memory_mut(|m| m.request_focus(Id::new("worktree tab").with(&first)));
+    ui.key(Key::Delete, Modifiers::NONE);
+    restart(&mut ui, &file, None);
+    assert_eq!(roots(&ui), [second.as_path()]);
+    assert_eq!(ui.app.closed[0].root(), first);
+}
+
+#[test]
 fn restores_order_active_worktree_and_views_without_replaying_checkout() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("prefs/session.json");
@@ -161,9 +198,11 @@ fn closing_last_tab_and_discarding_a_draft_keeps_only_recent_navigation() {
         .memory_mut(|m| m.request_focus(Id::new("worktree tab").with(&root)));
     ui.key(Key::Delete, Modifiers::NONE);
     assert!(ui.app.tabs.is_empty());
+    let before_quit = fs::read_to_string(&file).unwrap();
+    assert!(!before_quit.contains("Never persist"));
     assert!(ui.close_cancelled());
     ui.click("Keep working");
-    assert!(!file.exists());
+    assert_eq!(fs::read_to_string(&file).unwrap(), before_quit);
     assert!(ui.close_cancelled());
     ui.click("Discard and quit");
     assert!(!fs::read_to_string(&file).unwrap().contains("Never persist"));

@@ -240,11 +240,15 @@ impl App {
                             session.restore(ctx, existing);
                             *existing = session;
                         }
-                        self.active = index;
+                        if self.active != index {
+                            self.active = index;
+                            self.save_tab_change();
+                        }
                     } else {
                         self.prepare_tab(ctx, &mut session);
                         self.active = self.tabs.len();
                         self.tabs.push(session);
+                        self.save_tab_change();
                     }
                 }
             }
@@ -829,6 +833,7 @@ impl Client for App {
                     if ui.button("Cancel").clicked() {
                         if restoring {
                             self.resume.cancel();
+                            self.save_tab_change();
                         } else {
                             self.opening = None;
                         }

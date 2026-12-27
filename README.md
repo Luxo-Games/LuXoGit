@@ -53,11 +53,11 @@ The extracted binary launched on Debian 13 with Git 2.47.3 under virtual X11 and
 
 ## Resume your workspace
 
-Quit with tabs open to return to the same worktrees, tab order, active tab and window size or maximized state. Each tab remembers its sidebar sections, history scope, selected commit, graph position and Back history. The inspector remembers the comparison parent, file, filters and patch position. Working Changes returns to the selected file and staging side when available.
+LuXoGit saves the open worktrees, their order and the active tab as you change tabs. Launch without a folder argument to resume where you left off. Quitting through the window also saves the latest window size or maximized state and view settings. Each tab remembers its sidebar sections, history scope, selected commit, graph position and Back history. The inspector remembers the comparison parent, file, filters and patch position. Working Changes returns to the selected file and staging side when available.
 
 LuXoGit reads each checkout from Git again. If you switched branches, detached HEAD or edited files elsewhere, you’ll see that state. Unavailable worktrees are skipped with a notice. Close all tabs before quitting to start at the welcome screen next time.
 
-On Windows, `%LOCALAPPDATA%\LuXoGit\session.json` holds the local paths and view settings. The quit prompt still covers unsaved edits and commit messages. Discarded drafts, file contents and pending Git actions stay out of the session file.
+LuXoGit keeps `session.json` under `%LOCALAPPDATA%\LuXoGit` on Windows and `$XDG_CONFIG_HOME/LuXoGit` or `~/.config/LuXoGit` on Linux. The quit prompt still covers unsaved edits and commit messages. Drafts, file contents and pending Git actions stay out of the session file.
 
 ## Browse history
 

@@ -26,6 +26,12 @@ configuration changes are needed. To check the included version, run
 To try again or update, quit the app and unpack into a fresh directory.
 Keep your earlier sample if you want to keep its changes.
 
+Run ./luxogit without a folder argument to resume your tabs. LuXoGit
+saves the open folders, tab order and active tab to session.json under
+$XDG_CONFIG_HOME/LuXoGit or ~/.config/LuXoGit as you change tabs.
+Closing the terminal or pressing Ctrl+C can discard unsaved edits and
+commit messages. Close the app window to review them before quitting.
+
 If Fetch fails on an HTTPS checkout, open a terminal in that checkout.
 LuXoGit uses Git from PATH. For Git-managed credentials, compare
 

@@ -220,6 +220,15 @@ pub(super) fn open_saved(root: PathBuf) -> io::Result<Session> {
 }
 
 impl App {
+    // A terminal hangup, SIGTERM or desktop logout can bypass the window's
+    // close handler. Save completed tab actions while the app is still alive.
+    // Background restores alone must never replace a saved set with a partial one.
+    pub(super) fn save_tab_change(&mut self) {
+        if let Err(error) = self.save_session() {
+            self.error = Some(format!("Couldn't save the session. {error}"));
+        }
+    }
+
     pub(super) fn save_session(&self) -> io::Result<()> {
         let Some(file) = &self.resume.file else {
             return Ok(());
