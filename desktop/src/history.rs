@@ -10,10 +10,10 @@ use eframe::egui::*;
 use luxogit_core::{Ref, RefKind};
 use std::time::Duration;
 
-fn symbol(p: &Painter, center: Pos2, kind: RefKind, color: Color32) {
+fn symbol(p: &Painter, center: Pos2, kind: RefKind, color: Color32, owner: Option<TextureId>) {
     match kind {
         RefKind::Local => icons::draw(p, "Local", center, 16., color),
-        RefKind::Remote => icons::draw(p, "Remote", center, 16., color),
+        RefKind::Remote => owners::paint(p, owner, center, 16., color),
         RefKind::Tag => {
             p.text(
                 center,
@@ -26,9 +26,11 @@ fn symbol(p: &Painter, center: Pos2, kind: RefKind, color: Color32) {
     }
 }
 
+pub mod owners;
 mod tracking;
 
-fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, label: &str) -> Response {
+fn reference(ui: &mut Ui, rect: Rect, r: &Ref, style: Pill, label: &str) -> Response {
+    let checked = style.checked;
     let response = ui.interact(rect, ui.id().with(&r.name), Sense::click_and_drag());
     let p = ui.painter();
     let color = if checked { INK } else { TEXT };
@@ -36,21 +38,28 @@ fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, label: &str) -> Re
         p.rect_filled(rect, 4, LINE);
     }
     if r.kind == RefKind::Tag {
-        symbol(p, rect.left_center() + vec2(20., 0.), r.kind, color);
-    } else {
-        icons::draw(
+        symbol(p, rect.left_center() + vec2(20., 0.), r.kind, color, None);
+    } else if r.kind == RefKind::Remote {
+        owners::paint(
             p,
-            if r.kind == RefKind::Local {
-                "Local"
-            } else {
-                "Remote"
-            },
+            style.owner,
             rect.left_center() + vec2(21., 0.),
             19.,
             color,
         );
+    } else {
+        icons::draw(p, "Local", rect.left_center() + vec2(21., 0.), 19., color);
+        if style.dual {
+            owners::paint(
+                p,
+                style.owner,
+                rect.left_center() + vec2(42., 0.),
+                18.,
+                color,
+            );
+        }
     }
-    let left = rect.left() + 40.;
+    let left = rect.left() + if style.dual { 60. } else { 40. };
     if checked {
         checkmark(p, rect.right_center() - vec2(12.0, 0.0));
     }
@@ -135,10 +144,14 @@ fn navigation(ui: &mut Ui, icon: &str, title: &str, active: bool) -> Response {
     hit.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn section(ui: &mut Ui, label: &str, open: bool, remote: bool) -> bool {
+fn section(ui: &mut Ui, label: &str, open: bool, session: Option<&Session>) -> bool {
+    let remote = session.is_some();
     let id = ui.id().with(("section", remote, label));
     let mut expanded = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(open);
-    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 34.));
+    let (_, mut rect) = ui.allocate_space(vec2(ui.available_width(), 34.));
+    if remote {
+        rect.max.x -= 27.;
+    }
     let hit = ui
         .interact(rect, id, Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
@@ -162,8 +175,8 @@ fn section(ui: &mut Ui, label: &str, open: bool, remote: bool) -> bool {
         12.,
         MUTED,
     );
-    if remote {
-        icons::paint(ui, "Remote", rect.left_center() + vec2(21., 0.), 19., TEXT);
+    if let Some(session) = session {
+        owners::header(ui, &hit, rect, session, label);
         text(
             ui.painter(),
             rect.left() + 40.,
@@ -221,18 +234,21 @@ fn ref_rows(
             label = label.split_once('/').map_or(label, |(_, name)| name);
         }
         let current = Some(&r.name) == session.repo.branch.as_ref();
+        let dual = paired(session, r);
         let style = Pill {
             kind: Some(r.kind),
-            dual: paired(session, r),
+            owner: owners::for_ref(ui.ctx(), &session.repo.root, &session.sync, r, dual),
+            dual,
             checked: current,
             color: if current { GREEN } else { BLUE },
         };
         let response = tracking::describe(
-            reference(ui, rect, r, current, label),
+            reference(ui, rect, r, style, label),
             &session.repo,
             r,
             current,
             style.dual,
+            style.owner,
         );
         session
             .branches
@@ -276,7 +292,7 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
                 (RefKind::Tag, "Tags"),
             ] {
                 ui.add_space(if wide { 25. } else { 15. });
-                if !section(ui, title, kind != RefKind::Tag, false) {
+                if !section(ui, title, kind != RefKind::Tag, None) {
                     continue;
                 }
                 let mut start = session.repo.refs.partition_point(|r| r.kind < kind);
@@ -293,7 +309,7 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
                         let remote = refs[0].short().split('/').next().unwrap_or_default();
                         let next = start
                             + refs.partition_point(|r| r.short().split('/').next() == Some(remote));
-                        if section(ui, remote, false, true) {
+                        if section(ui, remote, false, Some(session)) {
                             jump = ref_rows(ui, session, start, next, true).or(jump.take());
                         }
                         start = next;
@@ -303,7 +319,7 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
                 }
             }
             ui.add_space(if wide { 25. } else { 15. });
-            if section(ui, "Stashes", false, false) {
+            if section(ui, "Stashes", false, None) {
                 session.stash.sidebar(ui, &session.repo);
             }
         });
@@ -319,6 +335,7 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
 #[derive(Clone, Copy)]
 pub struct Pill {
     pub kind: Option<RefKind>,
+    pub owner: Option<TextureId>,
     pub dual: bool,
     pub checked: bool,
     pub color: Color32,
@@ -361,10 +378,16 @@ impl Pill {
         let x = pill.left();
         p.rect_filled(pill, 4, self.color.gamma_multiply(0.12));
         if let Some(k) = self.kind {
-            symbol(p, pos2(x + 13.0, y), k, self.color);
+            symbol(p, pos2(x + 13.0, y), k, self.color, self.owner);
         }
         if self.dual {
-            symbol(p, pos2(x + 31.0, y), RefKind::Remote, self.color);
+            symbol(
+                p,
+                pos2(x + 31.0, y),
+                RefKind::Remote,
+                self.color,
+                self.owner,
+            );
         }
         text(
             p,
@@ -420,6 +443,7 @@ fn labels(
     // Only the named pill is interactive. HEAD is a position marker.
     if detached {
         let marker = Pill {
+            owner: None,
             kind: None,
             dual: false,
             checked: false,
@@ -441,6 +465,7 @@ fn labels(
     let dual = paired(session, r);
     let extra = tips.len() - 1 - usize::from(dual);
     let style = Pill {
+        owner: owners::for_ref(p.ctx(), &session.repo.root, &session.sync, r, dual),
         kind: Some(r.kind),
         dual,
         checked: head && !detached,
@@ -653,9 +678,11 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                                     for n in range{
                                         let r=&session.repo.refs[siblings[n]];
                                         let icon=match r.kind{
-                                            RefKind::Remote=>"Remote",RefKind::Tag=>"History",RefKind::Local=>"Branch"
+                                            RefKind::Remote=>"Remote",RefKind::Tag=>"History",RefKind::Local=>"Local"
                                         };
-                                        if crate::branches::quick::item(ui,icon,r.short(),Some(&r.name)==session.repo.branch.as_ref()).on_hover_text(&r.name).clicked(){
+                                        let owner=owners::for_ref(ui.ctx(),&session.repo.root,&session.sync,r,false);
+                                        let checked=Some(&r.name)==session.repo.branch.as_ref();
+                                        if crate::branches::quick::item_with_image(ui,icon,r.short(),checked,owner).on_hover_text(&r.name).clicked(){
                                             session.branches.ref_actions(ui.ctx(),&session.repo,r,hit.id,bounds);
                                             ui.close();
                                         }
@@ -666,7 +693,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                         if let Some((pill, i, style)) = pill.primary {
                             let r = &session.repo.refs[i];
                             let hit = ui.interact(pill, response.id.with(&r.name), Sense::click_and_drag());
-                            let hit = tracking::describe(hit, &session.repo, r, style.checked, style.dual);
+                            let hit = tracking::describe(hit, &session.repo, r, style.checked, style.dual,style.owner);
                             session
                                 .branches
                                 .reference(ui, &session.repo, r, &hit, style);

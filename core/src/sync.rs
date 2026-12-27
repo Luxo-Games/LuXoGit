@@ -3,6 +3,7 @@
 use crate::{
     RefKind, Repository,
     git::{git, run},
+    hosting::Connection,
     review::{active_operations, git_path},
 };
 use std::{
@@ -298,6 +299,7 @@ impl Routes {
             branch: branch.to_owned(),
             observed,
             account,
+            connection: None,
         })
     }
 
@@ -334,6 +336,17 @@ impl Routes {
         account: Option<&str>,
         tracking: Option<&str>,
     ) -> Result<()> {
+        self.fetch_with(repo, name, account, tracking, None)
+    }
+
+    pub fn fetch_with(
+        &self,
+        repo: &Repository,
+        name: &str,
+        account: Option<&str>,
+        tracking: Option<&str>,
+        connection: Option<&Connection>,
+    ) -> Result<()> {
         let remote = self
             .remote(name)
             .ok_or_else(|| Error::other("Choose a remote."))?;
@@ -349,8 +362,13 @@ impl Routes {
             }
             None => format!("+refs/heads/*:refs/remotes/{name}/*"),
         };
-        let out = guard
-            .command(&repo.root, remote, account)
+        let mut command = guard.command(&repo.root, remote, account);
+        if let Some(identity) = connection {
+            let credential = identity.authorize(remote.endpoint(), account)?;
+            self.verify(repo, false)?;
+            credential.configure(&mut command, remote.endpoint(), identity.login());
+        }
+        let out = command
             .args([
                 "fetch",
                 "--atomic",
@@ -462,10 +480,30 @@ pub struct Destination {
     branch: String,
     observed: Option<String>,
     account: Option<String>,
+    connection: Option<Connection>,
 }
 
 impl Destination {
+    pub fn with_connection(mut self, connection: Option<&Connection>) -> Self {
+        self.connection = connection.cloned();
+        self
+    }
+    pub fn connected(&self) -> bool {
+        self.connection
+            .as_ref()
+            .is_some_and(|c| c.matches(self.remote.endpoint(), self.account.as_deref()))
+    }
+
     pub fn label(&self) -> String {
+        if let Some(account) = &self.connection {
+            return format!(
+                "{} → {}/{} · @{} · verify HTTPS login before transfer",
+                self.local,
+                self.remote.name,
+                self.branch,
+                account.login()
+            );
+        }
         let account = self
             .account
             .as_deref()
@@ -552,12 +590,26 @@ impl Destination {
             .as_ref()
             .ok_or_else(|| Error::other("Create a commit before pushing."))?;
         let guard = Transfer::new(&repo.root, true)?;
-        let command = || guard.command(&repo.root, &self.remote, self.account.as_deref());
+
         let target = format!("refs/heads/{}", self.branch);
         let remote = &self.remote.name;
         let label = self.label();
         self.routes.verify(repo, after_commit)?;
         self.verify_tracking(repo)?;
+        let credential = self
+            .connection
+            .as_ref()
+            .map(|account| account.authorize(self.remote.endpoint(), self.account.as_deref()))
+            .transpose()?;
+        let command = || {
+            let mut cmd = guard.command(&repo.root, &self.remote, self.account.as_deref());
+            if let Some(secret) = &credential
+                && let Some(account) = &self.connection
+            {
+                secret.configure(&mut cmd, self.remote.endpoint(), account.login());
+            }
+            cmd
+        };
         // A deleted or moved destination needs a fresh review even when Git
         // could fast-forward it. Never implicitly recreate a deleted branch.
         let check = || -> Result<Option<String>> {

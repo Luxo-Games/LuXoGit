@@ -1,13 +1,14 @@
 //! Synchronized source comparison and an independently editable result.
 //! A source line owns a position only while its exact text survives.
 mod bars;
+mod choice;
 mod recovery;
 use recovery::Command;
 mod sources;
 mod toolbar;
 use crate::{session::Job, theme::*};
 use eframe::egui::*;
-use luxogit_core::{Repository, Resolution};
+use luxogit_core::{ConflictChoice, FileConflict, Repository, Resolution};
 use std::{
     io::{Error, Result},
     path::PathBuf,
@@ -21,8 +22,14 @@ pub enum Action {
     Saved(PathBuf),
 }
 
+enum Opened {
+    Text(Box<Document>),
+    File(Box<FileConflict>),
+    External { reason: String, stages: String },
+}
+
 struct Opening {
-    job: Job<(PathBuf, Document)>,
+    job: Job<(PathBuf, Opened)>,
     // Dropping the editor also stops the search between files.
     _lifetime: Arc<()>,
 }
@@ -32,6 +39,8 @@ pub struct Editor {
     repo: Arc<Repository>,
     load: Option<Opening>,
     document: Option<Document>,
+    choice: Option<choice::Chooser>,
+    external_stages: String,
     save: Option<Job<()>>,
     warning: Option<String>,
     recovery: recovery::Recovery,
@@ -59,6 +68,7 @@ struct Draft {
     // Keep its ending policy until the user actually edits the text.
     final_newline: bool,
     crlf: bool,
+    chosen: Option<ConflictChoice>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,6 +174,7 @@ impl Comparison {
         }
         Ok(Draft {
             crlf: false,
+            chosen: None,
             final_newline: text.ends_with('\n'),
             text,
             origins,
@@ -173,6 +184,7 @@ impl Comparison {
 
 impl Draft {
     fn edited(&mut self, before: &Self) {
+        self.chosen = None;
         self.final_newline = self.text.ends_with('\n');
         let previous = before.text.lines().collect::<Vec<_>>();
         let current = self.text.lines().collect::<Vec<_>>();
@@ -202,6 +214,7 @@ impl Draft {
     }
 
     fn toggle(&mut self, source: &Comparison, id: usize) -> usize {
+        self.chosen = None;
         let mut lines = self.text.lines().collect::<Vec<_>>();
         let changed = if let Some((at, other)) =
             self.origins
@@ -303,7 +316,37 @@ impl Document {
         self.files.saved && self.result() == self.input.draft
     }
 
+    fn choose_addition(&mut self, side: ConflictChoice) {
+        let incoming = side == ConflictChoice::Incoming;
+        let source = if incoming {
+            &self.input.incoming
+        } else {
+            &self.input.current
+        };
+        let next = Draft {
+            text: source.replace("\r\n", "\n"),
+            final_newline: source.ends_with('\n'),
+            crlf: self.draft.crlf,
+            origins: self
+                .comparison
+                .rows
+                .iter()
+                .filter_map(|row| row[usize::from(incoming)].map(Origin::Line))
+                .collect(),
+            chosen: Some(side),
+        };
+        let before = std::mem::replace(&mut self.draft, next);
+        self.remember(before);
+    }
+
     fn blocker(&self) -> Option<&'static str> {
+        if self.input.base.is_none()
+            && !self.files.saved
+            && self.draft.chosen.is_none()
+            && self.result() == self.input.draft
+        {
+            return Some("Both sides added this file. Choose a version or edit the result.");
+        }
         if self
             .toolbar
             .as_ref()
@@ -437,8 +480,10 @@ impl Editor {
         let lifetime = Arc::new(());
         let alive = Arc::downgrade(&lifetime);
         let job = Job::spawn(ctx, move || {
+            let first = paths[0].clone();
             let count = paths.len();
             let mut first_error = None;
+            let mut whole = None;
             for file in paths {
                 if alive.upgrade().is_none() {
                     return Err(Error::other("Editor closed."));
@@ -447,20 +492,35 @@ impl Editor {
                     .resolution(&file)
                     .and_then(|input| Document::new(input, bars::Files::read(&worker, &file)));
                 match loaded {
-                    Ok(doc) => return Ok((file, doc)),
-                    Err(error) => {
-                        first_error.get_or_insert(error);
-                    }
+                    Ok(doc) => return Ok((file, Opened::Text(Box::new(doc)))),
+                    Err(_) if whole.is_some() => continue,
+                    Err(error) => match worker.file_conflict(&file) {
+                        Ok(input) => whole = Some((file, Opened::File(Box::new(input)))),
+                        Err(reason) => {
+                            first_error.get_or_insert_with(|| {
+                                if error.to_string() == reason.to_string() {
+                                    error.to_string()
+                                } else {
+                                    format!("{error}\n{reason}")
+                                }
+                            });
+                        }
+                    },
                 }
             }
-            let error = first_error.expect("at least one conflict");
-            if count == 1 {
-                Err(error)
-            } else {
-                Err(Error::other(format!(
-                    "None of the {count} conflicts could be opened. First file: {error}"
-                )))
+            if let Some(result) = whole {
+                return Ok(result);
             }
+            let error = first_error.expect("at least one conflict");
+            let reason = if count == 1 {
+                error
+            } else {
+                format!(
+                    "These {count} conflicts need external resolution. The first file could not be opened.\n{error}"
+                )
+            };
+            let stages = worker.unmerged_details().unwrap_or_default();
+            Ok((first, Opened::External { reason, stages }))
         });
         Some(Self {
             path,
@@ -470,6 +530,8 @@ impl Editor {
                 _lifetime: lifetime,
             }),
             document: None,
+            choice: None,
+            external_stages: String::new(),
             save: None,
             warning: None,
             recovery: Default::default(),
@@ -489,16 +551,25 @@ impl Editor {
     }
 
     pub fn saving(&self) -> bool {
-        self.save.is_some() || self.recovery.busy().is_some()
+        self.save.is_some()
+            || self.recovery.busy().is_some()
+            || self.choice.as_ref().is_some_and(choice::Chooser::exporting)
     }
 
     pub fn show(&mut self, ui: &mut Ui) -> Action {
         if let Some(result) = self.load.as_ref().and_then(|load| load.job.poll()) {
             self.load = None;
             match result {
-                Ok((path, doc)) => {
+                Ok((path, opened)) => {
                     self.path = path;
-                    self.document = Some(doc);
+                    match opened {
+                        Opened::External { reason, stages } => {
+                            self.warning = Some(reason);
+                            self.external_stages = stages;
+                        }
+                        Opened::Text(doc) => self.document = Some(*doc),
+                        Opened::File(input) => self.choice = Some(choice::Chooser::new(*input)),
+                    }
                 }
                 Err(error) => self.warning = Some(error.to_string()),
             }
@@ -508,11 +579,23 @@ impl Editor {
             match result {
                 Ok(()) => return Action::Saved(self.path.clone()),
                 Err(error) => {
-                    self.warning = Some(format!("Save failed. Your draft is still open. {error}"))
+                    self.warning = Some(if self.choice.is_some() {
+                        format!("Save failed. Your selection is still here. {error}")
+                    } else {
+                        format!("Save failed. Your draft is still open. {error}")
+                    })
                 }
             }
         }
         self.recovery.poll(&mut self.warning);
+        if let Some(chooser) = &mut self.choice {
+            chooser.poll();
+            if chooser.exporting() {
+                ui.spinner();
+                ui.label("Exporting version…");
+                return Action::Stay;
+            }
+        }
         if self.saving() {
             ui.spinner();
             ui.label(self.recovery.busy().unwrap_or("Saving result…"));
@@ -521,6 +604,16 @@ impl Editor {
         let mut close = !self.recovery.reviewing()
             && !Popup::is_any_open(ui.ctx())
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if let Some(chooser) = &mut self.choice {
+            return chooser.show(
+                ui,
+                &self.repo,
+                &self.path,
+                close,
+                self.warning.as_deref(),
+                &mut self.save,
+            );
+        }
         let Some(doc) = &mut self.document else {
             let area = ui.available_rect_before_wrap().shrink(16.);
             let mut panel = crate::workspace::pane(ui, area, "conflict opening");
@@ -542,10 +635,23 @@ impl Editor {
                 });
                 if let Some(error) = &self.warning {
                     ui.separator();
-                    ui.label(RichText::new("Could not open a text conflict").font(bold(17.)));
+                    ui.label(RichText::new("Could not safely open this conflict").font(bold(17.)));
                     ui.monospace(self.path.to_string_lossy().as_ref());
                     ui.colored_label(AMBER, error);
                     ui.label("Resolve and stage this path in an external tool. Refresh Changes to review the result or choose another conflict.");
+                    if !self.external_stages.is_empty(){
+                        ui.separator();
+                        ui.horizontal_wrapped(|ui|{
+                            ui.label(RichText::new("Unmerged paths at opening").font(bold(14.)));
+                            if ui.button("Copy details").clicked(){
+                                ui.ctx().copy_text(self.external_stages.clone());
+                            }
+                        });
+                        ui.add(Label::new(RichText::new(self.external_stages.lines().take(30).collect::<Vec<_>>().join("\n")).monospace().size(12.)).wrap().selectable(true));
+                        if self.external_stages.lines().nth(30).is_some(){
+                            ui.colored_label(MUTED,"Showing the first 30 lines. Copy details includes every unmerged path.");
+                        }
+                    }
                 }
             });
             return if close { Action::Close } else { Action::Stay };

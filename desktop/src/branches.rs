@@ -354,6 +354,7 @@ impl Branches {
                 source: Revision::Commit(id.into()),
                 style: Pill {
                     kind: None,
+                    owner: None,
                     dual: false,
                     checked: false,
                     color: BLUE,

@@ -116,7 +116,9 @@ pub(super) fn describe(
     r: &Ref,
     checked: bool,
     paired: bool,
+    image: Option<TextureId>,
 ) -> Response {
+    let owner = image.and_then(|id| super::owners::description(&hit.ctx, id));
     let kind = match r.kind {
         RefKind::Local if checked => "Local branch · Checked out",
         RefKind::Local => "Local branch",
@@ -148,6 +150,9 @@ pub(super) fn describe(
             ui.set_max_width(360.);
             ui.label(RichText::new(&r.name).font(bold(14.)).color(INK));
             ui.colored_label(if checked { GREEN } else { MUTED }, kind);
+            if let Some(owner) = &owner {
+                ui.colored_label(TEXT, owner);
+            }
             if let Some(name) = &r.upstream {
                 ui.label(format!("Tracks {name}"));
             }
@@ -187,6 +192,9 @@ pub(super) fn describe(
     }
     hit.widget_info(|| {
         let mut summary = format!("{} · {kind}", r.name);
+        if let Some(owner) = &owner {
+            summary.push_str(&format!("\n{owner}"));
+        }
         if let Some(upstream) = &r.upstream {
             summary.push_str(&format!("\nTracks {upstream}"));
             if paired && status.is_none() {

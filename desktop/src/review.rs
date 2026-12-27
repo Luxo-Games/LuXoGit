@@ -1,3 +1,4 @@
+mod details;
 mod overview;
 mod rebase;
 #[path = "transplant.rs"]
@@ -147,7 +148,7 @@ impl ReviewView {
         let (summary, tabs_rect) = header.split_top_bottom_at_y(header.bottom() - 34.0);
         let mut tabs_ui = pane(ui, tabs_rect, "review scopes");
         let failed = self.mode == Mode::Merge && matches!(self.data, Read::Ready(Err(_)));
-        let head = controls(ui, summary, &self.pair, self.mode, failed);
+        let head = controls(ui, summary, &self.pair, self.mode, failed, &self.data);
         match head {
             Control::Close => return Action::Close,
             Control::Keep => {}
@@ -405,7 +406,14 @@ enum Control {
     Switch(Mode),
 }
 
-fn controls(ui: &mut Ui, area: Rect, pair: &Pair, mode: Mode, failed: bool) -> Control {
+fn controls(
+    ui: &mut Ui,
+    area: Rect,
+    pair: &Pair,
+    mode: Mode,
+    failed: bool,
+    data: &Read<Content>,
+) -> Control {
     let mut result = Control::Keep;
     let narrow = area.width() < 900.0;
     let mid = area.top() + (area.height() - 24.0) * 0.55;
@@ -432,6 +440,7 @@ fn controls(ui: &mut Ui, area: Rect, pair: &Pair, mode: Mode, failed: bool) -> C
         {
             result = Control::Close;
         }
+        details::button(ui, pair, mode, data);
         if !failed
             && ui
                 .button("Recheck")
@@ -464,11 +473,7 @@ fn controls(ui: &mut Ui, area: Rect, pair: &Pair, mode: Mode, failed: bool) -> C
                     pair.supports(next),
                     Button::new(RichText::new(label).color(accent)).frame_when_inactive(false),
                 )
-                .on_disabled_hover_text(if next == Mode::Rebase {
-                    "Choose a local branch to replay onto another local branch or its upstream."
-                } else {
-                    "Choose a named source and a local target."
-                })
+                .on_disabled_hover_text(details::unavailable(next))
                 .clicked()
             {
                 result = Control::Switch(next);
@@ -517,13 +522,25 @@ fn scopes(ui: &mut Ui, current: &mut Scope, tabs: Vec<(Scope, String)>) {
                     };
                     let hit = ui
                         .add(
-                            Button::new(RichText::new(label).color(ink)).frame_when_inactive(false),
+                            Button::new(RichText::new(&label).color(ink))
+                                .frame_when_inactive(false),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand);
                     if active {
                         let r = hit.rect.shrink2(vec2(7.0, 0.0));
                         ui.painter()
                             .hline(r.x_range(), hit.rect.bottom() + 1.0, (2.0, accent));
+                    }
+                    hit.widget_info(|| {
+                        WidgetInfo::selected(
+                            WidgetType::SelectableLabel,
+                            hit.enabled(),
+                            active,
+                            &label,
+                        )
+                    });
+                    if hit.gained_focus() {
+                        hit.scroll_to_me(None);
                     }
                     if hit.clicked() {
                         *current = scope;
@@ -601,6 +618,16 @@ fn footer(
                 color,
             );
             w -= width + 16.0;
+            if color == AMBER {
+                ui.painter().text(
+                    pos2(left.right() - width - 9., y - dy),
+                    Align2::CENTER_CENTER,
+                    "!",
+                    bold(16.),
+                    AMBER,
+                );
+                w -= 14.;
+            }
         }
         text(ui.painter(), left.left(), y - dy, w, headline, font, INK);
         text(
@@ -612,11 +639,20 @@ fn footer(
             FontId::proportional(if compact { 13.0 } else { 14.5 }),
             MUTED,
         );
-        ui.interact(left, ui.id().with("outcome"), Sense::hover())
-            .on_hover_text(format!(
-                "{headline}\n{detail}{}",
-                notice.map(|(n, _)| format!("\n{n}")).unwrap_or_default()
-            ));
+        let hit = ui.interact(
+            left,
+            ui.id().with("outcome"),
+            Sense::focusable_noninteractive(),
+        );
+        let message = format!(
+            "{headline}\n{detail}{}",
+            notice.map(|(n, _)| format!("\n{n}")).unwrap_or_default()
+        );
+        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Label, hit.enabled(), &message));
+        if hit.has_focus() && !hit.hovered() {
+            hit.show_tooltip_text(&message);
+        }
+        hit.on_hover_text(message);
     });
     start
 }

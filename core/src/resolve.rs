@@ -1,4 +1,4 @@
-//! Resolve one UTF-8 path in a merge, linear replay or conflicted stash apply. Saving never calls git add.
+//! Resolve one path in a merge, linear replay or conflicted stash apply. Saving never calls git add.
 //! Keep the input object IDs and a hash of the approved bytes in the
 //! worktree's private Git directory, so staging cannot erase the comparison.
 use crate::{
@@ -12,6 +12,15 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 use tempfile::NamedTempFile;
+
+mod choice;
+pub use choice::{ConflictChoice, FileConflict};
+
+pub(crate) enum Saved {
+    Text,
+    Blob(String),
+    Deleted,
+}
 
 const LIMIT: u64 = 512 * 1024;
 const RECORD: &str = "LUXOGIT_RESOLUTIONS";
@@ -144,10 +153,13 @@ fn records(dir: &Path, identity: &str) -> Result<Vec<Record>> {
         let mut next = || fields.next().map(str::to_owned).ok_or_else(invalid);
         let inputs = [next()?, next()?, next()?];
         let hash = next()?;
-        if (!inputs[0].is_empty() && !oid(&inputs[0]))
-            || !oid(&inputs[1])
-            || !oid(&inputs[2])
-            || !oid(&hash)
+        if inputs.iter().any(|id| !id.is_empty() && !oid(id))
+            || inputs.iter().filter(|id| !id.is_empty()).count() < 2
+            || !(oid(&hash)
+                || (hash == "-" && inputs[1..].iter().any(String::is_empty))
+                || hash
+                    .strip_prefix('=')
+                    .is_some_and(|id| oid(id) && inputs[1..].iter().any(|s| s == id)))
         {
             return Err(invalid());
         }
@@ -186,36 +198,60 @@ fn text(bytes: Vec<u8>) -> Result<String> {
 }
 
 fn blob(root: &Path, id: &str) -> Result<String> {
+    text(blob_bytes(root, id, LIMIT)?)
+}
+
+fn blob_bytes(root: &Path, id: &str, limit: u64) -> Result<Vec<u8>> {
     let size = run(git(root).args(["cat-file", "-s", id]))?;
     if String::from_utf8_lossy(&size)
         .trim()
         .parse::<u64>()
         .map_err(Error::other)?
-        > LIMIT
+        > limit
     {
         return Err(Error::other(
-            "This file is larger than 512 KiB. Resolve it externally.",
+            "This file exceeds the editor size limit. Resolve it externally.",
         ));
     }
-    text(run(git(root).args(["cat-file", "blob", id]))?)
+    run(git(root).args(["cat-file", "blob", id]))
 }
 
 // Never follow directory links, a symlink, or a Windows junction when
 // replacing a result. The index record must also match this exact path.
 fn checked_file(root: &Path, path: &Path) -> Result<PathBuf> {
-    if path.to_str().is_none() {
+    let (full, meta) = checked_path(root, path)?;
+    if meta.is_none_or(|m| m.len() > LIMIT) {
+        return Err(Error::other(
+            "The editor requires a regular file up to 512 KiB.",
+        ));
+    }
+    Ok(full)
+}
+
+fn checked_path(root: &Path, path: &Path) -> Result<(PathBuf, Option<fs::Metadata>)> {
+    if path.to_str().is_none() || path.as_os_str().is_empty() {
         return Err(Error::other("This path cannot be edited as UTF-8."));
     }
     let mut full = root.to_path_buf();
-    for component in path.components() {
+    let mut parts = path.components().peekable();
+    while let Some(component) = parts.next() {
         let Component::Normal(part) = component else {
             return Err(invalid());
         };
         if part.eq_ignore_ascii_case(".git") || part.to_string_lossy().contains(':') {
             return Err(invalid());
         }
+        #[cfg(windows)]
+        if part.to_string_lossy().ends_with([' ', '.']) || part.eq_ignore_ascii_case("git~1") {
+            return Err(invalid());
+        }
         full.push(part);
-        let meta = full.symlink_metadata()?;
+        let last = parts.peek().is_none();
+        let meta = match full.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if last && e.kind() == std::io::ErrorKind::NotFound => return Ok((full, None)),
+            Err(e) => return Err(e),
+        };
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt;
@@ -226,14 +262,14 @@ fn checked_file(root: &Path, path: &Path) -> Result<PathBuf> {
         if meta.is_symlink() {
             return Err(Error::other("Resolve symbolic links externally."));
         }
+        if last && meta.is_file() {
+            return Ok((full, Some(meta)));
+        }
+        if last || !meta.is_dir() {
+            return Err(invalid());
+        }
     }
-    let meta = full.symlink_metadata()?;
-    if !meta.is_file() || meta.len() > LIMIT {
-        return Err(Error::other(
-            "The editor requires a regular file up to 512 KiB.",
-        ));
-    }
-    Ok(full)
+    Err(invalid())
 }
 
 fn stages(root: &Path, path: &Path) -> Result<Vec<u8>> {
@@ -270,15 +306,10 @@ fn inputs(index: &[u8], path: &Path) -> Result<Option<[String; 3]>> {
             unmerged = true;
         }
     }
-    if unmerged && (ids[1].is_empty() || ids[2].is_empty()) {
-        let missing = if ids[1].is_empty() {
-            "Current"
-        } else {
-            "Incoming"
-        };
-        return Err(Error::other(format!(
-            "{missing} file absent. Review the deletion or rename and resolve externally."
-        )));
+    if unmerged && ids.iter().filter(|id| !id.is_empty()).count() < 2 {
+        return Err(Error::other(
+            "Ambiguous deletion or rename. Resolve externally.",
+        ));
     }
     Ok(unmerged.then_some(ids))
 }
@@ -318,7 +349,72 @@ fn marker(line: &str) -> bool {
         .any(|prefix| line.starts_with(prefix))
 }
 
+fn manifest(dir: &Path, identity: &str, record: Record) -> Result<NamedTempFile> {
+    let mut saved = records(dir, identity)?;
+    saved.retain(|r| r.path != record.path);
+    saved.push(record);
+    let mut manifest = NamedTempFile::new_in(dir)?;
+    write!(manifest, "{}\0", identity)?;
+    for r in saved {
+        write!(
+            manifest,
+            "{}\0{}\0{}\0",
+            r.path.to_str().ok_or_else(invalid)?,
+            r.inputs.join("\0"),
+            r.hash
+        )?;
+    }
+    manifest.as_file().sync_all()?;
+    Ok(manifest)
+}
+
 impl Repository {
+    fn conflict_labels(&self, operation: &str, tip: &str) -> Result<(String, String)> {
+        let current = if operation == "Rebase" {
+            format!(
+                "Rebased so far · {}",
+                &self.head.as_deref().ok_or_else(invalid)?[..8]
+            )
+        } else {
+            self.branch
+                .as_deref()
+                .unwrap_or("HEAD")
+                .trim_start_matches("refs/heads/")
+                .to_owned()
+        };
+        let incoming = if operation == "Rebase" {
+            format!("Commit being replayed · {}", &tip[..8])
+        } else if operation == "Cherry-pick" {
+            format!("Cherry-pick {}", &tip[..8])
+        } else if operation == "Stash" {
+            format!("Stash {}", &tip[..8])
+        } else {
+            // A commit can have several names. Prefer the branch explicitly
+            // named by our merge message, never an arbitrary first alias.
+            let mut matching = self
+                .refs
+                .iter()
+                .filter(|r| r.tip == tip && r.kind != crate::RefKind::Tag);
+            let name = match (matching.next(), matching.next()) {
+                (Some(single), None) => Some(single),
+                (Some(_), Some(_)) if operation == "Merge" => {
+                    let dir = git_path(&self.root, &["--absolute-git-dir"])?;
+                    let message = fs::read_to_string(dir.join("MERGE_MSG")).unwrap_or_default();
+                    self.refs.iter().find(|r| {
+                        r.tip == tip
+                            && r.kind != crate::RefKind::Tag
+                            && message.lines().next()
+                                == Some(format!("Merge {} into {current}", r.short()).as_str())
+                    })
+                }
+                _ => None,
+            };
+            name.map(|r| r.short().to_owned())
+                .unwrap_or_else(|| tip[..8].to_owned())
+        };
+        Ok((current, incoming))
+    }
+
     pub fn saved_resolutions(&self) -> Result<Vec<PathBuf>> {
         let dir = git_path(&self.root, &["--absolute-git-dir"])?;
         if !dir.join(RECORD).try_exists()? || operation(self, &dir)?.is_none() {
@@ -329,21 +425,80 @@ impl Repository {
     }
 
     pub fn resolution_saved(&self, path: &Path) -> Result<bool> {
+        Ok(self.resolution_state(path)?.is_some())
+    }
+
+    pub(crate) fn resolution_state(&self, path: &Path) -> Result<Option<Saved>> {
         let dir = git_path(&self.root, &["--absolute-git-dir"])?;
         if operation(self, &dir)?.is_none() {
-            return Ok(false);
+            return Ok(None);
         }
         let (key, _) = identity(self, &dir)?;
         let Some(record) = records(&dir, &key)?.into_iter().find(|r| r.path == path) else {
-            return Ok(false);
+            return Ok(None);
         };
-        checked_file(&self.root, path)?;
-        if let Some(ids) = inputs(&stages(&self.root, path)?, path)?
-            && ids != record.inputs
-        {
-            return Ok(false);
+        let index = stages(&self.root, path)?;
+        let live = inputs(&index, path)?;
+        if live.as_ref().is_some_and(|ids| ids != &record.inputs) {
+            return Ok(None);
         }
-        Ok(hash(&self.root, path)? == record.hash)
+        if record.hash == "-" {
+            choice::attributes(&self.root, path)?;
+            return Ok((checked_path(&self.root, path)?.1.is_none()
+                && (live.is_some() || index.is_empty()))
+            .then_some(Saved::Deleted));
+        }
+        if let Some(id) = record.hash.strip_prefix('=') {
+            let present = checked_path(&self.root, path)?.1.is_some();
+            let matches_index =
+                live.is_some() || index.starts_with(format!("100644 {id} 0\t").as_bytes());
+            if !present || !matches_index || hash(&self.root, path)? != id {
+                return Ok(None);
+            }
+            choice::attributes(&self.root, path)?;
+            choice::verify_clean(&self.root, path, &self.root.join(path), id)?;
+            return Ok(Some(Saved::Blob(id.to_owned())));
+        }
+        checked_file(&self.root, path)?;
+        Ok((hash(&self.root, path)? == record.hash).then_some(Saved::Text))
+    }
+
+    /// Read-only handoff for ambiguous renames, links, submodules and
+    /// unknown working copies. Git quotes paths containing control bytes.
+    pub fn unmerged_details(&self) -> Result<String> {
+        use std::fmt::Write as _;
+        let data =
+            run(git(&self.root).args(["-c", "core.quotePath=false", "ls-files", "--unmerged"]))?;
+        let mut output = String::new();
+        let mut previous = "";
+        for row in String::from_utf8_lossy(&data).lines() {
+            let (entry, path) = row.split_once('\t').ok_or_else(invalid)?;
+            let mut fields = entry.split_ascii_whitespace();
+            let mode = fields.next().ok_or_else(invalid)?;
+            let id = fields.next().filter(|s| oid(s)).ok_or_else(invalid)?;
+            let stage = match fields.next() {
+                Some("1") => "Base",
+                Some("2") => "Current",
+                Some("3") => "Incoming",
+                _ => return Err(invalid()),
+            };
+            let kind = match mode {
+                "100644" => "file",
+                "100755" => "executable",
+                "120000" => "symlink",
+                "160000" => "submodule",
+                _ => "other",
+            };
+            if path != previous {
+                if !output.is_empty() {
+                    output.push('\n');
+                }
+                writeln!(output, "{path}").unwrap();
+                previous = path;
+            }
+            writeln!(output, "  {stage:<8} {mode}  {kind:<10}  {}", &id[..10]).unwrap();
+        }
+        Ok(output)
     }
 
     pub fn resolution(&self, path: &Path) -> Result<Resolution> {
@@ -365,18 +520,37 @@ impl Repository {
             (None, Some(saved)) => saved.inputs,
             _ => return Err(invalid()),
         };
+        if ids[1].is_empty() || ids[2].is_empty() {
+            return Err(Error::other(
+                "A side deleted the file. Choose the file to keep or confirm deletion.",
+            ));
+        }
+        if ids[0].is_empty() {
+            choice::verify_paths(self, operation, &tip, path, &ids)?;
+        }
         let current = blob(root, &ids[1])?;
         let incoming = blob(root, &ids[2])?;
         let base = (!ids[0].is_empty())
             .then(|| blob(root, &ids[0]))
             .transpose()?;
         let disk = text(fs::read(checked_file(root, path)?)?)?;
+        // A path marked binary can still contain only UTF-8 bytes. Honor
+        // the merge driver instead of opening a destructive text draft.
+        let attrs = run(git(root)
+            .args(["check-attr", "-z", "merge", "--"])
+            .arg(path))?;
+        if matches!(attrs.split(|b| *b == 0).nth(2), Some(b"unset" | b"binary")) {
+            return Err(Error::other(
+                "Git merges this file as binary. Choose a complete version.",
+            ));
+        }
         let draft = initial_draft(&disk)?;
         let progress = if operation == "Rebase" {
             self.replay_state()?.map(|s| (s.current, s.total))
         } else {
             None
         };
+        let (current_name, incoming_name) = self.conflict_labels(operation, &tip)?;
         Ok(Resolution {
             operation,
             progress,
@@ -386,31 +560,8 @@ impl Repository {
             draft,
             path: path.to_owned(),
             disk,
-            current_name: if operation == "Rebase" {
-                format!(
-                    "Rebased so far · {}",
-                    &self.head.as_deref().ok_or_else(invalid)?[..8]
-                )
-            } else {
-                self.branch
-                    .as_deref()
-                    .unwrap_or("HEAD")
-                    .trim_start_matches("refs/heads/")
-                    .to_owned()
-            },
-            incoming_name: if operation == "Rebase" {
-                format!("Commit being replayed · {}", &tip[..8])
-            } else if operation == "Cherry-pick" {
-                format!("Cherry-pick {}", &tip[..8])
-            } else if operation == "Stash" {
-                format!("Stash {}", &tip[..8])
-            } else {
-                self.refs
-                    .iter()
-                    .find(|r| r.tip == tip)
-                    .map(|r| r.short().to_owned())
-                    .unwrap_or_else(|| tip[..8].to_owned())
-            },
+            current_name,
+            incoming_name,
             inputs: ids,
             index,
             identity,
@@ -426,6 +577,7 @@ impl Repository {
         let root = &self.root;
         let path = &resolution.path;
         let dir = git_path(root, &["--absolute-git-dir"])?;
+        let (_index, _lock) = crate::changes::lock_index(root)?;
         let full = checked_file(root, path)?;
         let mut result = NamedTempFile::new_in(full.parent().ok_or_else(invalid)?)?;
         result.write_all(draft.as_bytes())?;
@@ -433,25 +585,15 @@ impl Repository {
             .as_file()
             .set_permissions(full.metadata()?.permissions())?;
         result.as_file().sync_all()?;
-        let mut saved = records(&dir, &resolution.identity)?;
-        saved.retain(|r| r.path != *path);
-        saved.push(Record {
-            path: path.clone(),
-            inputs: resolution.inputs.clone(),
-            hash: hash(root, result.path())?,
-        });
-        let mut manifest = NamedTempFile::new_in(&dir)?;
-        write!(manifest, "{}\0", resolution.identity)?;
-        for r in saved {
-            write!(
-                manifest,
-                "{}\0{}\0{}\0",
-                r.path.to_str().ok_or_else(invalid)?,
-                r.inputs.join("\0"),
-                r.hash
-            )?;
-        }
-        manifest.as_file().sync_all()?;
+        let manifest = manifest(
+            &dir,
+            &resolution.identity,
+            Record {
+                path: path.clone(),
+                inputs: resolution.inputs.clone(),
+                hash: hash(root, result.path())?,
+            },
+        )?;
         self.check_head()?;
         if operation(self, &dir)? != Some(resolution.operation)
             || stages(root, path)? != resolution.index

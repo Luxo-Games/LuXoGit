@@ -314,6 +314,7 @@ impl App {
                 && Some(&r.name) == session.repo.branch.as_ref()
             {
                 let style = history::Pill {
+                    owner: None,
                     kind: Some(r.kind),
                     dual: false,
                     checked: true,
@@ -598,6 +599,10 @@ impl Client for App {
         if self.handle_quit(ctx) {
             return;
         }
+        self.settings.apply_accessibility(ctx);
+        if let Some(error) = history::owners::update(ctx, &mut self.settings.view.owner_images) {
+            self.error = Some(error);
+        }
         self.poll(ctx);
         self.show_clone(ctx);
         self.account_dialog(ctx);
@@ -615,7 +620,11 @@ impl Client for App {
                         .selection(&session.repo.root, url)
                 })
                 .unwrap_or_default();
-            session.sync.set_account(user, required);
+            let connection = session
+                .sync
+                .account_endpoint()
+                .and_then(|url| self.settings.view.accounts.connection(url, user.as_deref()));
+            session.sync.set_account(user, required, connection);
         }
         let working = self.operation.is_some();
         let editing = self.tabs.get(self.active).is_some_and(|s| {

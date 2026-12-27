@@ -14,6 +14,7 @@ pub struct Browser {
     selected: String,
     path: String,
     filter: String,
+    bound_id: Option<u64>,
     fetch: Option<Job<Vec<String>>>,
     message: String,
     manual: bool,
@@ -92,11 +93,23 @@ impl Browser {
         });
         self.choose(&host, &user);
 
+        let connection = store.identity(&host, &user);
+        let id = connection.as_ref().map(|c| c.id());
+        if id != self.bound_id {
+            self.fetch = None;
+            self.selected.clear();
+            self.message.clear();
+            self.bound_id = id;
+        }
         let key = format!("{host}@{user}");
         let mut empty = Default::default();
         let projects = store.projects.get_mut(&key).unwrap_or(&mut empty);
         if let Some(result) = self.fetch.as_ref().and_then(Job::poll) {
             self.fetch = None;
+            if connection.is_some() {
+                projects.clear();
+                self.message.clear();
+            }
             match result {
                 Ok(paths) => {
                     if paths.is_empty() {
@@ -118,13 +131,21 @@ impl Browser {
                         Button::new(RichText::new("Load projects").size(12.0).color(TEAL))
                             .frame(false),
                     )
-                    .on_hover_text(format!("Use the signed-in {cli} account for this host"))
+                    .on_hover_text(if connection.is_some() {
+                        "Recheck the connected account and load its projects".into()
+                    } else {
+                        format!("Use the signed-in {cli} account for this host")
+                    })
                     .clicked()
                 {
                     let (h, u) = (host.clone(), user.clone());
                     self.message.clear();
                     self.fetch = Some(Job::spawn(ui.ctx(), move || {
-                        crate::projects::discover(&h, &u)
+                        if let Some(account) = connection {
+                            account.projects()
+                        } else {
+                            crate::projects::discover(&h, &u)
+                        }
                     }));
                 }
                 if self.fetch.is_some() {

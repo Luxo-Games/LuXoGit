@@ -4,6 +4,7 @@ use crate::{
     session::Session,
     theme::*,
 };
+mod accessibility;
 mod layout;
 use chrono::{DateTime, FixedOffset, Local, Utc};
 use eframe::egui::*;
@@ -17,6 +18,8 @@ pub struct Settings {
     columns: Option<ColumnEditor>,
     pattern: Option<PatternEditor>,
     layout: Option<layout::Preview>,
+    accessibility: Option<(u16, bool)>,
+    zoom_notice: Option<f64>,
 }
 
 struct ColumnEditor {
@@ -64,7 +67,10 @@ impl Settings {
     }
 
     pub fn editing(&self) -> bool {
-        self.columns.is_some() || self.pattern.is_some() || self.layout.is_some()
+        self.columns.is_some()
+            || self.pattern.is_some()
+            || self.layout.is_some()
+            || self.accessibility.is_some()
     }
 
     pub fn persist(&mut self, ctx: &Context) -> Option<String> {
@@ -152,6 +158,10 @@ impl Settings {
     }
 
     pub fn dialogs(&mut self, ctx: &Context, session: &Session) {
+        if self.accessibility.is_some() {
+            self.accessibility_dialog(ctx);
+            return;
+        }
         let sample = session
             .entries
             .get(session.selected.unwrap_or_else(|| session.top_commit()))

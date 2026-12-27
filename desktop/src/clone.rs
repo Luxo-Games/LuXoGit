@@ -9,7 +9,7 @@ use crate::{
 use eframe::egui::*;
 use luxogit_core::{
     Repository,
-    clone::{Progress, clone_repository, destination, suggested_name},
+    clone::{Progress, clone_with_connection, destination, suggested_name},
 };
 use std::{
     io::ErrorKind,
@@ -308,9 +308,20 @@ impl App {
                 let progress = Arc::new(Progress::default());
                 let worker = progress.clone();
                 let account = username.as_ref().map(|user| (source.clone(), user.clone()));
+                let connection = self
+                    .settings
+                    .view
+                    .accounts
+                    .connection(&source, username.as_deref());
                 let job = Job::spawn(ctx, move || {
-                    let path =
-                        clone_repository(&source, &parent, &name, username.as_deref(), &worker)?;
+                    let path = clone_with_connection(
+                        &source,
+                        &parent,
+                        &name,
+                        username.as_deref(),
+                        &worker,
+                        connection.as_ref(),
+                    )?;
                     Ok(Repository::open(&path)?.root)
                 });
                 self.clone.running = Some(Transfer {

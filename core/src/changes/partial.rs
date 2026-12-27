@@ -113,7 +113,26 @@ impl Repository {
             diff.notice = Some("Links, submodules and special files need review in Git.".into());
             return Ok(diff);
         }
-        let editable = !file.unmerged || self.resolution_saved(path)?;
+        let editable = if file.unmerged {
+            match self.resolution_state(path)? {
+                Some(crate::resolve::Saved::Deleted) => {
+                    diff.notice =
+                        Some("Saved deletion. Stage this file to confirm its removal.".into());
+                    return Ok(diff);
+                }
+                Some(crate::resolve::Saved::Blob(id)) => {
+                    diff.notice = Some(format!(
+                        "Saved file · {}. Stage the whole file to confirm this version.",
+                        &id[..10]
+                    ));
+                    return Ok(diff);
+                }
+                Some(crate::resolve::Saved::Text) => true,
+                None => false,
+            }
+        } else {
+            true
+        };
         if !editable {
             diff.notice = Some("Resolve and save this conflict before staging.".into());
         }

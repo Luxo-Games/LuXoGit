@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn git(dir: &Path) -> Command {
+pub(super) fn git(dir: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.arg("-C")
         .arg(dir)
@@ -1325,6 +1325,7 @@ fn forward_preview_cancels_without_moving_the_target() {
     );
 }
 mod abort_review;
+mod accessibility;
 #[path = "accounts/tests.rs"]
 mod account_forms;
 mod compact;

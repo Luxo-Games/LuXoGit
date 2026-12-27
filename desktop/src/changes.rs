@@ -603,7 +603,11 @@ pub fn show(ui: &mut Ui, area: Rect, session: &mut Session, settings: &mut Setti
         area
     };
     let changes = &mut session.changes;
-    let (center, right) = if outer.width() > 660. {
+    // Keep path actions and the composer in view together at short heights.
+    // A tall scrolling right pane could move Resolve or Stage offscreen
+    // between pointer press and release when returning from an editor.
+    let short = area.height() < 395.;
+    let (center, right) = if outer.width() > 660. && !short {
         let automatic = (ui.ctx().content_rect().width() * 0.28)
             .round()
             .clamp(300., 430.);
@@ -628,7 +632,13 @@ pub fn show(ui: &mut Ui, area: Rect, session: &mut Session, settings: &mut Setti
         split
     } else {
         if changes.height == 0. {
-            changes.height = if outer.height() < 430. { 190. } else { 280. };
+            changes.height = if short {
+                235.
+            } else if outer.height() < 430. {
+                190.
+            } else {
+                280.
+            };
         }
         split(
             ui,
@@ -636,7 +646,11 @@ pub fn show(ui: &mut Ui, area: Rect, session: &mut Session, settings: &mut Setti
             outer,
             Side::Bottom,
             &mut changes.height,
-            170.,
+            if !reviewing && short && area.width() >= 538. {
+                220.
+            } else {
+                170.
+            },
             112.,
         )
     };

@@ -1343,6 +1343,8 @@ dependencies = [
  "num-traits",
  "png 0.18.1",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -1540,10 +1542,12 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "luxogit"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "chrono",
  "eframe",
  "egui-directx11",
  "egui-winit",
+ "image",
  "luxogit-core",
  "resvg",
  "rfd",
@@ -1557,6 +1561,8 @@ dependencies = [
 name = "luxogit-core"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "serde_json",
  "smallvec",
  "tempfile",
 ]

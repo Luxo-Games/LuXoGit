@@ -78,6 +78,7 @@ impl Settings {
                     .layout
                     .get_or_insert_with(|| Preview::new(id, session, &self.view, height));
                 let mut columns = false;
+                let mut accessibility = false;
                 let mut save_curve = false;
                 let mut valid = true;
                 ScrollArea::vertical()
@@ -96,6 +97,9 @@ impl Settings {
                                     session.changes.reset_sizes();
                                     ui.close();
                                 }
+                                accessibility = ui
+                                    .button(RichText::new("Accessibility…").size(12.).color(TEAL))
+                                    .clicked();
                             });
                         });
                         crate::workspace::menu(ui, session);
@@ -162,9 +166,11 @@ impl Settings {
                 if valid && (direct || action == Action::Apply) {
                     self.layout = None;
                     ui.close();
-                } else if columns || action == Action::Cancel {
+                } else if columns || accessibility || action == Action::Cancel {
                     ui.close();
-                    if columns {
+                    if accessibility {
+                        self.accessibility = Some((self.view.zoom, self.view.high_contrast));
+                    } else if columns {
                         self.open_columns();
                     }
                 }

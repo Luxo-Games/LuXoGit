@@ -11,7 +11,7 @@ fn no_unmerged_paths_leaves_normal_changes_open() {
 }
 
 #[test]
-fn paused_operation_skips_binary_paths_and_never_reopens_a_saved_resolution() {
+fn paused_operation_prefers_text_then_offers_explicit_binary_choices() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();
     let run = |args: &[&str]| assert!(git(&root).args(args).status().unwrap().success());
@@ -63,20 +63,174 @@ fn paused_operation_skips_binary_paths_and_never_reopens_a_saved_resolution() {
     // The saved one must never displace the outstanding binary conflict.
     ui.size = vec2(760., 480.);
     ui.app.tabs[0].changes.open_conflict();
-    ui.wait("Could not open a text conflict");
-    assert!(!ui.labels.iter().any(|(label, _)| label == "Save result"));
+    ui.wait("Choose a version");
+    let folder = tempfile::tempdir().unwrap();
+    let copy = folder.path().join("current.copy");
+    ui.ctx
+        .data_mut(|d| d.insert_temp(Id::new("test export conflict"), copy.clone()));
+    ui.click("Export version…");
+    ui.wait(&format!("Exported to {}", copy.display()));
+    assert_eq!(std::fs::read(&copy).unwrap(), binary);
+    let incoming = folder.path().join("incoming.copy");
+    ui.ctx
+        .data_mut(|d| d.insert_temp(Id::new("test export conflict"), incoming.clone()));
+    let buttons: Vec<_> = ui
+        .labels
+        .iter()
+        .filter(|(label, _)| label == "Export version…")
+        .map(|(_, pos)| *pos)
+        .collect();
+    assert_eq!(buttons.len(), 2);
+    assert!(buttons[0].x < buttons[1].x);
+    ui.click_at(buttons[1]);
+    ui.wait(&format!("Exported to {}", incoming.display()));
+    assert_eq!(std::fs::read(&incoming).unwrap(), b"\0feature/share");
+    assert_eq!(unmerged(), before);
+    ui.click("Save result");
+    assert!(!ui.app.tabs[0].changes.editor.as_ref().unwrap().saving());
+    assert_eq!(std::fs::read(root.join("a.bin")).unwrap(), binary);
     ui.click("Copy path");
     assert_eq!(
         ui.copied,
         Some(root.join("a.bin").to_string_lossy().into_owned())
     );
     ui.click("Back to Changes");
-    ui.wait("Resolve");
+    let resolve = ui.wait("Resolve");
+    assert!(resolve.y > 125. && resolve.y < ui.size.y - 16.);
     assert!(ui.app.tabs[0].changes.editor.is_none());
-    ui.click("Resolve");
-    ui.wait("Could not open a text conflict");
-    ui.key(Key::Escape, Modifiers::NONE);
-    ui.wait("Resolve");
+    ui.pointer(resolve, true);
+    assert_eq!(
+        ui.labels
+            .iter()
+            .find(|(text, _)| text == "Resolve")
+            .unwrap()
+            .1,
+        resolve
+    );
+    ui.pointer(resolve, false);
+    ui.click("Use incoming");
     assert_eq!(std::fs::read(root.join("a.bin")).unwrap(), binary);
+    ui.click("Save result");
+    ui.wait("Edit result");
+    assert_eq!(
+        std::fs::read(root.join("a.bin")).unwrap(),
+        b"\0feature/share"
+    );
     assert_eq!(unmerged(), before);
+}
+
+fn open_conflict(delete: bool) -> BranchUi {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let run = |args: &[&str]| assert!(git(&root).args(args).status().unwrap().success());
+    for branch in ["feature/share", "main"] {
+        run(&["switch", "-q", branch]);
+        if delete {
+            if branch == "main" {
+                break;
+            }
+            run(&["rm", "--", "toolbar.toml"]);
+        } else {
+            std::fs::write(root.join("added.txt"), format!("{branch}\n")).unwrap();
+            run(&["add", "added.txt"]);
+        }
+        run(&["commit", "-qm", "Change file"]);
+    }
+    assert_eq!(
+        git(&root)
+            .args(["merge", "feature/share"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(1)
+    );
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.app.tabs[0].changes.open_conflict();
+    ui
+}
+
+#[test]
+fn deletion_requires_explicit_confirmation_then_separate_staging() {
+    let mut ui = open_conflict(true);
+    let root = ui.app.tabs[0].repo.root.clone();
+    let file = root.join("toolbar.toml");
+    let before = std::fs::read(&file).unwrap();
+    ui.click("Use incoming");
+    ui.click("Save deletion…");
+    ui.click("Cancel");
+    ui.wait("Use incoming");
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    ui.click("Save deletion…");
+    ui.click("Delete file");
+    ui.wait("Edit result");
+    assert!(!file.exists());
+    assert!(
+        !git(&root)
+            .args(["ls-files", "-u"])
+            .output()
+            .unwrap()
+            .stdout
+            .is_empty()
+    );
+    ui.click("Stage");
+    ui.wait("Unstaged   0");
+    assert!(
+        git(&root)
+            .args(["ls-files", "-u"])
+            .output()
+            .unwrap()
+            .stdout
+            .is_empty()
+    );
+}
+
+#[test]
+fn text_additions_keep_manual_editing_and_undoable_version_choices() {
+    let mut ui = open_conflict(false);
+    let root = ui.app.tabs[0].repo.root.clone();
+    let file = root.join("added.txt");
+    let before = std::fs::read(&file).unwrap();
+    ui.wait("Both added");
+    ui.click("Save result");
+    assert!(!ui.app.tabs[0].changes.editor.as_ref().unwrap().saving());
+    ui.click("Use incoming");
+    ui.click("Undo");
+    ui.click("Redo");
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+    ui.click("Save result");
+    ui.wait("Edit result");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap().trim_end(),
+        "feature/share"
+    );
+    assert!(
+        !git(&root)
+            .args(["ls-files", "-u", "--", "added.txt"])
+            .output()
+            .unwrap()
+            .stdout
+            .is_empty()
+    );
+}
+
+#[test]
+fn chooser_defers_to_external_resolution_for_an_unknown_working_copy() {
+    let mut ui = open_conflict(true);
+    let file = ui.app.tabs[0].repo.root.join("toolbar.toml");
+    std::fs::write(&file, b"another editor").unwrap();
+    ui.wait("Could not safely open this conflict");
+    ui.click("Copy details");
+    let stages = ui.copied.as_deref().unwrap();
+    assert!(stages.contains("toolbar.toml") && stages.contains("100644"));
+    assert!(stages.contains("Base") && stages.contains("Current") && !stages.contains("Incoming"));
+    assert!(!ui.labels.iter().any(|(label, _)| matches!(
+        label.as_str(),
+        "Save result" | "Use incoming" | "Use current"
+    )));
+    ui.click("Copy path");
+    assert_eq!(ui.copied, Some(file.to_string_lossy().into_owned()));
+    ui.click("Back to Changes");
+    ui.wait("Resolve");
+    assert_eq!(std::fs::read(&file).unwrap(), b"another editor");
 }

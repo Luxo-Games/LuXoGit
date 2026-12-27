@@ -134,6 +134,7 @@ impl Toolbar {
             origins: Vec::new(),
             final_newline: draft.final_newline,
             crlf: draft.crlf,
+            chosen: None,
         };
         for (i, (line, &origin)) in draft
             .text

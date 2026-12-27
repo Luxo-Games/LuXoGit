@@ -133,7 +133,7 @@ pub(super) fn rail(ui: &mut Ui, area: Rect, doc: &Document, path: &Path) -> Rect
     right
 }
 
-fn control(ui: &Ui, rect: Rect, label: &str, enabled: bool, accent: bool) -> Response {
+pub(super) fn control(ui: &Ui, rect: Rect, label: &str, enabled: bool, accent: bool) -> Response {
     let response = ui.interact(
         rect,
         ui.id().with(label),
@@ -435,13 +435,31 @@ pub(super) fn actions(ui: &mut Ui, r: Rect, doc: &mut Document, selected: usize)
             .clicked();
         right.max.x = button.left() - 10.;
     }
+    if doc.input.base.is_none() {
+        for (label, side) in [
+            ("Use incoming", ConflictChoice::Incoming),
+            ("Use current", ConflictChoice::Current),
+        ] {
+            let rect = edge(right, if tight { 91. } else { 108. }, 29.);
+            if control(ui,rect,label,true,doc.draft.chosen == Some(side))
+                .on_hover_text("Both branches added this file. Replace the draft with this version. Undo restores your edits.")
+                .clicked() {
+                doc.choose_addition(side);
+            }
+            right.max.x = rect.left() - 6.;
+        }
+    }
     let cy = r.center().y;
     text(
         &p,
         right.left(),
         cy,
         right.width(),
-        "Merged file",
+        if doc.input.base.is_none() {
+            "Both added"
+        } else {
+            "Merged file"
+        },
         bold(if tight { 13. } else { 15. }),
         INK,
     );

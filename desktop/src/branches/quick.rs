@@ -2,6 +2,16 @@
 use super::*;
 
 pub(crate) fn item(ui: &mut Ui, name: &str, label: &str, selected: bool) -> Response {
+    item_with_image(ui, name, label, selected, None)
+}
+
+pub(crate) fn item_with_image(
+    ui: &mut Ui,
+    name: &str,
+    label: &str,
+    selected: bool,
+    image: Option<TextureId>,
+) -> Response {
     let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::click());
     hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
     if hit.hovered() || hit.has_focus() {
@@ -9,7 +19,17 @@ pub(crate) fn item(ui: &mut Ui, name: &str, label: &str, selected: bool) -> Resp
             .rect_filled(r, 5, Color32::from_rgb(49, 68, 88));
     }
     let ink = if selected { TEAL } else { TEXT };
-    crate::icons::paint(ui, name, r.left_center() + vec2(19., 0.), 18., ink);
+    let center = r.left_center() + vec2(19., 0.);
+    if let Some(texture) = image {
+        ui.painter().image(
+            texture,
+            Rect::from_center_size(center, Vec2::splat(18.)),
+            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+            Color32::WHITE,
+        );
+    } else {
+        crate::icons::paint(ui, name, center, 18., ink);
+    }
     text(
         ui.painter(),
         r.left() + 37.,
@@ -80,7 +100,7 @@ impl Branches {
                                 .as_ref()
                                 .map_or_else(|| &repo.refs[i], |refs| refs[i]);
                             let checked = repo.branch.as_ref() == Some(&r.name);
-                            if item(ui, "Branch", r.short(), checked)
+                            if item(ui, "Local", r.short(), checked)
                                 .on_hover_text(&r.name)
                                 .clicked()
                             {

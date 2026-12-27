@@ -1,0 +1,842 @@
+//! Opt-in HTTPS connections. Only the provider ID, instance and login belong
+//! to the profile. Recheck the exact secret used for a transfer every time.
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+use serde_json::Value;
+use std::{
+    io::{self, Error, Result},
+    process::Command,
+};
+
+const GITHUB: &str = "https://github.com";
+const LIMIT: usize = 4 * 1024 * 1024;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Connection {
+    host: String,
+    login: String,
+    id: u64,
+}
+
+// Deliberately neither Debug, Clone nor serializable.
+pub(crate) struct Credential {
+    password: String,
+}
+
+/// A successful browser exchange. Dropping this value cancels the link
+/// without replacing the OS credential of a previously connected account.
+pub struct SignIn {
+    account: Connection,
+    credential: Credential,
+}
+
+impl SignIn {
+    pub fn save(self) -> Result<Connection> {
+        let Self {
+            account,
+            credential,
+        } = self;
+        manager(
+            &account.host,
+            &account.login,
+            &account.namespace(),
+            "store",
+            false,
+            Some(&credential.password),
+        )?;
+        // Some credential stores can accept the request but fail to persist
+        // it. Confirm the same secret is available before marking this login linked.
+        if account.stored()?.password != credential.password {
+            return Err(failed());
+        }
+        Ok(account)
+    }
+}
+
+fn failed() -> Error {
+    Error::other(
+        "Could not verify this login. Reconnect in Settings → Accounts. Check access to your profile and repositories.",
+    )
+}
+
+fn valid_part(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && !value.starts_with(['.', '-'])
+        && !value.ends_with('.')
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b"-_.".contains(&c))
+}
+
+fn valid_host(host: &str) -> bool {
+    let Some(rest) = host.strip_prefix("https://") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let authority = parts.next().unwrap();
+    let name = match authority.split_once(':') {
+        Some((name, port)) if port.parse::<u16>().is_ok_and(|p| p != 0) => name,
+        Some(_) => return false,
+        None => authority,
+    };
+    if matches!(name, "github.com" | "gitlab.com") && rest != name {
+        return false;
+    }
+    name == name.to_ascii_lowercase()
+        && name
+            .split('.')
+            .all(|part| valid_part(part) && !part.contains('_') && !part.ends_with('-'))
+        && parts.all(valid_part)
+}
+
+fn project(path: &str) -> bool {
+    path.contains('/') && path.split('/').all(valid_part)
+}
+
+fn hidden(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    for (name, _) in std::env::vars_os() {
+        let k = name.to_string_lossy().to_ascii_uppercase();
+        if k.starts_with("GIT_TRACE")
+            || k.starts_with("GCM_TRACE")
+            || matches!(
+                k.as_str(),
+                "GIT_CURL_VERBOSE"
+                    | "GIT_ASKPASS"
+                    | "SSH_ASKPASS"
+                    | "GIT_SSL_NO_VERIFY"
+                    | "SSLKEYLOGFILE"
+            )
+        {
+            command.env_remove(name);
+        }
+    }
+}
+
+#[cfg(test)]
+use tests::pipe;
+#[cfg(not(test))]
+fn pipe(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
+    use std::{
+        io::{Read, Write},
+        process::Stdio,
+    };
+    hidden(cmd);
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    if let Some(mut stdin) = child.stdin.take()
+        && stdin.write_all(input).is_err()
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(failed());
+    }
+    let mut bytes = Vec::new();
+    if child
+        .stdout
+        .take()
+        .unwrap()
+        .take(LIMIT as u64 + 4)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() > LIMIT + 3
+    {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(failed());
+    }
+    if !child.wait()?.success() {
+        return Err(failed());
+    }
+    Ok(bytes)
+}
+
+fn manager(
+    host: &str,
+    user: &str,
+    namespace: &str,
+    operation: &str,
+    interactive: bool,
+    password: Option<&str>,
+) -> Result<Vec<u8>> {
+    // Use a clean working directory so project-local config cannot influence
+    // interactive authorization or intercept a credential helper exchange.
+    let isolated = tempfile::tempdir()?;
+    let instance = &host["https://".len()..];
+    let (authority, prefix) = instance.split_once('/').unwrap_or((instance, ""));
+    let mut input = format!("protocol=https\nhost={authority}\nusername={user}\n");
+    if !prefix.is_empty() {
+        input.push_str(&format!("path={prefix}\n"));
+    }
+    if let Some(secret) = password {
+        input.push_str(&format!("password={secret}\n"));
+    }
+    input.push('\n');
+    let provider = if !interactive {
+        "generic"
+    } else if host == GITHUB {
+        "github"
+    } else {
+        "gitlab"
+    };
+    let mut cmd = crate::git::git(isolated.path());
+    cmd.current_dir(isolated.path())
+        .env("GIT_CEILING_DIRECTORIES", isolated.path().parent().unwrap())
+        .env("GCM_NAMESPACE", namespace)
+        .env("GCM_INTERACTIVE", if interactive { "1" } else { "0" })
+        .env("GCM_GUI_PROMPT", "1")
+        .env("GIT_TERMINAL_PROMPT", if interactive { "1" } else { "0" })
+        .env("GCM_PROVIDER", provider)
+        .env("GCM_GITHUB_AUTHMODES", "browser")
+        .env(
+            "GCM_GITLAB_AUTHMODES",
+            if prefix.is_empty() {
+                "browser,pat"
+            } else {
+                "pat"
+            },
+        )
+        .env_remove("GCM_TRACE_SECRETS")
+        .args(["credential-manager", operation]);
+    #[cfg(windows)]
+    cmd.env("GCM_CREDENTIAL_STORE", "wincredman");
+    #[cfg(target_os = "macos")]
+    cmd.env("GCM_CREDENTIAL_STORE", "keychain");
+    #[cfg(target_os = "linux")]
+    cmd.env("GCM_CREDENTIAL_STORE", "secretservice");
+    pipe(&mut cmd,input.as_bytes()).map_err(|_| if interactive {
+        Error::other("Sign-in was cancelled or failed. Check Git Credential Manager and the provider settings.")
+    } else {failed()})
+}
+
+impl Credential {
+    fn parse(raw: &[u8]) -> Result<Self> {
+        let response = std::str::from_utf8(raw).map_err(|_| failed())?;
+        let mut values = response
+            .lines()
+            .filter_map(|line| line.strip_prefix("password="));
+        let password = values.next().ok_or_else(failed)?;
+        if values.next().is_some()
+            || password.is_empty()
+            || password.len() > 3072
+            || !password.bytes().all(|b| b.is_ascii_graphic())
+        {
+            return Err(failed());
+        }
+        Ok(Self {
+            password: password.into(),
+        })
+    }
+
+    fn json(&self, url: &str) -> Result<Value> {
+        let header = format!("Authorization: Bearer {}\n", self.password);
+        let bytes = request(url, header.as_bytes())?;
+        serde_json::from_slice(&bytes).map_err(|_| failed())
+    }
+
+    /// Keep the password out of argv and repository config. Match only the
+    /// validated HTTPS endpoint. Disable fallback helpers and redirects.
+    pub(crate) fn configure(&self, cmd: &mut Command, source: &str, user: &str) {
+        hidden(cmd);
+        let key = "LUXOGIT_HTTPS_HEADER";
+        let value = STANDARD.encode(format!("{user}:{}", self.password));
+        cmd.env(key, format!("Authorization: Basic {value}"))
+            .args([
+                "-c",
+                "credential.helper=",
+                "-c",
+                "core.askPass=",
+                "-c",
+                "credential.interactive=false",
+                "-c",
+                "http.followRedirects=false",
+                "-c",
+                "http.sslVerify=true",
+                "-c",
+                "http.extraHeader=",
+            ])
+            .arg("-c")
+            .arg(format!("http.{source}.sslVerify=true"))
+            .arg("-c")
+            .arg(format!("http.{source}.followRedirects=false"))
+            .arg("-c")
+            .arg(format!("http.{source}.extraHeader="))
+            .arg(format!("--config-env=http.{source}.extraHeader={key}"));
+    }
+}
+
+fn request(url: &str, header: &[u8]) -> Result<Vec<u8>> {
+    let isolated = tempfile::tempdir()?;
+    let mut cmd = Command::new("curl");
+    cmd.current_dir(isolated.path());
+    cmd.args([
+        "--disable",
+        "--silent",
+        "--fail",
+        "--globoff",
+        "--proto",
+        "=https",
+        "--connect-timeout",
+        "8",
+        "--max-time",
+        "25",
+        "--max-filesize",
+        "4194304",
+        "--user-agent",
+        "LuXoGit",
+        "--write-out",
+        "%{http_code}",
+    ]);
+    if !header.is_empty() {
+        cmd.args(["--header", "@-"]);
+    }
+    // No --location. Never send credentials on redirects or asset requests.
+    let mut data = pipe(cmd.args(["--url", url]), header).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            Error::other("Install curl to use provider sign-in.")
+        } else {
+            failed()
+        }
+    })?;
+    if !data.ends_with(b"200") || data.len() > LIMIT + 3 {
+        return Err(failed());
+    }
+    data.truncate(data.len() - 3);
+    Ok(data)
+}
+
+fn identity(profile: &Value, github: bool, expected: &str) -> Result<u64> {
+    let field = if github { "login" } else { "username" };
+    if !profile[field]
+        .as_str()
+        .is_some_and(|s| s.eq_ignore_ascii_case(expected))
+    {
+        return Err(Error::other(
+            "The provider signed in a different user. Check the username and try again.",
+        ));
+    }
+    profile["id"]
+        .as_u64()
+        .filter(|id| *id != 0)
+        .ok_or_else(failed)
+}
+
+impl Connection {
+    pub fn from_profile(host: &str, login: &str, id: u64) -> Result<Self> {
+        if id == 0 || !valid_host(host) || !valid_part(login) {
+            return Err(failed());
+        }
+        Ok(Self {
+            host: host.into(),
+            login: login.into(),
+            id,
+        })
+    }
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+    pub fn login(&self) -> &str {
+        &self.login
+    }
+    fn namespace(&self) -> String {
+        format!("luxogit-{}-{}", URL_SAFE_NO_PAD.encode(&self.host), self.id)
+    }
+    fn api(&self, path: &str) -> String {
+        if self.host == GITHUB {
+            format!("https://api.github.com/{path}")
+        } else {
+            format!("{}/api/v4/{path}", self.host)
+        }
+    }
+
+    pub fn sign_in(host: &str, login: &str, previous: Option<u64>) -> Result<SignIn> {
+        let mut account = Self::from_profile(host, login, 1)?;
+        // A fresh exchange cannot accidentally reuse the active Git CLI user.
+        let temp = tempfile::tempdir()?;
+        let key = format!(
+            "luxogit-signin-{}",
+            temp.path().file_name().unwrap().to_string_lossy()
+        );
+        let credential = Credential::parse(&manager(host, login, &key, "get", true, None)?)?;
+        account.id = identity(
+            &credential.json(&account.api("user"))?,
+            host == GITHUB,
+            login,
+        )?;
+        if let Some(old) = previous
+            && old != account.id
+        {
+            return Err(Error::other(
+                "This username now belongs to a different account. Unlink the old account and review your checkouts.",
+            ));
+        }
+        Ok(SignIn {
+            account,
+            credential,
+        })
+    }
+
+    fn stored(&self) -> Result<Credential> {
+        Credential::parse(&manager(
+            &self.host,
+            &self.login,
+            &self.namespace(),
+            "get",
+            false,
+            None,
+        )?)
+    }
+
+    fn credentials(&self) -> Result<Credential> {
+        let secret = self.stored()?;
+        let id = identity(
+            &secret.json(&self.api("user"))?,
+            self.host == GITHUB,
+            &self.login,
+        )?;
+        if id != self.id {
+            return Err(failed());
+        }
+        Ok(secret)
+    }
+
+    fn path<'a>(&self, source: &'a str) -> Result<&'a str> {
+        // DNS names are case insensitive. Keep the installation prefix and
+        // namespace exact, including case, and require a complete path segment.
+        let (actual, rest) = source
+            .strip_prefix("https://")
+            .and_then(|s| s.split_once('/'))
+            .ok_or_else(failed)?;
+        let host = &self.host["https://".len()..];
+        let (expected, prefix) = host.split_once('/').unwrap_or((host, ""));
+        if !actual.eq_ignore_ascii_case(expected) {
+            return Err(failed());
+        }
+        let path = if prefix.is_empty() {
+            rest
+        } else {
+            rest.strip_prefix(prefix)
+                .and_then(|s| s.strip_prefix('/'))
+                .ok_or_else(failed)?
+        };
+        let path = path
+            .trim_end_matches('/')
+            .strip_suffix(".git")
+            .unwrap_or(path.trim_end_matches('/'));
+        if !project(path) || (self.host == GITHUB && path.matches('/').count() != 1) {
+            return Err(failed());
+        }
+        Ok(path)
+    }
+    pub fn matches(&self, source: &str, user: Option<&str>) -> bool {
+        user == Some(self.login.as_str()) && self.path(source).is_ok()
+    }
+    pub(crate) fn authorize(&self, source: &str, user: Option<&str>) -> Result<Credential> {
+        if !self.matches(source, user) {
+            return Err(failed());
+        }
+        self.credentials()
+    }
+}
+
+impl Connection {
+    /// Fetch at most 2,000 projects on demand. A late response is discarded
+    /// by the owning browser if the selected account or host changes.
+    pub fn projects(&self) -> Result<Vec<String>> {
+        let access = self.credentials()?;
+        let mut paths = Vec::new();
+        let (route, field) = if self.host == GITHUB {
+            ("user/repos?sort=updated", "full_name")
+        } else {
+            (
+                "projects?membership=true&simple=true",
+                "path_with_namespace",
+            )
+        };
+        for page in 1..=20 {
+            let response = access.json(&self.api(&format!("{route}&per_page=100&page={page}")))?;
+            let list = response.as_array().ok_or_else(failed)?;
+            for repo in list {
+                if let Some(path) = repo[field].as_str().filter(|p| project(p)) {
+                    paths.push(path.to_owned());
+                }
+            }
+            if list.len() < 100 {
+                break;
+            }
+        }
+        paths.sort_unstable();
+        paths.dedup();
+        Ok(paths)
+    }
+
+    /// Look up the actual namespace owner, independently of the signed-in
+    /// account. Download the image without any credentials.
+    pub fn owner_image(&self, source: &str) -> Result<(String, Vec<u8>)> {
+        let project = self.path(source)?;
+        let access = self.credentials()?;
+        let missing = || {
+            Error::other(
+                "No public owner picture was available. Choose an image from the remote menu instead.",
+            )
+        };
+        let (name, url) = if self.host == GITHUB {
+            let info = access.json(&self.api(&format!("repos/{project}")))?;
+            let owner = &info["owner"];
+            let name = owner["login"]
+                .as_str()
+                .filter(|v| valid_part(v))
+                .ok_or_else(missing)?;
+            if !project
+                .split('/')
+                .next()
+                .unwrap()
+                .eq_ignore_ascii_case(name)
+            {
+                return Err(missing());
+            }
+            let id = owner["id"].as_u64().ok_or_else(missing)?;
+            (
+                name.to_owned(),
+                format!("https://avatars.githubusercontent.com/u/{id}?s=80"),
+            )
+        } else {
+            let path = project.replace('/', "%2F");
+            let info = access.json(&self.api(&format!("projects/{path}")))?;
+            let namespace = &info["namespace"];
+            let name = namespace["full_path"].as_str().ok_or_else(missing)?;
+            if !project
+                .rsplit_once('/')
+                .unwrap()
+                .0
+                .eq_ignore_ascii_case(name)
+            {
+                return Err(missing());
+            }
+            let avatar = namespace["avatar_url"]
+                .as_str()
+                .or_else(|| info["owner"]["avatar_url"].as_str())
+                .ok_or_else(missing)?;
+            let url = if avatar.starts_with('/') {
+                format!("{}{}", self.host, avatar)
+            } else {
+                avatar.to_owned()
+            };
+            if !url.strip_prefix(&self.host).is_some_and(|s| {
+                s.starts_with("/uploads/")
+                    && !s.contains("..")
+                    && s.bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b"/_-.".contains(&c))
+            }) {
+                return Err(missing());
+            }
+            (name.to_owned(), url)
+        };
+        Ok((name, request(&url, b"").map_err(|_| missing())?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    use std::{cell::RefCell, collections::VecDeque};
+    type Reply = (&'static str, &'static str);
+    thread_local! {
+        static REPLIES: RefCell<VecDeque<Reply>> = const { RefCell::new(VecDeque::new()) };
+    }
+    fn expect(requests: &[Reply]) {
+        REPLIES.with_borrow_mut(|calls| {
+            assert!(calls.is_empty(), "expected more calls");
+            calls.extend(requests);
+        });
+    }
+
+    // These end-to-end account tests must never launch a real credential
+    // helper, access a keychain or contact a remote server.
+    pub(super) fn pipe(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
+        let (target, reply) =
+            REPLIES.with_borrow_mut(|calls| calls.pop_front().expect("unexpected request"));
+        let args = cmd
+            .get_args()
+            .map(|s| s.to_str().unwrap())
+            .collect::<Vec<_>>();
+        let input = std::str::from_utf8(input).unwrap();
+        assert!(!args.iter().any(|arg| arg.contains("only-for-tests")));
+        if cmd.get_program() == "curl" {
+            assert_eq!(args.last().copied(), Some(target));
+            assert!(!args.contains(&"--location"));
+            if target.starts_with("https://avatars.") || target.contains("/uploads/") {
+                assert!(input.is_empty());
+                assert!(!args.contains(&"--header"));
+            } else {
+                assert_eq!(input, "Authorization: Bearer only-for-tests\n");
+            }
+        } else {
+            assert_eq!(args[args.len() - 2], "credential-manager");
+            let env = |name: &str| {
+                cmd.get_envs()
+                    .find(|(k, _)| *k == name)
+                    .unwrap()
+                    .1
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_owned()
+            };
+            let provider = env("GCM_PROVIDER");
+            assert_eq!(format!("{provider} {}", args.last().unwrap()), target);
+            let fresh = provider != "generic";
+            assert_eq!(env("GCM_NAMESPACE").starts_with("luxogit-signin-"), fresh);
+            assert_eq!(env("GCM_INTERACTIVE"), if fresh { "1" } else { "0" });
+            assert_eq!(
+                input.contains("password=only-for-tests\n"),
+                target == "generic store"
+            );
+            assert!(input.contains("username=sam\n"));
+        }
+        Ok(reply.as_bytes().to_vec())
+    }
+
+    const SECRET: &str = "username=sam\npassword=only-for-tests\n\n";
+    const USER: Reply = (
+        "https://api.github.com/user",
+        r#"{"login":"sam","id":9}200"#,
+    );
+    const GET: Reply = ("generic get", SECRET);
+
+    #[test]
+    fn sign_in_projects_and_owner_use_the_bound_identity_and_public_image_request() {
+        expect(&[("github get", SECRET), USER, ("generic store", ""), GET]);
+        let account = Connection::sign_in(GITHUB, "sam", None)
+            .and_then(SignIn::save)
+            .unwrap();
+        assert_eq!(account.id(), 9);
+        expect(&[
+            GET,
+            USER,
+            (
+                "https://api.github.com/user/repos?sort=updated&per_page=100&page=1",
+                r#"[{"full_name":"studio/Folio"},{"full_name":"bad/../path"},{"full_name":"studio/Folio"}]200"#,
+            ),
+        ]);
+        assert_eq!(account.projects().unwrap(), ["studio/Folio"]);
+        expect(&[
+            GET,
+            USER,
+            (
+                "https://api.github.com/repos/studio/Folio",
+                r#"{"owner":{"login":"studio","id":77}}200"#,
+            ),
+            (
+                "https://avatars.githubusercontent.com/u/77?s=80",
+                "image200",
+            ),
+        ]);
+        assert_eq!(
+            account
+                .owner_image("https://github.com/studio/Folio.git")
+                .unwrap(),
+            ("studio".to_owned(), b"image".to_vec())
+        );
+        expect(&[]);
+    }
+
+    #[test]
+    fn cancelled_reconnect_never_overwrites_the_active_credential() {
+        expect(&[("github get", SECRET), USER]);
+        let pending = Connection::sign_in(GITHUB, "sam", Some(9)).unwrap();
+        drop(pending);
+        expect(&[]);
+    }
+
+    #[test]
+    fn refused_or_reassigned_accounts_stop_before_a_transfer() {
+        expect(&[("github get", SECRET), USER]);
+        assert!(Connection::sign_in(GITHUB, "sam", Some(6)).is_err());
+        let account = Connection::from_profile(GITHUB, "sam", 6).unwrap();
+        for response in [
+            USER.1,
+            "only-for-tests401",
+            r#"{"login":"someone","id":6}200"#,
+        ] {
+            expect(&[GET, (USER.0, response)]);
+            let err = account
+                .authorize("https://github.com/studio/Folio.git", Some("sam"))
+                .err()
+                .unwrap();
+            assert!(!err.to_string().contains("only-for-tests"));
+        }
+        expect(&[
+            ("github get", SECRET),
+            USER,
+            ("generic store", ""),
+            ("generic get", ""),
+        ]);
+        assert!(
+            Connection::sign_in(GITHUB, "sam", None)
+                .and_then(SignIn::save)
+                .is_err()
+        );
+        expect(&[]);
+    }
+
+    #[test]
+    fn self_hosted_gitlab_preserves_the_prefix_and_nested_namespace() {
+        let host = "https://team.example/work";
+        let user = (
+            "https://team.example/work/api/v4/user",
+            r#"{"username":"sam","id":9}200"#,
+        );
+        expect(&[("gitlab get", SECRET), user, ("generic store", ""), GET]);
+        let account = Connection::sign_in(host, "sam", None)
+            .and_then(SignIn::save)
+            .unwrap();
+        expect(&[
+            GET,
+            user,
+            (
+                "https://team.example/work/api/v4/projects?membership=true&simple=true&per_page=100&page=1",
+                r#"[{"path_with_namespace":"studio/team/Folio"}]200"#,
+            ),
+        ]);
+        assert_eq!(account.projects().unwrap(), ["studio/team/Folio"]);
+        expect(&[
+            GET,
+            user,
+            (
+                "https://team.example/work/api/v4/projects/studio%2Fteam%2FFolio",
+                r#"{"namespace":{"full_path":"studio/team","avatar_url":"/uploads/group.png"}}200"#,
+            ),
+            ("https://team.example/work/uploads/group.png", "image200"),
+        ]);
+        assert_eq!(
+            account
+                .owner_image("https://team.example/work/studio/team/Folio.git")
+                .unwrap()
+                .0,
+            "studio/team"
+        );
+        expect(&[]);
+    }
+
+    #[test]
+    fn exact_origin_and_project_are_required_for_a_connection() {
+        let connection =
+            Connection::from_profile("https://team.example:8443/work", "sam", 71).unwrap();
+        assert!(connection.matches(
+            "https://team.example:8443/work/team/nested/Notes.git",
+            Some("sam")
+        ));
+        assert!(!connection.matches(
+            "https://team.example:8443/work/team/Notes.git",
+            Some("other")
+        ));
+        for source in [
+            "https://team.example:8443/other/team/Notes.git",
+            "https://team.example:8443/workshop/a/b",
+            "https://team.example/work/x/y",
+            "https://team.example:8443/work/../x/y",
+            "https://team.example:8443/work/a%2Fb/c",
+            "ssh://team.example:8443/work/team/Notes.git",
+        ] {
+            assert!(!connection.matches(source, Some("sam")));
+        }
+        for host in [
+            "http://team.example",
+            "https://team.example/#",
+            "https://github.com/x",
+            "https://evil@example.org",
+            "https://team.example:0",
+            "https://team.example/../../",
+        ] {
+            assert!(Connection::from_profile(host, "sam", 71).is_err());
+        }
+        let other = Connection::from_profile("https://team.example:8443/work", "sam", 72).unwrap();
+        assert_ne!(other.namespace(), connection.namespace());
+        assert_eq!(
+            connection.api("user"),
+            "https://team.example:8443/work/api/v4/user"
+        );
+        assert_eq!(
+            Connection::from_profile(GITHUB, "sam", 71)
+                .unwrap()
+                .api("user"),
+            "https://api.github.com/user"
+        );
+    }
+
+    #[test]
+    fn provider_identity_is_required_and_refusals_do_not_echo_the_response() {
+        let response = json!({"login":"Alex","username":"other","id":123,"private":"never-echo"});
+        assert_eq!(identity(&response, true, "alex").unwrap(), 123);
+        assert!(identity(&response, false, "alex").is_err());
+        assert!(identity(&response, true, "sam").is_err());
+        assert!(identity(&json!({"login":"alex","id":0}), true, "alex").is_err());
+        assert!(
+            !identity(&response, false, "sam")
+                .unwrap_err()
+                .to_string()
+                .contains("never-echo")
+        );
+        for raw in [
+            "username=sam\n",
+            "password=\n",
+            "password=one\npassword=two\n",
+            "password=never-echo\rmore\n",
+        ] {
+            assert!(
+                !Credential::parse(raw.as_bytes())
+                    .err()
+                    .unwrap()
+                    .to_string()
+                    .contains("never-echo")
+            );
+        }
+    }
+
+    #[test]
+    fn git_receives_one_scoped_header_and_no_secret_in_arguments() {
+        // This only asks Git to read a config value. No transport is opened.
+        let dir = tempfile::tempdir().unwrap();
+        let credential =
+            Credential::parse(b"username=sam\r\npassword=fixture-not-a-token\r\n\r\n").unwrap();
+        let source = "https://git.example/work/a/b.git";
+        let value = STANDARD.encode("sam:fixture-not-a-token");
+        for (endpoint, matches) in [
+            (source, true),
+            ("https://git.example/work/a/b.git/info/refs", true),
+            ("https://git.example/work/a/b.git-other", false),
+            ("https://else.example/work/a/b.git", false),
+        ] {
+            let mut git = crate::git::git(dir.path());
+            credential.configure(&mut git, source, "sam");
+            for arg in git.get_args() {
+                assert!(!arg.to_string_lossy().contains(&value));
+                assert!(!arg.to_string_lossy().contains("fixture-not-a-token"));
+            }
+            let out = git
+                .args(["config", "--get-urlmatch", "http.extraheader", endpoint])
+                .output()
+                .unwrap();
+            assert!(out.status.success());
+            let header = String::from_utf8(out.stdout).unwrap();
+            if matches {
+                assert_eq!(header.trim(), format!("Authorization: Basic {value}"));
+            } else {
+                assert!(header.trim().is_empty());
+            }
+        }
+    }
+}

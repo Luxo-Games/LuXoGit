@@ -305,15 +305,20 @@ struct Index {
     work: tempfile::TempDir,
 }
 
+pub(crate) fn lock_index(root: &Path) -> Result<(PathBuf, tempfile::NamedTempFile)> {
+    let real = git_path(root, &["--path-format=absolute", "--git-path", "index"])?;
+    let parent = real.parent().ok_or_else(stale)?;
+    let lock = tempfile::Builder::new()
+        .prefix("index.lock")
+        .rand_bytes(0)
+        .tempfile_in(parent)
+        .map_err(|e| Error::other(format!("Could not lock the Git index. {e}")))?;
+    Ok((real, lock))
+}
+
 impl Index {
     fn new(root: &Path, guard: WriteGuard) -> Result<Self> {
-        let real = git_path(root, &["--path-format=absolute", "--git-path", "index"])?;
-        let parent = real.parent().ok_or_else(stale)?;
-        let lock = tempfile::Builder::new()
-            .prefix("index.lock")
-            .rand_bytes(0)
-            .tempfile_in(parent)
-            .map_err(|e| Error::other(format!("Could not lock the Git index. {e}")))?;
+        let (real, lock) = lock_index(root)?;
         let work = tempfile::tempdir()?;
         if real.try_exists()? {
             if !fs::symlink_metadata(&real)?.is_file() {
@@ -448,11 +453,14 @@ impl Repository {
     ) -> Result<()> {
         let path = &file.path;
         let root = &self.root;
-        if file.unmerged && !self.resolution_saved(path)? {
-            return Err(Error::other(
-                "Resolve and save this conflict before staging.",
-            ));
-        }
+        let saved =
+            if file.unmerged {
+                Some(self.resolution_state(path)?.ok_or_else(|| {
+                    Error::other("Resolve and save this conflict before staging.")
+                })?)
+            } else {
+                None
+            };
         if file.work_mode == "unsupported"
             || file.work_mode == "160000"
             || file.index.as_ref().is_some_and(|e| e.mode == "160000")
@@ -463,6 +471,23 @@ impl Repository {
         }
         if side == ChangeSide::Unstaged {
             check_attributes(root, path)?;
+        }
+        // A whole-file conflict choice is a pinned Git blob (or an explicit
+        // deletion). Never feed it through a filter or a partial patch.
+        if let Some(choice @ (crate::resolve::Saved::Blob(_) | crate::resolve::Saved::Deleted)) =
+            saved
+        {
+            if partial.is_some() || side != ChangeSide::Unstaged {
+                return Err(Error::other("Stage the whole saved result."));
+            }
+            let entry = match choice {
+                crate::resolve::Saved::Blob(id) => Some(Entry {
+                    mode: "100644".into(),
+                    id,
+                }),
+                _ => None,
+            };
+            return index.set(root, path, entry.as_ref());
         }
         if let Some((reviewed, selection)) = partial {
             let current = self.working_diff(changes, path, side)?;

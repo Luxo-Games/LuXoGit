@@ -1,5 +1,6 @@
-//! Public account names and project paths only. Login remains with Git and
-//! the provider CLI. A default for new clones never selects a push account.
+//! The profile stores public names, account IDs and project paths only.
+//! A default for new clones never selects a push account.
+use luxogit_core::hosting::Connection;
 mod browser;
 pub(super) mod sheet;
 use crate::{App, theme::*};
@@ -17,7 +18,11 @@ const GITLAB: &str = "https://gitlab.com";
 #[derive(Default, Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Accounts {
     hosts: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    connected: BTreeMap<String, u64>,
     checkouts: BTreeMap<PathBuf, BTreeMap<String, String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    approved: BTreeMap<PathBuf, BTreeMap<String, String>>,
     projects: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -80,6 +85,20 @@ fn project_name(path: &str) -> bool {
 }
 
 impl Accounts {
+    fn identity(&self, host: &str, user: &str) -> Option<Connection> {
+        let id = self.connected.get(&format!("{host}@{user}"))?;
+        self.hosts
+            .get(host)?
+            .iter()
+            .any(|u| u == user)
+            .then_some(())?;
+        Connection::from_profile(host, user, *id).ok()
+    }
+    pub fn connection(&self, url: &str, user: Option<&str>) -> Option<Connection> {
+        url.strip_prefix("https://")?;
+        self.identity(&self.host_for(url)?, user?)
+    }
+
     fn host_for(&self, remote: &str) -> Option<String> {
         let (root, url) = endpoint(remote)?;
         self.hosts
@@ -109,12 +128,16 @@ impl Accounts {
         if let Some(users) = self.hosts.get_mut(host) {
             users.retain(|u| u != user);
         }
-        for accounts in self.checkouts.values_mut() {
+        for (root, accounts) in &mut self.checkouts {
             if accounts.get(host).is_some_and(|u| u == user) {
                 accounts.remove(host);
+                if let Some(destinations) = self.approved.get_mut(root) {
+                    destinations.remove(host);
+                }
             }
         }
         self.projects.remove(&format!("{host}@{user}"));
+        self.connected.remove(&format!("{host}@{user}"));
     }
     pub fn selection(&self, root: &Path, remote: &str) -> (Option<String>, bool) {
         let Some(host) = self.host_for(remote) else {
@@ -126,6 +149,19 @@ impl Accounts {
             .get(root)
             .and_then(|a| a.get(&host))
             .filter(|u| self.hosts.get(&host).is_some_and(|list| list.contains(u)));
+        // A different project can have exactly the same origin/main label.
+        // Require an explicit selection again before allowing connected HTTPS.
+        if remote.starts_with("https://")
+            && user.is_some_and(|u| self.identity(&host, u).is_some())
+            && self
+                .approved
+                .get(root)
+                .and_then(|map| map.get(&host))
+                .map(String::as_str)
+                != Some(remote)
+        {
+            return (None, true);
+        }
         (user.cloned(), known)
     }
     pub fn assign(&mut self, root: &Path, remote: &str, user: &str) {
@@ -138,6 +174,14 @@ impl Accounts {
             .is_some_and(|users| users.iter().any(|u| u == user))
         {
             return;
+        }
+        if remote.starts_with("https://") {
+            self.approved
+                .entry(root.into())
+                .or_default()
+                .insert(host.clone(), remote.into());
+        } else if let Some(destinations) = self.approved.get_mut(root) {
+            destinations.remove(&host);
         }
         self.checkouts
             .entry(root.into())
@@ -243,6 +287,8 @@ struct Add {
     user: String,
     repository: bool,
     error: String,
+    signing_in: Option<crate::Job<luxogit_core::hosting::SignIn>>,
+    saving: Option<crate::Job<Connection>>,
 }
 
 enum AddReply {
@@ -266,6 +312,59 @@ impl Add {
     }
 
     fn show(&mut self, ui: &mut Ui, store: &mut Accounts) -> AddReply {
+        if let Some(job) = &self.signing_in
+            && let Some(result) = job.poll()
+        {
+            self.signing_in = None;
+            match result {
+                Ok(pending) => {
+                    self.saving = Some(crate::Job::spawn(ui.ctx(), move || pending.save()))
+                }
+                Err(error) => self.error = error.to_string(),
+            }
+        }
+        if self.signing_in.is_some() || self.saving.is_some() {
+            let host = match self.provider {
+                0 => GITHUB.into(),
+                1 => GITLAB.into(),
+                _ => self.custom.clone(),
+            };
+            let host = instance(&host).unwrap_or_default();
+            if let Some(result) = self.saving.as_ref().and_then(crate::Job::poll) {
+                self.saving = None;
+                match result {
+                    Ok(account) => {
+                        let user = account.login().to_owned();
+                        store.add(&host, &user);
+                        store
+                            .connected
+                            .insert(format!("{host}@{user}"), account.id());
+                        return AddReply::Added(host, user);
+                    }
+                    Err(e) => self.error = e.to_string(),
+                }
+            } else if self.saving.is_some() {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Saving connected account…");
+                });
+                return AddReply::Wait;
+            } else {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Waiting for sign-in…");
+                });
+                sheet::path(ui, &host);
+                sheet::note(
+                    ui,
+                    "Complete sign-in in your browser or Git Credential Manager. Closing this page discards this sign-in result.",
+                );
+                if ui.button("Cancel").clicked() {
+                    return AddReply::Cancel;
+                }
+                return AddReply::Wait;
+            }
+        }
         sheet::heading(ui, "Account details");
         ui.colored_label(MUTED, "Provider");
         let host = ui
@@ -285,15 +384,68 @@ impl Add {
         if sheet::input(ui, &mut self.user, "alex").changed() {
             self.error.clear();
         }
+        let name = self.user.trim().trim_start_matches('@');
+        let existing = host.as_ref().and_then(|h| {
+            store
+                .hosts
+                .get(h)?
+                .iter()
+                .find(|u| u.eq_ignore_ascii_case(name))
+        });
+        let name = existing.map_or(name, String::as_str);
+        let previous = host
+            .as_ref()
+            .and_then(|h| store.identity(h, name))
+            .map(|c| c.id());
+        let can_sign = host.is_some() && valid(name);
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    can_sign,
+                    Button::new(
+                        RichText::new(if previous.is_some() {
+                            "Reconnect…"
+                        } else {
+                            "Sign in…"
+                        })
+                        .color(TEAL),
+                    ),
+                )
+                .clicked()
+                && let Some(host) = host.clone()
+            {
+                let login = name.to_owned();
+                self.error.clear();
+                self.signing_in = Some(crate::Job::spawn(ui.ctx(), move || {
+                    Connection::sign_in(&host, &login, previous)
+                }));
+            }
+            ui.label(
+                RichText::new("via Git Credential Manager")
+                    .color(MUTED)
+                    .size(12.),
+            );
+        });
+        if self.provider == 2 {
+            sheet::note(
+                ui,
+                "Use an instance with browser sign-in configured, or choose a token in Credential Manager with profile, API and repository access.",
+            );
+        }
         sheet::note(
             ui,
-            "This saves the expected username on this computer. Git uses its existing credentials or SSH key. Never enter a password or token.",
+            "Sign in to verify HTTPS transfers and browse projects. Add account saves only an expected username. Enter credentials only in the provider or Credential Manager window.",
         );
         if !self.error.is_empty() {
             ui.colored_label(AMBER, &self.error);
         }
         let name = self.user.trim().trim_start_matches('@');
-        match sheet::footer(ui, "Add account", host.is_some() && !name.is_empty(), true) {
+        match sheet::footer(
+            ui,
+            "Add account",
+            host.is_some() && !name.is_empty() && existing.is_none(),
+            true,
+        ) {
             Reply::Accept => {
                 let Some(host) = host else {
                     return AddReply::Wait;
@@ -334,6 +486,16 @@ pub struct Picker {
     remove: Option<(String, String)>,
     clone_host: Option<String>,
     added: Option<(String, String)>,
+    picture: Option<Picture>,
+    picture_status: String,
+}
+
+struct Picture {
+    account: Connection,
+    source: String,
+    root: PathBuf,
+    remote: String,
+    job: Option<crate::Job<(String, Vec<u8>)>>,
 }
 
 fn badge(ui: &mut Ui, user: &str, index: usize) {
@@ -413,6 +575,21 @@ impl Picker {
                             {
                                 self.remove = Some((host.clone(), user.clone()));
                             }
+                            let verified = store.connected.contains_key(&format!("{host}@{user}"));
+                            if sheet::action(
+                                ui,
+                                if verified {
+                                    "Reconnect…"
+                                } else {
+                                    "Sign in…"
+                                },
+                            )
+                            .clicked()
+                            {
+                                let mut add = Add::new(&host, false);
+                                add.user = user.clone();
+                                self.add = Some(add);
+                            }
                             if i == 0 {
                                 ui.label(RichText::new("Default").size(12.0).color(TEAL));
                             } else if ui
@@ -427,6 +604,11 @@ impl Picker {
                             }
                             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                 let label = format!("@{user}");
+                                if verified {
+                                    ui.colored_label(TEAL, "✓").on_hover_text(
+                                        "Connected · HTTPS identity rechecked before each transfer",
+                                    );
+                                }
                                 ui.add(
                                     Label::new(RichText::new(&label).font(bold(13.0))).truncate(),
                                 )
@@ -444,7 +626,7 @@ impl Picker {
         ui.add_space(7.0);
         sheet::note(
             ui,
-            "Each host has its own default for new clones. Git handles sign-in on this computer.",
+            "Each host has its own default for new clones. A check marks accounts connected through Git Credential Manager.",
         );
         sheet::footer(
             ui,
@@ -514,18 +696,86 @@ impl Picker {
             ui,
             "This choice applies to Push and Commit & Push here. Your commit author and the default for new clones stay the same.",
         );
-        sheet::note(
-            ui,
-            if url.starts_with("https://") {
-                "Git supplies the credentials. Verify the expected login when you push."
-            } else {
-                "The account is the expected identity. Your SSH key determines the actual login."
-            },
-        );
+        let connected = store.connection(url, Some(selected));
+        let invalid = connected
+            .as_ref()
+            .is_some_and(|c| !c.matches(url, Some(selected)));
+        if invalid {
+            self.picture = None;
+            self.picture_status.clear();
+            ui.colored_label(AMBER,"The HTTPS address does not match this account’s instance and project format. Check the remote URL.");
+        } else if let Some(connection) = connected {
+            let remote = session.sync.account_remote_name().unwrap_or("origin");
+            sheet::note(
+                ui,
+                "Connected. LuXoGit will verify this login again before each HTTPS transfer.",
+            );
+            if self.picture.as_ref().is_some_and(|p| {
+                p.source != url || p.remote != remote || p.account != connection || p.root != *root
+            }) {
+                self.picture = None;
+                self.picture_status.clear();
+            }
+            if let Some(picture) = &mut self.picture
+                && let Some(result) = picture.job.as_ref().and_then(crate::Job::poll)
+            {
+                self.picture_status = match result {
+                    Ok((owner, bytes)) => match crate::history::owners::import(
+                        ui.ctx(),
+                        root,
+                        remote,
+                        url,
+                        &owner,
+                        bytes,
+                    ) {
+                        Ok(()) => format!("Owner · {owner}"),
+                        Err(e) => e,
+                    },
+                    Err(error) => error.to_string(),
+                };
+                picture.job = None;
+            }
+            ui.horizontal_wrapped(|ui| {
+                if self.picture.as_ref().is_some_and(|p| p.job.is_some()) {
+                    ui.spinner();
+                    ui.label("Looking up repository owner…");
+                } else if sheet::action(ui, "Load owner picture")
+                    .on_hover_text("Check the project owner and download its public image")
+                    .clicked()
+                {
+                    let endpoint = url.to_owned();
+                    let login = connection.clone();
+                    self.picture_status.clear();
+                    self.picture = Some(Picture {
+                        account: connection,
+                        source: url.to_owned(),
+                        root: root.clone(),
+                        remote: remote.into(),
+                        job: Some(crate::Job::spawn(ui.ctx(), move || {
+                            login.owner_image(&endpoint)
+                        })),
+                    });
+                }
+                if !self.picture_status.is_empty() {
+                    ui.colored_label(MUTED, &self.picture_status);
+                }
+            });
+        } else {
+            self.picture = None;
+            self.picture_status.clear();
+            sheet::note(
+                ui,
+                if url.starts_with("https://") {
+                    "Git supplies the credentials. Verify the expected login when you push."
+                } else {
+                    "The account is the expected identity. Your SSH key determines the actual login."
+                },
+            );
+        }
         if users.is_empty() {
             return sheet::footer(ui, "Close", true, false) == Reply::Accept;
         }
-        match sheet::footer(ui, "Save account", !selected.is_empty(), true) {
+        match sheet::footer(ui, "Save account", !selected.is_empty() && !invalid, true) {
             Reply::Accept => {
                 store.assign(root, url, selected);
                 true
@@ -616,7 +866,7 @@ impl App {
                     sheet::path(ui, host);
                     sheet::note(
                         ui,
-                        "This removes the saved account and its project list from LuXoGit. Your local repositories, remotes and Git credentials stay in place.",
+                        "This removes the account and project list from LuXoGit. Repositories, remotes and credentials in the operating system stay in place. Revoke access separately on the provider.",
                     );
                     match sheet::footer(ui, "Unlink", true, true) {
                         Reply::Accept => {
@@ -700,6 +950,8 @@ impl App {
         );
         if dismissed || done {
             picker.open = false;
+            picker.add = None;
+            picker.picture = None;
             if picker.clone_host.is_some() {
                 self.clone.resume(picker.added.take(), default.as_deref());
             }
@@ -713,6 +965,61 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stable_provider_ids_are_bound_to_instances_and_clear_on_unlink() {
+        let mut store = Accounts::default();
+        let host = "https://git.example:8443/work";
+        let url = "https://git.example:8443/work/engineering/tools/Compass.git";
+        let dir = Path::new("one");
+        assert!(store.add(host, "alex"));
+        store.assign(dir, url, "alex");
+        assert!(store.connection(url, Some("alex")).is_none());
+        store.connected.insert(format!("{host}@alex"), 79);
+        let write = serde_json::to_string(&store).unwrap();
+        assert!(!write.contains("password"));
+        let mut store: Accounts = serde_json::from_str(&write).unwrap();
+        let account = store.connection(url, Some("alex")).unwrap();
+        assert_eq!(account.id(), 79);
+        assert!(account.matches(
+            "https://Git.Example:8443/work/engineering/tools/Compass.git",
+            Some("alex")
+        ));
+        assert!(!account.matches(
+            "https://git.example:8443/WORK/engineering/tools/Compass.git",
+            Some("alex")
+        ));
+        assert_eq!(store.selection(dir, url), (Some("alex".into()), true));
+        let other = "https://git.example:8443/work/another/Compass.git";
+        assert_eq!(store.selection(dir, other), (None, true));
+        store.assign(dir, other, "alex");
+        assert_eq!(store.selection(dir, url), (None, true));
+        assert_eq!(store.selection(dir, other), (Some("alex".into()), true));
+        assert!(account.matches(url, Some("alex")));
+        assert!(
+            store
+                .connection(
+                    "https://git.example:8443/other/engineering/Compass",
+                    Some("alex")
+                )
+                .is_none()
+        );
+        assert!(
+            store
+                .connection(
+                    "ssh://git@git.example:8443/work/engineering/Compass",
+                    Some("alex")
+                )
+                .is_none()
+        );
+        assert!(store.connection(url, Some("sam")).is_none());
+        assert!(store.connection(url, None).is_none());
+        store.unlink(host, "alex");
+        assert!(store.connection(url, Some("alex")).is_none());
+        assert_eq!(store.selection(dir, url), (None, true));
+        assert!(store.projects.is_empty() && store.connected.is_empty());
+    }
+
     #[test]
     fn exact_instance_and_checkout_control_identity() {
         let mut accounts = Accounts::default();

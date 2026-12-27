@@ -207,6 +207,17 @@ pub fn clone_repository(
     username: Option<&str>,
     progress: &Progress,
 ) -> Result<PathBuf> {
+    clone_with_connection(source, parent, name, username, progress, None)
+}
+
+pub fn clone_with_connection(
+    source: &str,
+    parent: &Path,
+    name: &str,
+    username: Option<&str>,
+    progress: &Progress,
+    connection: Option<&crate::hosting::Connection>,
+) -> Result<PathBuf> {
     let (protocol, _) = source_parts(source)?;
     let target = destination(parent, name)?;
     progress.check()?;
@@ -267,6 +278,11 @@ pub fn clone_repository(
         command
             .arg("-c")
             .arg(format!("credential.username={username}"));
+    }
+    if let Some(account) = connection {
+        let secret = account.authorize(source, username)?;
+        progress.check()?;
+        secret.configure(&mut command, source, account.login());
     }
     progress.phase.store(1, Ordering::Relaxed);
     command

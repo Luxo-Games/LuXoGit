@@ -144,6 +144,10 @@ impl Columns {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    pub zoom: u16,
+    pub high_contrast: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub owner_images: crate::history::owners::Images,
     pub always_preview_merges: bool,
     pub accounts: crate::accounts::Accounts,
     pub clone_parent: Option<PathBuf>,
@@ -158,6 +162,9 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
+            zoom: 100,
+            high_contrast: false,
+            owner_images: Default::default(),
             always_preview_merges: false,
             accounts: Default::default(),
             clone_parent: None,
@@ -187,6 +194,9 @@ impl Profile {
         };
         let mut profile: Self = serde_json::from_slice(&data)?;
         profile.columns.normalize();
+        if !(80..=200).contains(&profile.zoom) {
+            profile.zoom = 100;
+        }
         if !(20.0..=56.0).contains(&profile.row) {
             profile.row = 24.0;
         }
@@ -227,6 +237,8 @@ mod tests {
         p.curve = Curve::Bezier;
         p.lane = 48.0;
         p.row = 32.0;
+        p.high_contrast = true;
+        p.zoom = 125;
         p.save(&file).unwrap();
         assert_eq!(Profile::load(&file).unwrap(), p);
         p.columns = Columns::default();
@@ -234,10 +246,12 @@ mod tests {
         assert_eq!(Profile::load(&file).unwrap(), p);
         fs::write(
             &file,
-            r#"{"curve":"bad","lane":50,"columns":{"dates":{"pattern":"zz","days":0}}}"#,
+            r#"{"zoom":900,"curve":"bad","lane":50,"columns":{"dates":{"pattern":"zz","days":0}}}"#,
         )
         .unwrap();
         let loaded = Profile::load(&file).unwrap();
+        assert_eq!(loaded.zoom, 100);
+        assert!(!loaded.high_contrast);
         assert_eq!(loaded.lane, 50.0);
         assert_eq!(loaded.curve, Curve::Rounded);
         assert_eq!(loaded.columns.dates, Dates::default());

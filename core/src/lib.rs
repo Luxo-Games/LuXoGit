@@ -5,6 +5,7 @@ mod checkout;
 mod forward;
 mod git;
 pub mod graph;
+pub mod hosting;
 mod inspect;
 mod replay;
 mod resolve;
@@ -13,7 +14,7 @@ mod transplant;
 pub use transplant::{Transplant, TransplantPlan};
 mod review;
 pub use replay::{RebaseAction, ReplayState};
-pub use resolve::Resolution;
+pub use resolve::{ConflictChoice, FileConflict, Resolution};
 
 pub use changes::*;
 pub use checkout::{Checkout, WorktreeInUse};

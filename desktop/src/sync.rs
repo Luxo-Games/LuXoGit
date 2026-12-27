@@ -11,6 +11,7 @@ use crate::{
 use eframe::egui::*;
 use luxogit_core::{
     Repository, Revision,
+    hosting::Connection,
     sync::{Destination, Remote, Routes},
 };
 use std::{io, sync::Arc, time::Duration};
@@ -57,6 +58,7 @@ pub struct SyncView {
     selected: String,
     branch: String,
     account: Option<String>,
+    connection: Option<Connection>,
     required: bool,
     picker: bool,
     dialog: Option<Dialog>,
@@ -83,6 +85,7 @@ impl SyncView {
             selected: String::new(),
             branch: String::new(),
             account: None,
+            connection: None,
             required: false,
             picker: false,
             dialog: None,
@@ -130,7 +133,7 @@ impl SyncView {
                 saved.branch(),
                 self.account.clone(),
             )
-            && &route == saved
+            && &route.with_connection(self.connection.as_ref()) == saved
         {
             self.commit = self.restore.take();
         }
@@ -152,13 +155,23 @@ impl SyncView {
         self.remote()?.host()
     }
 
+    pub fn remote_endpoint(&self, name: &str) -> Option<&str> {
+        Some(self.routes.as_ref()?.remote(name)?.endpoint())
+    }
+
     pub fn account_endpoint(&self) -> Option<&str> {
         Some(self.remote()?.endpoint())
     }
 
-    pub fn set_account(&mut self, account: Option<String>, required: bool) {
+    pub fn set_account(
+        &mut self,
+        account: Option<String>,
+        required: bool,
+        connection: Option<Connection>,
+    ) {
         let account = account.map(|s| s.trim_start_matches('@').to_owned());
-        if self.account != account || self.required != required {
+        if self.account != account || self.required != required || self.connection != connection {
+            self.connection = connection;
             self.commit = None;
             self.queued = None;
             self.account = account;
@@ -205,6 +218,7 @@ impl SyncView {
         routes
             .destination(&self.repo, name, branch, self.account.clone())
             .ok()
+            .map(|route| route.with_connection(self.connection.as_ref()))
     }
 
     pub fn commit_option(&self) -> String {
@@ -271,6 +285,7 @@ impl SyncView {
             self.commit = None;
             self.restore = None;
             self.account = None;
+            self.connection = None;
             self.required = false;
         }
         self.branch = upstream
@@ -304,7 +319,12 @@ impl SyncView {
             .map(|d| format!("{}/{}", d.remote().name, d.branch()))
             .unwrap_or_default();
         let measured = measure(&destination, 12.).ceil();
-        let fits = !destination.is_empty() && measured <= limit;
+        let fits = !destination.is_empty()
+            && measured <= limit
+            && self
+                .account
+                .as_ref()
+                .is_none_or(|name| measure(&format!("@{name}"), 12.) <= 84.);
         let push_width = if inline {
             82. + measured.min(limit)
         } else {
@@ -366,6 +386,7 @@ impl SyncView {
                         routes,
                         &routes.remotes[0].name,
                         None,
+                        None,
                         Next::Receipt,
                     ));
                 } else {
@@ -400,6 +421,7 @@ impl SyncView {
                     self.queued = Some(Command::fetch(
                         routes,
                         remote,
+                        None,
                         None,
                         Next::Pull(format!("refs/remotes/{remote}/{branch}")),
                     ));
@@ -472,7 +494,7 @@ impl SyncView {
                     self.picker = true;
                 } else if fits
                     && let Some(route) = route
-                    && route.remote().host().is_none()
+                    && (route.remote().host().is_none() || route.connected())
                     && route.known_branch()
                 {
                     self.queued = Some(Command::push(route));
@@ -511,18 +533,25 @@ enum Next {
 }
 
 enum Task {
-    Fetch(Routes, String, Option<String>, Next),
+    Fetch(Routes, String, Option<String>, Option<Connection>, Next),
     Push(Destination, String),
 }
 
 pub struct Command(Box<Task>);
 
 impl Command {
-    fn fetch(routes: &Routes, remote: &str, account: Option<String>, next: Next) -> Self {
+    fn fetch(
+        routes: &Routes,
+        remote: &str,
+        account: Option<String>,
+        connection: Option<Connection>,
+        next: Next,
+    ) -> Self {
         Self(Box::new(Task::Fetch(
             routes.clone(),
             remote.to_owned(),
             account,
+            connection,
             next,
         )))
     }
@@ -532,18 +561,24 @@ impl Command {
     pub fn label(&self) -> String {
         match self.0.as_ref() {
             Task::Push(route, _) => format!("Pushing {}…", route.label()),
-            Task::Fetch(_, name, _, _) => format!("Fetching {name}…"),
+            Task::Fetch(_, name, _, _, _) => format!("Fetching {name}…"),
         }
     }
 
     pub fn perform(&mut self, repo: &Repository) -> io::Result<()> {
         match self.0.as_mut() {
-            Task::Fetch(routes, name, account, next) => {
+            Task::Fetch(routes, name, account, connection, next) => {
                 let tracking = match next {
                     Next::Receipt => None,
                     Next::Pull(reference) | Next::Compare(reference) => Some(reference.as_str()),
                 };
-                routes.fetch_as(repo, name, account.as_deref(), tracking)
+                routes.fetch_with(
+                    repo,
+                    name,
+                    account.as_deref(),
+                    tracking,
+                    connection.as_ref(),
+                )
             }
             Task::Push(route, message) => route.push(repo).map(|result| *message = result),
         }
@@ -556,7 +591,7 @@ impl Command {
             }
             (_, Err(error)) => session.warning = Some(error.to_string()),
             (Task::Push(_, message), Ok(())) => session.branches.receipt = Some(message),
-            (Task::Fetch(routes, name, _, next), Ok(())) => match next {
+            (Task::Fetch(routes, name, _, _, next), Ok(())) => match next {
                 Next::Receipt => {
                     session.branches.receipt =
                         Some(format!("Fetched {name} · Local files unchanged"))
@@ -646,6 +681,7 @@ impl SyncView {
                 self.commit = None;
                 self.restore = None;
                 self.account = None;
+                self.connection = None;
                 self.required = false;
                 ui.ctx().request_repaint();
                 return false;
@@ -659,10 +695,13 @@ impl SyncView {
         endpoint(ui, remote);
         if remote.host().is_some() {
             ui.horizontal_wrapped(|ui| {
-                let account = self
-                    .account
-                    .as_ref()
-                    .map(|name| format!("Expected @{name}"));
+                let account = self.account.as_ref().map(|name| {
+                    if self.connection.is_some() {
+                        format!("Connected @{name}")
+                    } else {
+                        format!("Expected @{name}")
+                    }
+                });
                 ui.label(
                     RichText::new(account.as_deref().unwrap_or("Identity unknown"))
                         .font(bold(13.))
@@ -677,7 +716,11 @@ impl SyncView {
             }
             sheet::note(
                 ui,
-                "Git uses the credentials or SSH key available on this computer. Verify the login before continuing.",
+                if self.connection.is_some() {
+                    "LuXoGit will recheck the account ID and use the same sign-in for this HTTPS transfer."
+                } else {
+                    "Git uses the credentials or SSH key available on this computer. Verify the login before continuing."
+                },
             );
             if self.missing_account() {
                 ui.colored_label(
@@ -694,7 +737,7 @@ impl SyncView {
                 &self.branch,
                 self.account.clone(),
             ) {
-                Ok(route) => route,
+                Ok(route) => route.with_connection(self.connection.as_ref()),
                 Err(error) => {
                     ui.colored_label(AMBER, error.to_string());
                     return false;
@@ -751,6 +794,7 @@ impl SyncView {
                     routes,
                     &self.selected,
                     self.account.clone(),
+                    self.connection.clone(),
                     next,
                 ));
                 return true;
@@ -953,6 +997,7 @@ pub fn dialogs(ctx: &Context, session: &mut Session, always_preview: bool) -> Op
                         routes,
                         &route.remote().name,
                         sync.account.clone(),
+                        sync.connection.clone(),
                         Next::Compare(tracking),
                     ));
                     done = true;
@@ -986,6 +1031,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn connected_https_requires_exact_account_and_visible_route_before_direct_push() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let run = |args: &[&str]| {
+            assert!(
+                crate::tests::git(dir.path())
+                    .args(args)
+                    .output()
+                    .unwrap()
+                    .status
+                    .success()
+            )
+        };
+        run(&[
+            "remote",
+            "add",
+            "origin",
+            "https://git.example/team/notes.git",
+        ]);
+        run(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        run(&["branch", "--set-upstream-to=origin/main", "main"]);
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut tab = Session::open(dir.path().into()).unwrap();
+        let start = std::time::Instant::now();
+        while tab.sync.job.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            tab.sync.poll(&ctx);
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        let login = |user: &str| Connection::from_profile("https://git.example", user, 35).unwrap();
+        let fit = |sync: &SyncView| {
+            let mut answer = false;
+            let _ = ctx.run(RawInput::default(), |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    let tools = sync.measure_toolbar(ui);
+                    answer = tools.fits
+                        && tools
+                            .route
+                            .as_ref()
+                            .is_some_and(|route| route.known_branch() && route.connected());
+                });
+            });
+            answer
+        };
+        tab.sync.set_account(Some("alex".into()), true, None);
+        assert!(!fit(&tab.sync));
+        tab.sync
+            .set_account(Some("alex".into()), true, Some(login("alex")));
+        assert!(fit(&tab.sync));
+        tab.sync.commit = tab.sync.tracked();
+        assert!(tab.sync.commit_route().unwrap().connected());
+        tab.sync
+            .set_account(Some("sam".into()), true, Some(login("alex")));
+        assert!(!fit(&tab.sync));
+        assert!(tab.sync.commit_route().is_none());
+        let long = "sam-way-too-long-for-the-toolbar";
+        tab.sync
+            .set_account(Some(long.into()), true, Some(login(long)));
+        assert!(!fit(&tab.sync));
+        tab.sync.set_account(None, true, None);
+        assert!(tab.sync.missing_account() && tab.sync.queued.is_none());
+    }
+
+    #[test]
     fn push_review_exposes_the_route_and_requires_a_known_hosts_account_before_queuing() {
         let dir = tempfile::tempdir().unwrap();
         crate::tests::fixture(dir.path());
@@ -1008,7 +1118,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         tab.sync.review(Purpose::Push);
-        tab.sync.set_account(None, true);
+        tab.sync.set_account(None, true, None);
         // No operation worker runs here. Reading a route and cancelling must
         // never even queue a transfer.
         let frame = |session: &mut Session, events| {
@@ -1033,7 +1143,7 @@ mod tests {
         assert!(labels.iter().any(|s| s == url), "{labels:?}");
         assert!(labels.iter().any(|s| s == "Choose account…"));
         assert!(!labels.iter().any(|s| s == "Push"));
-        tab.sync.set_account(Some("alex".into()), true);
+        tab.sync.set_account(Some("alex".into()), true, None);
         frame(&mut tab, vec![]);
         let labels = frame(&mut tab, vec![]);
         for expected in ["Expected @alex", "main → origin/main", "Push"] {
@@ -1087,9 +1197,9 @@ mod tests {
         tab.sync.choose_commit_push();
         assert!(tab.sync.commit_label().contains("main → origin/trunk"));
         assert!(tab.sync.queued.is_none());
-        tab.sync.set_account(Some("alex".into()), true);
+        tab.sync.set_account(Some("alex".into()), true, None);
         assert_eq!(tab.sync.commit_label(), "Commit");
-        tab.sync.set_account(None, true);
+        tab.sync.set_account(None, true, None);
         tab.sync.choose_commit_push();
         assert!(tab.sync.take_account_request());
         assert!(tab.sync.queued.is_none());

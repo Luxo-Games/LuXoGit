@@ -19,6 +19,8 @@ pub const AMBER: Color32 = Color32::from_rgb(244, 191, 107);
 pub const CORAL: Color32 = Color32::from_rgb(255, 139, 138);
 
 pub fn setup(ctx: &Context) {
+    ctx.options_mut(|options| options.zoom_with_keyboard = false);
+    ctx.add_plugin(Accessibility::default());
     #[cfg(windows)]
     {
         use windows::Win32::UI::{
@@ -110,6 +112,135 @@ pub fn setup(ctx: &Context) {
         }
     }
     ctx.set_fonts(fonts);
+}
+
+/// A held key must not keep toggling a setting or popup. Match modifiers
+/// exactly so AltGr combinations can still reach the editor.
+pub(crate) fn toggle_shortcut(input: &mut InputState, modifiers: Modifiers, key: Key) -> bool {
+    let mut toggle = false;
+    input.events.retain(|event| {
+        if let Event::Key {
+            key: pressed,
+            pressed: true,
+            repeat,
+            modifiers: actual,
+            ..
+        } = event
+            && *pressed == key
+            && actual.matches_exact(modifiers)
+        {
+            toggle |= !repeat;
+            false
+        } else {
+            true
+        }
+    });
+    toggle
+}
+
+/// The graph, diff and toolbar use custom painting as well as native egui
+/// widgets. Apply the same palette to both, without touching image pixels,
+/// hit rectangles or cached font meshes.
+#[derive(Default)]
+pub(crate) struct Accessibility {
+    pub high_contrast: bool,
+    keyboard: bool,
+}
+
+impl Plugin for Accessibility {
+    fn debug_name(&self) -> &'static str {
+        "LuXoGit accessibility"
+    }
+
+    fn on_begin_pass(&mut self, ctx: &Context) {
+        ctx.input(|input| {
+            for event in &input.events {
+                match event {
+                    Event::Key { pressed: true, .. } => self.keyboard = true,
+                    Event::PointerButton { pressed: true, .. } => self.keyboard = false,
+                    _ => {}
+                }
+            }
+        });
+    }
+
+    fn on_end_pass(&mut self, ctx: &Context) {
+        if !self.keyboard {
+            return;
+        }
+        let Some(id) = ctx.memory(|m| m.focused()) else {
+            return;
+        };
+        let Some(hit) = ctx.read_response(id) else {
+            return;
+        };
+        let rect = hit.interact_rect.intersect(ctx.content_rect());
+        if !hit.enabled() || rect.width() < 5. || rect.height() < 5. {
+            return;
+        }
+        // Paint on the widget's own layer, so a popup always covers the
+        // controls behind it. The dark edge also works on a filled CTA.
+        let painter = ctx.layer_painter(hit.layer_id);
+        let width = if self.high_contrast { 2. } else { 1.5 };
+        painter.rect_stroke(rect, 3, (width + 1., Color32::BLACK), StrokeKind::Inside);
+        painter.rect_stroke(rect, 3, (width, Color32::WHITE), StrokeKind::Inside);
+    }
+
+    fn output_hook(&mut self, output: &mut FullOutput) {
+        if self.high_contrast {
+            for clipped in &mut output.shapes {
+                contrast_shape(&mut clipped.shape);
+            }
+        }
+    }
+}
+
+fn contrast(color: Color32) -> Color32 {
+    match color {
+        CANVAS | INPUT | RAIL => Color32::BLACK,
+        TOOLBAR | PANEL => Color32::from_rgb(8, 11, 16),
+        MENU => Color32::from_rgb(15, 19, 26),
+        SELECTED => Color32::from_rgb(23, 71, 107),
+        TEXT | INK => Color32::WHITE,
+        MUTED => Color32::from_rgb(222, 230, 242),
+        TEAL => Color32::from_rgb(103, 255, 219),
+        GREEN => Color32::from_rgb(122, 255, 177),
+        BLUE => Color32::from_rgb(147, 214, 255),
+        AMBER => Color32::from_rgb(255, 226, 117),
+        CORAL => Color32::from_rgb(255, 178, 176),
+        LINE => Color32::from_rgb(148, 166, 190),
+        _ => color,
+    }
+}
+
+fn contrast_shape(shape: &mut Shape) {
+    match shape {
+        Shape::Vec(group) => group.iter_mut().for_each(contrast_shape),
+        Shape::Text(text) => {
+            // Keep syntax highlighting in multi-color editors. A whole
+            // line of text can be recolored without cloning the galley.
+            if let [section] = text.galley.job.sections.as_slice() {
+                let mut color = text.override_text_color.unwrap_or(section.format.color);
+                if color == Color32::PLACEHOLDER {
+                    color = text.fallback_color;
+                }
+                let adjusted = contrast(color);
+                if adjusted != color {
+                    text.override_text_color = Some(adjusted);
+                }
+            }
+        }
+        Shape::Rect(rect) if rect.brush.is_some() => {}
+        Shape::Rect(rect) => {
+            // LINE doubles as a dark hover fill. Only brighten its stroke.
+            if rect.fill != LINE {
+                rect.fill = contrast(rect.fill);
+            }
+            rect.stroke.color = contrast(rect.stroke.color);
+        }
+        Shape::Mesh(_) | Shape::Callback(_) => {}
+        _ => epaint::shape_transform::adjust_colors(shape, |color| *color = contrast(*color)),
+    }
 }
 
 pub fn bold(size: f32) -> FontId {
