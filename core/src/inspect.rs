@@ -140,36 +140,97 @@ impl Diff {
         Ok(counts)
     }
 
+    /// Ask Git whether this patch is binary rather than parsing a localized
+    /// "Binary files differ" diagnostic. Only a selected binary path needs a
+    /// second query, which reads its size from the tree without opening it.
+    pub fn inspect_patch(&self, repo: &Repository, file: &Change) -> Result<(String, Option<u64>)> {
+        let mut cmd = self.comparison(repo, &["--numstat", "-p"]);
+        cmd.args(&file.from).arg(&file.path);
+        let mut data = preview(cmd, "patch")?;
+        let Some((stats, _)) = data.split_once("\n\n") else {
+            return Ok((data, None));
+        };
+        let binary = stats.lines().any(|line| line.starts_with("-\t-\t"));
+        let header = stats.len() + 2;
+        data.drain(..header);
+        if !binary {
+            return Ok((data, None));
+        }
+        let revision = if file.status == 'D' {
+            self.base.as_ref()
+        } else {
+            Some(&self.tip)
+        }
+        .ok_or_else(|| Error::other("Missing binary revision."))?;
+        let record = run(git(&repo.root)
+            .args(["ls-tree", "-l", "-z", "--end-of-options", revision, "--"])
+            .arg(&file.path))?;
+        let size = record
+            .split(|&b| b == b'\t')
+            .next()
+            .and_then(|entry| std::str::from_utf8(entry).ok())
+            .and_then(|entry| entry.split_ascii_whitespace().nth(3))
+            .and_then(|n| n.parse().ok());
+        Ok((data, size))
+    }
+
     pub fn patch(&self, repo: &Repository, file: &Change) -> Result<String> {
-        const LIMIT: u64 = 512 * 1024;
         let mut cmd = self.comparison(repo, &["-p"]);
         cmd.args(&file.from).arg(&file.path);
-        let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-        let mut data = vec![];
-        let read = child
-            .stdout
-            .take()
-            .unwrap()
-            .take(LIMIT + 1)
-            .read_to_end(&mut data);
-        if read.is_err() || data.len() as u64 > LIMIT {
-            let _ = child.kill();
-            let _ = child.wait();
-            read?;
-            return Err(Error::other(
-                "This patch exceeds the 512 KiB preview limit.",
-            ));
-        }
-        if !child.wait()?.success() {
-            return Err(Error::other(
-                "Git could not read this patch. Try refreshing the repository.",
-            ));
-        }
-        Ok(String::from_utf8_lossy(&data).into_owned())
+        preview(cmd, "patch")
     }
 }
 
+fn preview(mut cmd: Command, kind: &str) -> Result<String> {
+    const LIMIT: u64 = 512 * 1024;
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut data = vec![];
+    let read = child
+        .stdout
+        .take()
+        .unwrap()
+        .take(LIMIT + 1)
+        .read_to_end(&mut data);
+    if read.is_err() || data.len() as u64 > LIMIT {
+        let _ = child.kill();
+        let _ = child.wait();
+        read?;
+        return Err(Error::other(format!(
+            "This {kind} exceeds the 512 KiB preview limit."
+        )));
+    }
+    if !child.wait()?.success() {
+        return Err(Error::other(format!(
+            "Git could not read this {kind}. Try refreshing the repository."
+        )));
+    }
+    Ok(String::from_utf8_lossy(&data).into_owned())
+}
+
 impl Repository {
+    /// Read only the selected message, keeping descriptions out of history pages.
+    pub fn commit_description(&self, id: &str) -> Result<String> {
+        if !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Error::other("Expected a complete commit ID."));
+        }
+        let mut cmd = git(&self.root);
+        cmd.args([
+            "log",
+            "-1",
+            "--no-patch",
+            "--no-show-signature",
+            "--no-notes",
+            "--encoding=UTF-8",
+            "--format=%b",
+            "--end-of-options",
+            id,
+            "--",
+        ]);
+        let mut body = preview(cmd, "commit message")?;
+        body.truncate(body.trim_end_matches(['\r', '\n']).len());
+        Ok(body)
+    }
+
     pub fn changes(&self, commit: &Commit, parent: usize) -> Result<Vec<Change>> {
         Diff::for_commit(commit, parent)?.changes(self)
     }

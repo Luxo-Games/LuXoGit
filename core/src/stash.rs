@@ -75,9 +75,13 @@ fn marker(root: &Path) -> Result<PathBuf> {
 }
 
 impl Repository {
+    pub fn stashes(&self) -> Result<Vec<Entry>> {
+        list(&self.root)
+    }
+
     pub fn stash_review(&self) -> Result<Review> {
         let changes = self.working_changes()?;
-        let entries = list(&self.root)?;
+        let entries = self.stashes()?;
         let file = marker(&self.root)?;
         let retained = match fs::symlink_metadata(&file) {
             Ok(meta) if meta.is_file() && meta.len() <= 66 => {

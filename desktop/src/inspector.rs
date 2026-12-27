@@ -1,4 +1,5 @@
 mod list;
+mod message;
 mod patch;
 use crate::icons;
 use crate::workspace::{Preferences, Side, View, pane, split};
@@ -37,6 +38,7 @@ impl<T: Send + 'static> Read<T> {
 
 pub struct Inspector {
     commit: Commit,
+    description: Option<Read<String>>,
     parent: usize,
     view: FileView,
     menu: Option<(Id, Pos2)>,
@@ -68,6 +70,7 @@ impl Inspector {
     pub fn new(ctx: &Context, repo: Arc<Repository>, commit: &Commit) -> Self {
         Self {
             commit: commit.clone(),
+            description: None,
             parent: 0,
             view: FileView {
                 is_commit: true,
@@ -80,6 +83,13 @@ impl Inspector {
 
     pub fn take_file(&mut self) -> Option<(String, PathBuf)> {
         let index = self.view.open_file.take()?;
+        if let Some(patch) = &self.view.patch
+            && patch.index == index
+            && let Read::Ready(Ok(lines)) = &patch.data
+            && lines.binary_size.is_some()
+        {
+            return None;
+        }
         let Read::Ready(Ok(files)) = &self.view.files else {
             return None;
         };
@@ -211,6 +221,9 @@ impl Inspector {
             });
             row = row.translate(vec2(0.0, 32.0 + extra_height));
         }
+        let message = self.description_row(&mut ui, row);
+        extra_height += message;
+        row = row.translate(vec2(0., message));
         let previous = self.parent;
         let details = if compact {
             let (author, mut comparison) =
@@ -291,10 +304,14 @@ impl Inspector {
                 }
             }
             if commit.parents.is_empty() {
-                ui.colored_label(MUTED, "Initial commit");
+                ui.colored_label(MUTED, "Initial files")
+                    .on_hover_text("The first commit is compared with an empty tree");
                 return;
             }
             if commit.parents.len() > 1 {
+                if ui.available_width() >= 345. {
+                    ui.colored_label(MUTED, "Compared with");
+                }
                 let label = format!("Parent {}", self.parent + 1);
                 let font = FontId::proportional(14.0);
                 let width = ui
@@ -327,7 +344,7 @@ impl Inspector {
                 });
                 hit.on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text("Compare with another parent");
-            } else if !expanded {
+            } else if !expanded && ui.available_width() >= 127. {
                 ui.colored_label(MUTED, "Parent");
             }
             let id = &commit.parents[self.parent];
@@ -346,7 +363,7 @@ impl Inspector {
             {
                 self.jump = Some(id.clone());
             }
-            if expanded && ui.available_width() > 90.0 {
+            if ui.available_width() > 90.0 {
                 ui.colored_label(MUTED, "→");
                 ui.monospace(&commit.id[..8]).on_hover_text(&commit.id);
             }
@@ -366,6 +383,7 @@ impl Inspector {
         view: View,
     ) -> Option<View> {
         let area = ui.available_rect_before_wrap();
+        self.poll_description(ui.ctx());
         let expanded = view == View::Files;
         let columns = !expanded && !beside && area.width() >= 900.0;
         let compact = !beside && !columns;
@@ -555,7 +573,13 @@ impl FileView {
     ) -> Option<View> {
         let id = self.id();
         let mut list_ui = pane(ui, paths.shrink2(vec2(10.0, 0.0)), "files");
+        let first = matches!(self.files, Read::Loading(_));
         let files = self.files.show(&mut list_ui)?;
+        if first && self.is_commit {
+            // The description read begins on the next pass, even if this
+            // commit is empty and no patch will wake the inspector.
+            ui.ctx().request_repaint();
+        }
         if files.is_empty() {
             list_ui.centered_and_justified(|ui| {
                 ui.colored_label(MUTED, "No changes in this comparison.")

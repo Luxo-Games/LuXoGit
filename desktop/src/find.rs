@@ -325,6 +325,8 @@ impl Dialog {
 #[derive(Default)]
 pub struct Find {
     pub scope: Option<String>,
+    pub trail: std::collections::VecDeque<crate::session::Location>,
+    pub back_requested: bool,
     dialog: Option<Dialog>,
 }
 
@@ -340,6 +342,15 @@ impl Find {
         });
     }
 
+    pub fn find_id(&mut self, id: String) {
+        self.dialog = Some(Dialog {
+            query: id,
+            focus: true,
+            next: Some(Instant::now()),
+            ..Default::default()
+        });
+    }
+
     pub fn close(&mut self) {
         self.dialog = None;
     }
@@ -351,7 +362,32 @@ impl Find {
             .unwrap_or("All branches")
     }
 
-    pub fn scope_button(&mut self, ui: &Ui, rect: Rect) -> bool {
+    pub fn scope_button(&mut self, ui: &Ui, mut rect: Rect) -> bool {
+        if let Some(location) = self.trail.back() {
+            let wide = rect.width() >= 180.;
+            let (button, rest) =
+                rect.split_left_right_at_x(rect.left() + if wide { 66. } else { 34. });
+            let button = button.shrink2(vec2(4., 8.));
+            let hit = ui.interact(button, ui.id().with("history back"), Sense::click());
+            hit.widget_info(|| {
+                WidgetInfo::labeled(WidgetType::Button, hit.enabled(), "Back in history")
+            });
+            if hit.hovered() || hit.has_focus() {
+                ui.painter().rect_filled(button, 4, SELECTED);
+            }
+            ui.painter().text(
+                button.center(),
+                Align2::CENTER_CENTER,
+                if wide { "← Back" } else { "←" },
+                FontId::proportional(14.),
+                TEAL,
+            );
+            self.back_requested = hit
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(format!("Back to {}   Alt+Left", &location.id[..8]))
+                .clicked();
+            rect = rest;
+        }
         let response = ui.interact(rect, ui.id().with("graph_heading"), Sense::click());
         response.widget_info(|| {
             WidgetInfo::labeled(
@@ -431,7 +467,7 @@ pub fn dialogs(ctx: &Context, session: &mut Session) {
         if dialog.branches {
             session.choose_scope(ctx, (!id.is_empty()).then_some(id));
         } else {
-            session.seek(ctx, id, true);
+            session.follow(ctx, id);
         }
     } else {
         session.find.dialog = Some(dialog);

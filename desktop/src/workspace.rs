@@ -190,41 +190,28 @@ impl Workspace {
 }
 
 pub fn menu(ui: &mut Ui, session: &mut Session) {
-    ui.label(
-        RichText::new("Commit inspector")
-            .font(bold(12.))
-            .color(MUTED),
-    );
-    for (dock, title) in [(Dock::Beside, "Beside"), (Dock::Below, "Below")] {
-        let active = session.workspace.prefs.dock == dock;
-        if crate::branches::quick::item(
-            ui,
-            if dock == Dock::Beside {
-                "Layout"
-            } else {
-                "List"
-            },
-            title,
-            active,
-        )
-        .clicked()
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.;
+        ui.label(RichText::new("Inspector").font(bold(12.)).color(MUTED));
+        for (dock, title) in [(Dock::Beside, "Beside"), (Dock::Below, "Below")] {
+            let active = session.workspace.prefs.dock == dock;
+            if ui.selectable_label(active, title).clicked() {
+                session.dock(ui.ctx(), dock);
+                ui.close();
+            }
+        }
+        if ui
+            .add_enabled(
+                session.showing_details(),
+                Button::new("Hide details").frame(false),
+            )
+            .on_hover_text("Return to history   Esc")
+            .clicked()
         {
-            session.dock(ui.ctx(), dock);
+            session.hide_details();
             ui.close();
         }
-    }
-    if ui
-        .add_enabled_ui(session.showing_details(), |ui| {
-            crate::branches::quick::item(ui, "Close", "Hide details", false)
-        })
-        .inner
-        .on_hover_text("Return to history   Esc")
-        .clicked()
-    {
-        session.hide_details();
-        ui.close();
-    }
-    ui.separator();
+    });
     ui.checkbox(&mut session.workspace.prefs.sidebar, "Repository sidebar");
     ui.separator();
 }
@@ -348,13 +335,18 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
     if let Some(review) = &mut session.branches.review {
         let action = review.show(ui, &session.repo, &mut session.workspace.prefs);
         match action {
+            crate::review::Action::LocalChanges => {
+                session.branches.review = None;
+                session.changes.open = true;
+                session.changes.refresh(ui.ctx(), &session.repo);
+            }
             crate::review::Action::Close => {
                 session.branches.review = None;
                 session.workspace.restore_focus = true;
             }
             crate::review::Action::Inspect(id) => {
                 session.branches.review = None;
-                session.seek(ui.ctx(), id, true);
+                session.follow(ui.ctx(), id);
             }
             crate::review::Action::Request(request) => session.branches.request = Some(request),
             crate::review::Action::Stay => {}
@@ -463,7 +455,7 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
             ui.ctx().request_repaint();
         }
         if let Some(id) = jump {
-            session.seek(ui.ctx(), id, true);
+            session.follow(ui.ctx(), id);
         }
     }
     crate::viewer::reserve(ui, graph.unwrap_or(area), session);

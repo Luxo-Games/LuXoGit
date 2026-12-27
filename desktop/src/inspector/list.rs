@@ -236,7 +236,13 @@ impl ListState {
         }
         let compact = ui.available_height() < 190.0;
         let width = ui.available_width();
-        let stats = width >= 340.0;
+        // A conflict label needs room beside the path in branch previews.
+        let stats = width
+            >= if list.conflicts.is_empty() {
+                340.0
+            } else {
+                420.0
+            };
         let key = (list.filter.clone(), *list.status, *list.tree, *list.order);
         let mut reset = self.key.as_ref() != Some(&key);
         if reset {
@@ -390,12 +396,14 @@ impl ListState {
             );
         }
         if self.rows.is_empty() {
-            ui.colored_label(MUTED, "No files match.");
-            if ui.button("Clear filters").clicked() {
-                list.filter.clear();
-                *list.status = None;
-                self.searching = false;
-            }
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(MUTED, "No files match.");
+                if ui.small_button("Clear filters").clicked() {
+                    list.filter.clear();
+                    *list.status = None;
+                    self.searching = false;
+                }
+            });
             return result;
         }
         let row_height = if compact {
@@ -558,6 +566,12 @@ impl ListState {
             file.path.display().to_string()
         };
         let conflict = list.conflict(file);
+        let counts = self
+            .counts
+            .as_ref()
+            .and_then(|r| r.as_ref().ok())
+            .and_then(|t| t.get(&file.path))
+            .copied();
         let p = ui.painter();
         if selected || hit.hovered() {
             p.rect_filled(
@@ -591,7 +605,8 @@ impl ListState {
         let mut left = r.left();
         let mut right = r.right() - 8.0;
         if *list.tree {
-            left += (depth.min(6) as f32 * 18.0).min((r.width() - 130.0).max(0.0));
+            let reserve = if file.from.is_some() { 212. } else { 130. };
+            left += (depth.min(6) as f32 * 18.0).min((r.width() - reserve).max(0.0));
             icons::paint(ui, "Changes", pos2(left + 16.0, y), 16.0, MUTED);
             left += 32.0;
             let badge = p.text(
@@ -624,19 +639,13 @@ impl ListState {
             }
             left += inset;
             if stats {
-                let counts = self
-                    .counts
-                    .as_ref()
-                    .and_then(|r| r.as_ref().ok())
-                    .and_then(|t| t.get(&file.path))
-                    .copied()
-                    .flatten();
                 for (i, prefix, ink) in [(0, "+", GREEN), (1, "−", CORAL)] {
                     let at = pos2(right - (1 - i) as f32 * STAT_WIDTH, y);
-                    let (value, ink) = match counts {
+                    let (value, ink) = match counts.flatten() {
                         Some(n) if n[i] > 0 => (format!("{prefix}{}", n[i]), ink),
                         Some(_) => ("0".to_owned(), MUTED),
                         None if self.reading.is_some() => ("…".to_owned(), MUTED),
+                        None if counts.is_none() => ("!".to_owned(), AMBER),
                         None => ("—".to_owned(), MUTED),
                     };
                     p.text(
@@ -680,9 +689,55 @@ impl ListState {
             job.append(filename, 0.0, style(bold(13.5), ink));
             job.wrap = text::TextWrapping::truncate_at_width(space);
             let galley = p.layout_job(job);
-            p.galley(pos2(left, y - galley.size().y * 0.5), galley, ink);
+            if !galley.elided {
+                p.galley(pos2(left, y - galley.size().y * 0.5), galley, ink);
+            } else {
+                // A long prefix must not hide the destination. For a rename,
+                // reserve both ends of the row instead of clipping the arrow.
+                if let Some(from) = &file.from {
+                    let old = from.file_name().unwrap_or_default().to_string_lossy();
+                    let font = FontId::proportional(13.);
+                    let width = p
+                        .layout_no_wrap(old.to_string(), font.clone(), MUTED)
+                        .size()
+                        .x
+                        .min(((space - 22.) * 0.46).max(0.));
+                    text(p, left, y, width, &old, font, MUTED);
+                    p.text(
+                        pos2(left + width + 11., y),
+                        Align2::CENTER_CENTER,
+                        "→",
+                        FontId::proportional(13.),
+                        TEAL,
+                    );
+                    left += width + 22.;
+                } else {
+                    // Preserve the tail of the containing path next to its filename.
+                    let w = p.layout_no_wrap(name.to_string(), bold(13.5), ink).size().x;
+                    let prefix_width = (space - w - 3.).max(0.);
+                    if prefix_width > 18. {
+                        let suffix = file
+                            .path
+                            .parent()
+                            .and_then(|p| p.file_name())
+                            .map(|s| s.to_string_lossy())
+                            .unwrap_or_default();
+                        text(
+                            p,
+                            left,
+                            y,
+                            prefix_width,
+                            &format!("…/{suffix}/"),
+                            FontId::proportional(13.),
+                            MUTED,
+                        );
+                        left += prefix_width + 3.;
+                    }
+                }
+                text(p, left, y, right - left, filename, bold(13.5), ink);
+            }
         }
-        let detail = format!(
+        let mut detail = format!(
             "{} · {path}{}",
             status_name(file.status),
             if conflict {
@@ -691,6 +746,15 @@ impl ListState {
                 ""
             }
         );
+        match counts {
+            Some(Some([added, removed])) => {
+                detail.push_str(&format!("\n+{added} added · −{removed} removed"))
+            }
+            Some(None) => detail.push_str("\nBinary file"),
+            None if self.reading.is_some() => detail.push_str("\nReading line counts…"),
+            None if self.counts.is_some() => detail.push_str("\nLine counts unavailable."),
+            None => {}
+        }
         hit.widget_info(|| {
             WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, &detail)
         });
@@ -711,6 +775,12 @@ impl ListState {
             }
             if ui.button("Copy path").clicked() {
                 copy();
+                ui.close();
+            }
+            if let Some(from) = &file.from
+                && ui.button("Copy previous path").clicked()
+            {
+                ui.ctx().copy_text(from.to_string_lossy().into_owned());
                 ui.close();
             }
         });

@@ -110,7 +110,8 @@ impl App {
         if self.operation.is_some()
             || self.clone.transferring()
             || self.tabs.iter().any(|session| {
-                session.changes.editor.as_ref().is_some_and(|e| e.saving())
+                session.changes.exporting()
+                    || session.changes.editor.as_ref().is_some_and(|e| e.saving())
                     || session.viewer.as_ref().is_some_and(|v| v.saving())
             })
         {

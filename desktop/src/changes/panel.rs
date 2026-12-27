@@ -101,7 +101,7 @@ fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, re
             Rect::from_center_size(pos2(right - width / 2., center), vec2(width, 30.))
         };
         if outlined(ui, abort, &label, CORAL).clicked() {
-            session.changes.confirm_abort = true;
+            session.changes.review_abort();
         }
         detail_right = abort.left() - 8.;
         if !stacked {
@@ -131,28 +131,7 @@ fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, re
             )
         });
         if session.changes.confirm_abort {
-            let response = Modal::new(ui.id().with("abort")).show(ui.ctx(), |ui| {
-                ui.set_width(340.0);
-                ui.heading(format!("Abort {action}?"));
-                ui.label("This discards the resolution work, including saved files.");
-                ui.horizontal(|ui| {
-                    if ui.button("Keep working").clicked() {
-                        ui.close();
-                    }
-                    if ui
-                        .button(RichText::new("Discard and abort").color(CORAL))
-                        .clicked()
-                    {
-                        session.branches.request = Some(Request::Changes(Box::new(Write::Abort(
-                            session.changes.snapshot.clone().unwrap(),
-                        ))));
-                        ui.close();
-                    }
-                });
-            });
-            if response.should_close() {
-                session.changes.confirm_abort = false;
-            }
+            abort::show(ui, session, action);
         }
     }
     let multi = detail.is_some() && !stacked && right - left < 480.;
@@ -266,9 +245,13 @@ fn path_line(
     let button = file_button(ui, r, action);
     let path_area = Rect::from_min_max(r.min, pos2(button.left() - 4., r.bottom()));
     let hit = ui.interact(path_area, ui.id().with("file"), Sense::click_and_drag());
+    let focus_stage =
+        restore_focus && std::mem::take(&mut changes.focus_stage) && saved && side == Unstaged;
     if restore_focus {
         changes.focus_file = None;
-        hit.request_focus();
+        if !focus_stage {
+            hit.request_focus();
+        }
         hit.scroll_to_me(None);
     }
     let dragging = hit.dragged() && !unresolved;
@@ -392,10 +375,12 @@ fn path_line(
     })
     .on_hover_text(tip);
     let ink = if side == Staged { TEXT } else { TEAL };
-    if outlined(ui, button, action, ink)
-        .on_hover_text(format!("{action} {}", path.display()))
-        .clicked()
-    {
+    let action_button =
+        outlined(ui, button, action, ink).on_hover_text(format!("{action} {}", path.display()));
+    if focus_stage {
+        action_button.request_focus();
+    }
+    if action_button.clicked() {
         if unresolved {
             changes.editor = Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
         } else {

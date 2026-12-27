@@ -92,7 +92,14 @@ fn edges(
     }
 }
 
-pub fn draw(p: &Painter, session: &Session, range: Range<usize>, origin: Pos2, view: &Profile) {
+pub fn draw(
+    p: &Painter,
+    session: &Session,
+    range: Range<usize>,
+    origin: Pos2,
+    view: &Profile,
+    height: f32,
+) {
     let first = range.start;
     let rows = session.graph_rows();
     let range = rows.commit(range.start)..rows.commit(range.end);
@@ -103,7 +110,7 @@ pub fn draw(p: &Painter, session: &Session, range: Range<usize>, origin: Pos2, v
         origin
             + vec2(
                 view.lane * lane as f32,
-                view.row * (rows.visual(i) as f32 - first as f32),
+                height * (rows.visual(i) as f32 - first as f32),
             )
     };
     // Include the gap at the top even when the previous row was virtualized.
@@ -130,9 +137,14 @@ pub fn draw(p: &Painter, session: &Session, range: Range<usize>, origin: Pos2, v
         let center = pos(i, row.lane);
         let head = session.repo.head.as_ref() == Some(&entry.commit.id);
         let ink = if head { GREEN } else { color(row.lane) };
-        p.circle_filled(center, 6.0, CANVAS);
-        if head {
-            p.circle_stroke(center, 7.1, (1.5, GREEN));
+        let selected = session.selected == Some(i) && !session.changes.open;
+        p.circle_filled(
+            center,
+            if selected || head { 7. } else { 6. },
+            if selected { SELECTED } else { CANVAS },
+        );
+        if head || selected {
+            p.circle_stroke(center, 7.1, (1.5, ink));
         }
         if row.parents.len() > 1 {
             p.circle_stroke(center, 4.1, (2.0, ink));

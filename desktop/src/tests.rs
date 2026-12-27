@@ -542,7 +542,6 @@ fn changes_panel_separates_save_stage_and_finish_after_a_merge() {
     ui.drag(ui.pill("feature/share"), ui.pill("main"));
     ui.click("Merge feature/share into main");
     ui.click("Start merge");
-    ui.click("Resolve");
     ui.click("Save result");
     ui.wait("Edit result");
     assert!(
@@ -553,7 +552,7 @@ fn changes_panel_separates_save_stage_and_finish_after_a_merge() {
             .stdout
             .is_empty()
     );
-    ui.click("Stage");
+    ui.key(Key::Enter, Modifiers::NONE);
     ui.wait("Unstaged   0");
     assert!(
         git(&path)
@@ -1321,10 +1320,16 @@ fn forward_preview_cancels_without_moving_the_target() {
         Some(before)
     );
 }
+mod abort_review;
 #[path = "accounts/tests.rs"]
 mod account_forms;
+mod compact;
+mod conflict_entry;
 mod exit;
+mod inspection;
 mod integration;
+mod layout_preview;
+mod navigation;
 mod pull;
 mod staging_keys;
 #[path = "tabs/tests.rs"]

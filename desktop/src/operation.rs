@@ -196,6 +196,12 @@ impl Completed {
         let repo = &fresh.repo;
         let mut review = None;
         let mut select_head = false;
+        let switched_for_review = matches!(
+            &self.request,
+            Request::Merge(_, MergeStep::Checkout)
+                | Request::Rebase(_, RebaseAction::Checkout)
+                | Request::Transplant(_, _, true)
+        ) && self.result.is_ok();
         match self.request {
             Request::CreateBranch { name, .. } => match self.result {
                 Ok(()) => {
@@ -216,7 +222,7 @@ impl Completed {
                     review = Some(ReviewView::new(ctx, repo, pair, mode));
                 } else if repo.head.as_deref() == Some(pair.target.id()) {
                     fresh.restore(ctx, tab);
-                    fresh.changes.open = true;
+                    fresh.changes.open_conflict();
                     *tab = self.session;
                     return;
                 } else {
@@ -239,6 +245,9 @@ impl Completed {
                 let paused = repo.branch.is_none();
                 fresh.restore(ctx, tab);
                 fresh.changes.open = paused;
+                if paused && self.result.is_ok() {
+                    fresh.changes.open_conflict();
+                }
                 if let Err(e) = self.result {
                     fresh.warning = Some(message(e));
                 } else if !paused {
@@ -259,7 +268,16 @@ impl Completed {
             }
             Request::Changes(op) => {
                 fresh.restore(ctx, tab);
+                let completed_merge = matches!(&*op,
+                    crate::changes::Write::Commit {snapshot, created: Some(_), ..} if !snapshot.merge_parents.is_empty()
+                );
                 op.apply(fresh, self.result);
+                if completed_merge
+                    && let (Some(before), Some(after)) = (&tab.repo.head, fresh.repo.head.clone())
+                {
+                    fresh.branches.after = Some(crate::navigation::After::compare(before, &after));
+                    fresh.seek(ctx, after, true);
+                }
                 *tab = self.session;
                 return;
             }
@@ -286,7 +304,11 @@ impl Completed {
                     ));
                 } else {
                     fresh.restore(ctx, tab);
-                    fresh.changes.open = true;
+                    if self.result.is_ok() {
+                        fresh.changes.open_conflict();
+                    } else {
+                        fresh.changes.open = true;
+                    }
                     fresh.warning = self.result.err().map(message);
                     *tab = self.session;
                     return;
@@ -362,7 +384,23 @@ impl Completed {
             }
         }
         if select_head && let Some(head) = repo.head.clone() {
+            if switched_for_review
+                && let Some(previous) = tab.repo.refs.iter().find(|r| {
+                    Some(&r.name) == tab.repo.branch.as_ref()
+                        && Some(&r.tip) == tab.repo.head.as_ref()
+                })
+            {
+                fresh.branches.after = Some(crate::navigation::After::Return(previous.clone()));
+            } else if fresh.branches.receipt.is_some()
+                && let Some(before) = &tab.repo.head
+                && tab.repo.branch == repo.branch
+                && *before != head
+            {
+                fresh.branches.after = Some(crate::navigation::After::compare(before, &head));
+            }
+            fresh.find.trail = std::mem::take(&mut tab.find.trail);
             fresh.changes.restore(&mut tab.changes);
+            fresh.changes.open = false;
             fresh.workspace.prefs = tab.workspace.prefs.clone();
             fresh.seek(
                 ctx,

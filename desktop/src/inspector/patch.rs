@@ -28,6 +28,7 @@ pub(super) struct PatchLines {
     pub(super) added: usize,
     pub(super) removed: usize,
     digits: usize,
+    pub(super) binary_size: Option<u64>,
 }
 
 fn starts(line: &str) -> Option<[usize; 2]> {
@@ -108,6 +109,7 @@ impl PatchLines {
             added,
             removed,
             digits,
+            binary_size: None,
         }
     }
 }
@@ -135,7 +137,10 @@ impl Patch {
             file_id,
             position: DiffPosition::default(),
             data: Read::Loading(Job::spawn(ctx, move || {
-                range.patch(&repo, &file).map(|p| PatchLines::new(&p))
+                let (patch, binary_size) = range.inspect_patch(&repo, &file)?;
+                let mut lines = PatchLines::new(&patch);
+                lines.binary_size = binary_size;
+                Ok(lines)
             })),
         }
     }
@@ -181,6 +186,7 @@ impl Patch {
             bold(13.5),
             INK,
         );
+        let can_open = can_open && !lines.is_some_and(|p| p.binary_size.is_some());
         let mut open = can_open && crate::theme::file_double_click(&hit);
         hit.context_menu(|ui| {
             if ui.button("Copy path").clicked() {
@@ -196,6 +202,34 @@ impl Patch {
         let Some(lines) = lines else {
             return open;
         };
+        if let Some(size) = lines.binary_size {
+            let kind = change
+                .path
+                .extension()
+                .and_then(|s| s.to_str())
+                .filter(|s| {
+                    !s.is_empty() && s.len() <= 12 && s.chars().all(|c| c.is_ascii_alphanumeric())
+                })
+                .map(|s| format!("Binary file · {}", s.to_ascii_uppercase()))
+                .unwrap_or_else(|| "Binary file".into());
+            let version = if change.status == 'D' {
+                "Before deletion"
+            } else {
+                "File size"
+            };
+            ui.vertical_centered(|ui| {
+                ui.add_space(6.);
+                ui.label(RichText::new(kind).font(bold(14.)).color(INK));
+                ui.colored_label(
+                    MUTED,
+                    format!(
+                        "{version} · {size} {}",
+                        if size == 1 { "byte" } else { "bytes" }
+                    ),
+                );
+            });
+            return false;
+        }
         if lines.rows.is_empty() {
             ui.colored_label(MUTED, "No text changes.");
             return open;

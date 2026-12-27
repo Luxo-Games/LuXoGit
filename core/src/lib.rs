@@ -8,6 +8,7 @@ pub mod graph;
 mod inspect;
 mod replay;
 mod resolve;
+mod tracking;
 mod transplant;
 pub use transplant::{Transplant, TransplantPlan};
 mod review;

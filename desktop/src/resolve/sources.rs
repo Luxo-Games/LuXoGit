@@ -24,6 +24,7 @@ pub(super) struct Sources {
     height: f32,
     reveal: Option<usize>,
     started: bool,
+    pub(super) block: usize,
     sides: Vec<Option<usize>>,
 }
 
@@ -87,6 +88,19 @@ fn layout_code(ui: &Ui, job: text::LayoutJob, step: f32) -> Arc<Galley> {
 }
 
 impl Sources {
+    pub(super) fn jump(&mut self, blocks: &[usize], forward: bool) {
+        if blocks.is_empty() {
+            return;
+        }
+        self.block = if forward {
+            self.block + 1
+        } else {
+            self.block + blocks.len() - 1
+        } % blocks.len();
+        self.reveal = Some(blocks[self.block]);
+        self.started = true;
+    }
+
     fn layout(&mut self, ui: &Ui, comparison: &Comparison, width: f32) {
         let scale = ui.ctx().pixels_per_point();
         if self.width == width && self.scale == scale {
@@ -249,7 +263,7 @@ impl Sources {
             let first = self
                 .rows
                 .partition_point(|row| row.y + row.height < viewport.top() - 48.);
-            for row in &self.rows[first..] {
+            for (index, row) in self.rows.iter().enumerate().skip(first) {
                 if row.y > viewport.bottom() + 48. {
                     break;
                 }
@@ -259,6 +273,10 @@ impl Sources {
                 for (side, slot) in [a, b].into_iter().enumerate() {
                     if let Some(cell) = &row.cells[side] {
                         if Self::paint_row(ui, slot, cell, side, row.changed, selected[cell.id]) {
+                            self.block = comparison
+                                .blocks
+                                .partition_point(|&start| start <= index)
+                                .saturating_sub(1);
                             toggle = Some(cell.id);
                         }
                     } else {
@@ -274,6 +292,9 @@ impl Sources {
                             x += 11.;
                         }
                     }
+                }
+                if comparison.blocks.len() > 1 && comparison.blocks[self.block] == index {
+                    ui.painter().hline(r.x_range(), r.top() + 0.5, (1., TEAL));
                 }
             }
         });
@@ -446,6 +467,18 @@ pub(super) fn result(ui: &mut Ui, r: Rect, doc: &mut Document) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn source_navigation_groups_adjacent_changes_and_wraps_across_gaps() {
+        let comparison =
+            Comparison::new("one\nremoved\nsame\nend\n", "two\nsame\nextra\nend\n").unwrap();
+        assert_eq!(comparison.blocks, [0, 3]);
+        let mut panes = Sources::default();
+        for (forward, expected) in [(false, 3), (true, 0), (true, 3), (false, 0)] {
+            panes.jump(&comparison.blocks, forward);
+            assert_eq!(panes.reveal, Some(expected));
+        }
+    }
+
     #[test]
     fn wrapped_sources_keep_centered_line_pairs_and_numbered_gaps() {
         let ctx = Context::default();

@@ -20,6 +20,7 @@ mod history;
 mod icons;
 mod inspector;
 mod lanes;
+mod navigation;
 mod operation;
 mod profile;
 mod projects;
@@ -134,7 +135,7 @@ impl Opening {
     fn read(ctx: Option<Context>, path: PathBuf) -> Self {
         Self {
             job: Job::start(ctx, move || Session::open(path)),
-            focus_existing: false,
+            focus_existing: true,
         }
     }
 
@@ -164,6 +165,13 @@ impl App {
     fn open(&mut self, ctx: &Context, path: PathBuf) {
         self.error = None;
         self.opening = Some(Opening::read(Some(ctx.clone()), path));
+    }
+
+    fn refresh(&mut self, ctx: &Context, path: PathBuf) {
+        self.open(ctx, path);
+        if let Some(opening) = &mut self.opening {
+            opening.focus_existing = false;
+        }
     }
 
     fn pick(&mut self, ctx: &Context) {
@@ -228,29 +236,41 @@ impl App {
         let session = &mut self.tabs[self.active];
         let mut refresh = false;
         let width = ui.available_width();
-        let compact = width < 960.;
-        let tools_width = if compact {
-            329.
-        } else if width >= 1440. {
-            655.
+        // Keep the five everyday actions and the actual push route visible.
+        // On compact windows they share a second strip as in the mockup.
+        let tools_width = if width >= 1350. { 670. } else { 606. };
+        let right_width = 184.;
+        let wrap = width <= 835. || width < tools_width + right_width + 150.;
+        let center = if wrap {
+            (width - tools_width) * 0.5
         } else {
-            571.
+            ((width - tools_width) * 0.5).min(width - tools_width - right_width)
         };
-        let right_width = if compact { 124. } else { 182. };
-        let center = ((width - tools_width) * 0.5)
-            .min(width - tools_width - right_width)
-            .max(108.);
-        let (bar, _) = ui.allocate_exact_size(vec2(width, 44.), Sense::hover());
+        let branch_end = if wrap { width - right_width } else { center };
+        let (bar, _) =
+            ui.allocate_exact_size(vec2(width, if wrap { 88. } else { 44. }), Sense::hover());
+        let top = bar.with_max_y(bar.top() + 44.);
+        let actions = bar.with_min_y(bar.bottom() - 44.);
+        if wrap {
+            ui.painter()
+                .hline(bar.x_range(), top.bottom() - 0.5, (1., LINE));
+        }
         ui.painter()
             .hline(bar.x_range(), bar.bottom() - 0.5, (1., LINE));
-        let group = |ui: &mut Ui, start: f32, end: f32, dir: Layout| {
-            let rect = Rect::from_x_y_ranges(bar.left() + start..=bar.left() + end, bar.y_range());
+        let group = |ui: &mut Ui, row: Rect, start: f32, end: f32, dir: Layout| {
+            let rect = Rect::from_x_y_ranges(bar.left() + start..=bar.left() + end, row.y_range());
             let mut child = ui.new_child(UiBuilder::new().max_rect(rect).layout(dir));
             child.spacing_mut().item_spacing.x = 3.;
             child
         };
         {
-            let ui = &mut group(ui, 10., center - 4., Layout::left_to_right(Align::Center));
+            let ui = &mut group(
+                ui,
+                top,
+                10.,
+                branch_end - 4.,
+                Layout::left_to_right(Align::Center),
+            );
             let branch = session
                 .repo
                 .branch
@@ -328,22 +348,24 @@ impl App {
         {
             let ui = &mut group(
                 ui,
+                actions,
                 center,
-                width - right_width,
+                center + tools_width,
                 Layout::left_to_right(Align::Center),
             );
-            session.sync.toolbar(ui, &session.repo, compact);
+            session.sync.toolbar(ui, &session.repo);
             let (divider, _) = ui.allocate_exact_size(vec2(13., 21.), Sense::hover());
             ui.painter().vline(
                 divider.center().x,
                 divider.y_range(),
                 (1., Color32::from_rgb(60, 67, 78)),
             );
-            session.stash.toolbar(ui, &session.repo, compact);
+            session.stash.toolbar(ui, &session.repo);
         }
         {
             let ui = &mut group(
                 ui,
+                top,
                 width - right_width,
                 width - 9.,
                 Layout::right_to_left(Align::Center),
@@ -419,29 +441,13 @@ impl App {
                         ui.close();
                     }
                 });
-            let layout = icons::tool(
-                ui,
-                "Layout",
-                if compact { "" } else { "Layout" },
-                false,
-                true,
-            )
-            .on_hover_text("Layout");
-            Popup::menu(&layout)
-                .frame(branches::visuals::menu_frame().inner_margin(8))
-                .show(|ui| {
-                    ui.set_width(244.);
-                    ui.spacing_mut().item_spacing.y = 3.;
-                    ui.spacing_mut().slider_width = 180.;
-                    ui.style_mut().visuals.slider_trailing_fill = true;
-                    workspace::menu(ui, session);
-                    self.settings.layout_menu(ui, session);
-                });
+            let layout = icons::tool(ui, "Layout", "Layout", false, true).on_hover_text("Layout");
+            self.settings.layout_popup(&layout, session);
             find::button(ui, session);
         }
         if refresh {
             let path = session.repo.root.clone();
-            self.open(ui.ctx(), path);
+            self.refresh(ui.ctx(), path);
         }
     }
 
@@ -469,9 +475,16 @@ impl App {
             session.find.open();
             return;
         }
+        if !session.find.trail.is_empty()
+            && session.branches.review.is_none()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::ALT, Key::ArrowLeft))
+        {
+            session.back(ctx);
+            return;
+        }
         if ctx.input(|i| i.key_pressed(Key::F5)) {
             let path = session.repo.root.clone();
-            self.open(ctx, path);
+            self.refresh(ctx, path);
             return;
         }
         if ctx.memory(|m| m.focused()).is_some_and(|id| {
@@ -598,10 +611,9 @@ impl Client for App {
             session.sync.set_account(user, required);
         }
         let working = self.operation.is_some();
-        let editing = self
-            .tabs
-            .get(self.active)
-            .is_some_and(|s| s.changes.editor.is_some() || s.viewer.is_some());
+        let editing = self.tabs.get(self.active).is_some_and(|s| {
+            s.changes.exporting() || s.changes.editor.is_some() || s.viewer.is_some()
+        });
         let saving = self
             .tabs
             .get(self.active)
@@ -611,12 +623,16 @@ impl Client for App {
                 .tabs
                 .get(self.active)
                 .and_then(|s| s.viewer.as_ref())
-                .is_some_and(viewer::Viewer::saving);
+                .is_some_and(viewer::Viewer::saving)
+            || self
+                .tabs
+                .get(self.active)
+                .is_some_and(|s| s.changes.exporting());
         if !working && !editing && !self.clone.busy() && !self.accounts.open {
             if let Some(session) = self.tabs.get_mut(self.active)
                 && let Some(id) = session.branches.single_click(ctx)
             {
-                session.seek(ctx, id, true);
+                session.follow(ctx, id);
             }
             self.shortcuts(ctx);
             if let Some(path) =
@@ -639,33 +655,11 @@ impl Client for App {
                     ui.add_enabled_ui(!working && !editing, |ui| self.toolbar(ui));
                 });
         }
+        self.settings
+            .finish_layout(ctx, &mut self.tabs, self.active);
         self.worktree_offer(ctx);
-        if let Some(session) = self.tabs.get_mut(self.active)
-            && let Some(receipt) = &session.branches.receipt
-        {
-            let mut dismiss = false;
-            TopBottomPanel::top("merge result")
-                .frame(
-                    Frame::NONE
-                        .fill(PANEL)
-                        .inner_margin(Margin::symmetric(14, 7)),
-                )
-                .show(ctx, |ui| {
-                    ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::hover());
-                        checkmark(ui.painter(), r.center());
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            dismiss = ui.button("Dismiss").clicked();
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                ui.add(Label::new(RichText::new(receipt).color(GREEN)).truncate())
-                                    .on_hover_text(receipt);
-                            });
-                        });
-                    });
-                });
-            if dismiss {
-                session.branches.receipt = None;
-            }
+        if let Some(session) = self.tabs.get_mut(self.active) {
+            navigation::notices(ctx, session, !working && !editing);
         }
         if let Some(error) = &self.error {
             let mut dismiss = false;

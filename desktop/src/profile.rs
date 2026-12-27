@@ -86,7 +86,7 @@ impl Default for Columns {
         use Column::*;
         let order = [
             (Subject, 0),
-            (Author, 108),
+            (Author, 121),
             (Id, 80),
             (Date, 92),
             (Committer, 100),

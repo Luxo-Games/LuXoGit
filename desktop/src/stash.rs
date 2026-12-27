@@ -4,7 +4,7 @@ use crate::{Job, Session, accounts::sheet, icons, inspector::Read, theme::*};
 use eframe::egui::*;
 use luxogit_core::{
     Repository,
-    stash::{Action, Review},
+    stash::{Action, Entry, Review},
 };
 use std::{io, path::PathBuf, sync::Arc};
 
@@ -33,7 +33,7 @@ impl Command {
 
     pub fn apply(self, session: &mut Session, result: io::Result<()>) {
         if matches!(self, Self::Restore(_, _, Action::Apply | Action::Pop)) {
-            session.changes.open = true;
+            session.changes.open_conflict();
         }
         match result {
             Err(error) => {
@@ -59,6 +59,8 @@ impl Command {
 #[derive(Default)]
 pub struct StashView {
     review: Option<Read<Arc<Review>>>,
+    listing: Option<Read<Vec<Entry>>>,
+    pinned: Option<String>,
     picker: bool,
     message: String,
     include: bool,
@@ -73,6 +75,8 @@ impl StashView {
     }
 
     pub fn load(&mut self, ctx: &Context, repo: &Arc<Repository>, picker: bool) {
+        self.pinned = None;
+        self.listing = None;
         self.picker = picker;
         self.selected = 0;
         self.paths = None;
@@ -83,14 +87,73 @@ impl StashView {
         })));
     }
 
-    pub fn toolbar(&mut self, ui: &mut Ui, repo: &Arc<Repository>, compact: bool) {
-        if crate::icons::tool(ui, "Stash", if compact { "" } else { "Stash" }, false, true)
+    pub fn sidebar(&mut self, ui: &mut Ui, repo: &Arc<Repository>) {
+        let listing = self.listing.get_or_insert_with(|| {
+            let repo = repo.clone();
+            Read::Loading(Job::spawn(ui.ctx(), move || repo.stashes()))
+        });
+        let Some(entries) = listing.show(ui) else {
+            return;
+        };
+        if entries.is_empty() {
+            ui.label(
+                RichText::new("      No saved stashes")
+                    .size(12.)
+                    .color(MUTED),
+            );
+            return;
+        }
+        const PITCH: f32 = 34.;
+        let (_, block) =
+            ui.allocate_space(vec2(ui.available_width(), PITCH * entries.len() as f32));
+        let clip = ui.clip_rect();
+        let first = ((clip.top() - block.top()) / PITCH).floor() as usize;
+        let last = ((clip.bottom() - block.top()) / PITCH).ceil() as usize;
+        let mut clicked = None;
+        for (i, entry) in entries.iter().enumerate().take(last).skip(first) {
+            let (title, _) = subject(&entry.message);
+            let rect = Rect::from_min_size(
+                block.min + vec2(0., i as f32 * PITCH),
+                vec2(block.width(), PITCH - 2.),
+            );
+            let hit = ui.interact(rect, ui.id().with(("stash", entry.id(), i)), Sense::click());
+            let tip = format!("stash@{{{i}}} · {}\n{}", entry.message, entry.id());
+            hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, hit.enabled(), &tip));
+            if hit.hovered() || hit.has_focus() {
+                ui.painter().rect_filled(rect, 4, LINE);
+            }
+            icons::paint(ui, "Stash", rect.left_center() + vec2(17., 0.), 17., MUTED);
+            text(
+                ui.painter(),
+                rect.left() + 32.,
+                rect.center().y,
+                rect.width() - 36.,
+                title,
+                FontId::proportional(13.),
+                TEXT,
+            );
+            if hit
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(tip)
+                .clicked()
+            {
+                clicked = Some(entry.id().to_owned());
+            }
+        }
+        if let Some(id) = clicked {
+            self.load(ui.ctx(), repo, true);
+            self.pinned = Some(id);
+        }
+    }
+
+    pub fn toolbar(&mut self, ui: &mut Ui, repo: &Arc<Repository>) {
+        if crate::icons::tool(ui, "Stash", "Stash", false, true)
             .on_hover_text("Review changes to set aside")
             .clicked()
         {
             self.load(ui.ctx(), repo, false);
         }
-        if crate::icons::tool(ui, "Pop", if compact { "" } else { "Pop" }, true, true)
+        if crate::icons::tool(ui, "Pop", "Pop", true, true)
             .on_hover_text("Choose a saved stash")
             .clicked()
         {
@@ -135,6 +198,31 @@ impl StashView {
             let Some(review) = self.review.as_mut().and_then(|r| r.show(ui)).cloned() else {
                 return;
             };
+            // The reflog may have moved since the sidebar was drawn. Never
+            // substitute the newest stash for the one the user selected.
+            if let Some(id) = self.pinned.as_deref() {
+                let mut matches = review
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| entry.id() == id);
+                match (matches.next(), matches.next()) {
+                    (Some((index, _)), None) => {
+                        self.select(index);
+                        self.pinned = None;
+                    }
+                    _ => {
+                        ui.colored_label(
+                            AMBER,
+                            "The stash list changed. Refresh and choose a stash again.",
+                        );
+                        if sheet::footer(ui, "Close", true, false) == sheet::Reply::Accept {
+                            ui.close();
+                        }
+                        return;
+                    }
+                }
+            }
             let blocked = review.blocker();
             if let Some(reason) = &blocked {
                 ui.colored_label(AMBER, reason);
@@ -243,7 +331,7 @@ impl StashView {
             self.select((previous + 1).min(entries.len() - 1));
         }
         let mut scroll = ScrollArea::vertical().id_salt("entries").max_height(200.);
-        if previous != self.selected {
+        if previous != self.selected || self.paths.is_none() {
             scroll = scroll.vertical_scroll_offset(self.selected as f32 * 67.);
         }
         scroll.show_rows(ui, 61., entries.len(), |ui, range| {

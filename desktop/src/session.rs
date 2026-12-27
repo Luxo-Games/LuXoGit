@@ -97,9 +97,23 @@ struct Page {
     more: Option<Reader>,
 }
 
+pub(super) struct Location {
+    pub id: String,
+    scope: Option<String>,
+    rows_above: f32,
+    selected: bool,
+    view: View,
+}
+
 enum Jump {
-    Tip { inspect: bool },
-    Restore { selected: bool, rows_above: f32 },
+    Tip {
+        inspect: bool,
+    },
+    Restore {
+        selected: bool,
+        rows_above: f32,
+        back: Option<View>,
+    },
 }
 
 impl Reader {
@@ -173,6 +187,7 @@ pub struct Session {
     /// Fractional row at the top of the viewport, independent of pixel height.
     pub top: f32,
     pub warning: Option<String>,
+    pub missing: Option<String>,
     reader: Option<Reader>,
     loading: Option<Job<Page>>,
     seeking: Option<(String, Jump)>,
@@ -216,6 +231,7 @@ impl Session {
             scroll_to: Some(0),
             top: 0.0,
             warning: None,
+            missing: None,
         };
         session.append(reader.page(PAGE_SIZE)?);
         Ok(session)
@@ -278,6 +294,7 @@ impl Session {
             self.inspector = None;
         }
         self.selected = Some(index);
+        self.missing = None;
         if inspect {
             self.inspector.get_or_insert_with(|| {
                 Inspector::new(ctx, self.repo.clone(), &self.entries[index].commit)
@@ -367,6 +384,54 @@ impl Session {
         }
     }
 
+    // Only explicit jumps enter the trail. Arrow keys, refreshes and Git
+    // writes must not create spurious Back stops or keep old walks alive.
+    pub fn follow(&mut self, ctx: &Context, id: String) {
+        let index = self.selected.unwrap_or_else(|| self.top_commit());
+        if let Some(entry) = self.entries.get(index)
+            && (entry.commit.id != id || self.selected.is_none())
+        {
+            if self.find.trail.len() == 32 {
+                self.find.trail.pop_front();
+            }
+            self.find.trail.push_back(Location {
+                id: entry.commit.id.clone(),
+                scope: self.find.scope.clone(),
+                selected: self.selected.is_some(),
+                rows_above: index as f32 - (self.top_commit() as f32 + self.top.fract()),
+                view: self.workspace.view,
+            });
+        }
+        self.seek(ctx, id, true);
+    }
+
+    pub fn back(&mut self, ctx: &Context) {
+        let Some(location) = self.find.trail.pop_back() else {
+            return;
+        };
+        let scope = location
+            .scope
+            .filter(|name| self.repo.refs.iter().any(|r| r.name == *name));
+        let jump = Some((
+            location.id,
+            Jump::Restore {
+                selected: location.selected,
+                rows_above: location.rows_above,
+                back: Some(location.view),
+            },
+        ));
+        self.changes.open = false;
+        self.branches.review = None;
+        self.scope_load = None;
+        if scope == self.find.scope {
+            self.seeking = jump;
+            self.resolve_selection(ctx, 0);
+        } else {
+            self.request_scope(ctx, scope, jump);
+        }
+        ctx.request_repaint();
+    }
+
     pub fn seek(&mut self, ctx: &Context, id: String, inspect: bool) {
         self.scope_load = None;
         self.seeking = Some((id, Jump::Tip { inspect }));
@@ -375,6 +440,7 @@ impl Session {
 
     pub fn restore(&mut self, ctx: &Context, previous: &mut Self) {
         self.viewer = previous.viewer.take();
+        self.find.trail = std::mem::take(&mut previous.find.trail);
         previous.remove_changes_row();
         self.changes.restore(&mut previous.changes);
         self.sync.restore(&previous.sync);
@@ -392,6 +458,7 @@ impl Session {
             Jump::Restore {
                 selected: previous.selected.is_some(),
                 rows_above: index as f32 - previous.top,
+                back: None,
             },
         ));
         if let Some(branch) = &previous.find.scope
@@ -418,7 +485,13 @@ impl Session {
                 Jump::Restore {
                     selected,
                     rows_above,
+                    back,
                 } => {
+                    if let Some(view) = back {
+                        self.select(ctx, index, selected && view != View::History);
+                        self.workspace.view = view;
+                        self.workspace.focus_graph = view != View::Files;
+                    }
                     self.selected = selected.then_some(index);
                     self.scroll_to = None;
                     self.top = (index as f32 - rows_above).max(0.0);
@@ -434,13 +507,16 @@ impl Session {
         } else if self.more() {
             self.seeking = Some((id, jump));
             self.load_more(ctx);
-        } else if self.find.scope.is_some() && matches!(jump, Jump::Tip { .. }) {
+        } else if self.find.scope.is_some()
+            && matches!(jump, Jump::Tip { .. } | Jump::Restore { back: Some(_), .. })
+        {
             // A sidebar or toolbar jump may leave the current ancestry.
             self.request_scope(ctx, None, Some((id, jump)));
         } else {
             self.inspector = None;
             self.workspace.view = View::History;
-            self.warning = Some("The selected commit is no longer reachable.".into());
+            self.selected = None;
+            self.missing = Some(id);
         }
     }
 
@@ -527,7 +603,11 @@ impl Session {
     }
 
     pub fn seeking(&self) -> bool {
-        self.scope_load.is_some() || matches!(self.seeking, Some((_, Jump::Tip { .. })))
+        self.scope_load.is_some()
+            || matches!(
+                self.seeking,
+                Some((_, Jump::Tip { .. } | Jump::Restore { back: Some(_), .. }))
+            )
     }
 
     pub fn cancel_jump(&mut self) {

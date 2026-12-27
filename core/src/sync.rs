@@ -378,11 +378,7 @@ impl Routes {
             .refs
             .iter()
             .find(|r| r.name == format!("refs/remotes/{name}/{branch}"))?;
-        let range = format!("{}...{}", self.head.as_ref()?, remote.tip);
-        let raw = run(git(&self.root).args(["rev-list", "--left-right", "--count", &range, "--"]))
-            .ok()?;
-        let mut nums = std::str::from_utf8(&raw).ok()?.split_whitespace();
-        Some((nums.next()?.parse().ok()?, nums.next()?.parse().ok()?))
+        crate::tracking::counts(&self.root, self.head.as_ref()?, &remote.tip)
     }
 }
 

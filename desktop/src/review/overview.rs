@@ -70,7 +70,7 @@ pub(super) fn actions(ui: &mut Ui, pair: &Pair, data: &Review, scope: Scope, act
         Some(MergeStep::Merge) => {
             if matches!(plan.forecast, Forecast::Conflicts(_)) {
                 detail = format!(
-                    "Resolve conflicts in Changes before committing to {target}. {source} stays at {new}."
+                    "Review conflicts in the editor before committing to {target}. {source} stays at {new}."
                 );
             }
             Some("Start merge".to_owned())
@@ -79,8 +79,10 @@ pub(super) fn actions(ui: &mut Ui, pair: &Pair, data: &Review, scope: Scope, act
             if !plan.blockers.is_empty() {
                 notice = Some((plan.blockers.join(" · "), AMBER));
                 detail = "Resolve the blocker, then choose Recheck.".into();
+                Some("View local changes".into())
+            } else {
+                None
             }
-            None
         }
     };
     if footer(
@@ -90,9 +92,11 @@ pub(super) fn actions(ui: &mut Ui, pair: &Pair, data: &Review, scope: Scope, act
         notice.as_ref().map(|(s, c)| (s.as_str(), *c)),
         button.as_deref(),
         action,
-    ) && let Some(step) = plan.step
-    {
-        *action = Action::Request(Request::Merge(pair.clone(), step));
+    ) {
+        *action = match plan.step {
+            Some(step) => Action::Request(Request::Merge(pair.clone(), step)),
+            None => Action::LocalChanges,
+        };
     }
 }
 

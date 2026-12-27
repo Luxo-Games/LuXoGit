@@ -123,6 +123,7 @@ pub struct Branches {
     click: Option<LabelClick>,
     pub request: Option<Request>,
     pub receipt: Option<String>,
+    pub after: Option<crate::navigation::After>,
     pub worktree: Option<luxogit_core::WorktreeInUse>,
     commit: Option<commit::Menu>,
     drag: Option<Drag>,

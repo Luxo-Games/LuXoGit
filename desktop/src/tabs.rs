@@ -245,6 +245,7 @@ impl App {
                     || s.stash.busy()
                     || s.find.busy()
                     || s.viewer.as_ref().is_some_and(|v| v.saving())
+                    || s.changes.exporting()
                     || s.changes.editor.as_ref().is_some_and(|e| e.saving())
             })
         {
@@ -780,6 +781,9 @@ impl App {
             ui.memory_mut(|m| m.move_focus(FocusDirection::None));
         }
         if let Some(i) = close {
+            if self.tabs[i].changes.exporting() {
+                return;
+            }
             if self.tabs[i]
                 .viewer
                 .as_ref()

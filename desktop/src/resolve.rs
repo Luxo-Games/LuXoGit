@@ -21,10 +21,16 @@ pub enum Action {
     Saved(PathBuf),
 }
 
+struct Opening {
+    job: Job<(PathBuf, Document)>,
+    // Dropping the editor also stops the search between files.
+    _lifetime: Arc<()>,
+}
+
 pub struct Editor {
     path: PathBuf,
     repo: Arc<Repository>,
-    load: Option<Job<Document>>,
+    load: Option<Opening>,
     document: Option<Document>,
     save: Option<Job<()>>,
     warning: Option<String>,
@@ -75,6 +81,8 @@ impl Origin {
 struct Comparison {
     lines: Vec<String>,
     rows: Vec<[Option<usize>; 2]>,
+    // Starts of differences between the sources, not Git resolution state.
+    blocks: Vec<usize>,
 }
 
 // A bounded longest-common-subsequence alignment gives repeated lines stable
@@ -128,6 +136,9 @@ impl Comparison {
             result
                 .lines
                 .extend(a[i..x].iter().chain(&b[j..y]).map(|s| s.to_string()));
+            if i != x || j != y {
+                result.blocks.push(result.rows.len());
+            }
             for k in 0..(x - i).max(y - j) {
                 result.rows.push([
                     (i + k < x).then_some(first + k),
@@ -415,22 +426,56 @@ fn history_keys(input: &mut InputState) -> (bool, bool) {
 
 impl Editor {
     pub fn new(ctx: &Context, repo: &Arc<Repository>, path: PathBuf) -> Self {
-        let repo = repo.clone();
+        Self::first(ctx, repo, vec![path]).expect("one conflict path")
+    }
+
+    /// Probe actual unmerged paths in Git order with the same checks as a
+    /// manual open. A binary or deleted first file needn't block text work.
+    pub fn first(ctx: &Context, repo: &Arc<Repository>, paths: Vec<PathBuf>) -> Option<Self> {
+        let path = paths.first()?.clone();
         let worker = repo.clone();
-        let file = path.clone();
-        Self {
+        let lifetime = Arc::new(());
+        let alive = Arc::downgrade(&lifetime);
+        let job = Job::spawn(ctx, move || {
+            let count = paths.len();
+            let mut first_error = None;
+            for file in paths {
+                if alive.upgrade().is_none() {
+                    return Err(Error::other("Editor closed."));
+                }
+                let loaded = worker
+                    .resolution(&file)
+                    .and_then(|input| Document::new(input, bars::Files::read(&worker, &file)));
+                match loaded {
+                    Ok(doc) => return Ok((file, doc)),
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
+                }
+            }
+            let error = first_error.expect("at least one conflict");
+            if count == 1 {
+                Err(error)
+            } else {
+                Err(Error::other(format!(
+                    "None of the {count} conflicts could be opened. First file: {error}"
+                )))
+            }
+        });
+        Some(Self {
             path,
-            repo,
-            load: Some(Job::spawn(ctx, move || {
-                Document::new(worker.resolution(&file)?, bars::Files::read(&worker, &file))
-            })),
+            repo: repo.clone(),
+            load: Some(Opening {
+                job,
+                _lifetime: lifetime,
+            }),
             document: None,
             save: None,
             warning: None,
             recovery: Default::default(),
             confirm: false,
             base: false,
-        }
+        })
     }
 
     pub fn path(&self) -> &std::path::Path {
@@ -448,10 +493,13 @@ impl Editor {
     }
 
     pub fn show(&mut self, ui: &mut Ui) -> Action {
-        if let Some(result) = self.load.as_ref().and_then(Job::poll) {
+        if let Some(result) = self.load.as_ref().and_then(|load| load.job.poll()) {
             self.load = None;
             match result {
-                Ok(doc) => self.document = Some(doc),
+                Ok((path, doc)) => {
+                    self.path = path;
+                    self.document = Some(doc);
+                }
                 Err(error) => self.warning = Some(error.to_string()),
             }
         }
@@ -474,18 +522,32 @@ impl Editor {
             && !Popup::is_any_open(ui.ctx())
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         let Some(doc) = &mut self.document else {
-            ui.add_space(12.);
-            ui.horizontal(|ui| {
-                ui.add_space(10.);
-                close |= ui.button("Back to Changes").clicked();
-                if self.load.is_some() {
-                    ui.spinner();
+            let area = ui.available_rect_before_wrap().shrink(16.);
+            let mut panel = crate::workspace::pane(ui, area, "conflict opening");
+            ScrollArea::vertical().show(&mut panel, |ui| {
+                ui.set_max_width(580.);
+                ui.spacing_mut().item_spacing.y = 10.;
+                ui.horizontal_wrapped(|ui| {
+                    close |= ui.button("Back to Changes").clicked();
+                    if self.load.is_some() {
+                        ui.spinner();
+                        ui.label("Opening conflict…");
+                    } else if let Some(full) = self.repo.root.join(&self.path).to_str()
+                        && ui.button("Copy path")
+                            .on_hover_text("Copy full working file path")
+                            .clicked()
+                    {
+                        ui.ctx().copy_text(full.to_owned());
+                    }
+                });
+                if let Some(error) = &self.warning {
+                    ui.separator();
+                    ui.label(RichText::new("Could not open a text conflict").font(bold(17.)));
+                    ui.monospace(self.path.to_string_lossy().as_ref());
+                    ui.colored_label(AMBER, error);
+                    ui.label("Resolve and stage this path in an external tool. Refresh Changes to review the result or choose another conflict.");
                 }
-                ui.label(RichText::new(self.path.to_string_lossy()).font(bold(14.)));
             });
-            if let Some(error) = &self.warning {
-                ui.colored_label(AMBER, error);
-            }
             return if close { Action::Close } else { Action::Stay };
         };
         let mut surface = ui.new_child(

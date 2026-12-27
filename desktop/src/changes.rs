@@ -21,6 +21,7 @@ use std::{
     sync::Arc,
 };
 
+mod abort;
 mod composer;
 mod panel;
 mod patch;
@@ -167,6 +168,8 @@ impl CommitMessage {
 pub struct Changes {
     pub open: bool,
     pub editor: Option<resolve::Editor>,
+    enter_conflict: bool,
+    focus_stage: bool,
     snapshot: Option<Arc<WorkingChanges>>,
     focus_row: bool,
     focus_file: Option<FileKey>,
@@ -184,6 +187,7 @@ pub struct Changes {
     parents: Vec<String>,
     source: Option<String>,
     confirm_abort: bool,
+    abort_review: abort::Review,
     replay: Option<ReplayState>,
     confirm_replay: Option<RebaseAction>,
     filter: String,
@@ -207,6 +211,7 @@ impl Changes {
 
     pub fn restore(&mut self, old: &mut Self) {
         *self = std::mem::take(old);
+        self.enter_conflict = false;
         self.confirm_abort = false;
         self.job = None;
         self.replay = None;
@@ -259,12 +264,16 @@ impl Changes {
     fn clear_file(&mut self) {
         self.layout.clear();
         self.focus_file = None;
+        self.focus_stage = false;
         self.selection = None;
         self.diff = None;
         self.diff_job = None;
         self.diff_error = None;
     }
     pub fn escape(&mut self) {
+        if self.exporting() {
+            return;
+        }
         if self.confirm_replay.take().is_some() {
             return;
         }
@@ -274,13 +283,32 @@ impl Changes {
             self.clear_file();
         } else {
             self.open = false;
+            self.enter_conflict = false;
             self.focus_row = self.has_row();
         }
     }
+    /// Only a newly paused operation requests entry. Back, Save and ordinary
+    /// status refreshes must leave the user in control of which file opens.
+    pub fn open_conflict(&mut self) {
+        self.open = true;
+        if self.editor.is_some() {
+            return;
+        }
+        self.clear_file();
+        self.filter.clear();
+        self.filter_open = false;
+        self.snapshot = None;
+        self.job = None;
+        self.error = None;
+        self.enter_conflict = true;
+    }
+
     pub fn saved(&mut self, ctx: &Context, repo: &Arc<Repository>, path: PathBuf) {
         self.open = true;
         self.clear_file();
         self.selection = Some((path, Unstaged));
+        self.focus_file = self.selection.clone();
+        self.focus_stage = true;
         self.refresh(ctx, repo);
     }
     pub fn refresh(&mut self, ctx: &Context, repo: &Arc<Repository>) {
@@ -313,11 +341,13 @@ impl Changes {
         }));
     }
     pub fn poll(&mut self, ctx: &Context, repo: &Arc<Repository>) {
+        self.abort_review.poll();
         if self.snapshot.is_none() && self.job.is_none() && self.error.is_none() {
             self.refresh(ctx, repo);
         }
         if let Some(result) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
+            let enter = std::mem::take(&mut self.enter_conflict);
             match result {
                 Err(e) => self.error = Some(e.to_string()),
                 Ok((status, saved, replay)) => {
@@ -332,6 +362,15 @@ impl Changes {
                         || status.files.iter().any(|file| file.unmerged);
                     self.snapshot = Some(status.clone());
                     self.saved = saved;
+                    if enter && self.open && self.editor.is_none() {
+                        let paths = status
+                            .files
+                            .iter()
+                            .filter(|f| f.unmerged && !self.saved.contains(&f.path))
+                            .map(|f| f.path.clone())
+                            .collect();
+                        self.editor = resolve::Editor::first(ctx, repo, paths);
+                    }
                     if let Some(key) = self.selection.clone() {
                         if let Some(key) = after_refresh(&status.files, key) {
                             self.load_file(ctx, repo, key);

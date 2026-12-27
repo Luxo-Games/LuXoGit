@@ -65,6 +65,8 @@ fn rebase_requires_separate_checkout_and_confirmed_abort() {
     assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&before));
     ui.click("Start rebase");
     ui.wait_for_operation();
+    ui.wait("Save result");
+    ui.click("Back to Changes");
     ui.wait("Resolve");
     ui.click("Abort rebase…");
     ui.click("Keep working");
@@ -203,6 +205,8 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     ui.click("Merge feature/share into main");
     ui.click("Start merge");
     ui.wait_for_operation();
+    ui.wait("Save result");
+    ui.click("Back to Changes");
     ui.wait("Staged   2");
     ui.click("src");
     ui.frame(vec![]);

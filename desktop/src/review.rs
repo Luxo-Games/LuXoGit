@@ -31,6 +31,7 @@ pub enum Action {
     Stay,
     Close,
     Inspect(String),
+    LocalChanges,
     Request(Request),
 }
 
@@ -188,9 +189,14 @@ impl ReviewView {
                     .color(AMBER),
             );
             main.label(error.to_string());
-            if primary(&mut main, "Refresh preview").clicked() {
-                return Action::Request(Request::Refresh(pair.clone()));
-            }
+            main.horizontal(|ui| {
+                if primary(ui, "Refresh preview").clicked() {
+                    action = Action::Request(Request::Refresh(pair.clone()));
+                }
+                if ui.button("View local changes").clicked() {
+                    action = Action::LocalChanges;
+                }
+            });
             return action;
         }
         let Some(data) = self.data.show(&mut main) else {

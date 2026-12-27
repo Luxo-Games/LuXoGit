@@ -17,6 +17,7 @@ pub struct Grid {
     pub first_lane: f32,
     cells: Vec<Cell>,
     author: Author,
+    wide: bool,
 }
 
 fn measure(p: &Painter, value: &str, font: FontId) -> f32 {
@@ -35,25 +36,31 @@ fn value(entry: &Entry, col: Column, columns: &Columns, now: i64) -> String {
     }
 }
 
-fn font(id: Column) -> FontId {
+fn font(id: Column, wide: bool) -> FontId {
     match id {
-        Column::Id => FontId::monospace(12.0),
-        Column::Subject => FontId::proportional(14.0),
-        _ => FontId::proportional(12.5),
+        Column::Id => FontId::monospace(if wide { 13.5 } else { 12.0 }),
+        Column::Subject => FontId::proportional(if wide { 15.0 } else { 14.0 }),
+        _ => FontId::proportional(if wide { 14.0 } else { 12.5 }),
     }
 }
 
 fn date_reserve(p: &Painter, columns: &Columns) -> f32 {
     // Hybrid reserves both forms so a time boundary never moves a column.
     // A stored calendar pattern has no effect in Relative mode.
-    let relative = || measure(p, "59 minutes ago", font(Column::Date));
+    let relative = || {
+        measure(
+            p,
+            "59 minutes ago",
+            font(Column::Date, p.ctx().content_rect().width() >= 1320.),
+        )
+    };
     let calendar = || {
         // A Wednesday in September exercises the longest English field names.
         let sample = chrono::DateTime::parse_from_rfc3339("2026-09-23T23:58:58+10:00").unwrap();
         measure(
             p,
             &columns.dates.pattern.render(&sample),
-            font(Column::Date),
+            font(Column::Date, p.ctx().content_rect().width() >= 1320.),
         )
     };
     let width = match columns.dates.mode {
@@ -76,8 +83,9 @@ fn fit<'a>(
     } else {
         0.0
     };
+    let cell_font = font(id, p.ctx().content_rect().width() >= 1320.);
     let width = visible
-        .map(|e| measure(p, &value(e, id, cols, now), font(id)) + extra)
+        .map(|e| measure(p, &value(e, id, cols, now), cell_font.clone()) + extra)
         .fold(measure(p, id.title(), FontId::proportional(14.0)), f32::max);
     let bounds = id.limits();
     ((width + 20.0).ceil() as u16).clamp(*bounds.start(), *bounds.end())
@@ -163,11 +171,15 @@ impl Grid {
             first_lane,
             cells,
             author,
+            wide: false,
         }
     }
 
     pub fn layout(ui: &Ui, header: Rect, lanes: f32, columns: &Columns) -> Self {
-        Self::new(header, lanes, columns, date_reserve(ui.painter(), columns))
+        Self {
+            wide: ui.ctx().content_rect().width() >= 1320.,
+            ..Self::new(header, lanes, columns, date_reserve(ui.painter(), columns))
+        }
     }
 
     pub fn header<'a>(
@@ -272,7 +284,7 @@ impl Grid {
                     y,
                     rect.width() - 10.0,
                     id.title(),
-                    bold(13.),
+                    bold(if self.wide { 14. } else { 13. }),
                     MUTED,
                 );
             }
@@ -353,7 +365,7 @@ impl Grid {
             }
             let value = value(entry, id, cols, now);
             if id == Column::Date {
-                let w = measure(p, &value, font(id));
+                let w = measure(p, &value, font(id, self.wide));
                 left = left.max(bounds.right() - w - 6.);
             }
             let ink = if id == Column::Subject && selected {
@@ -370,9 +382,9 @@ impl Grid {
                 bounds.right() - left - 5.0,
                 &value,
                 if id == Column::Subject && selected {
-                    bold(14.)
+                    bold(if self.wide { 15. } else { 14. })
                 } else {
-                    font(id)
+                    font(id, self.wide)
                 },
                 ink,
             );

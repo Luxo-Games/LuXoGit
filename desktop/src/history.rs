@@ -26,27 +26,7 @@ fn symbol(p: &Painter, center: Pos2, kind: RefKind, color: Color32) {
     }
 }
 
-fn describe_ref(hit: Response, r: &Ref, checked: bool, paired: bool) -> Response {
-    let mut description = r.name.clone();
-    if checked {
-        description.push_str("\nChecked out");
-    }
-    if let Some(upstream) = &r.upstream {
-        description.push_str(&format!("\nTracks {upstream}"));
-        if paired {
-            description.push_str(" · Tips match");
-        }
-    }
-    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, hit.enabled(), &description));
-    let hint = match r.kind {
-        RefKind::Local if checked => "Drag to compare, merge or rebase",
-        RefKind::Local => "Double-click to check out",
-        RefKind::Remote => "Double-click to track this remote branch",
-        RefKind::Tag => "Double-click for checkout options",
-    };
-    hit.on_hover_cursor(CursorIcon::Grab)
-        .on_hover_text(format!("{description}\n{hint} · Shift+F10 for actions"))
-}
+mod tracking;
 
 fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, label: &str) -> Response {
     let response = ui.interact(rect, ui.id().with(&r.name), Sense::click_and_drag());
@@ -200,7 +180,11 @@ fn section(ui: &mut Ui, label: &str, open: bool, remote: bool) -> bool {
             rect.center().y,
             rect.width() - 26.,
             label,
-            bold(12.),
+            bold(if ui.ctx().content_rect().width() >= 1320. {
+                14.
+            } else {
+                12.
+            }),
             MUTED,
         );
     }
@@ -239,8 +223,9 @@ fn ref_rows(
             checked: current,
             color: if current { GREEN } else { BLUE },
         };
-        let response = describe_ref(
+        let response = tracking::describe(
             reference(ui, rect, r, current, label),
+            &session.repo,
             r,
             current,
             style.dual,
@@ -314,15 +299,14 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
             }
             ui.add_space(15.);
             if section(ui, "Stashes", false, false) {
-                ui.data_mut(|d| d.insert_temp(ui.id().with(("section", false, "Stashes")), false));
-                session.stash.load(ui.ctx(), &session.repo, true);
+                session.stash.sidebar(ui, &session.repo);
             }
         });
     if navigation(ui, "Tools", "Settings", false).clicked() {
         session.workspace.open_settings = true;
     }
     if let Some(id) = jump {
-        session.seek(ui.ctx(), id, true);
+        session.follow(ui.ctx(), id);
     }
 }
 
@@ -336,6 +320,14 @@ pub struct Pill {
 }
 
 impl Pill {
+    fn font(p: &Painter) -> FontId {
+        bold(if p.ctx().content_rect().width() >= 1320. {
+            14.
+        } else {
+            12.
+        })
+    }
+
     fn icons(self) -> f32 {
         if self.dual {
             36.0
@@ -351,7 +343,7 @@ impl Pill {
     }
 
     pub fn width(self, p: &Painter, label: &str) -> f32 {
-        p.layout_no_wrap(label.to_owned(), bold(12.), self.color)
+        p.layout_no_wrap(label.to_owned(), Self::font(p), self.color)
             .size()
             .x
             + self.icons()
@@ -375,7 +367,7 @@ impl Pill {
             y,
             pill.width() - self.icons() - self.badge() - 13.0,
             label,
-            bold(12.),
+            Self::font(p),
             self.color,
         );
         if self.checked {
@@ -506,7 +498,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
         session.changes.row(
             ui,
             ui.available_width(),
-            settings.view.row,
+            settings.row_height(ui),
             ui.next_widget_position().x + 151.,
             ui.next_widget_position().x + 174.,
         );
@@ -540,7 +532,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
             let area = ScrollArea::vertical()
                 .id_salt(("history", &session.repo.root))
                 .auto_shrink(false);
-            let height = settings.view.row;
+            let height = settings.row_height(ui);
             let visible = ui.available_height() / height;
             if visible < session.visible_rows
                 && let Some(index) = session.selected
@@ -669,7 +661,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                         if let Some((pill, i, style)) = pill.primary {
                             let r = &session.repo.refs[i];
                             let hit = ui.interact(pill, response.id.with(&r.name), Sense::click_and_drag());
-                            let hit = describe_ref(hit, r, style.checked, style.dual);
+                            let hit = tracking::describe(hit, &session.repo, r, style.checked, style.dual);
                             session
                                 .branches
                                 .reference(ui, &session.repo, r, &hit, style);
@@ -745,7 +737,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                             selected = Some(index);
                         }
                     }
-                    lanes::draw(ui.painter(), session, range, origin, &settings.view);
+                    lanes::draw(ui.painter(), session, range, origin, &settings.view, height);
                 },
             );
             session.top = output.state.offset.y / height;
@@ -757,7 +749,9 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
     if next {
         session.load_more(ui.ctx());
     }
-    if let Some(index) = selected {
+    if std::mem::take(&mut session.find.back_requested) {
+        session.back(ui.ctx());
+    } else if let Some(index) = selected {
         session.select(ui.ctx(), index, true);
     }
 }

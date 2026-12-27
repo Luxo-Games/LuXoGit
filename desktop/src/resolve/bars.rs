@@ -221,7 +221,52 @@ fn edge(r: Rect, w: f32, h: f32) -> Rect {
     Rect::from_center_size(r.right_center() - vec2(w / 2., 0.), vec2(w, h))
 }
 
-pub(super) fn header(ui: &Ui, r: Rect, path: &Path, doc: &Document, base: &mut bool) {
+fn navigation(ui: &Ui, mut r: Rect, doc: &mut Document) -> f32 {
+    let blocks = &doc.comparison.blocks;
+    if blocks.len() < 2 {
+        return r.right();
+    }
+    let tight = r.width() < 640.;
+    r.max.x -= 8.;
+    let next = edge(r, if tight { 30. } else { 51. }, 29.);
+    let count = format!("{0} / {0}", blocks.len());
+    let font = FontId::proportional(12.);
+    let width = ui
+        .painter()
+        .layout_no_wrap(count, font.clone(), TEXT)
+        .size()
+        .x
+        .max(33.)
+        + 16.;
+    r.max.x = next.left() - width;
+    let prev = edge(r, if tight { 30. } else { 71. }, 29.);
+    let previous = control(ui, prev, if tight { "‹" } else { "Previous" }, true, false)
+        .on_hover_text("Previous change in this file · Shift+F7")
+        .clicked();
+    let forward = control(ui, next, if tight { "›" } else { "Next" }, true, false)
+        .on_hover_text("Next change in this file · F7")
+        .clicked();
+    if ui.is_enabled() && !Popup::is_any_open(ui.ctx()) {
+        if previous || ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F7)) {
+            doc.sources.jump(blocks, false);
+        } else if forward || ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F7)) {
+            doc.sources.jump(blocks, true);
+        }
+    }
+    let counter = Rect::from_min_max(prev.right_top(), next.left_bottom());
+    ui.painter().text(
+        counter.center(),
+        Align2::CENTER_CENTER,
+        format!("{} / {}", doc.sources.block + 1, blocks.len()),
+        font,
+        TEXT,
+    );
+    ui.interact(counter, ui.id().with("source changes"), Sense::hover())
+        .on_hover_text("Position among the changes in this file");
+    prev.left()
+}
+
+pub(super) fn header(ui: &Ui, r: Rect, path: &Path, doc: &mut Document, base: &mut bool) {
     let p = ui.painter();
     p.rect_filled(r, 0, Color32::from_rgb(25, 29, 37));
     p.hline(r.x_range(), r.bottom() - 0.5, (1., LINE));
@@ -245,7 +290,8 @@ pub(super) fn header(ui: &Ui, r: Rect, path: &Path, doc: &Document, base: &mut b
         None => format!("{} in progress", doc.input.operation),
     };
     let galley = p.layout_no_wrap(status.clone(), FontId::proportional(12.), AMBER);
-    let room = button.left() - left - 14.;
+    let right = navigation(ui, inner.split_left_right_at_x(button.left()).0, doc);
+    let room = (right - left - 14.).max(0.);
     let width = if tight {
         room
     } else {
@@ -265,7 +311,7 @@ pub(super) fn header(ui: &Ui, r: Rect, path: &Path, doc: &Document, base: &mut b
         p.galley(pos2(next + 10., cy - galley.size().y * 0.5), galley, AMBER);
     }
     ui.interact(
-        inner.split_left_right_at_x(button.left() - 4.).0,
+        inner.split_left_right_at_x(right - 4.).0,
         ui.id().with("path"),
         Sense::hover(),
     )

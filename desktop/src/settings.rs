@@ -4,6 +4,7 @@ use crate::{
     session::Session,
     theme::*,
 };
+mod layout;
 use chrono::{DateTime, FixedOffset, Local, Utc};
 use eframe::egui::*;
 
@@ -15,7 +16,7 @@ pub struct Settings {
     saved: Profile,
     columns: Option<ColumnEditor>,
     pattern: Option<PatternEditor>,
-    curves: bool,
+    layout: Option<layout::Preview>,
 }
 
 struct ColumnEditor {
@@ -63,7 +64,7 @@ impl Settings {
     }
 
     pub fn editing(&self) -> bool {
-        self.columns.is_some() || self.pattern.is_some() || self.curves
+        self.columns.is_some() || self.pattern.is_some() || self.layout.is_some()
     }
 
     pub fn persist(&mut self, ctx: &Context) -> Option<String> {
@@ -81,53 +82,6 @@ impl Settings {
             .save(&path)
             .err()
             .map(|e| format!("Couldn't save graph settings. {e}"))
-    }
-
-    pub fn layout_menu(&mut self, ui: &mut Ui, session: &mut Session) {
-        if crate::branches::quick::item(ui, "Layout", "Graph columns…", false).clicked() {
-            self.open_columns();
-            ui.close();
-        }
-        if crate::branches::quick::item(ui, "Branch", "Graph curves…", false)
-            .on_hover_text(self.view.curve.title())
-            .clicked()
-        {
-            self.curves = true;
-            ui.close();
-        }
-        ui.separator();
-        ui.label(
-            RichText::new("Commit row height")
-                .font(bold(12.))
-                .color(MUTED),
-        );
-        ui.add(
-            Slider::new(&mut self.view.row, 20.0..=56.0)
-                .integer()
-                .suffix(" px"),
-        );
-        ui.label(RichText::new("Lane spacing").font(bold(12.)).color(MUTED));
-        ui.add(
-            Slider::new(&mut self.view.lane, 14.0..=56.0)
-                .integer()
-                .suffix(" px"),
-        );
-        ui.horizontal(|ui| {
-            ui.spacing_mut().button_padding.x = 6.;
-            if ui.button("Reset spacing").clicked() {
-                self.view.row = 24.0;
-                self.view.lane = 29.0;
-            }
-            if ui
-                .button("Reset pane sizes")
-                .on_hover_text("Restore default pane sizes for this repository")
-                .clicked()
-            {
-                session.workspace.prefs.reset_sizes();
-                session.changes.reset_sizes();
-                ui.close();
-            }
-        });
     }
 
     pub fn open_columns(&mut self) {
@@ -216,57 +170,6 @@ impl Settings {
                 self.start_pattern(self.view.columns.dates.mode == Mode::Hybrid);
             }
             self.finish_columns(result);
-        } else if self.curves {
-            let result = dialog(ctx, "curves", Align2::RIGHT_BOTTOM, |ui| {
-                ui.label(RichText::new("Graph curves").font(bold(18.)).color(INK));
-                let curve = &mut self.view.curve;
-                if ui.input(|i| {
-                    [
-                        Key::ArrowUp,
-                        Key::ArrowDown,
-                        Key::ArrowLeft,
-                        Key::ArrowRight,
-                    ]
-                    .iter()
-                    .any(|key| i.key_pressed(*key))
-                }) {
-                    *curve = if *curve == Curve::Rounded {
-                        Curve::Bezier
-                    } else {
-                        Curve::Rounded
-                    };
-                }
-                for style in [Curve::Rounded, Curve::Bezier] {
-                    let response = ui.add_sized(
-                        vec2(300.0, 40.0),
-                        Button::selectable(*curve == style, style.title()),
-                    );
-                    let p = ui.painter();
-                    let from = response.rect.left_center() + vec2(12.0, -13.0);
-                    p.add(crate::lanes::bend(
-                        style,
-                        from,
-                        from + vec2(28.0, 26.0),
-                        28.0,
-                        BLUE,
-                        false,
-                    ));
-                    if response.clicked() {
-                        *curve = style;
-                        return Action::Apply;
-                    }
-                }
-                ui.colored_label(MUTED, "Arrow keys preview · Enter saves · Esc cancels");
-                if ui.input(|i| i.key_pressed(Key::Enter)) {
-                    Action::Apply
-                } else {
-                    Action::None
-                }
-            });
-            if result == Action::Cancel {
-                self.view.curve = self.saved.curve;
-            }
-            self.curves = result == Action::None;
         }
     }
 }
@@ -295,7 +198,7 @@ fn dialog(ctx: &Context, id: &str, align: Align2, show: impl FnOnce(&mut Ui) -> 
         )
         .backdrop_color(Color32::from_black_alpha(20))
         .show(ctx, |ui| {
-            ui.set_width(if id == "curves" { 310.0 } else { 390.0 });
+            ui.set_width(390.0);
             ui.set_max_height(height);
             show(ui)
         });

@@ -267,7 +267,7 @@ impl SyncView {
         self.dialog = Some(Dialog::Route(purpose));
     }
 
-    pub fn toolbar(&mut self, ui: &mut Ui, repo: &Repository, compact: bool) {
+    pub fn toolbar(&mut self, ui: &mut Ui, repo: &Repository) {
         use crate::icons;
         ui.scope(|ui| {
             ui.spacing_mut().button_padding.x = 6.0;
@@ -277,16 +277,10 @@ impl SyncView {
                 .as_deref()
                 .unwrap_or("Create a commit before pushing.");
             let fetchable = self.routes.as_ref().is_some_and(|r| !r.remotes.is_empty());
-            if icons::tool(
-                ui,
-                "Fetch",
-                if compact { "" } else { "Fetch" },
-                false,
-                fetchable,
-            )
-            .on_hover_text("Update remote-tracking branches without changing local files")
-            .on_disabled_hover_text(reason)
-            .clicked()
+            if icons::tool(ui, "Fetch", "Fetch", false, fetchable)
+                .on_hover_text("Update remote-tracking branches without changing local files")
+                .on_disabled_hover_text(reason)
+                .clicked()
             {
                 if let Some(routes) = &self.routes
                     && routes.remotes.len() == 1
@@ -313,7 +307,7 @@ impl SyncView {
             if icons::tool(
                 ui,
                 "Pull",
-                if compact { "" } else { "Pull" },
+                "Pull",
                 false,
                 upstream.is_some() && repo.head.is_some(),
             )
@@ -344,40 +338,38 @@ impl SyncView {
                 .unwrap_or_else(|| "Choose a remote branch to publish".into());
             let destination = route
                 .as_ref()
-                .and_then(|_| {
-                    full.split(" · ")
-                        .next()?
-                        .split_once(" → ")
-                        .map(|(_, dest)| dest)
-                })
+                .map(|d| format!("{}/{}", d.remote().name, d.branch()))
                 .unwrap_or_default();
             let font = FontId::proportional(12.);
             let destination_width = ui
                 .painter()
-                .layout_no_wrap(destination.into(), font.clone(), TEAL)
+                .layout_no_wrap(destination.clone(), font.clone(), TEAL)
                 .size()
-                .x;
-            let limit = if compact { 0. } else { 105. };
-            let fits = !compact && !destination.is_empty() && destination_width <= limit;
-            let inline = ui.ctx().content_rect().width() >= 1440.;
-            let w = if compact {
-                38.
-            } else if inline {
-                80. + destination_width.min(limit)
+                .x
+                .ceil();
+            let inline = ui.ctx().content_rect().width() >= 1350.;
+            let limit = if inline { 135. } else { 116. };
+            let fits = !destination.is_empty() && destination_width <= limit;
+            let w = if inline {
+                82. + destination_width.min(limit)
             } else {
-                42. + destination_width.min(limit).max(38.)
+                44. + destination_width.clamp(44., limit)
             };
             let response = ui
                 .add_enabled_ui(disabled.is_none() && repo.head.is_some(), |ui| {
                     let (r, hit) = ui.allocate_exact_size(vec2(w, 40.), Sense::click());
                     let ink = icons::tool_bg(ui, &hit, "Push");
                     icons::paint(ui, "Push", r.left_center() + vec2(19., 0.), 22., ink);
-                    if !compact {
+                    {
                         let stacked = !inline && !destination.is_empty();
                         ui.painter().text(
                             r.left_center() + vec2(36., if stacked { -8. } else { 0. }),
                             Align2::LEFT_CENTER,
-                            "Push",
+                            if route.is_none() && disabled.is_none() {
+                                "Push…"
+                            } else {
+                                "Push"
+                            },
                             FontId::proportional(14.),
                             ink,
                         );
@@ -387,7 +379,7 @@ impl SyncView {
                                 r.left() + if inline { 74. } else { 36. },
                                 r.center().y + if stacked { 8. } else { 1. },
                                 limit,
-                                destination,
+                                &destination,
                                 font,
                                 TEAL,
                             );
@@ -398,6 +390,9 @@ impl SyncView {
                 .inner
                 .on_hover_text(&full)
                 .on_disabled_hover_text(reason);
+            if response.has_focus() && !response.hovered() && !response.clicked() {
+                response.show_tooltip_text(&full);
+            }
             response.widget_info(|| {
                 WidgetInfo::labeled(
                     WidgetType::Button,
@@ -429,7 +424,7 @@ impl SyncView {
                     .layout_no_wrap(handle.clone(), FontId::proportional(12.), MUTED)
                     .size()
                     .x
-                    .min(if compact { 50. } else { 84. })
+                    .min(84.)
                     + 24.;
                 let (rect, response) = ui.allocate_exact_size(vec2(w, 34.), Sense::click());
                 icons::tool_bg(ui, &response, "Repository account");
