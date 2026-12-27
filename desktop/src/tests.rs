@@ -1,0 +1,111 @@
+use super::*;
+use std::{
+    io::Write,
+    path::Path,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+fn git(dir: &Path) -> Command {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C")
+        .arg(dir)
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .args([
+            "-c",
+            "user.name=Folio Tester",
+            "-c",
+            "user.email=folio@example.org",
+        ]);
+    cmd
+}
+
+fn fixture(dir: &Path) {
+    assert!(
+        git(dir)
+            .args(["init", "-q", "-b", "main"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut import = git(dir)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = import.stdin.take().unwrap();
+    // root, two siblings and a merge followed by 255 descendants
+    for i in 1..=259 {
+        let branch = if i == 3 { "side" } else { "main" };
+        let subject = format!("Revision {i}");
+        writeln!(stdin, "commit refs/heads/{branch}\nmark :{i}").unwrap();
+        writeln!(
+            stdin,
+            "committer Folio <test@example.org> {} +0000",
+            1700000000 + i
+        )
+        .unwrap();
+        writeln!(stdin, "data {}\n{subject}", subject.len()).unwrap();
+        match i {
+            1 => {}
+            3 => writeln!(stdin, "from :1").unwrap(),
+            4 => writeln!(stdin, "from :2\nmerge :3").unwrap(),
+            _ => writeln!(stdin, "from :{}", i - 1).unwrap(),
+        }
+        writeln!(stdin).unwrap();
+    }
+    drop(stdin);
+    assert!(import.wait().unwrap().success());
+}
+
+fn wait_for_page(s: &mut Session, ctx: &Context) {
+    let start = Instant::now();
+    while s.loading() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(5));
+        s.poll(ctx);
+    }
+    assert!(s.warning.is_none());
+}
+
+#[test]
+fn branch_jump_across_merge_boundary_and_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let ctx = Context::default();
+    let mut tab = Session::open(dir.path().into()).unwrap();
+    assert_eq!(tab.entries.len(), 256);
+    assert!(tab.inspector.is_none());
+    let merge = &tab.entries[255];
+    assert_eq!(merge.commit.subject, "Revision 4");
+    assert_eq!(merge.row.parents, [0, 1]);
+    let tip = merge.commit.parents[1].clone();
+    tab.seek(&ctx, tip.clone(), true);
+    wait_for_page(&mut tab, &ctx);
+    assert_eq!(tab.entries.len(), 259);
+    let selected = tab.selected.unwrap();
+    assert_eq!(tab.entries[selected].commit.id, tip);
+    assert_eq!(tab.entries[selected].row.lane, 1);
+    assert_eq!(tab.entries[258].row.joins, [1]);
+    assert!(!tab.more());
+    assert!(tab.inspector.is_some());
+    tab.top = 235.5;
+
+    assert!(
+        git(dir.path())
+            .args(["commit", "-q", "--allow-empty", "-m", "New tip"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut refreshed = Session::open(dir.path().into()).unwrap();
+    refreshed.restore(&ctx, &mut tab);
+    wait_for_page(&mut refreshed, &ctx);
+    assert_eq!(refreshed.selected, Some(selected + 1));
+    assert_eq!(refreshed.top, 236.5);
+    assert!(refreshed.inspector.is_some());
+}

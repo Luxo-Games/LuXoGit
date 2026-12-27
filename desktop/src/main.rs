@@ -1,0 +1,422 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod history;
+mod inspector;
+mod session;
+#[cfg(test)]
+mod tests;
+mod theme;
+
+use eframe::egui::*;
+use history::Spacing;
+use session::{Job, Session};
+use std::path::PathBuf;
+use theme::*;
+
+fn main() -> eframe::Result {
+    let icon = cup();
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_inner_size([1280.0, 760.0])
+            .with_min_inner_size([760.0, 480.0])
+            .with_icon(icon.clone()),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "LuXoGit",
+        options,
+        Box::new(move |cc| {
+            let ctx = &cc.egui_ctx;
+            setup(ctx);
+            let logo = ctx.load_texture(
+                "LuXoGit",
+                ColorImage::from_rgba_unmultiplied([128, 128], &icon.rgba),
+                TextureOptions::LINEAR,
+            );
+            let mut app = App {
+                logo,
+                tabs: vec![],
+                active: 0,
+                opening: None,
+                error: None,
+                spacing: Spacing::default(),
+                sidebar: true,
+            };
+            if let Some(path) = std::env::args_os().nth(1) {
+                app.open(ctx, path.into());
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+struct App {
+    logo: TextureHandle,
+    tabs: Vec<Session>,
+    active: usize,
+    opening: Option<Job<Session>>,
+    error: Option<String>,
+    spacing: Spacing,
+    sidebar: bool,
+}
+
+impl App {
+    fn open(&mut self, ctx: &Context, path: PathBuf) {
+        self.error = None;
+        self.opening = Some(Job::spawn(ctx, move || Session::open(path)));
+    }
+
+    fn pick(&mut self, ctx: &Context) {
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Open repository")
+            .pick_folder()
+        {
+            self.open(ctx, path);
+        }
+    }
+
+    fn poll(&mut self, ctx: &Context) {
+        if let Some(result) = self.opening.as_ref().and_then(Job::poll) {
+            self.opening = None;
+            match result {
+                Err(e) => self.error = Some(e.to_string()),
+                Ok(mut session) => {
+                    if let Some(index) = self
+                        .tabs
+                        .iter()
+                        .position(|s| s.repo.root == session.repo.root)
+                    {
+                        session.restore(ctx, &mut self.tabs[index]);
+                        self.tabs[index] = session;
+                        self.active = index;
+                    } else {
+                        self.active = self.tabs.len();
+                        self.tabs.push(session);
+                    }
+                }
+            }
+        }
+        if let Some(session) = self.tabs.get_mut(self.active) {
+            session.poll(ctx);
+            if session.warning.is_some() {
+                self.error = session.warning.take();
+            }
+        }
+    }
+
+    fn tab_bar(&mut self, ui: &mut Ui) {
+        let mut close = None;
+        let mut pick = false;
+        ui.horizontal(|ui| {
+            ui.set_height(38.0);
+            ui.add_space(3.0);
+            ui.image((self.logo.id(), vec2(38.0, 38.0)));
+            ScrollArea::horizontal()
+                .id_salt("tabs")
+                .min_scrolled_height(38.0)
+                .max_height(38.0)
+                .show(ui, |ui| {
+                    ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
+                        for (i, session) in self.tabs.iter().enumerate() {
+                            let path = &session.repo.root;
+                            let name = path
+                                .file_name()
+                                .unwrap_or(path.as_os_str())
+                                .to_string_lossy();
+                            let (rect, response) =
+                                ui.allocate_exact_size(vec2(165.0, 38.0), Sense::click());
+                            let p = ui.painter();
+                            if i == self.active {
+                                p.rect_filled(rect, 0, TOOLBAR);
+                                p.hline(rect.x_range(), rect.top() + 1.0, (2.0, TEAL));
+                            } else if response.hovered() {
+                                p.rect_filled(rect, 0, PANEL);
+                            }
+                            text(
+                                p,
+                                rect.left() + 14.0,
+                                rect.center().y,
+                                119.0,
+                                &name,
+                                FontId::proportional(15.0),
+                                TEXT,
+                            );
+                            p.text(
+                                rect.right_center() - vec2(16.0, 0.0),
+                                Align2::CENTER_CENTER,
+                                "×",
+                                FontId::proportional(18.0),
+                                MUTED,
+                            );
+                            let response = response
+                                .on_hover_cursor(CursorIcon::PointingHand)
+                                .on_hover_text(path.display().to_string());
+                            if response.middle_clicked()
+                                || (response.clicked()
+                                    && response
+                                        .interact_pointer_pos()
+                                        .is_some_and(|p| p.x > rect.right() - 30.0))
+                            {
+                                close = Some(i);
+                            } else if response.clicked() {
+                                self.active = i;
+                                self.error = None;
+                            }
+                        }
+                        pick = ui
+                            .add(
+                                Button::new(RichText::new("+").size(21.0))
+                                    .frame(false)
+                                    .min_size(vec2(38.0, 38.0)),
+                            )
+                            .on_hover_text("Open repository   Ctrl+O")
+                            .clicked();
+                    });
+                });
+        });
+        if let Some(index) = close {
+            self.tabs.remove(index);
+            if self.active > index || self.active == self.tabs.len() {
+                self.active = self.active.saturating_sub(1);
+            }
+            self.error = None;
+        }
+        if pick {
+            self.pick(ui.ctx());
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut Ui) {
+        let session = &mut self.tabs[self.active];
+        let mut pick = false;
+        let mut refresh = false;
+        ui.horizontal(|ui| {
+            ui.set_height(48.0);
+            ui.add_space(8.0);
+            let branch = session
+                .repo
+                .branch
+                .as_deref()
+                .map(|name| name.trim_start_matches("refs/heads/").to_owned())
+                .unwrap_or_else(|| match session.repo.head.as_deref() {
+                    Some(id) => format!("Detached HEAD · {}", &id[..8]),
+                    None => "No HEAD".into(),
+                });
+            let head = session.repo.head.clone();
+            if session.repo.branch.is_some() {
+                let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
+                checkmark(ui.painter(), rect.center());
+            }
+            if ui
+                .scope(|ui| {
+                    ui.set_max_width((ui.available_width() - 645.0).clamp(85.0, 330.0));
+                    ui.add_enabled(
+                        head.is_some(),
+                        Button::new(RichText::new(&branch).color(GREEN))
+                            .frame(false)
+                            .truncate()
+                            .min_size(vec2(0.0, 30.0)),
+                    )
+                    .on_hover_text(format!("{branch}\nGo to HEAD"))
+                    .clicked()
+                })
+                .inner
+                && let Some(id) = head
+            {
+                session.seek(ui.ctx(), id, false);
+            }
+            ui.add_space(12.0);
+            read_only_actions(ui);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(8.0);
+                pick = primary(ui, "Open repository…")
+                    .on_hover_text("Ctrl+O")
+                    .clicked();
+                refresh = ui
+                    .button("Refresh")
+                    .on_hover_text("Reload from disk   F5")
+                    .clicked();
+                ui.menu_button("Layout", |ui| {
+                    ui.checkbox(&mut self.sidebar, "Repository sidebar");
+                    ui.separator();
+                    ui.label("Commit row height");
+                    ui.add(
+                        Slider::new(&mut self.spacing.row, 20.0..=56.0)
+                            .integer()
+                            .suffix(" px"),
+                    );
+                    ui.label("Lane spacing");
+                    ui.add(
+                        Slider::new(&mut self.spacing.lane, 14.0..=56.0)
+                            .integer()
+                            .suffix(" px"),
+                    );
+                    if ui.button("Reset spacing").clicked() {
+                        self.spacing = Spacing::default();
+                    }
+                });
+            });
+        });
+        if refresh {
+            let path = session.repo.root.clone();
+            self.open(ui.ctx(), path);
+        }
+        if pick {
+            self.pick(ui.ctx());
+        }
+    }
+
+    fn shortcuts(&mut self, ctx: &Context) {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
+            self.pick(ctx);
+        }
+        let Some(session) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        if ctx.input(|i| i.key_pressed(Key::F5)) {
+            let path = session.repo.root.clone();
+            self.open(ctx, path);
+            return;
+        }
+        if ctx.wants_keyboard_input() || session.entries.is_empty() {
+            return;
+        }
+        let current = session.selected.unwrap_or(0);
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            session.inspector = None;
+        } else if ctx.input(|i| i.key_pressed(Key::Enter)) {
+            session.select(ctx, current, true);
+        } else if let Some(next) = ctx.input(|i| {
+            if i.key_pressed(Key::ArrowDown) {
+                Some(session.selected.map_or(0, |n| n + 1))
+            } else if i.key_pressed(Key::ArrowUp) {
+                Some(current.saturating_sub(1))
+            } else if i.key_pressed(Key::Home) {
+                Some(0)
+            } else {
+                None
+            }
+        }) && next < session.entries.len()
+        {
+            session.scroll_to = Some(next);
+            session.select(ctx, next, session.inspector.is_some());
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.poll(ctx);
+        self.shortcuts(ctx);
+        if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+        {
+            self.open(ctx, path);
+        }
+        if !self.tabs.is_empty() {
+            TopBottomPanel::top("tabs")
+                .frame(Frame::NONE.fill(Color32::from_rgb(19, 22, 28)))
+                .show(ctx, |ui| self.tab_bar(ui));
+        }
+        if !self.tabs.is_empty() {
+            TopBottomPanel::top("toolbar")
+                .frame(Frame::NONE.fill(TOOLBAR))
+                .show(ctx, |ui| self.toolbar(ui));
+        }
+        if let Some(error) = &self.error {
+            let mut dismiss = false;
+            TopBottomPanel::top("error").show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    dismiss = ui.button("Dismiss").clicked();
+                    ui.colored_label(AMBER, error);
+                });
+            });
+            if dismiss {
+                self.error = None;
+            }
+        }
+        if self.opening.is_some() {
+            TopBottomPanel::top("loading").show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Reading repository…");
+                    if ui.button("Cancel").clicked() {
+                        self.opening = None;
+                    }
+                });
+            });
+        }
+        let Some(session) = self.tabs.get_mut(self.active) else {
+            CentralPanel::default().show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space((ui.available_height() * 0.5 - 140.0).max(0.0));
+                    ui.image((self.logo.id(), vec2(104.0, 104.0)));
+                    ui.label(RichText::new("LuXoGit").size(30.0).strong());
+                    ui.colored_label(MUTED, "Explore the history of a local Git repository.");
+                    ui.add_space(16.0);
+                    if primary(ui, "Open repository…").clicked() {
+                        self.pick(ctx);
+                    }
+                    ui.add_space(3.0);
+                    ui.colored_label(MUTED, "Ctrl+O   ·   or drop a folder here");
+                });
+            });
+            return;
+        };
+        TopBottomPanel::bottom("status")
+            .frame(
+                Frame::NONE
+                    .fill(PANEL)
+                    .inner_margin(Margin::symmetric(12, 4)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let count = session.entries.len();
+                    let plus = if session.more() { "+" } else { "" };
+                    ui.colored_label(
+                        MUTED,
+                        format!("{count}{plus} commit{}", if count == 1 { "" } else { "s" }),
+                    );
+                    if session.loading() {
+                        ui.spinner();
+                    }
+                    ui.separator();
+                    ui.colored_label(TEAL, "Read only");
+                    ui.separator();
+                    ui.add(
+                        Label::new(
+                            RichText::new(session.repo.root.display().to_string()).color(MUTED),
+                        )
+                        .truncate(),
+                    );
+                });
+            });
+        let wide = ctx.content_rect().width()
+            >= if session.inspector.is_some() {
+                1100.0
+            } else {
+                820.0
+            };
+        if wide && self.sidebar {
+            SidePanel::left("sidebar")
+                .default_width(206.0)
+                .width_range(145.0..=320.0)
+                .frame(Frame::NONE.fill(PANEL).inner_margin(10))
+                .show(ctx, |ui| history::sidebar(ui, session));
+        }
+        if let Some(details) = &mut session.inspector {
+            let close = SidePanel::right("details")
+                .default_width(380.0)
+                .width_range(300.0..=ctx.content_rect().width() * 0.5)
+                .frame(Frame::NONE.fill(PANEL).inner_margin(12))
+                .show(ctx, |ui| details.show(ui))
+                .inner;
+            if close {
+                session.inspector = None;
+            }
+        }
+        CentralPanel::default()
+            .frame(Frame::NONE.fill(CANVAS))
+            .show(ctx, |ui| history::graph(ui, session, &self.spacing));
+    }
+}
