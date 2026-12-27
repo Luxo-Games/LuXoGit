@@ -243,18 +243,19 @@ impl Branches {
         self.open(ctx, repo, pair, origin, None);
     }
 
-    pub fn ref_actions(
-        &mut self,
-        ctx: &Context,
-        repo: &Arc<Repository>,
-        r: &Ref,
-        id: Id,
-        rect: Rect,
-    ) {
-        self.picker(ctx, repo, Some(r), Some(id));
-        if let Some(menu) = &mut self.menu {
-            menu.anchor = Some(rect);
+    // Anchor to the clicked row, but return focus to the +N button if the row is transient.
+    fn ref_actions(&mut self, repo: &Arc<Repository>, r: &Ref, hit: &Response, origin: Id) -> bool {
+        let ctx = &hit.ctx;
+        let requested = hit.secondary_clicked()
+            || (hit.has_focus() && ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F10)));
+        if !requested {
+            return false;
         }
+        self.picker(ctx, repo, Some(r), Some(origin));
+        if let Some(menu) = &mut self.menu {
+            menu.anchor = Some(hit.rect);
+        }
+        true
     }
 
     pub fn choose_action(&mut self, ctx: &Context, repo: &Arc<Repository>, mode: Mode) {
@@ -311,11 +312,7 @@ impl Branches {
             });
             ctx.request_repaint();
         }
-        if response.secondary_clicked()
-            || (response.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F10)))
-        {
-            self.ref_actions(ctx, repo, r, response.id, response.rect);
-        }
+        self.ref_actions(repo, r, response, response.id);
         let is_ref = |rev: &Revision| matches!(rev, Revision::Named(other) if r.name == other.name);
         if let Some(drag) = &mut self.drag {
             let rect = response.rect.intersect(ui.clip_rect());

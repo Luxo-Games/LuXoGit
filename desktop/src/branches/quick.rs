@@ -1,11 +1,11 @@
-//! Fast access to local branches, with the same checkout path as a double-click.
+//! Quick access to refs, with the same checkout path as a double-click.
 use super::*;
 
 pub(crate) fn item(ui: &mut Ui, name: &str, label: &str, selected: bool) -> Response {
     item_with_image(ui, name, label, selected, None)
 }
 
-pub(crate) fn item_with_image(
+fn item_with_image(
     ui: &mut Ui,
     name: &str,
     label: &str,
@@ -46,6 +46,31 @@ pub(crate) fn item_with_image(
 }
 
 impl Branches {
+    pub fn shared_ref_item(
+        &mut self,
+        ui: &mut Ui,
+        repo: &Arc<Repository>,
+        r: &Ref,
+        owner: Option<TextureId>,
+        origin: Id,
+    ) {
+        let icon = match r.kind {
+            RefKind::Remote => "Remote",
+            RefKind::Tag => "History",
+            RefKind::Local => "Local",
+        };
+        let checked = repo.branch.as_ref() == Some(&r.name);
+        let hit = item_with_image(ui, icon, r.short(), checked, owner).on_hover_text(&r.name);
+        if self.ref_actions(repo, r, &hit, origin) {
+            ui.close();
+        } else if hit.clicked() {
+            if !checked {
+                self.activate(r.clone(), origin);
+            }
+            ui.close();
+        }
+    }
+
     pub fn checkout_menu(&mut self, hit: &Response, repo: &Arc<Repository>) {
         Popup::menu(hit)
             .width(268.)

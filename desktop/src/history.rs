@@ -677,15 +677,8 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                                 ScrollArea::vertical().max_height(280.).show_rows(ui,34.,siblings.len(),|ui,range|{
                                     for n in range{
                                         let r=&session.repo.refs[siblings[n]];
-                                        let icon=match r.kind{
-                                            RefKind::Remote=>"Remote",RefKind::Tag=>"History",RefKind::Local=>"Local"
-                                        };
                                         let owner=owners::for_ref(ui.ctx(),&session.repo.root,&session.sync,r,false);
-                                        let checked=Some(&r.name)==session.repo.branch.as_ref();
-                                        if crate::branches::quick::item_with_image(ui,icon,r.short(),checked,owner).on_hover_text(&r.name).clicked(){
-                                            session.branches.ref_actions(ui.ctx(),&session.repo,r,hit.id,bounds);
-                                            ui.close();
-                                        }
+                                        session.branches.shared_ref_item(ui,&session.repo,r,owner,hit.id);
                                     }
                                 });
                             });

@@ -3354,6 +3354,19 @@
   function targets(o,point){
     showPopup(labelOf(o)+" · Choose a target",entries().filter(n=>n!==o.ref&&!tags.has(n)).map(n=>[n,()=>pair(o,ref(n),point),remote(n)?"Fetch":"Branch"]),point,o);
   }
+  function sharedRefs(id,trigger){
+    const names=entries().filter(n=>refs[n]===id);
+    showPopup("Refs at "+id,names.map(n=>[(n===head?"✓ ":"")+n,()=>{if(n!==head)activate(n)}]),trigger);
+    for(const item of pop.querySelectorAll("[data-menu]")){
+      const name=names[item.dataset.menu];
+      const actions=e=>{
+        e.preventDefault();
+        context(ref(name),e.clientX||e.clientY?{x:e.clientX,y:e.clientY}:pointFor(item));
+      };
+      item.oncontextmenu=actions;
+      item.onkeydown=e=>{if(e.key==="ContextMenu"||e.shiftKey&&e.key==="F10")actions(e)};
+    }
+  }
   function context(o,point){
     if(pending){showPopup("In progress",[["Review "+pending.verb,showChanges,"Changes"],["Copy short ID",()=>copyId(o.id),"Copy"]],point,o);return}
     const n=o.ref,id=o.id,localNames=entries().filter(k=>refs[k]===id&&local(k));
@@ -3733,7 +3746,7 @@
       case "exit-file":requestFileClose();break;
       case "expand":expandFiles();break;
       case "close-inspect":position="hidden";shells();draw();break;
-      case "others":showPopup("Refs at "+arg,entries().filter(n=>refs[n]===arg).map(n=>[n,()=>context(ref(n),pointFor(el))]),el);break;
+      case "others":sharedRefs(arg,el);break;
       case "scope":showPopup("History",["",...entries().filter(local)].map(n=>[(scope===n?"✓ ":"")+(n||"All branches"),()=>{scope=n;draw();select(n?refs[n]:headId(),false)}]),el);break;
       case "dialog":dialogActions[Number(arg)]?.();break;
       case "dismiss":closeDialog();break;

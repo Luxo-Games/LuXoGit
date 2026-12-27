@@ -116,23 +116,82 @@ fn preview_preference_round_trips_and_defaults_off_for_existing_profiles() {
     assert!(!old.always_preview_merges);
 }
 
-#[test]
-fn co_located_ref_opens_actions_for_the_named_branch() {
+fn shared_tip_item(name: &str) -> (BranchUi, Pos2) {
     let mut ui = BranchUi::new();
-    output(&ui, &["branch", "alias", "feature/share"]);
+    output(&ui, &["branch", "alias", "main"]);
+    output(&ui, &["update-ref", "refs/remotes/origin/shared", "main"]);
+    output(&ui, &["tag", "v1", "main"]);
     ui.app.tabs[0] = Session::open(ui._dir.path().to_owned()).unwrap();
-    ui.click("+1");
-    ui.wait(&format!("Refs at {}", &ui.commit_id("Share")[..7]));
-    let p = ui
+    ui.click("+3");
+    let title = ui.wait(&format!("Refs at {}", &ui.commit_id("Print")[..7]));
+    let pos = ui
         .labels
         .iter()
         .rev()
-        .find(|(t, p)| t == "feature/share" && p.x > 200.)
+        .find(|(t, p)| t == name && p.y > title.y)
         .unwrap()
         .1;
-    ui.click_at(p);
-    ui.wait("Checkout feature/share");
-    ui.click("Checkout feature/share");
+    (ui, pos)
+}
+
+#[test]
+fn shared_tip_click_checks_out_the_named_branch_in_one_step() {
+    let (mut ui, pos) = shared_tip_item("alias");
+    ui.click_at(pos);
     ui.wait_for_operation();
-    ui.wait_for_branch("feature/share");
+    ui.wait_for_branch("alias");
+    assert_eq!(output(&ui, &["branch", "--show-current"]), "alias");
+}
+
+#[test]
+fn shared_tip_right_click_opens_actions_without_switching() {
+    let (mut ui, pos) = shared_tip_item("alias");
+    ui.context(pos);
+    ui.wait("Checkout alias");
+    assert!(ui.app.operation.is_none());
+    assert_eq!(output(&ui, &["branch", "--show-current"]), "main");
+    ui.click("Checkout alias");
+    ui.wait_for_operation();
+    ui.wait_for_branch("alias");
+}
+
+#[test]
+fn shared_tip_keyboard_menu_returns_focus_to_the_dropdown() {
+    let (mut ui, pos) = shared_tip_item("alias");
+    ui.frame(vec![Event::PointerMoved(pos)]);
+    ui.ctx
+        .interaction_snapshot(|s| s.hovered.clone())
+        .into_iter()
+        .filter_map(|id| ui.ctx.read_response(id))
+        .find(|hit| hit.sense.senses_click())
+        .unwrap()
+        .request_focus();
+    ui.key(Key::F10, Modifiers::SHIFT);
+    ui.wait("Checkout alias");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.frame(vec![]);
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait(&format!("Refs at {}", &ui.commit_id("Print")[..7]));
+    assert!(ui.app.operation.is_none());
+}
+
+#[test]
+fn shared_tip_click_on_current_branch_just_closes_the_dropdown() {
+    let (mut ui, pos) = shared_tip_item("main");
+    ui.click_at(pos);
+    ui.frame(vec![]);
+    assert!(!Popup::is_any_open(&ui.ctx));
+    assert!(!ui.app.tabs[0].branches.busy());
+    assert!(ui.app.operation.is_none());
+}
+
+#[test]
+fn shared_tip_remote_and_tag_still_require_confirmation() {
+    for (name, title) in [("origin/shared", "Track origin/shared"), ("v1", "Tag v1")] {
+        let (mut ui, pos) = shared_tip_item(name);
+        ui.click_at(pos);
+        ui.wait(title);
+        assert!(ui.app.operation.is_none());
+        assert_eq!(output(&ui, &["branch", "--show-current"]), "main");
+    }
 }

@@ -63,7 +63,8 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 
 ## Switch local branches
 
-- Open the branch dropdown in the toolbar to switch branches or start a new one. Select **+N** in the graph to choose among refs that share a commit.
+- Open the branch dropdown in the toolbar to switch branches or start a new one.
+- When branches share a commit, open **+N** in the graph. Click a local branch once to check it out. Right-click a name or focus it and press **Shift+F10** to open its actions without switching.
 - **Double-click a local branch label** in the graph or sidebar to switch the working tree to that branch. You can also focus the label, press **Shift+F10** and choose **Checkout** followed by the branch name. After Git confirms the switch, the toolbar, sidebar and graph show the checked-out branch.
 - A single click inspects the tip. Starting a drag cancels a pending double-click. Dropping a branch opens a menu or a comparison. Expand a remote under **Remotes** and double-click its branch to choose an existing tracking branch or create a local one.
 - LuXoGit uses `git switch` without forcing, stashing or updating submodules. Git can carry unrelated edits across a switch. Overlapping changes, ignored files that would be overwritten, active operations, moved tips and branches held by other worktrees can block checkout.

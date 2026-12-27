@@ -18,6 +18,8 @@ In Folio, `feature/share` points at `afef898`. Checking out the branch keeps HEA
 | --- | --- |
 | Single-click a local branch label in the graph or sidebar | Select its tip and show the files. HEAD stays put. |
 | Double-click the same label | Check out that local branch once. Update the header, the checkmarks in the sidebar and graph, and the Changes view. |
+| Click a local branch in the graph’s **+N** dropdown | Check out that branch in one click, even when it points to the current commit. Clicking the checked-out branch just closes the list. |
+| Right-click a name in **+N** or press **Shift+F10** with it focused | Open actions for that name. HEAD stays put. |
 | Right-click a commit row | Open the menu for the clicked ID, even if a different row was selected. |
 | Choose **Checkout feature/share** | Check out that named local branch. If several local branches share a tip, list them by name. |
 | Choose **Checkout commit…** | Show the short ID, explain detached HEAD and offer **Checkout commit** or **New branch here…**. |
