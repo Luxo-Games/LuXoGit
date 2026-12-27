@@ -105,6 +105,19 @@ Keep unresolved index stages intact until the user approves a saved resolution. 
 
 Repository content and Git configuration can invoke local tools. Before executing repository-configured helpers, filters, hooks or merge drivers, define a trust policy and an inspection path for unfamiliar repositories. Keep file contents and command diagnostics out of automatic telemetry.
 
+## Windows graph performance
+
+The first desktop prototype uses egui. The [[Acceptance scenarios#Graph and inspection|G4 scenario]] exercises two histories with 100,000 commits and 2,001 refs each. Four experiments informed the implementation.
+
+| Observation | Implementation | Evidence |
+| --- | --- | --- |
+| Laying out offscreen refs cost time on every scroll. Long jumps waited for a redraw after each page. | Draw visible refs and let the reader batch distant jumps. Keep selection and cancellation available while loading. | [[Large history benchmark]] |
+| Copying 256 active lane IDs into each row consumed about 195 MiB. Growing a contiguous history also caused transient peaks. | Share unchanged lane lists and store history in fixed 256-row pages. | [[Wide graph benchmark]] |
+| Compiling and linking OpenGL shaders added about 54 MiB of private memory on a fresh executable path. | Use precompiled Direct3D 11 shaders on Windows. Keep OpenGL available for comparison. | [[First launch memory]] |
+| File-backed pages accounted for most of the remaining startup increase. Reproduced long frames spent most of their time in presentation. | Rasterize the icon at build time, shrink the release executable and pace hardware redraws to the monitor's refresh. | [[Working set and frame pacing]] |
+
+When checking a regression, compare first and repeat launches of an empty window before loading history. Track private bytes and working set separately. For scrolling, inspect the longest intervals alongside p95 input delay. A handful of missed refreshes can leave p95 nearly unchanged.
+
 ## Prototype questions
 
 Measure first paint, scrolling, hit testing, screen reader navigation and peak memory with the same large history on each candidate toolkit. Check selected text, complex filenames, IME input and a long conflict region. Decide the UI toolkit and minimum supported Git capabilities from those results. Record the decision in [[Decision log]].

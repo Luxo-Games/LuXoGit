@@ -31,4 +31,6 @@ Click the amber **Working Changes** row to open the [[Commit panel]] alongside t
 
 **Engineering**　[[Delivery plan#Start implementation|Start implementation]] · [[Rust architecture]] · [[Delivery plan]] · [[Acceptance scenarios]] · [[Git glossary]]
 
+**Graph performance**　[[Rust architecture#Windows graph performance|Implementation findings]] · [[Working set and frame pacing#Findings|Latest G4 results]] · [[Working set and frame pacing#Repeat on Windows|Repeat the tests]]
+
 The screens are design mockups. The [[Decision log#Confirmed direction|decision log]] separates confirmed requests from proposed defaults.

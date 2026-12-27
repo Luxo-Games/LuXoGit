@@ -7,6 +7,14 @@ tags:
 
 # Working set and frame pacing
 
+## Findings
+
+On the Windows test desktop, build `1f7d308` cut the extra working set on first launch by **43%** compared with `56a45d6`. The peak fell from 65.50 to 56.35 MiB. Relative to repeat launches, the gap narrowed from 13.34 to 7.67 MiB. The largest remaining contributions came from LuXoGit's executable and the NVIDIA compiler DLL.
+
+Across six runs on two 100,000-commit histories, **40 of 3,240 frame intervals exceeded 33.33 ms before the change and none did afterward**. The longest interval fell from 34.87 to 21.62 ms. The earlier five slow frames came from a separate session. The count varied between sessions even with the same renderer.
+
+The tradeoff was a 0.05–0.12 ms increase in median CPU time per frame across the six scrolling sweeps. First paint improved slightly on the wide graph and slowed slightly on the narrow one. These measurements cover one desktop and synthetic scrolling. See [[Working set and frame pacing#Repeat on Windows|the repeat procedure]] to compare another build.
+
 ## What became resident
 
 The 54 MiB private-memory spike traced in [[First launch memory]] did not recur. The remaining difference came mostly from **file-backed image pages**. A process can bring these into physical memory without increasing its private committed bytes.
