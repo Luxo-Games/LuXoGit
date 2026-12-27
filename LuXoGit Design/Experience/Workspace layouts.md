@@ -36,6 +36,12 @@ Try [partial staging in Folio](../Prototype/LuXoGit.html#stage). Stage one line,
 
 Keep the checked-out branch, selected commit, history position, Tree or List choice, [[History and files#File viewer|open file and draft]], [[Commit panel]] and pending operation independent per worktree. Share graph columns, date format, curves, row height and lane spacing across tabs.
 
+## Resume a desktop session
+
+Leave tabs open when quitting the desktop client. LuXoGit opens the active worktree first and restores the others in their previous order. Each tab returns to its history selection or Working Changes. The window remembers its size and whether it was maximized. Passing a folder at launch focuses its tab or adds it to the saved workspace.
+
+LuXoGit reads the branch, index and working files from each checkout. A branch switch made outside LuXoGit stays in effect. Missing worktrees are listed and skipped. Closing every tab before quitting returns you to the chooser on launch. **Ctrl+Shift+T** reopens the most recently closed worktree. The last five closed tabs survive a restart, along with their navigation state. See [[Recovery and interruption]] for unsaved drafts.
+
 ## Open or clone a repository
 
 Choose **+** beside the repository tabs. Both actions are also available when you close the last tab.

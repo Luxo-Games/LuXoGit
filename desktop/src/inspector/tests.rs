@@ -530,6 +530,44 @@ fn docking_keeps_comparison_filter_focus_and_first_rendered_line() {
 }
 
 #[test]
+fn saved_location_reopens_the_merge_parent_file_and_patch_offset() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::tests::fixture(dir.path());
+    let ctx = Context::default();
+    crate::theme::setup(&ctx);
+    let mut tab = Session::open(dir.path().into()).unwrap();
+    tab.select(&ctx, 255, true);
+    tab.workspace.view = View::Files;
+    let details = tab.inspector.as_mut().unwrap();
+    details.parent = 1;
+    details
+        .view
+        .change(&ctx, Diff::for_commit(&details.commit, 1).unwrap());
+    details.view.filter = "toolbar".into();
+    details.view.status = Some('A');
+    wait_for_read(&ctx, &mut tab);
+    let view = &mut tab.inspector.as_mut().unwrap().view;
+    let patch = view.patch.as_mut().unwrap();
+    let offset = vec2(0., 75. * HEIGHT);
+    patch.position = DiffPosition(offset);
+    let file = patch.file_id;
+    // Both paths will match. The remembered file should win over the first.
+    view.filter = "config".into();
+    let json = serde_json::to_string(&tab.location().unwrap()).unwrap();
+    drop(tab);
+    let mut restored = Session::open(dir.path().into()).unwrap();
+    restored.resume(&ctx, serde_json::from_str(&json).unwrap(), false);
+    wait_for_read(&ctx, &mut restored);
+    let details = restored.inspector.unwrap();
+    assert_eq!(details.parent, 1);
+    assert_eq!(details.view.filter, "config");
+    assert_eq!(details.view.status, Some('A'));
+    let patch = details.view.patch.unwrap();
+    assert_eq!(patch.file_id, file);
+    assert_eq!(patch.position.0, offset);
+}
+
+#[test]
 fn expanded_list_counts_sort_restore_and_copy_selected_paths() {
     let dir = tempfile::tempdir().unwrap();
     crate::tests::fixture(dir.path());

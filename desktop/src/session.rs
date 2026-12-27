@@ -13,7 +13,7 @@ use std::{
 
 use crate::{
     branches::Branches,
-    inspector::Inspector,
+    inspector::{Inspection, Inspector},
     workspace::{Dock, View, Workspace},
 };
 
@@ -97,12 +97,27 @@ struct Page {
     more: Option<Reader>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Location {
     pub id: String,
     scope: Option<String>,
+    position: Position,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Position {
     rows_above: f32,
     selected: bool,
     view: View,
+    inspection: Option<Inspection>,
+}
+
+impl Location {
+    pub(super) fn valid(&self) -> bool {
+        matches!(self.id.len(), 40 | 64)
+            && self.id.bytes().all(|b| b.is_ascii_hexdigit())
+            && self.position.rows_above.is_finite()
+    }
 }
 
 enum Jump {
@@ -110,9 +125,9 @@ enum Jump {
         inspect: bool,
     },
     Restore {
-        selected: bool,
-        rows_above: f32,
-        back: Option<View>,
+        position: Position,
+        // A refresh already has a live inspector and working copy view.
+        refresh: bool,
     },
 }
 
@@ -384,23 +399,59 @@ impl Session {
         }
     }
 
+    pub(super) fn saved_location(&self) -> Option<Location> {
+        // At the unfiltered top with no selection, show the latest history.
+        // Avoid walking an entire repository for a tip removed while closed.
+        if self.selected.is_none()
+            && self.top == 0.
+            && self.find.scope.is_none()
+            && self.scope_load.is_none()
+            && self.seeking.is_none()
+        {
+            return None;
+        }
+        self.location()
+    }
+
+    pub(super) fn location(&self) -> Option<Location> {
+        // An inactive tab may still be waiting for its saved branch or page.
+        // Another quit must retain the destination, not the first page.
+        let (scope, jump) = match &self.scope_load {
+            Some(load) => (&load.branch, &load.jump),
+            None => (&self.find.scope, &self.seeking),
+        };
+        if let Some((id, Jump::Restore { position, .. })) = jump {
+            return Some(Location {
+                id: id.clone(),
+                scope: scope.clone(),
+                position: position.clone(),
+            });
+        }
+        let index = self.selected.unwrap_or_else(|| self.top_commit());
+        let entry = self.entries.get(index)?;
+        let top = self.top - (self.top as usize - self.top_commit()) as f32;
+        Some(Location {
+            id: entry.commit.id.clone(),
+            scope: self.find.scope.clone(),
+            position: Position {
+                selected: self.selected.is_some(),
+                rows_above: index as f32 - top,
+                view: self.workspace.view,
+                inspection: self.inspector.as_ref().map(Inspector::inspection),
+            },
+        })
+    }
+
     // Only explicit jumps enter the trail. Arrow keys, refreshes and Git
     // writes must not create spurious Back stops or keep old walks alive.
     pub fn follow(&mut self, ctx: &Context, id: String) {
-        let index = self.selected.unwrap_or_else(|| self.top_commit());
-        if let Some(entry) = self.entries.get(index)
-            && (entry.commit.id != id || self.selected.is_none())
+        if let Some(location) = self.location()
+            && (location.id != id || self.selected.is_none())
         {
             if self.find.trail.len() == 32 {
                 self.find.trail.pop_front();
             }
-            self.find.trail.push_back(Location {
-                id: entry.commit.id.clone(),
-                scope: self.find.scope.clone(),
-                selected: self.selected.is_some(),
-                rows_above: index as f32 - (self.top_commit() as f32 + self.top.fract()),
-                view: self.workspace.view,
-            });
+            self.find.trail.push_back(location);
         }
         self.seek(ctx, id, true);
     }
@@ -409,19 +460,25 @@ impl Session {
         let Some(location) = self.find.trail.pop_back() else {
             return;
         };
-        let scope = location
-            .scope
-            .filter(|name| self.repo.refs.iter().any(|r| r.name == *name));
+        self.changes.open = false;
+        self.branches.review = None;
+        self.resume(ctx, location, false);
+    }
+
+    pub(super) fn resume(&mut self, ctx: &Context, location: Location, refresh: bool) {
+        let scope = location.scope.filter(|name| {
+            self.repo
+                .refs
+                .iter()
+                .any(|r| r.kind == luxogit_core::RefKind::Local && r.name == *name)
+        });
         let jump = Some((
             location.id,
             Jump::Restore {
-                selected: location.selected,
-                rows_above: location.rows_above,
-                back: Some(location.view),
+                position: location.position,
+                refresh,
             },
         ));
-        self.changes.open = false;
-        self.branches.review = None;
         self.scope_load = None;
         if scope == self.find.scope {
             self.seeking = jump;
@@ -441,33 +498,16 @@ impl Session {
     pub fn restore(&mut self, ctx: &Context, previous: &mut Self) {
         self.viewer = previous.viewer.take();
         self.find.trail = std::mem::take(&mut previous.find.trail);
-        previous.remove_changes_row();
+        let location = previous.location();
         self.changes.restore(&mut previous.changes);
         self.sync.restore(&previous.sync);
         self.workspace = std::mem::take(&mut previous.workspace);
         self.visible_rows = previous.visible_rows;
-        let index = previous.selected.unwrap_or(previous.top as usize);
-        let Some(entry) = previous.entries.get(index) else {
-            return;
-        };
         // The displayed patch compares immutable objects in the same checkout.
-        // It stays valid even when branches have moved since the last read.
         self.inspector = previous.inspector.take();
-        self.seeking = Some((
-            entry.commit.id.clone(),
-            Jump::Restore {
-                selected: previous.selected.is_some(),
-                rows_above: index as f32 - previous.top,
-                back: None,
-            },
-        ));
-        if let Some(branch) = &previous.find.scope
-            && self.repo.refs.iter().any(|r| &r.name == branch)
-        {
-            let jump = self.seeking.take();
-            self.request_scope(ctx, Some(branch.clone()), jump);
-        } else {
-            self.resolve_selection(ctx, 0);
+        if let Some(location) = location {
+            let live_view = self.inspector.is_some() || location.position.view == View::History;
+            self.resume(ctx, location, live_view);
         }
     }
 
@@ -482,19 +522,28 @@ impl Session {
                     self.scroll_to = Some(index);
                     self.select(ctx, index, inspect);
                 }
-                Jump::Restore {
-                    selected,
-                    rows_above,
-                    back,
-                } => {
-                    if let Some(view) = back {
-                        self.select(ctx, index, selected && view != View::History);
+                Jump::Restore { position, refresh } => {
+                    if !refresh {
+                        let view = if position.selected {
+                            position.view
+                        } else {
+                            View::History
+                        };
+                        self.missing = None;
+                        self.inspector = (view != View::History).then(|| {
+                            Inspector::resume(
+                                ctx,
+                                self.repo.clone(),
+                                &self.entries[index].commit,
+                                position.inspection.unwrap_or_default(),
+                            )
+                        });
                         self.workspace.view = view;
-                        self.workspace.focus_graph = view != View::Files;
+                        self.workspace.focus_graph = view != View::Files && !self.changes.open;
                     }
-                    self.selected = selected.then_some(index);
+                    self.selected = position.selected.then_some(index);
                     self.scroll_to = None;
-                    self.top = (index as f32 - rows_above).max(0.0);
+                    self.top = (index as f32 - position.rows_above).max(0.0);
                     if self
                         .graph_rows()
                         .changes
@@ -508,7 +557,10 @@ impl Session {
             self.seeking = Some((id, jump));
             self.load_more(ctx);
         } else if self.find.scope.is_some()
-            && matches!(jump, Jump::Tip { .. } | Jump::Restore { back: Some(_), .. })
+            && matches!(
+                jump,
+                Jump::Tip { .. } | Jump::Restore { refresh: false, .. }
+            )
         {
             // A sidebar or toolbar jump may leave the current ancestry.
             self.request_scope(ctx, None, Some((id, jump)));
@@ -584,10 +636,14 @@ impl Session {
     pub fn suspend(&mut self) {
         self.remove_changes_row();
         self.find.close();
-        self.scope_load = None;
+        if let Some(load) = self.scope_load.take()
+            && matches!(load.jump, Some((_, Jump::Restore { .. })))
+        {
+            self.find.scope = load.branch;
+            self.seeking = load.jump;
+        }
         self.reader = None;
         self.loading = None;
-        self.seeking = None;
         let index = self.selected.unwrap_or(self.top as usize);
         let page = index / PAGE_SIZE;
         if page < self.entries.0.len() {
@@ -606,7 +662,7 @@ impl Session {
         self.scope_load.is_some()
             || matches!(
                 self.seeking,
-                Some((_, Jump::Tip { .. } | Jump::Restore { back: Some(_), .. }))
+                Some((_, Jump::Tip { .. } | Jump::Restore { refresh: false, .. }))
             )
     }
 

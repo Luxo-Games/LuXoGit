@@ -8,19 +8,27 @@ The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample da
 
 Install Git and stable Rust with Cargo. For the Windows GNU toolchain, put MinGW-w64 on PATH so Rust can find `dlltool` and `as`. This build was tested with Git for Windows 2.51.2, Rust 1.101.0 and WinLibs POSIX/MSVCRT.
 
-From the workspace root, run `cargo run --locked` for the folder chooser or `cargo run --locked -- .` to open this checkout. To make a standalone desktop executable, run `cargo build --release --locked` and open `target\release\luxogit.exe`. The app uses Git from PATH at runtime.
+From the workspace root, run `cargo run --locked` to resume your last session. On first launch you’ll see the folder chooser. Use `cargo run --locked -- .` to open or focus this checkout alongside your saved tabs. To make a standalone desktop executable, run `cargo build --release --locked` and open `target\release\luxogit.exe`. The app uses Git from PATH at runtime.
 
 On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the Windows software renderer (WARP) if hardware initialization fails. To use the previous OpenGL renderer for a launch, set `$env:LUXOGIT_RENDERER = 'glow'` in that PowerShell session before running LuXoGit. Other platforms continue to use OpenGL.
 
 ## Open or clone a checkout
 
 - Choose **+ → Open repository**, press **Ctrl+O** or drop a folder. Each worktree has one tab. Drag a tab to reorder it. With a tab focused, use **Left/Right** to switch, **Shift+Left/Right** to reorder and **Delete** to close. Use **Ctrl+Tab** and **Ctrl+Shift+Tab** to cycle between tabs while editing. Save or discard file and conflict edits before closing a tab.
-- Press **Ctrl+Shift+T** to reopen the last closed tab. **+ → Recently closed** and the welcome screen let you choose a worktree. LuXoGit remembers the selection and commit draft until you quit.
+- Press **Ctrl+Shift+T** to reopen the last closed tab. **+ → Recently closed** and the welcome screen let you choose a worktree. LuXoGit remembers the five most recently closed tabs across restarts. Commit drafts stay in memory until you quit.
 - Choose **+ → Clone repository** and enter an HTTPS or SSH address or an absolute local path. Check the destination before starting. The parent must exist and the new folder must be free. **Settings → Cloning** sets a default parent for future clones.
 - Choose **Settings → Accounts → + Add account**, select GitHub, GitLab.com or self-hosted GitLab, then enter your username. **Sign in…** opens [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/environment.md). LuXoGit uses `curl` to verify your provider ID. Enter credentials only in the provider or Credential Manager window. For [self-hosted GitLab](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/gitlab.md), browser sign-in may need instance setup. Installations under a path prefix use the token option.
 - **Add account** alone records an expected username. **Load projects** uses the connected provider or, for a name-only account, a matching `gh` or `glab` login. You can also enter a namespace manually or clone a URL. Unlinking clears LuXoGit’s account selection and project cache. Credentials in the OS store and provider grants must be removed separately.
 - Choose **More → Repository account** for this checkout. LuXoGit rechecks the linked login and numeric ID with the credential used for each connected HTTPS transfer. If the project address changes, choose the account again. SSH and name-only accounts use Git’s configured access. The commit author and remote URL stay the same.
 - Choose **Load owner picture** in the repository account picker to request the remote owner’s public image. For a local image, open **…** on the remote in the sidebar or focus it and press **Shift+F10**. Choose a PNG or JPEG up to 4 MiB and 2048 × 2048 px. LuXoGit saves a thumbnail for this checkout and remote. A globe appears when no matching thumbnail is available.
+
+## Resume your workspace
+
+Quit with tabs open to return to the same worktrees, tab order, active tab and window size or maximized state. Each tab remembers its sidebar sections, history scope, selected commit, graph position and Back history. The inspector remembers the comparison parent, file, filters and patch position. Working Changes returns to the selected file and staging side when available.
+
+LuXoGit reads each checkout from Git again. If you switched branches, detached HEAD or edited files elsewhere, you’ll see that state. Unavailable worktrees are skipped with a notice. Close all tabs before quitting to start at the welcome screen next time.
+
+On Windows, `%LOCALAPPDATA%\LuXoGit\session.json` holds the local paths and view settings. The quit prompt still covers unsaved edits and commit messages. Discarded drafts, file contents and pending Git actions stay out of the session file.
 
 ## Browse history
 

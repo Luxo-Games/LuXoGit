@@ -1,6 +1,6 @@
 //! Use canonical worktree paths for focus, drag and activation. Positions are
 //! measured before any drag displacement so nearby tabs cannot swap twice.
-use crate::{App, Session, icons, theme::*};
+use crate::{App, Job, Opening, icons, resume, theme::*};
 use eframe::egui::*;
 use std::path::{Path, PathBuf};
 
@@ -184,7 +184,7 @@ fn menu(hit: &Response) -> Popup<'_> {
 }
 
 /// Show only the shortest parent suffix that distinguishes identical names.
-pub(super) fn worktree_title<'a>(root: &Path, peers: impl Iterator<Item = &'a Session>) -> String {
+pub(super) fn worktree_title<'a>(root: &Path, peers: impl Iterator<Item = &'a Path>) -> String {
     let name = root
         .file_name()
         .unwrap_or(root.as_os_str())
@@ -193,7 +193,6 @@ pub(super) fn worktree_title<'a>(root: &Path, peers: impl Iterator<Item = &'a Se
         return name.into_owned();
     };
     let depth = peers
-        .map(|s| s.repo.root.as_path())
         .filter(|p| *p != root && p.file_name() == root.file_name())
         .filter_map(Path::parent)
         .map(|other| {
@@ -290,10 +289,14 @@ impl App {
         if self.opening.is_some() || self.operation.is_some() {
             return;
         }
-        let path = self.closed[index].repo.root.clone();
+        let path = self.closed[index].root().to_owned();
         // Keep the suspended session until the fresh read succeeds. A cancelled
         // or failed open must not lose the saved draft.
-        self.open(ctx, path);
+        self.error = None;
+        self.opening = Some(Opening {
+            job: Job::spawn(ctx, move || resume::open_saved(path)),
+            mode: crate::OpenMode::Focus,
+        });
     }
 
     /// The + popup and the empty workspace share the same newest-first list.
@@ -314,10 +317,16 @@ impl App {
         );
         for (row, (index, session)) in self.closed.iter().enumerate().rev().take(count).enumerate()
         {
-            let root = &session.repo.root;
+            let root = session.root();
             let title = worktree_title(
                 root,
-                self.tabs.iter().chain(self.closed.iter().rev().take(count)),
+                self.tabs.iter().map(|tab| tab.repo.root.as_path()).chain(
+                    self.closed
+                        .iter()
+                        .rev()
+                        .take(count)
+                        .map(resume::Closed::root),
+                ),
             );
             let r = Rect::from_min_size(
                 rect.left_top() + vec2(0., 30. + row as f32 * 41.),
@@ -465,9 +474,11 @@ impl App {
         let drag_id = strip.with("drag");
         let current = &self.tabs[self.active].repo.root;
         let reveal = ui.data_mut(|d| {
-            let changed = d.get_temp::<PathBuf>(last).as_ref() != Some(current);
+            let changed = d
+                .get_temp::<(PathBuf, usize)>(last)
+                .is_none_or(|(root, index)| root != *current || index != self.active);
             if changed {
-                d.insert_temp(last, current.clone());
+                d.insert_temp(last, (current.clone(), self.active));
             }
             changed
         });
@@ -497,7 +508,10 @@ impl App {
                                 .enumerate()
                                 .map(|(i, tab)| {
                                     let path = &tab.repo.root;
-                                    let title=worktree_title(path,self.tabs.iter());
+                                    let title = worktree_title(
+                                        path,
+                                        self.tabs.iter().map(|s| s.repo.root.as_path()),
+                                    );
                                     let active = i == self.active;
                                     let status = if tab.changes.paused() {
                                         Some("Operation in progress")
@@ -809,7 +823,7 @@ impl App {
             }
             let mut closed = self.tabs.remove(i);
             closed.suspend();
-            self.closed.push(closed);
+            self.closed.push(resume::Closed::Live(Box::new(closed)));
             if self.active > i || self.active == self.tabs.len() {
                 self.active = self.active.saturating_sub(1);
             }
@@ -818,7 +832,7 @@ impl App {
             let moved = self.tabs.remove(from);
             self.tabs.insert(to, moved);
             self.active = moved_index(self.active, from, to);
-            ui.data_mut(|d| d.remove::<PathBuf>(last));
+            ui.data_mut(|d| d.remove::<(PathBuf, usize)>(last));
         } else if let Some(i) = switch {
             self.active = i;
             self.error = None;

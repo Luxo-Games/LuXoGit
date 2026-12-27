@@ -133,7 +133,8 @@ impl Default for Preferences {
     }
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum View {
     #[default]
     History,
@@ -145,6 +146,8 @@ pub enum View {
 pub struct Workspace {
     pub prefs: Preferences,
     pub view: View,
+    /// Sidebar sections toggled away from their initial expansion state.
+    pub toggled: std::collections::BTreeSet<String>,
     pub focus_graph: bool,
     pub open_settings: bool,
     // Preserve the last focused workspace control while Layout owns focus.
