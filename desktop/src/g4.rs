@@ -49,13 +49,13 @@ fn summary(values: &mut [f64]) -> serde_json::Value {
 }
 
 impl Run {
-    pub fn new(mut app: App, started: Instant) -> Self {
+    pub fn new(mut app: App, started: Instant, renderer: &str) -> Self {
         app.settings = Settings::default();
         app.settings.transient = true;
         let startup = app.opening.is_none();
         println!(
             "{}",
-            serde_json::json!({"phase":"setup", "elapsed_ms":ms(started)})
+            serde_json::json!({"phase":"setup", "renderer":renderer, "elapsed_ms":ms(started)})
         );
         Self {
             app,
@@ -179,9 +179,9 @@ impl Run {
     }
 }
 
-impl eframe::App for Run {
+impl crate::Client for Run {
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
-        // eframe calls this once per native redraw, after the previous swap.
+        // Called once per native redraw, after the previous presentation.
         // Exclude physical input so another window cannot perturb the script.
         input.events.clear();
         input.dropped_files.clear();
@@ -293,9 +293,9 @@ impl eframe::App for Run {
         }
     }
 
-    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
-        self.previous_cpu = frame.info().cpu_usage.unwrap_or_default() as f64 * 1000.0;
-        self.app.update(ctx, frame);
+    fn update(&mut self, ctx: &Context, previous_cpu_seconds: f32) {
+        self.previous_cpu = previous_cpu_seconds as f64 * 1000.0;
+        self.app.update(ctx, previous_cpu_seconds);
         if self.phase == Phase::Scroll {
             let tab = &self.app.tabs[0];
             let id = tab.row_id(tab.top as usize + 8);

@@ -23,13 +23,14 @@ def read_run(log):
         "Peak app working set (MiB)": memory["peak_working_set_mib"],
         "Peak app private (MiB)": memory["sampled_private_mib"],
     }
+    backend = phases.get("setup", {}).get("renderer", "unrecorded renderer")
     if "startup_only" in phases:
-        return "empty window", metrics
+        return f"empty window, {backend}", metrics
 
     opened = phases["open"]
     lanes = phases["root"]["lanes"]
     workload = (f'{lanes} lanes, {opened["width"]}x{opened["height"]} '
-                f'at {opened["scale"]}x')
+                f'at {opened["scale"]}x, {backend}')
     if "combined_private_mib" in memory:
         workload += ", Git sampling"
         metrics["Peak Git private (MiB)"] = memory["git_private_mib"]
@@ -50,7 +51,7 @@ def read_run(log):
 
 
 def summarize(label):
-    files = sorted((RESULTS / label).glob("*.jsonl"))
+    files = sorted((RESULTS / label).glob("*.jsonl"), key=lambda file: int(file.stem))
     if not files:
         raise ValueError(f"No runs found for {label}")
     runs = [read_run(file) for file in files]
@@ -58,6 +59,11 @@ def summarize(label):
     if any(w != workload for w, _ in runs):
         raise ValueError(f"{label} mixes different test conditions")
     print(f"\n{label} ({len(files)} runs, {workload})")
+    if workload.startswith("empty window") and len(runs) > 1:
+        first, *repeats = [m["Peak app private (MiB)"] for _, m in runs]
+        warm = median(repeats)
+        print(f"Private peak (MiB)  first {first:.2f}  repeats {warm:.2f} median  "
+              f"difference {first - warm:+.2f}")
     print(f"{'Metric':32} {'Median':>10} {'Min':>10} {'Max':>10}")
     for key in runs[0][1]:
         values = [metrics[key] for _, metrics in runs]

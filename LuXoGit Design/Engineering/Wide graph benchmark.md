@@ -7,6 +7,8 @@ tags:
 
 # Wide graph benchmark
 
+The follow-up in [[First launch memory]] traces the startup spike to the OpenGL driver and compares the Windows renderers. The measurements below used the original OpenGL build.
+
 With 100,000 commits and **256 simultaneous lanes**, the median LuXoGit peak working set fell from **332.27 to 131.32 MiB**. Scroll input reached the next rendered movement in about one frame. The first launch of a newly named executable can still consume extra memory, even with no repository open.
 
 ## Workload

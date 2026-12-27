@@ -5,6 +5,8 @@
 
 mod columns;
 mod dates;
+#[cfg(windows)]
+mod direct3d;
 #[cfg(feature = "g4")]
 mod g4;
 mod history;
@@ -24,7 +26,28 @@ use settings::Settings;
 use std::path::PathBuf;
 use theme::*;
 
-fn main() -> eframe::Result {
+type DesktopResult = Result<(), Box<dyn std::error::Error>>;
+
+// Keep the app and the benchmark on the same input and paint path.
+trait Client {
+    fn raw_input_hook(&mut self, _ctx: &Context, _input: &mut RawInput) {}
+    fn update(&mut self, ctx: &Context, previous_cpu_seconds: f32);
+}
+
+struct Glow(Box<dyn Client>);
+
+impl eframe::App for Glow {
+    fn raw_input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
+        self.0.raw_input_hook(ctx, input);
+    }
+
+    fn update(&mut self, ctx: &Context, frame: &mut eframe::Frame) {
+        self.0
+            .update(ctx, frame.info().cpu_usage.unwrap_or_default());
+    }
+}
+
+fn main() -> DesktopResult {
     #[cfg(feature = "g4")]
     let started = std::time::Instant::now();
     // Let Git read the first page while the native window and renderer start.
@@ -35,40 +58,47 @@ fn main() -> eframe::Result {
     let path = path.filter(|p| !benchmark || p != "--g4-startup");
     let opening = path.map(|path| Session::start(path.into()));
     let icon = cup();
+    let viewport = ViewportBuilder::default()
+        .with_title("LuXoGit")
+        .with_inner_size([1280.0, 760.0])
+        .with_min_inner_size([760.0, 480.0])
+        .with_icon(icon.clone());
+    let create = move |ctx: &Context, _renderer: &str| -> Box<dyn Client> {
+        setup(ctx);
+        let logo = ctx.load_texture(
+            "LuXoGit",
+            ColorImage::from_rgba_unmultiplied([128, 128], &icon.rgba),
+            TextureOptions::LINEAR,
+        );
+        let (settings, error) = Settings::load();
+        let app = App {
+            logo,
+            tabs: vec![],
+            active: 0,
+            opening,
+            error,
+            settings,
+        };
+        #[cfg(feature = "g4")]
+        if benchmark {
+            return Box::new(g4::Run::new(app, started, _renderer));
+        }
+        Box::new(app)
+    };
+    #[cfg(windows)]
+    if std::env::var("LUXOGIT_RENDERER").as_deref() != Ok("glow") {
+        return direct3d::run(viewport, create);
+    }
     let options = eframe::NativeOptions {
-        viewport: ViewportBuilder::default()
-            .with_inner_size([1280.0, 760.0])
-            .with_min_inner_size([760.0, 480.0])
-            .with_icon(icon.clone()),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
         "LuXoGit",
         options,
-        Box::new(move |cc| {
-            let ctx = &cc.egui_ctx;
-            setup(ctx);
-            let logo = ctx.load_texture(
-                "LuXoGit",
-                ColorImage::from_rgba_unmultiplied([128, 128], &icon.rgba),
-                TextureOptions::LINEAR,
-            );
-            let (settings, error) = Settings::load();
-            let app = App {
-                logo,
-                tabs: vec![],
-                active: 0,
-                opening,
-                error,
-                settings,
-            };
-            #[cfg(feature = "g4")]
-            if benchmark {
-                return Ok(Box::new(g4::Run::new(app, started)));
-            }
-            Ok(Box::new(app))
-        }),
-    )
+        Box::new(move |cc| Ok(Box::new(Glow(create(&cc.egui_ctx, "glow"))))),
+    )?;
+    Ok(())
 }
 
 struct App {
@@ -350,8 +380,8 @@ impl App {
     }
 }
 
-impl eframe::App for App {
-    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+impl Client for App {
+    fn update(&mut self, ctx: &Context, _previous_cpu_seconds: f32) {
         self.poll(ctx);
         self.shortcuts(ctx);
         if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))

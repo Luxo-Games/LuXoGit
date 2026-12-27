@@ -5,6 +5,7 @@ param(
     [switch]$IncludeGit,
     [switch]$Wide,
     [switch]$StartupOnly,
+    [switch]$FreshPath,
     [string]$Executable = 'target/g4build/release/luxogit.exe'
 )
 $ErrorActionPreference = 'Stop'
@@ -15,7 +16,13 @@ if ($StartupOnly) {
     $fixture = if ($Wide) { 'target/perf-wide' } else { 'target/perf-100k' }
     if (!(Test-Path -LiteralPath "$fixture/.git")) { throw "Create $fixture with tools/large_history.py first." }
 }
-$directory = New-Item -ItemType Directory -Force -Path "target/g4-results/$Label"
+$directory = New-Item -ItemType Directory -Force:(!$FreshPath) -Path "target/g4-results/$Label"
+if ($FreshPath) {
+    # One new executable name per group. Reuse it for the warm repeats.
+    $copy = Join-Path $directory "$Label.exe"
+    Copy-Item -LiteralPath $Executable -Destination $copy
+    $Executable = $copy
+}
 for ($n = 1; $n -le $Runs; $n++) {
     $out = Join-Path $directory "$n.jsonl"
     $err = Join-Path $directory "$n.stderr"
@@ -49,6 +56,11 @@ for ($n = 1; $n -le $Runs; $n++) {
             $elapsed = [int]([DateTime]::UtcNow - $start).TotalMilliseconds
             $working = $process.WorkingSet64
             $private = $process.PrivateMemorySize64
+            # The process can exit between WaitForExit and the counter reads.
+            if ($null -eq $working -or $null -eq $private) {
+                if ($process.HasExited) { break }
+                throw 'LuXoGit memory counters were unavailable.'
+            }
             $peak = [Math]::Max($peak, $process.PeakWorkingSet64)
             $privatePeak = [Math]::Max($privatePeak, $private)
             $bytes = $null

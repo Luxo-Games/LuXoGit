@@ -8,6 +8,8 @@ Install Git and stable Rust with Cargo. For the Windows GNU toolchain, put MinGW
 
 From the workspace root, run `cargo run --locked` for the folder chooser or `cargo run --locked -- .` to open this checkout. To make a standalone desktop executable, run `cargo build --release --locked` and open `target\release\luxogit.exe`. The app uses Git from PATH at runtime.
 
+On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the Windows software renderer (WARP) if hardware initialization fails. To use the previous OpenGL renderer for a launch, set `$env:LUXOGIT_RENDERER = 'glow'` in that PowerShell session before running LuXoGit. Other platforms continue to use OpenGL.
+
 ## Browse history
 
 - Use **Open repository**, **Ctrl+O** or a dropped folder. Each checkout opens in its own tab.
@@ -51,3 +53,5 @@ The tests create disposable repositories, including a merge on a page boundary. 
 The [100,000-commit benchmark](LuXoGit%20Design/Engineering/Large%20history%20benchmark.md) includes the G4 test results and instructions for measuring first paint, scrolling, selection and memory on Windows.
 
 The [wide graph benchmark](LuXoGit%20Design/Engineering/Wide%20graph%20benchmark.md) repeats G4 with 256 simultaneous branches and an empty-window startup control. Use [`$luxogit-stress-test`](tools/skills/luxogit-stress-test/SKILL.md) in Codex to repeat both workloads or compare builds. To install it on another machine, copy `tools/skills/luxogit-stress-test` into your Codex skills directory.
+
+To check [first-launch memory](LuXoGit%20Design/Engineering/First%20launch%20memory.md), run `./tools/measure.ps1 -StartupOnly -FreshPath -Runs 3 -Label <new-label>` after building the benchmark. The runner copies the executable once and reuses it for the group. `python tools/summarize.py <new-label>` compares the first private memory peak with the median of the repeats.
