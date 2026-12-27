@@ -1,6 +1,6 @@
 # LuXoGit
 
-LuXoGit is a read-only desktop viewer for local Git checkouts. Follow branches through a commit graph, compare their changes and preview a merge. See the [delivery plan](LuXoGit%20Design/Product/Delivery%20plan.md) for the next steps.
+LuXoGit is a read-only desktop viewer for local Git checkouts. Follow branches through a commit graph, compare their changes and preview a merge or rebase. See the [delivery plan](LuXoGit%20Design/Product/Delivery%20plan.md) for the next steps.
 
 ## Run on Windows
 
@@ -26,9 +26,16 @@ LuXoGit reads local branches, remote-tracking refs, tags and HEAD without fetchi
 - Dragging `feature/share` onto `main` makes `feature/share` the source and `main` the target. **Compare branches** shows the patch from the target tip to the source tip. **Swap sides** reverses the comparison. **Commits** lists the commits unique to each side. Select one to inspect it in history.
 - Choose **Merge feature/share into main…** to see how `main` would change. **Incoming files** compares the common ancestor with `feature/share`. **Target changes** compares it with `main`. These views require a single verified merge base. Select a file in either view to read its patch.
 - The preview distinguishes an up-to-date branch, a fast-forward, a two-parent merge and histories without a verified common ancestor. **Conflicts** lists paths Git predicts would conflict. A missing forecast is reported separately. Local edits and in-progress operations appear as warnings. **Recheck** reruns the review. If a tip moved, use **F5** and choose the pair again.
-- Drop on a commit row outside a label, a tag or a remote-tracking ref for comparison only. Rebase and squash merge are unavailable. No gesture switches branches or starts a merge.
+- Drop on a commit row outside a label, a tag or a remote-tracking ref for comparison only. Squash merge is unavailable. No gesture switches branches or starts a merge.
 
 Conflict prediction uses Git’s `merge-tree --write-tree` with a temporary object directory. Unsupported Git versions and custom merge drivers can prevent a forecast. The [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) demonstrates why a tip diff and the incoming files can differ.
+
+## Preview a rebase
+
+- Drag one local branch onto another and choose **Rebase feature/share onto main…**. The dragged branch would move onto `main`, which stays in place. The dashed lane shows the proposed replay. No checkout, rewrite or push occurs.
+- Read the original commits oldest first. Select a row to inspect that commit in history. **Published** means a local remote-tracking ref contains it. LuXoGit never fetches to check this. **Already applied** marks an equivalent patch on the target.
+- The preview checks up to 32 candidates at first. **Show more commits** extends the list. Git applies each change to temporary trees using `merge-tree --merge-base`. The first predicted conflict lists the affected paths. Later changes stay unchecked because their result depends on the resolution. Unsupported Git versions or custom merge drivers can prevent prediction.
+- **Swap sides** reverses the plan. **Recheck** checks the pinned tips and local state again. Use **Compare** for histories without a single verified base or when the source range includes merge commits.
 
 ## Move the inspector
 

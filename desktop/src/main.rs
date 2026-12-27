@@ -299,7 +299,7 @@ impl App {
             }
             let actions = ui
                 .add_enabled(session.repo.refs.len() > 1, Button::new("Branches"))
-                .on_hover_text("Compare branches or preview a merge   Shift+F10")
+                .on_hover_text("Compare branches or preview a merge or rebase   Shift+F10")
                 .on_disabled_hover_text("Open a repository with at least two refs.");
             if actions.clicked() {
                 session

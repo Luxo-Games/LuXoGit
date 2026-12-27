@@ -8,8 +8,10 @@ use crate::{
 use std::{
     io::{Error, Result},
     path::{Path, PathBuf},
-    process::Command,
 };
+
+mod rebase;
+pub use rebase::{RebaseKind, RebasePlan, ReplayStep, StepStatus};
 
 #[derive(Clone, Debug)]
 pub enum Revision {
@@ -131,7 +133,7 @@ impl Repository {
                 .and_then(|n| n.parse().ok())
                 .ok_or_else(|| Error::other("Missing commit count."))?;
             let mut commits = vec![];
-            if count > 0 {
+            if count > 0 && limit > 0 {
                 let bytes = run(git(&self.root).args([
                     "log",
                     "--topo-order",
@@ -205,8 +207,8 @@ fn git_path(root: &Path, args: &[&str]) -> Result<PathBuf> {
 
 // Even a status check can invoke a clean filter on a modified file. Use
 // command-local overrides, leaving required filters free to report failure.
-fn without_filters(root: &Path) -> Result<Command> {
-    let mut cmd = git(root);
+fn filter_overrides(root: &Path) -> Result<Vec<String>> {
+    let mut args = Vec::new();
     if let Some(keys) = lookup(
         root,
         &[
@@ -221,66 +223,87 @@ fn without_filters(root: &Path) -> Result<Command> {
             if key.contains(['=', '\n', '\u{fffd}']) {
                 return Err(Error::other("Unsupported Git filter name."));
             }
-            cmd.arg("-c").arg(format!("{key}="));
+            args.extend(["-c".into(), format!("{key}=")]);
         }
     }
-    Ok(cmd)
+    Ok(args)
 }
 
 fn forecast(root: &Path, target: &str, source: &str) -> Result<Forecast> {
-    // A configured custom driver can execute arbitrary programs during a
-    // merge, even when Git is only asked for a tree.
-    if lookup(
-        root,
-        &[
-            "config",
-            "--name-only",
-            "--get-regexp",
-            r"^merge\..*\.driver$",
-        ],
-    )?
-    .is_some()
-    {
-        return Err(Error::other(
-            "Custom merge drivers are unsupported in read-only previews.",
-        ));
+    let (_, forecast) = TreePreview::new(root)?.merge(target, source, None)?;
+    Ok(forecast)
+}
+
+/// Keep intermediate trees available for successive replay steps. The
+/// checkout's objects are an alternate, never the destination of a write.
+struct TreePreview<'a> {
+    root: &'a Path,
+    temp: tempfile::TempDir,
+    objects: std::ffi::OsString,
+    overrides: Vec<String>,
+}
+
+impl<'a> TreePreview<'a> {
+    fn new(root: &'a Path) -> Result<Self> {
+        // A configured custom driver can execute arbitrary programs during a
+        // merge, even when Git is only asked for a tree.
+        if lookup(
+            root,
+            &[
+                "config",
+                "--name-only",
+                "--get-regexp",
+                r"^merge\..*\.driver$",
+            ],
+        )?
+        .is_some()
+        {
+            return Err(Error::other(
+                "Custom merge drivers are unsupported in read-only previews.",
+            ));
+        }
+        let objects = git_path(root, &["--path-format=absolute", "--git-path", "objects"])?;
+        Ok(Self {
+            root,
+            temp: tempfile::tempdir()?,
+            objects: std::env::join_paths([objects]).map_err(Error::other)?,
+            overrides: filter_overrides(root)?,
+        })
     }
-    let objects = git_path(root, &["--path-format=absolute", "--git-path", "objects"])?;
-    let temp = tempfile::tempdir()?;
-    let out = without_filters(root)?
-        .env("GIT_OBJECT_DIRECTORY", temp.path())
-        .env(
-            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-            std::env::join_paths([objects]).map_err(Error::other)?,
-        )
-        .args([
-            "merge-tree",
-            "--write-tree",
-            "--name-only",
-            "-z",
-            "--no-messages",
-            target,
-            source,
-        ])
-        .output()?;
-    if !matches!(out.status.code(), Some(0 | 1)) {
-        return Err(diagnostic(&out.stderr));
-    }
-    let mut fields = out.stdout.split(|&b| b == 0);
-    if !fields
-        .next()
-        .is_some_and(|s| valid_id(&String::from_utf8_lossy(s)))
-    {
-        return Err(Error::other("Missing merge tree ID."));
-    }
-    let paths = fields
-        .take_while(|p| !p.is_empty())
-        .map(path)
-        .collect::<Result<Vec<_>>>()?;
-    match (out.status.success(), paths.is_empty()) {
-        (true, true) => Ok(Forecast::Clean),
-        (false, false) => Ok(Forecast::Conflicts(paths)),
-        _ => Err(Error::other("Git did not identify the conflicting paths.")),
+
+    fn merge(&self, target: &str, source: &str, base: Option<&str>) -> Result<(String, Forecast)> {
+        let out = git(self.root)
+            .args(&self.overrides)
+            .env("GIT_OBJECT_DIRECTORY", self.temp.path())
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &self.objects)
+            .args([
+                "merge-tree",
+                "--write-tree",
+                "--name-only",
+                "-z",
+                "--no-messages",
+            ])
+            .args(base.map(|id| format!("--merge-base={id}")))
+            .args([target, source])
+            .output()?;
+        if !matches!(out.status.code(), Some(0 | 1)) {
+            return Err(diagnostic(&out.stderr));
+        }
+        let mut fields = out.stdout.split(|&b| b == 0);
+        let tree = fields
+            .next()
+            .and_then(|s| std::str::from_utf8(s).ok())
+            .filter(|s| valid_id(s))
+            .ok_or_else(|| Error::other("Missing merge tree ID."))?;
+        let paths = fields
+            .take_while(|p| !p.is_empty())
+            .map(path)
+            .collect::<Result<Vec<_>>>()?;
+        match (out.status.success(), paths.is_empty()) {
+            (true, true) => Ok((tree.to_owned(), Forecast::Clean)),
+            (false, false) => Ok((tree.to_owned(), Forecast::Conflicts(paths))),
+            _ => Err(Error::other("Git did not identify the conflicting paths.")),
+        }
     }
 }
 
@@ -307,7 +330,7 @@ fn blockers(root: &Path, dest: &Ref) -> Result<Vec<String>> {
             reasons.push(format!("{operation} in progress"));
         }
     }
-    let status = run(without_filters(root)?.args([
+    let status = run(git(root).args(filter_overrides(root)?).args([
         "status",
         "--porcelain=v1",
         "-z",

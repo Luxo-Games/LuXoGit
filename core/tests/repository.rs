@@ -1,4 +1,6 @@
-use luxogit_core::{Diff, Forecast, MergeKind, RefKind, Repository, Revision, graph::Layout};
+use luxogit_core::{
+    Diff, Forecast, MergeKind, RebaseKind, RefKind, Repository, Revision, StepStatus, graph::Layout,
+};
 use std::{fs, path::Path, process::Command};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -231,6 +233,23 @@ fn folio_preview_keeps_objects_index_refs_and_files_intact() {
     let repo = Repository::open(p).unwrap();
     let a = named(&repo, "feature/share");
     let b = named(&repo, "main");
+    let replay = repo.rebase_preview(&a, &b, 100).unwrap();
+    assert_eq!(replay.kind, RebaseKind::Replay);
+    assert_eq!(replay.base.as_ref(), Some(&base));
+    assert_eq!(replay.blockers, ["feature/share is not checked out"]);
+    assert_eq!(replay.total, 2);
+    assert_eq!(replay.steps[0].subject, "Add targets");
+    assert_eq!(replay.steps[0].status, StepStatus::Clean, "{replay:?}");
+    assert_eq!(replay.steps[1].id, a.id());
+    assert_eq!(
+        replay.steps[1].status,
+        StepStatus::Conflicts(vec![toolbar.into()]),
+        "{replay:?}"
+    );
+    let reverse = repo.rebase_preview(&b, &a, 10).unwrap();
+    assert_eq!(reverse.total, 1);
+    assert_eq!(reverse.steps[0].subject, "Print");
+    assert!(reverse.blockers.is_empty());
     let review = repo.review(&a, &b, true, 100).unwrap();
     assert_eq!(review.bases, std::slice::from_ref(&base));
     assert_eq!((review.incoming.count, review.current.count), (2, 1));
@@ -268,6 +287,12 @@ fn folio_preview_keeps_objects_index_refs_and_files_intact() {
     assert_eq!(before, snapshot());
     git(p, &["branch", "-f", "feature/share", &base]);
     assert!(
+        repo.rebase_preview(&a, &b, 10)
+            .unwrap_err()
+            .to_string()
+            .contains("moved")
+    );
+    assert!(
         repo.review(&a, &b, true, 10)
             .unwrap_err()
             .to_string()
@@ -304,11 +329,112 @@ fn outcomes_cover_containment_detached_head_and_unrelated_roots() {
     let repo = Repository::open(p).unwrap();
     let tag = named(&repo, "v1");
     let remote = named(&repo, "origin/main");
+    let replay = |a, b| {
+        repo.rebase_preview(&named(&repo, a), &named(&repo, b), 10)
+            .unwrap()
+    };
+    assert_eq!(replay("old", "main").kind, RebaseKind::FastForward);
+    assert_eq!(replay("main", "old").kind, RebaseKind::UpToDate);
+    assert_eq!(replay("main", "same").kind, RebaseKind::UpToDate);
+    assert!(matches!(
+        replay("other", "main").kind,
+        RebaseKind::CompareOnly(_)
+    ));
+    assert!(repo.rebase_preview(&tag, &named(&repo, "main"), 1).is_err());
+    assert!(
+        repo.rebase_preview(&named(&repo, "main"), &remote, 1)
+            .is_err()
+    );
     assert!(repo.review(&tag, &remote, true, 10).is_err());
     assert_eq!(
         repo.review(&tag, &remote, false, 10).unwrap().current.count,
         1
     );
+}
+
+#[test]
+fn replay_order_publication_and_skipped_patches_survive_paging() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "base", "a", "Base");
+    git(p, &["branch", "feature"]);
+    commit(p, "shared", "b", "Already on main");
+    git(p, &["switch", "feature"]);
+    let first = commit(p, "shared", "b", "Original subject");
+    git(p, &["update-ref", "refs/remotes/team/topic", &first]);
+    let second = commit(p, "extra", "one", "Second");
+    let third = commit(p, "extra", "two", "Third");
+    let repo = Repository::open(p).unwrap();
+    let preview = |limit| {
+        repo.rebase_preview(&named(&repo, "feature"), &named(&repo, "main"), limit)
+            .unwrap()
+    };
+    let page = preview(1);
+    assert_eq!((page.steps.len(), page.total, page.published), (1, 3, 1));
+    assert_eq!(page.steps[0].id, first);
+    assert_eq!(page.steps[0].status, StepStatus::AlreadyApplied);
+    let all = preview(10);
+    assert_eq!(all.steps[0].status, StepStatus::AlreadyApplied);
+    assert_eq!(all.steps[1].id, second);
+    assert_eq!(all.steps[2].id, third);
+    assert!(
+        all.steps[1..].iter().all(|s| s.status == StepStatus::Clean),
+        "{all:?}"
+    );
+    git(p, &["config", "merge.private.driver", "false"]);
+    fs::write(p.join("extra"), "dirty").unwrap();
+    let blocked = preview(10);
+    assert!(blocked.blockers.iter().any(|b| b == "Unstaged changes"));
+    assert!(
+        blocked
+            .unavailable
+            .unwrap()
+            .contains("Custom merge drivers")
+    );
+    assert_eq!(blocked.steps[1].status, StepStatus::Unchecked);
+}
+
+#[test]
+fn an_intermediate_conflict_stops_replay_even_when_the_tip_merge_is_clean() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "toolbar", "Open\n", "Start");
+    git(p, &["branch", "feature"]);
+    commit(p, "toolbar", "Print\n", "Print");
+    git(p, &["switch", "feature"]);
+    commit(p, "toolbar", "Share\n", "Share");
+    commit(p, "toolbar", "Open\n", "Restore original");
+    let repo = Repository::open(p).unwrap();
+    let (a, b) = (named(&repo, "feature"), named(&repo, "main"));
+    let merge = repo.review(&a, &b, true, 10).unwrap().plan.unwrap();
+    assert!(matches!(merge.forecast, Forecast::Clean));
+    let replay = repo.rebase_preview(&a, &b, 10).unwrap();
+    assert_eq!(
+        replay.steps[0].status,
+        StepStatus::Conflicts(vec!["toolbar".into()])
+    );
+    assert_eq!(replay.steps[1].status, StepStatus::Unchecked);
+}
+
+#[test]
+fn merge_commits_outside_the_visible_page_are_comparison_only() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "base", "a", "Base");
+    git(p, &["branch", "feature"]);
+    git(p, &["branch", "extra"]);
+    commit(p, "main", "b", "On main");
+    git(p, &["switch", "extra"]);
+    commit(p, "extra", "c", "Extra");
+    git(p, &["switch", "feature"]);
+    commit(p, "feature", "d", "Feature");
+    git(p, &["merge", "-m", "Two parents", "extra"]);
+    let repo = Repository::open(p).unwrap();
+    let plan = repo
+        .rebase_preview(&named(&repo, "feature"), &named(&repo, "main"), 1)
+        .unwrap();
+    assert!(matches!(plan.kind, RebaseKind::CompareOnly(_)));
+    assert!(plan.steps.is_empty());
 }
 
 #[test]

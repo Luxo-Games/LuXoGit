@@ -417,7 +417,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                                 .interact(pill, response.id.with(&r.name), Sense::click_and_drag())
                                 .on_hover_cursor(CursorIcon::Grab)
                                 .on_hover_text(format!(
-                                    "{}\nDrag to compare or preview a merge · Shift+F10",
+                                    "{}\nDrag to compare or preview a merge or rebase · Shift+F10",
                                     r.name
                                 ));
                             session

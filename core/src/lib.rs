@@ -7,4 +7,7 @@ mod review;
 
 pub use git::{Commit, History, Ref, RefKind, Repository};
 pub use inspect::{Change, Diff};
-pub use review::{Forecast, MergeKind, MergePlan, Review, Revision, Side};
+pub use review::{
+    Forecast, MergeKind, MergePlan, RebaseKind, RebasePlan, ReplayStep, Review, Revision, Side,
+    StepStatus,
+};

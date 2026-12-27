@@ -255,7 +255,11 @@ impl BranchUi {
             .shapes
             .iter()
             .filter_map(|s| match &s.shape {
-                Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos + t.galley.size() * 0.5)),
+                // Right-aligned galleys extend left of their anchor.
+                Shape::Text(t) => Some((
+                    t.galley.text().to_owned(),
+                    t.pos + t.galley.rect.center().to_vec2(),
+                )),
                 _ => None,
             })
             .collect();
@@ -504,4 +508,70 @@ fn drag_feedback_tracks_the_drop_and_stays_clear_of_dense_rows() {
     assert!(!ui.app.tabs[0].branches.busy());
     assert!(ui.app.tabs[0].branches.review.is_none());
     assert_eq!(ui.app.tabs[0].selected, None);
+}
+
+#[test]
+fn drag_to_preview_rebase_and_inspect_the_original_commit() {
+    let mut ui = BranchUi::new();
+    let source = ui.pill("feature/share");
+    let target = ui.pill("main");
+    let head = ui.app.tabs[0].repo.head.clone();
+    ui.drag(source, target);
+    ui.click("Rebase feature/share onto main…");
+    ui.wait("Rebase feature/share onto main");
+    ui.wait("Predicted conflict at step 1");
+    ui.wait("toolbar.toml");
+    ui.wait("feature/share is not checked out");
+    ui.click("Swap sides");
+    ui.wait("Rebase main onto feature/share");
+    ui.wait("Print");
+    ui.click("Compare");
+    ui.wait("Compare feature/share → main");
+    ui.click("Rebase preview");
+    ui.wait("Proposed replay");
+    ui.click("Print");
+    let tab = &ui.app.tabs[0];
+    assert!(tab.branches.review.is_none());
+    assert_eq!(
+        Some(&tab.entries[tab.selected.unwrap()].commit.id),
+        head.as_ref()
+    );
+    assert_eq!(tab.repo.head, head);
+}
+
+#[test]
+fn keyboard_rebase_rechecks_moved_tips_in_a_narrow_window() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(760.0, 480.0);
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    let source = ui.pill("feature/share");
+    let target = ui.pill("main");
+    ui.drag(source, target);
+    ui.wait("Rebase feature/share onto main…");
+    ui.key(Key::ArrowUp, Modifiers::NONE);
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait("Rebase feature/share onto main");
+    for label in [
+        "Current history",
+        "Proposed replay",
+        "Predicted conflict at step 1",
+        "toolbar.toml",
+    ] {
+        let pos = ui.wait(label);
+        assert!(pos.x < ui.size.x && pos.y < ui.size.y, "{label} at {pos:?}");
+    }
+    let repo = &ui.app.tabs[0].repo;
+    assert!(
+        git(&repo.root)
+            .args(["branch", "-f", "feature/share", "main"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.click("Recheck");
+    ui.wait("refs/heads/feature/share moved or was removed. Refresh the repository and choose the branches again.");
+    assert!(!ui.labels.iter().any(|(t, _)| t == "Proposed replay"));
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(ui.app.tabs[0].branches.review.is_none());
 }

@@ -1,6 +1,6 @@
 //! Decorations for branch gestures. All coordinates come from the actual
 //! hit rectangles, including after scrolling or changing the graph density.
-use super::name;
+use super::{Mode, name};
 use crate::theme::*;
 use eframe::egui::{epaint::CubicBezierShape, *};
 use luxogit_core::Revision;
@@ -241,7 +241,7 @@ pub(super) fn drag_badge(
     );
 }
 
-pub(super) fn action(ui: &mut Ui, title: &str, merge: bool, enabled: bool) -> Response {
+pub(super) fn action(ui: &mut Ui, title: &str, mode: Mode, enabled: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), 50.0),
         if enabled {
@@ -254,7 +254,7 @@ pub(super) fn action(ui: &mut Ui, title: &str, merge: bool, enabled: bool) -> Re
     let p = ui.painter();
     let color = if !enabled {
         MUTED
-    } else if merge {
+    } else if mode == Mode::Merge {
         TEAL
     } else {
         BLUE
@@ -271,17 +271,17 @@ pub(super) fn action(ui: &mut Ui, title: &str, merge: bool, enabled: bool) -> Re
         }
     }
     let icon = rect.left_center() + vec2(22.0, 0.0);
-    if merge {
-        branch_icon(p, icon, color, true);
-    } else {
+    if mode == Mode::Compare {
         arrows(p, icon, true, color);
-    }
-    let caption = if !enabled {
-        "Select a local target to preview a merge"
-    } else if merge {
-        "Preview the history and check for conflicts"
     } else {
-        "Inspect commits and file differences"
+        branch_icon(p, icon, color, mode == Mode::Merge);
+    }
+    let caption = match (mode, enabled) {
+        (Mode::Merge, true) => "Preview the history and check for conflicts",
+        (Mode::Merge, false) => "Select a local target to preview a merge",
+        (Mode::Rebase, true) => "Replay the source on the target · Preview only",
+        (Mode::Rebase, false) => "Choose two local branches to preview a rebase",
+        (Mode::Compare, _) => "Inspect commits and file differences",
     };
     for (s, y, font, ink) in [
         (title, -9.0, 15.0, if enabled { TEXT } else { MUTED }),

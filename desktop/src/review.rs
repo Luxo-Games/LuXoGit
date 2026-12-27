@@ -1,8 +1,9 @@
 mod overview;
+mod rebase;
 
 use crate::{
     branches::{
-        Pair, name,
+        Mode, Pair, name,
         visuals::{arrows, branch_icon},
     },
     inspector::{FileView, Read},
@@ -11,7 +12,7 @@ use crate::{
     workspace::{Preferences, View},
 };
 use eframe::egui::*;
-use luxogit_core::{Diff, Forecast, MergePlan, Repository, Review, Revision, Side};
+use luxogit_core::{Diff, Forecast, MergePlan, RebasePlan, Repository, Review, Revision, Side};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,24 +30,33 @@ pub enum Action {
     Inspect(String),
 }
 
+enum Content {
+    Standard(Review),
+    Rebase(RebasePlan),
+}
+
 pub struct ReviewView {
     pair: Pair,
-    merge: bool,
-    data: Read<Review>,
+    mode: Mode,
+    data: Read<Content>,
     scope: Scope,
     files: Option<(Scope, FileView)>,
     limit: usize,
 }
 
 impl ReviewView {
-    pub fn new(ctx: &Context, repo: &Arc<Repository>, pair: Pair, merge: bool) -> Self {
-        let limit = 100;
+    pub fn new(ctx: &Context, repo: &Arc<Repository>, pair: Pair, mode: Mode) -> Self {
+        let limit = if mode == Mode::Rebase { 32 } else { 100 };
         Self {
-            data: Self::load(ctx, repo, &pair, merge, limit),
+            data: Self::load(ctx, repo, &pair, mode, limit),
             pair,
-            merge,
+            mode,
             limit,
-            scope: if merge { Scope::Incoming } else { Scope::Tips },
+            scope: if mode == Mode::Merge {
+                Scope::Incoming
+            } else {
+                Scope::Tips
+            },
             files: None,
         }
     }
@@ -55,20 +65,26 @@ impl ReviewView {
         ctx: &Context,
         repo: &Arc<Repository>,
         pair: &Pair,
-        merge: bool,
+        mode: Mode,
         limit: usize,
-    ) -> Read<Review> {
+    ) -> Read<Content> {
         let pair = pair.clone();
         let repo = repo.clone();
         Read::Loading(Job::spawn(ctx, move || {
-            repo.review(&pair.source, &pair.target, merge, limit)
+            if mode == Mode::Rebase {
+                repo.rebase_preview(&pair.source, &pair.target, limit)
+                    .map(Content::Rebase)
+            } else {
+                repo.review(&pair.source, &pair.target, mode == Mode::Merge, limit)
+                    .map(Content::Standard)
+            }
         }))
     }
 
     pub fn show(&mut self, ui: &mut Ui, repo: &Arc<Repository>, prefs: &mut Preferences) -> Action {
         let mut action = Action::Stay;
         let mut swap = false;
-        let mut toggle = false;
+        let mut next = self.mode;
         let mut refresh = false;
         let mut more = false;
         let area = ui.available_rect_before_wrap().shrink2(vec2(16.0, 10.0));
@@ -79,14 +95,19 @@ impl ReviewView {
         );
         let ui = &mut body;
         ui.horizontal(|ui| {
-            let accent = if self.merge { TEAL } else { BLUE };
+            let accent = if self.mode == Mode::Merge { TEAL } else { BLUE };
             let (icon, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
             ui.painter()
                 .rect_filled(icon, 8, accent.gamma_multiply(0.13));
-            if self.merge {
-                branch_icon(ui.painter(), icon.center(), accent, true);
-            } else {
+            if self.mode == Mode::Compare {
                 arrows(ui.painter(), icon.center(), true, accent);
+            } else {
+                branch_icon(
+                    ui.painter(),
+                    icon.center(),
+                    accent,
+                    self.mode == Mode::Merge,
+                );
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
@@ -101,41 +122,66 @@ impl ReviewView {
                     .on_hover_text("Check these tips and worktree again")
                     .clicked();
                 swap = ui.button("Swap sides").clicked();
-                let mode = if self.merge {
-                    "Compare"
+                let wide = area.width() >= 900.0;
+                let shortcut = if self.mode == Mode::Compare {
+                    Mode::Merge
                 } else {
-                    "Merge preview"
+                    Mode::Compare
                 };
-                let color = if self.merge { BLUE } else { TEAL };
-                toggle = ui
-                    .add_enabled(
-                        self.merge || self.pair.mergeable(),
-                        Button::new(RichText::new(mode).color(color))
-                            .corner_radius(5)
-                            .fill(color.gamma_multiply(0.12))
-                            .stroke((1.0, color.gamma_multiply(0.45))),
-                    )
-                    .on_disabled_hover_text("Choose a named source and a local target.")
-                    .clicked();
-
-                let title = self.pair.title(self.merge);
+                for (mode, label, color) in [
+                    (Mode::Rebase, "Rebase preview", BLUE),
+                    (Mode::Merge, "Merge preview", TEAL),
+                    (Mode::Compare, "Compare", BLUE),
+                ] {
+                    if mode == self.mode || (!wide && mode != shortcut) {
+                        continue;
+                    }
+                    if ui
+                        .add_enabled(
+                            self.pair.supports(mode),
+                            Button::new(RichText::new(label).color(color))
+                                .corner_radius(5)
+                                .fill(color.gamma_multiply(0.12))
+                                .stroke((1.0, color.gamma_multiply(0.45))),
+                        )
+                        .on_disabled_hover_text(if mode == Mode::Rebase {
+                            "Choose two local branches."
+                        } else {
+                            "Choose a named source and a local target."
+                        })
+                        .clicked()
+                    {
+                        next = mode;
+                    }
+                }
+                let title = self.pair.title(self.mode);
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     ui.add(Label::new(RichText::new(&title).size(20.0).strong()).truncate())
                         .on_hover_text(title);
                 });
             });
         });
-        if swap || toggle || refresh {
+        if swap || next != self.mode || refresh {
             let mut pair = self.pair.clone();
             if swap {
                 pair.swap();
             }
-            let merge = (self.merge != toggle) && pair.mergeable();
-            *self = Self::new(ui.ctx(), repo, pair, merge);
+            if !pair.supports(next) {
+                next = Mode::Compare;
+            }
+            *self = Self::new(ui.ctx(), repo, pair, next);
         }
         let pair = &self.pair;
-        let Some(data) = self.data.show(ui) else {
-            return action;
+        let data = match self.data.show(ui) {
+            None => return action,
+            Some(Content::Standard(data)) => data,
+            Some(Content::Rebase(plan)) => {
+                if rebase::show(ui, pair, plan, &mut action) {
+                    self.limit = self.limit.saturating_add(32);
+                    self.data = Self::load(ui.ctx(), repo, pair, self.mode, self.limit);
+                }
+                return action;
+            }
         };
         let base = match data.bases.as_slice() {
             [id] => Some(id.as_str()),
@@ -199,7 +245,7 @@ impl ReviewView {
         }
         if more {
             self.limit = self.limit.saturating_mul(2);
-            self.data = Self::load(ui.ctx(), repo, pair, self.merge, self.limit);
+            self.data = Self::load(ui.ctx(), repo, pair, self.mode, self.limit);
         }
         action
     }
