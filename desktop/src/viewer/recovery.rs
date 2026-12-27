@@ -284,7 +284,7 @@ mod tests {
                 },
                 |ctx| {
                     CentralPanel::default().show(ctx, |ui| {
-                        view.contents(ui, ui.max_rect());
+                        view.contents(ui, ui.max_rect(), &mut tab);
                     });
                 },
             );

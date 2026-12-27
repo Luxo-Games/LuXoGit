@@ -20,12 +20,15 @@ pub enum Read<T> {
 }
 
 impl<T: Send + 'static> Read<T> {
-    pub fn show(&mut self, ui: &mut Ui) -> Option<&T> {
+    fn poll(&mut self) {
         if let Self::Loading(job) = self
             && let Some(result) = job.poll()
         {
             *self = Self::Ready(result);
         }
+    }
+    pub fn show(&mut self, ui: &mut Ui) -> Option<&T> {
+        self.poll();
         match self {
             Self::Ready(Ok(data)) => Some(data),
             Self::Ready(Err(e)) => {
@@ -129,6 +132,10 @@ impl Inspector {
         }
     }
 
+    pub fn has_file(&self) -> bool {
+        self.view.patch.is_some() || matches!(self.view.files, Read::Loading(_))
+    }
+
     pub fn take_file(&mut self) -> Option<(String, PathBuf)> {
         let index = self.view.open_file.take()?;
         if let Some(patch) = &self.view.patch
@@ -150,6 +157,50 @@ impl Inspector {
         Some((revision.clone(), file.path.clone()))
     }
 
+    pub fn open_index(&mut self, ctx: &Context, index: usize) {
+        let view = &mut self.view;
+        if let Read::Ready(Ok(files)) = &view.files
+            && let Some(file) = files.get(index)
+        {
+            view.patch = Some(Patch::load(
+                ctx,
+                &view.repo,
+                &view.range,
+                index,
+                file,
+                view.id(),
+            ));
+            view.open_file = Some(index);
+        }
+    }
+
+    pub fn show_patch(&mut self, ui: &mut Ui, structural: &mut bool) {
+        let id = self.view.id();
+        if let Some(patch) = &mut self.view.patch
+            && let Read::Ready(Ok(files)) = &self.view.files
+        {
+            patch.show(
+                ui,
+                &files[patch.index],
+                id.with("diff"),
+                true,
+                false,
+                structural,
+            );
+        } else {
+            ui.spinner();
+        }
+    }
+
+    pub fn marks(&mut self) -> Option<&crate::viewer::Marks> {
+        let patch = self.view.patch.as_mut()?;
+        patch.data.poll();
+        match &patch.data {
+            Read::Ready(Ok(lines)) => Some(&lines.marks),
+            _ => None,
+        }
+    }
+
     pub fn enter(&mut self) {
         self.view.enter = true;
     }
@@ -157,7 +208,7 @@ impl Inspector {
     pub fn can_return(&self, focused: Option<Id>) -> bool {
         let Some(focused) = focused else { return true };
         let comparison = self.view.id();
-        if focused == comparison.with("diff") {
+        if patch_focus(comparison.with("diff"), focused) {
             return true;
         }
         match &self.view.files {
@@ -454,6 +505,7 @@ impl Inspector {
         prefs: &mut Preferences,
         beside: bool,
         view: View,
+        viewer: Option<&mut crate::viewer::Viewer>,
     ) -> Option<View> {
         let area = ui.available_rect_before_wrap();
         self.poll_description(ui.ctx());
@@ -471,7 +523,11 @@ impl Inspector {
             );
             (meta, files) = area.split_left_right_at_x(x);
         }
-        let (action, extra_height) = self.header(ui, meta, compact, expanded, beside);
+        let mut metadata = pane(ui, meta, "commit header");
+        if viewer.as_ref().is_some_and(|v| v.busy()) {
+            metadata.disable();
+        }
+        let (action, extra_height) = self.header(&mut metadata, meta, compact, expanded, beside);
         if !columns {
             let y = area.top()
                 + extra_height
@@ -490,6 +546,12 @@ impl Inspector {
             files.min.y = y;
         }
         let mut content = pane(ui, files, "changes");
+        if viewer.is_some() {
+            return self
+                .view
+                .sections(&mut content, prefs, view, files, None, viewer)
+                .or(action);
+        }
         self.view.show(&mut content, prefs, beside, view).or(action)
     }
 }
@@ -561,7 +623,7 @@ impl FileView {
             };
             split(ui, "File list width", area, Side::Left, width, 252.0, 278.0)
         };
-        self.sections(ui, prefs, view, beside, paths, Some(diff))
+        self.sections(ui, prefs, view, paths, Some((diff, beside)), None)
     }
 
     /// The branch diagram and its selected patch share a pane. Keeping both
@@ -631,9 +693,9 @@ impl FileView {
             ui,
             prefs,
             View::Files,
-            stacked,
             paths,
-            (!self.preview_history).then_some(rest),
+            (!self.preview_history).then_some((rest, stacked)),
+            None,
         );
     }
 
@@ -642,9 +704,9 @@ impl FileView {
         ui: &mut Ui,
         prefs: &mut Preferences,
         view: View,
-        beside: bool,
         paths: Rect,
-        diff: Option<Rect>,
+        diff: Option<(Rect, bool)>,
+        viewer: Option<&mut crate::viewer::Viewer>,
     ) -> Option<View> {
         let id = self.id();
         let mut list_ui = pane(ui, paths.shrink2(vec2(10.0, 0.0)), "files");
@@ -688,6 +750,9 @@ impl FileView {
                 Patch::load(ui.ctx(), &self.repo, &self.range, index, &files[index], id);
             patch.position = DiffPosition(offset);
             self.patch = Some(patch);
+            if viewer.is_some() {
+                self.open_file = Some(index);
+            }
         }
         let result = self
             .list
@@ -697,10 +762,22 @@ impl FileView {
                 self.preview_history = false;
                 ui.ctx().request_repaint();
             }
-            if result.open {
+            let changed = self.patch.as_ref().is_none_or(|p| p.index != index);
+            if let Some(viewer) = viewer {
+                if changed && viewer.defer_switch(crate::viewer::NextFile::History(index)) {
+                    ui.ctx().request_repaint();
+                    return None;
+                }
+                if result.open {
+                    viewer.full_file();
+                }
+                if changed {
+                    self.open_file = Some(index);
+                }
+            } else if result.open {
                 self.open_file = Some(index);
             }
-            if self.patch.as_ref().is_none_or(|p| p.index != index) {
+            if changed {
                 self.patch = Some(Patch::load(
                     ui.ctx(),
                     &self.repo,
@@ -711,7 +788,10 @@ impl FileView {
                 ));
             }
         }
-        let mut diff_ui = pane(ui, diff?, "patch");
+        let Some((diff, beside)) = diff else {
+            return result.expand.then_some(View::Files);
+        };
+        let mut diff_ui = pane(ui, diff, "patch");
         match &mut self.patch {
             None => file_summary(&mut diff_ui, files),
             Some(_) if result.hidden && result.clicked.is_none() => {

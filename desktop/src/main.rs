@@ -9,6 +9,7 @@ mod changes;
 mod clone;
 mod columns;
 mod dates;
+mod diff_selection;
 #[cfg(windows)]
 mod direct3d;
 mod draft;
@@ -496,7 +497,7 @@ impl App {
             return;
         }
         if self.tabs.get(self.active).is_some_and(|s| {
-            s.viewer.is_some()
+            s.viewer.as_ref().is_some_and(viewer::Viewer::busy)
                 || s.find.busy()
                 || s.branches.busy()
                 || s.stash.busy()
@@ -525,6 +526,10 @@ impl App {
         if ctx.input(|i| i.key_pressed(Key::F5)) {
             let path = session.repo.root.clone();
             self.refresh(ctx, path);
+            return;
+        }
+        // The file pane owns Escape and editor navigation.
+        if self.tabs[self.active].viewer.is_some() {
             return;
         }
         if ctx.memory(|m| m.focused()).is_some_and(|id| {
@@ -667,7 +672,9 @@ impl Client for App {
                 .as_ref()
                 .is_some_and(|o| matches!(o.mode, OpenMode::MergePreview(_)));
         let editing = self.tabs.get(self.active).is_some_and(|s| {
-            s.changes.exporting() || s.changes.editor.is_some() || s.viewer.is_some()
+            s.changes.exporting()
+                || s.changes.editor.is_some()
+                || s.viewer.as_ref().is_some_and(viewer::Viewer::busy)
         });
         let saving = self
             .tabs
@@ -900,10 +907,7 @@ impl Client for App {
         let review_target = CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
             .show(ctx, |ui| {
-                if working || session.viewer.is_some() {
-                    if session.viewer.is_some() {
-                        ui.style_mut().visuals.disabled_alpha = 0.84;
-                    }
+                if working {
                     ui.disable();
                 }
                 workspace::show(ui, session, &mut self.settings)
@@ -925,7 +929,7 @@ impl Client for App {
         session
             .branches
             .admin_dialog(ctx, &session.repo, &self.settings.view.accounts);
-        viewer::show(ctx, session);
+        viewer::follow_selection(ctx, session);
         let workspaces = &mut self.settings.view.workspaces;
         let prefs = &session.workspace.prefs;
         if workspaces.get(&session.repo.root) != Some(prefs) {
@@ -965,7 +969,12 @@ impl Client for App {
             return;
         }
         if let Some(request) = session.branches.request.take() {
-            self.begin_operation(ctx, request);
+            if session.viewer.as_ref().is_some_and(viewer::Viewer::busy) {
+                self.error =
+                    Some("Save or discard the file edits before changing the repository.".into());
+            } else {
+                self.begin_operation(ctx, request);
+            }
         } else if !working && !editing {
             self.scheduled_fetch(ctx);
         }

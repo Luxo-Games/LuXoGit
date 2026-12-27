@@ -36,6 +36,9 @@ pub(super) fn outlined(ui: &mut Ui, rect: Rect, label: &str, ink: Color32) -> Re
 }
 
 fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, reviewing: bool) {
+    if session.viewer.as_ref().is_some_and(|v| v.busy()) {
+        ui.disable();
+    }
     let r = ui.max_rect();
     let p = ui.painter().clone();
     p.rect_filled(
@@ -357,23 +360,31 @@ fn path_line(
                 key.clone(),
             ))));
         }
-    } else if file_double_click(&hit)
-        || (hit.has_focus() && ui.input(|k| k.key_pressed(Key::Enter)))
+    } else if hit.clicked()
+        || (hit.enabled() && hit.has_focus() && ui.input(|k| k.key_pressed(Key::Enter)))
     {
-        if file.unmerged || saved {
+        let open = file_double_click(&hit) || ui.input(|k| k.key_pressed(Key::Enter));
+        hit.request_focus();
+        if !selected
+            && session.viewer.as_mut().is_some_and(|viewer| {
+                viewer.defer_switch(crate::viewer::NextFile::Changes(path.clone(), side))
+            })
+        {
+            ui.ctx().request_repaint();
+        } else if open && (file.unmerged || saved) {
             changes.editor = Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
         } else {
-            session.viewer = Some(crate::viewer::Viewer::changes(
-                ui.ctx(),
-                &session.repo,
-                status.clone(),
-                path.clone(),
-                side,
-            ));
+            if !selected {
+                changes.select(ui.ctx(), &session.repo, key.clone());
+            }
+            if open {
+                if let Some(viewer) = &mut session.viewer {
+                    viewer.full_file();
+                } else {
+                    changes.open_viewer = true;
+                }
+            }
         }
-    } else if hit.clicked() {
-        hit.request_focus();
-        changes.select(ui.ctx(), &session.repo, key.clone());
     }
     hit.on_hover_cursor(if unresolved {
         CursorIcon::PointingHand
@@ -382,8 +393,13 @@ fn path_line(
     })
     .on_hover_text(tip);
     let ink = if side == Staged { TEXT } else { TEAL };
-    let action_button =
-        outlined(ui, button, action, ink).on_hover_text(format!("{action} {}", path.display()));
+    let mut actions = pane(ui, button, "file action");
+    if session.viewer.as_ref().is_some_and(|v| v.busy()) {
+        actions.disable();
+    }
+    let action_button = outlined(&mut actions, button, action, ink)
+        .on_hover_text(format!("{action} {}", path.display()))
+        .on_disabled_hover_text("Save or discard the open edits first");
     if focus_stage {
         action_button.request_focus();
     }
@@ -504,7 +520,8 @@ fn group(
                     .iter()
                     .all(|f| !f.unmerged || session.changes.saved.contains(&f.path))
                 && ui
-                    .add(
+                    .add_enabled(
+                        !session.viewer.as_ref().is_some_and(|v| v.busy()),
                         Button::new(RichText::new(format!("{} all", verb(side))).size(12.))
                             .frame(false),
                     )
@@ -585,7 +602,10 @@ fn group(
                 for path in &session.changes.saved {
                     if !status.files.iter().any(|f| f.path == *path)
                         && ui
-                            .button(format!("Edit result   {}", path.display()))
+                            .add_enabled(
+                                !session.viewer.as_ref().is_some_and(|v| v.busy()),
+                                Button::new(format!("Edit result   {}", path.display())),
+                            )
                             .clicked()
                     {
                         session.changes.editor =

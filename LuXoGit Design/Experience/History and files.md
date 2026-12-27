@@ -42,6 +42,8 @@ Open **Find → Filters** to combine UTC dates, a path and case-sensitive text i
 
 Single-click a file for its diff. **Double-click the filename** or press **Enter** to read the entire file over the graph. This works in Tree, List and expanded files. The sidebar and inspector stay available. Close with **×** or **Escape** to reveal the same commit and scroll position.
 
+In the desktop client, click another path to switch files while the viewer stays open. If you have unsaved edits, choose **Save and switch**, **Discard edits** or **Keep editing**. Green lines mark additions and red marks show where lines were removed. Choose **Diff** to read the selected Git comparison, then **Full file** to return to the text. Unsaved edits stay in the editor. Drag to select text in a diff and press **Ctrl+C** to copy it.
+
 Try [Folio](../Prototype/LuXoGit.html). Double-click `toolbar.toml` in the right pane. Commit `afef898` contains **Share**. Choose **Edit working copy** and the header switches to `main`, where the file contains **Print**. The selected commit stays intact. If the file is absent on the current branch, **Create working copy** starts a draft from the selected version.
 
 | Opened from | File shown | How to edit |

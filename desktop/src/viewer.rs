@@ -1,5 +1,7 @@
 //! Each tab owns its full-file reader, editable copy, and pending disk I/O.
 mod color;
+mod marks;
+pub(crate) use marks::Marks;
 mod pane;
 mod recovery;
 use crate::accounts::sheet;
@@ -8,28 +10,18 @@ use eframe::egui::*;
 use luxogit_core::{ChangeSide, Repository, WorkingChanges, file::Snapshot};
 use std::{path::PathBuf, sync::Arc};
 
-/// Remember the actual split pane after resizing and sidebar layout. The
-/// editor is painted above the disabled workspace so tabs stay accessible.
-pub fn reserve(ui: &Ui, pane: Rect, session: &Session) {
-    let area = ui.max_rect();
-    let mut bounds = pane;
-    if bounds.width() < 470. {
-        bounds.max.x = area.right();
-        if bounds.width() < 470. {
-            bounds.min.x = area.left();
-        }
-    }
-    if bounds.height() < 260. {
-        bounds.max.y = area.bottom();
-    }
-    ui.ctx()
-        .data_mut(|d| d.insert_temp(Id::new(("viewer bounds", &session.repo.root)), bounds));
+pub enum NextFile {
+    History(usize),
+    Changes(PathBuf, ChangeSide),
 }
 
 pub struct Viewer {
     repo: Arc<Repository>,
     path: PathBuf,
     source: String,
+    side: Option<ChangeSide>,
+    diff: bool,
+    next: Option<NextFile>,
     document: Option<Snapshot>,
     draft: String,
     warning: Option<String>,
@@ -49,6 +41,9 @@ impl Viewer {
             repo: repo.clone(),
             path,
             source,
+            side: None,
+            diff: false,
+            next: None,
             document: None,
             draft: String::new(),
             warning: None,
@@ -77,12 +72,14 @@ impl Viewer {
         } else {
             "Working copy"
         };
-        Self::new(
+        let mut view = Self::new(
             repo,
             path,
             source.into(),
             Job::spawn(ctx, move || copy.change_file(&seen, &file, side)),
-        )
+        );
+        view.side = Some(side);
+        view
     }
 
     pub fn path(&self) -> &std::path::Path {
@@ -97,6 +94,26 @@ impl Viewer {
 
     pub fn saving(&self) -> bool {
         self.save.is_some() || self.recovery.busy().is_some()
+    }
+
+    pub fn busy(&self) -> bool {
+        self.dirty() || self.saving() || self.confirm || self.recovery.reviewing()
+    }
+
+    pub fn full_file(&mut self) {
+        self.diff = false;
+        self.focus = true;
+    }
+
+    pub fn defer_switch(&mut self, next: NextFile) -> bool {
+        if !self.busy() {
+            return false;
+        }
+        if self.dirty() && !self.saving() && !self.recovery.reviewing() {
+            self.next = Some(next);
+            self.confirm = true;
+        }
+        true
     }
 
     fn write(&mut self, ctx: &Context, close: bool) {
@@ -148,6 +165,7 @@ impl Viewer {
                 }
                 Err(error) => {
                     self.close_after_save = false;
+                    self.next = None;
                     self.warning = Some(format!("Save failed. Your draft is still open. {error}"));
                 }
             }
@@ -156,32 +174,20 @@ impl Viewer {
         false
     }
 
-    fn window(&mut self, ctx: &Context, session: &mut Session) -> bool {
+    fn window(&mut self, ui: &mut Ui, session: &mut Session) -> bool {
+        let context = ui.ctx().clone();
+        let ctx = &context;
         let id = Id::new(("file-viewer", &self.repo.root));
-        let bounds = ctx
-            .data(|d| d.get_temp::<Rect>(Id::new(("viewer bounds", &self.repo.root))))
-            .unwrap_or_else(|| ctx.content_rect());
-        let escape = !self.confirm
+        let escape = ui.is_enabled()
+            && !self.confirm
             && !self.recovery.reviewing()
             && !Popup::is_any_open(ctx)
+            && ctx.memory(|m| m.top_modal_layer().is_none())
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        let close = Area::new(id)
-            .order(Order::Middle)
-            .movable(false)
-            .sense(Sense::hover())
-            .constrain(false)
-            .fade_in(false)
-            .fixed_pos(bounds.min)
-            .default_size(bounds.size())
-            .show(ctx, |ui| {
-                ui.set_clip_rect(bounds);
-                ui.set_min_size(bounds.size());
-                if self.recovery.reviewing() || self.confirm {
-                    ui.disable();
-                }
-                self.contents(ui, bounds)
-            })
-            .inner;
+        if self.recovery.reviewing() || self.confirm {
+            ui.disable();
+        }
+        let close = self.contents(ui, ui.max_rect(), session);
         if self.recovery.reviewing() {
             if self.review_reload(ctx, id) {
                 session.changes.refresh(ctx, &session.repo);
@@ -194,7 +200,11 @@ impl Viewer {
                 ctx,
                 "unsaved viewer",
                 "Working copy",
-                "Save edits before closing?",
+                if self.next.is_some() {
+                    "Save edits before switching files?"
+                } else {
+                    "Save edits before closing?"
+                },
                 |ui| {
                     sheet::path(ui, &self.path.display().to_string());
                     sheet::note(
@@ -205,6 +215,7 @@ impl Viewer {
                     ui.horizontal_wrapped(|ui| {
                         if ui.add(Button::new("Keep editing").frame(false)).clicked() {
                             self.confirm = false;
+                            self.next = None;
                             self.focus = true;
                         }
                         if ui
@@ -213,7 +224,16 @@ impl Viewer {
                         {
                             discard = true;
                         }
-                        if primary(ui, "Save and close").clicked() {
+                        if primary(
+                            ui,
+                            if self.next.is_some() {
+                                "Save and switch"
+                            } else {
+                                "Save and close"
+                            },
+                        )
+                        .clicked()
+                        {
                             self.write(ctx, true);
                         }
                     });
@@ -221,6 +241,7 @@ impl Viewer {
             );
             if dismissed {
                 self.confirm = false;
+                self.next = None;
                 self.focus = true;
             }
             return discard;
@@ -236,26 +257,71 @@ impl Viewer {
     }
 }
 
-pub fn show(ctx: &Context, session: &mut Session) {
-    if let Some((id, path)) = session.inspector.as_mut().and_then(|i| i.take_file())
-        && session.viewer.is_none()
-    {
+/// Apply file-list actions after drawing the workspace. A pending read is
+/// owned by its file, so an older job can never replace a newer selection.
+pub fn follow_selection(ctx: &Context, session: &mut Session) {
+    let active = session.viewer.as_ref();
+    if active.is_some_and(Viewer::busy) {
+        return;
+    }
+    let diff = active.is_some_and(|v| v.diff);
+    let changes = active.is_some_and(|v| v.side.is_some());
+    if session.changes.editor.is_some() || session.branches.review.is_some() {
+        session.viewer = None;
+    } else if session.changes.open {
+        if let Some((seen, (path, side))) = session.changes.viewer_target(changes) {
+            if active.is_none_or(|v| {
+                v.path != path || v.side != Some(side) || !Arc::ptr_eq(&v.repo, &session.repo)
+            }) {
+                let mut next = Viewer::changes(ctx, &session.repo, seen, path, side);
+                next.diff = diff;
+                session.viewer = Some(next);
+                ctx.request_repaint();
+            }
+        } else if !changes || !session.changes.refreshing_file() {
+            session.viewer = None;
+        }
+    } else if !session.showing_details() || changes {
+        session.viewer = None;
+    } else if let Some((id, path)) = session.inspector.as_mut().and_then(|i| i.take_file()) {
         let repo = session.repo.clone();
         let source = format!("Commit {} · read-only", &id[..8]);
         let file = path.clone();
-        session.viewer = Some(Viewer::new(
+        let mut next = Viewer::new(
             &session.repo,
             path,
             source,
             Job::spawn(ctx, move || repo.commit_file(&id, &file)),
-        ));
+        );
+        next.diff = diff;
+        session.viewer = Some(next);
+        ctx.request_repaint();
+    } else if session.inspector.as_ref().is_some_and(|i| !i.has_file()) {
+        session.viewer = None;
     }
+}
+
+pub fn show(ui: &mut Ui, session: &mut Session) {
     let Some(mut view) = session.viewer.take() else {
         return;
     };
-    if !view.poll(ctx, session) && !view.window(ctx, session) {
+    if !view.poll(ui.ctx(), session) && !view.window(ui, session) {
         session.viewer = Some(view);
+        return;
     }
+    let ctx = ui.ctx();
+    match view.next {
+        Some(NextFile::Changes(path, side)) => {
+            session.changes.open_file(ctx, &session.repo, (path, side))
+        }
+        Some(NextFile::History(index)) => {
+            if let Some(inspector) = &mut session.inspector {
+                inspector.open_index(ctx, index);
+            }
+        }
+        None => {}
+    }
+    ctx.request_repaint();
 }
 
 #[cfg(test)]
@@ -265,6 +331,10 @@ mod tests {
         fs,
         time::{Duration, Instant},
     };
+
+    fn display(ctx: &Context, tab: &mut Session) {
+        CentralPanel::default().show(ctx, |ui| show(ui, tab));
+    }
 
     fn frame(ctx: &Context, tab: &mut Session, key: Option<(Key, Modifiers)>) {
         let input = RawInput {
@@ -281,7 +351,7 @@ mod tests {
                 .collect(),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| show(ctx, tab));
+        let _ = ctx.run(input, |ctx| display(ctx, tab));
     }
 
     fn wait(ctx: &Context, tab: &mut Session) {
@@ -329,7 +399,7 @@ mod tests {
             events: vec![event],
             ..Default::default()
         };
-        let output = ctx.run(input(Event::Copy), |ctx| show(ctx, &mut tab));
+        let output = ctx.run(input(Event::Copy), |ctx| display(ctx, &mut tab));
         assert!(
             output
                 .platform_output
@@ -340,7 +410,9 @@ mod tests {
         assert!(output.shapes.iter().any(
             |item| matches!(&item.shape, Shape::Text(line) if line.galley.text()=="Ln 2, Col 3")
         ));
-        let _ = ctx.run(input(Event::Text("true".into())), |ctx| show(ctx, &mut tab));
+        let _ = ctx.run(input(Event::Text("true".into())), |ctx| {
+            display(ctx, &mut tab)
+        });
         assert_eq!(tab.viewer.as_ref().unwrap().draft, "fn\ntrue\n");
         frame(&ctx, &mut tab, Some((Key::Z, Modifiers::COMMAND)));
         assert_eq!(tab.viewer.as_ref().unwrap().draft, text);

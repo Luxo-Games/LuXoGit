@@ -1,6 +1,50 @@
 use super::*;
 use crate::workspace::{Dock, View};
 
+#[test]
+fn drag_copies_commit_and_working_patches_without_staging() {
+    let mut ui = BranchUi::new();
+    let tab = &mut ui.app.tabs[0];
+    let head = (0..tab.entries.len())
+        .find(|&i| Some(&tab.entries[i].commit.id) == tab.repo.head.as_ref())
+        .unwrap();
+    tab.select(&ui.ctx, head, true);
+    let copy = |ui: &mut BranchUi, first: &str, last: &str| {
+        let start = ui.wait(first) - vec2(29., 0.);
+        let end = ui.wait(last) + vec2(65., 0.);
+        ui.pointer(start, true);
+        ui.frame(vec![Event::PointerMoved(end)]);
+        ui.pointer(end, false);
+        ui.frame(vec![Event::Copy]);
+        ui.copied.take()
+    };
+    assert_eq!(
+        copy(&mut ui, "-Start", "+Print").as_deref(),
+        Some("-Start\n+Print")
+    );
+    ui.click("+Print");
+    ui.key(Key::A, Modifiers::COMMAND);
+    ui.frame(vec![Event::Copy]);
+    assert_eq!(ui.copied.take().as_deref(), Some("-Start\n+Print"));
+
+    let path = ui._dir.path();
+    std::fs::write(path.join("toolbar.toml"), "Print\nCafé\n\tShare\n").unwrap();
+    ui.app.tabs[0] = Session::open(path.into()).unwrap();
+    ui.click("1 file · 0 staged");
+    ui.click("toolbar.toml");
+    assert_eq!(
+        copy(&mut ui, "+Café", "+\tShare").as_deref(),
+        Some("+Café\n+\tShare")
+    );
+    let pos = ui.wait("+Café");
+    ui.context(pos);
+    ui.click("Copy selection");
+    assert_eq!(ui.copied.take().as_deref(), Some("+Café\n+\tShare"));
+    assert!(ui.app.operation.is_none());
+    ui.click("+Café");
+    ui.wait("Partial");
+}
+
 fn run(ui: &BranchUi, args: &[&str]) {
     let output = git(ui._dir.path()).args(args).output().unwrap();
     assert!(

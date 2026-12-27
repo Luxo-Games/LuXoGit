@@ -373,6 +373,18 @@ pub fn show(
     let ui = &mut body;
     let placement = if session.changes.open {
         Placement::Beside
+    } else if session.viewer.is_some() && session.showing_details() {
+        // Keep a separate file list even when the inspector normally fills
+        // the window. Closing the file restores the user's layout.
+        if area.width() >= 620.
+            && (area.height() < 470.
+                || session.workspace.prefs.dock == Dock::Beside
+                || session.workspace.view == View::Files)
+        {
+            Placement::Beside
+        } else {
+            Placement::Below
+        }
     } else {
         session.workspace.placement(area.size())
     };
@@ -395,12 +407,19 @@ pub fn show(
             );
             area = rest;
             ui.painter().rect_filled(left, 0, RAIL);
-            history::sidebar(&mut pane(ui, left.shrink(9.0), "sidebar"), session);
+            let mut sidebar = pane(ui, left.shrink(9.0), "sidebar");
+            if session.viewer.as_ref().is_some_and(|v| v.busy()) {
+                sidebar.disable();
+            }
+            history::sidebar(&mut sidebar, session);
         } else {
             let rail = area.split_left_right_at_x(area.left() + 38.0).0;
             area.min.x = rail.right();
             ui.painter().rect_filled(rail, 0, RAIL);
             let mut strip = pane(ui, rail.shrink(4.0), "rail");
+            if session.viewer.as_ref().is_some_and(|v| v.busy()) {
+                strip.disable();
+            }
             let toggle = crate::icons::button(&mut strip, "List", "Repository sidebar", false);
             Popup::menu(&toggle).show(|ui| {
                 ui.set_width(235.0);
@@ -426,7 +445,7 @@ pub fn show(
                 Side::Right,
                 &mut prefs.beside_width,
                 260.0,
-                410.0,
+                if session.viewer.is_some() { 310. } else { 410. },
             );
             (Some(a), Some(b))
         }
@@ -454,6 +473,7 @@ pub fn show(
             &mut session.workspace.prefs,
             placement == Placement::Beside,
             view,
+            session.viewer.as_mut(),
         );
         let jump = details.take_actions(ui.ctx(), &mut session.branches);
         if let Some(next) = action {
@@ -469,9 +489,12 @@ pub fn show(
             session.follow(ui.ctx(), id);
         }
     }
-    crate::viewer::reserve(ui, graph.unwrap_or(area), session);
     if let Some(rect) = graph {
-        history::graph(&mut pane(ui, rect, "graph"), session, settings);
+        if session.viewer.is_some() {
+            crate::viewer::show(&mut pane(ui, rect, "file viewer"), session);
+        } else {
+            history::graph(&mut pane(ui, rect, "graph"), session, settings);
+        }
     }
     session.workspace.finish_focus(ui.ctx(), settings.editing());
     None

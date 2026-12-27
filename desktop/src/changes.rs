@@ -185,7 +185,9 @@ pub struct Changes {
     job: Option<Job<Snapshot>>,
     error: Option<String>,
     selection: Option<FileKey>,
+    open_viewer: bool,
     diff: Option<Arc<WorkingDiff>>,
+    marks: crate::viewer::Marks,
     diff_job: Option<Job<WorkingDiff>>,
     diff_error: Option<String>,
     discard_mode: bool,
@@ -307,6 +309,7 @@ impl Changes {
     }
 
     fn clear_file(&mut self) {
+        self.open_viewer = false;
         self.discard_mode = false;
         self.layout.clear();
         self.focus_file = None;
@@ -452,6 +455,8 @@ impl Changes {
                             }
                         }
                     }
+                    self.marks =
+                        crate::viewer::Marks::new(d.lines.iter().map(|l| l.text.as_str()), false);
                     self.diff = Some(Arc::new(d));
                 }
             }
@@ -462,6 +467,36 @@ impl Changes {
             self.clear_file();
         }
         self.load_file(ctx, repo, key);
+    }
+
+    pub fn open_file(&mut self, ctx: &Context, repo: &Arc<Repository>, key: FileKey) {
+        self.select(ctx, repo, key);
+        self.open_viewer = true;
+        ctx.request_repaint();
+    }
+
+    // Saving and staging both refresh the status asynchronously. Use the
+    // refreshed side and snapshot even if a switch was requested before it.
+    pub fn viewer_target(&mut self, active: bool) -> Option<(Arc<WorkingChanges>, FileKey)> {
+        if !self.open || (!active && !self.open_viewer) {
+            return None;
+        }
+        let status = self.snapshot.as_ref()?;
+        let key = self.selection.as_ref()?;
+        self.open_viewer = false;
+        if self.saved.contains(&key.0) || status.files.iter().any(|f| f.path == key.0 && f.unmerged)
+        {
+            return None;
+        }
+        Some((status.clone(), key.clone()))
+    }
+
+    pub fn refreshing_file(&self) -> bool {
+        self.job.is_some() && self.selection.is_some()
+    }
+
+    pub fn marks(&self) -> Option<&crate::viewer::Marks> {
+        self.diff.as_ref().map(|_| &self.marks)
     }
 
     fn load_file(&mut self, ctx: &Context, repo: &Arc<Repository>, key: FileKey) {
@@ -654,7 +689,7 @@ pub fn show(ui: &mut Ui, area: Rect, session: &mut Session, settings: &mut Setti
     // A tall scrolling right pane could move Resolve or Stage offscreen
     // between pointer press and release when returning from an editor.
     let short = area.height() < 395.;
-    let (center, right) = if outer.width() > 660. && !short {
+    let (center, right) = if outer.width() > 660. && (!short || session.viewer.is_some()) {
         let automatic = (ui.ctx().content_rect().width() * 0.28)
             .round()
             .clamp(300., 430.);
@@ -708,10 +743,15 @@ pub fn show(ui: &mut Ui, area: Rect, session: &mut Session, settings: &mut Setti
         panel::header(ui, session, right, false)
     };
     panel::show(&mut pane(ui, body, "commit panel"), session);
-    crate::viewer::reserve(ui, center, session);
-    if reviewing {
-        patch::show(&mut pane(ui, center, "working patch"), session);
+    if session.viewer.is_some() {
+        crate::viewer::show(&mut pane(ui, center, "file viewer"), session);
+    } else if reviewing {
+        patch::show(&mut pane(ui, center, "working patch"), session, true);
     } else {
         history::graph(&mut pane(ui, center, "graph"), session, settings);
     }
+}
+
+pub fn show_patch(ui: &mut Ui, session: &mut Session, interactive: bool) {
+    patch::show(ui, session, interactive);
 }

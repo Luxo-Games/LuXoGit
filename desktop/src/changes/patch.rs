@@ -1,6 +1,7 @@
 //! Working-patch rows retain the indices of Git's original comparison.
 //! One interaction covers every visual line of a long wrapped addition.
 use super::*;
+use crate::diff_selection::Selection;
 
 #[derive(Default)]
 pub(super) struct Layout {
@@ -9,6 +10,7 @@ pub(super) struct Layout {
     height: f32,
     visible: Option<Anchor>,
     edit: Option<Anchor>,
+    selection: Selection,
 }
 
 // Staging changes the index. The worktree line number in an unstaged
@@ -71,6 +73,31 @@ fn number(range: Option<&str>) -> usize {
         .unwrap_or_default()
 }
 
+// Keep tabs intact for both egui and the clipboard. Never split one tab
+// between two visual rows.
+fn wrapped(mut text: &str, columns: usize) -> impl Iterator<Item = (usize, &str)> {
+    let mut offset = 0;
+    let mut done = false;
+    std::iter::from_fn(move || {
+        if done {
+            return None;
+        }
+        let start = offset;
+        let mut width = 0;
+        for (byte, ch) in text.char_indices() {
+            width += if ch == '\t' { 4 } else { 1 };
+            if width > columns {
+                let part = &text[..byte];
+                text = &text[byte..];
+                return Some((start, part));
+            }
+            offset += 1;
+        }
+        done = true;
+        Some((start, text))
+    })
+}
+
 impl Layout {
     pub(super) fn clear(&mut self) {
         self.invalidate();
@@ -78,6 +105,7 @@ impl Layout {
         self.edit = None;
     }
     pub(super) fn invalidate(&mut self) {
+        self.selection = Selection::default();
         self.columns = 0;
         self.rows.clear();
     }
@@ -106,13 +134,11 @@ impl Layout {
             let height = if header {
                 37.
             } else {
-                let len = line
+                let content = line
                     .text
-                    .chars()
-                    .skip(1)
-                    .map(|c| if c == '\t' { 4 } else { 1 })
-                    .sum::<usize>();
-                26. + len.div_ceil(columns).saturating_sub(1) as f32 * 20.
+                    .strip_prefix([' ', '+', '-'])
+                    .unwrap_or(&line.text);
+                26. + (wrapped(content, columns).count() - 1) as f32 * 20.
             };
             self.rows.push(Row {
                 cursors: [old, new],
@@ -157,12 +183,14 @@ fn arrow(p: &Painter, center: Pos2, side: ChangeSide, color: Color32) {
 fn hunk(
     ui: &mut Ui,
     r: Rect,
-    side: ChangeSide,
-    range: &str,
+    diff: &WorkingDiff,
     index: usize,
-    enabled: bool,
     discard: bool,
+    enabled: bool,
+    selection: &mut Selection,
 ) -> bool {
+    let side = diff.side;
+    let range = &diff.lines[index].text;
     let p = ui.painter();
     p.rect_filled(r, 0, Color32::from_rgb(30, 41, 54));
     let line = Color32::from_rgb(41, 56, 73);
@@ -177,19 +205,17 @@ fn hunk(
         pos2(r.right() - 11. - width / 2., r.center().y),
         vec2(width, 27.),
     );
-    text(
-        p,
-        r.left() + 16.,
-        r.center().y,
-        if enabled {
-            button.left() - r.left() - 24.
-        } else {
-            r.width() - 30.
-        },
-        range,
-        FontId::monospace(12.),
-        Color32::from_rgb(158, 188, 215),
-    );
+    let ink = Color32::from_rgb(158, 188, 215);
+    let mut job = text::LayoutJob::simple_singleline(range.clone(), FontId::monospace(12.), ink);
+    job.wrap = text::TextWrapping::truncate_at_width(if enabled {
+        button.left() - r.left() - 24.
+    } else {
+        r.width() - 30.
+    });
+    let galley = p.layout_job(job);
+    let pos = pos2(r.left() + 16., r.center().y - galley.size().y * 0.5);
+    selection.paint(p, index, 0, r, pos, &galley);
+    p.galley(pos, galley, ink);
     if !enabled {
         return false;
     }
@@ -243,18 +269,19 @@ fn hunk(
 fn line(
     ui: &mut Ui,
     r: Rect,
-    row: &Row,
+    layout: &mut Layout,
     index: usize,
     diff: &WorkingDiff,
-    columns: usize,
     discard: bool,
+    interactive: bool,
 ) -> bool {
+    let row = &layout.rows[index];
     let line = &diff.lines[index];
-    let enabled = line.selection.is_some();
+    let enabled = interactive && line.selection.is_some();
     let code = line.text.as_bytes().first();
     let side = diff.side;
     if code == Some(&b'@') {
-        return hunk(ui, r, side, &line.text, index, enabled, discard);
+        return hunk(ui, r, diff, index, discard, enabled, &mut layout.selection);
     }
     let hit = ui.interact(
         r,
@@ -311,42 +338,43 @@ fn line(
     } else {
         line.text.get(..1).unwrap_or_default()
     };
-    let content = line.text[sign.len()..].replace('\t', "    ");
-    let mut chars = content.chars();
+    let content = &line.text[sign.len()..];
     let font = FontId::monospace(13.);
     let start = split + if narrow { 20. } else { 26. };
     let offset = if narrow { 4. } else { 7. };
-    let rows = 1 + ((row.height - 26.) / 20.) as usize;
-    for n in 0..rows {
+    for (n, (column, value)) in wrapped(content, layout.columns).enumerate() {
         let cy = center + n as f32 * 20.;
         if cy + 11. < ui.clip_rect().top() {
-            chars.by_ref().take(columns).for_each(drop);
             continue;
         }
         if cy - 11. > ui.clip_rect().bottom() {
             break;
         }
-        let value = chars.by_ref().take(columns).collect::<String>();
-        if n == 0 && !sign.is_empty() {
+        let (x, start_col, galley) = if n == 0 && !sign.is_empty() {
             let mut job = text::LayoutJob::default();
             let style = TextFormat::simple(font.clone(), color);
             job.append(sign, 0., style.clone());
-            job.append(&value, start - split - offset - 8., style);
-            let galley = ui.painter().layout_job(job);
-            p.galley(
-                pos2(split + offset, cy - galley.size().y * 0.5),
-                galley,
-                color,
-            );
+            job.append(value, start - split - offset - 8., style);
+            (split + offset, 0, p.layout_job(job))
         } else {
-            p.text(
-                pos2(start, cy),
-                Align2::LEFT_CENTER,
-                value,
-                font.clone(),
-                color,
-            );
-        }
+            (
+                start,
+                column + sign.len(),
+                p.layout_no_wrap(value.into(), font.clone(), color),
+            )
+        };
+        let pos = pos2(x, cy - galley.size().y * 0.5);
+        let band = r
+            .with_min_y(if n == 0 { r.top() } else { cy - 10. })
+            .with_max_y(if cy + 13. >= r.bottom() {
+                r.bottom()
+            } else {
+                cy + 10.
+            });
+        layout
+            .selection
+            .paint(p, index, start_col, band, pos, &galley);
+        p.galley(pos, galley, color);
     }
     if !enabled {
         return false;
@@ -379,12 +407,19 @@ fn line(
             format!("{description} · {content}"),
         )
     });
-    hit.on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(description)
-        .clicked()
+    let over_text = hit
+        .hover_pos()
+        .is_some_and(|pos| pos.x >= start && pos.x < at.x - 12.);
+    hit.on_hover_cursor(if over_text {
+        CursorIcon::Text
+    } else {
+        CursorIcon::PointingHand
+    })
+    .on_hover_text(format!("{description} · Drag to copy"))
+    .clicked()
 }
 
-pub(super) fn show(ui: &mut Ui, session: &mut Session) {
+pub(super) fn show(ui: &mut Ui, session: &mut Session, interactive: bool) {
     let c = &mut session.changes;
     let Some((path, side)) = c.selection.clone() else {
         return;
@@ -400,7 +435,11 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
     let p = ui.painter();
     p.hline(head.x_range(), head.bottom() - 0.5, (1., LINE));
     let mut right = head.right() - 15.;
-    if !conflict && !saved && c.snapshot.as_ref().is_some_and(|s| s.operations.is_empty()) {
+    if interactive
+        && !conflict
+        && !saved
+        && c.snapshot.as_ref().is_some_and(|s| s.operations.is_empty())
+    {
         let width = if c.discard_mode { 80. } else { 58. };
         let rect =
             Rect::from_center_size(pos2(right - width / 2., head.center().y), vec2(width, 28.));
@@ -428,7 +467,7 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
             .iter()
             .any(|file| file.path == path && file.staged.is_some() && file.unstaged.is_some())
     });
-    if partial {
+    if interactive && partial {
         let (caption, width) = if side == Staged {
             ("Show unstaged", 108.)
         } else {
@@ -575,6 +614,11 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
     }
     scroll.show_viewport(&mut patch, |ui, viewport| {
         ui.set_min_size(vec2(ui.available_width(), layout.height));
+        layout
+            .selection
+            .begin(ui, body, ui.id().with("selection"), diff.lines.len(), |i| {
+                Some(&diff.lines[i].text)
+            });
         let origin = ui.min_rect().min;
         let midpoint = (viewport.top() + viewport.bottom().min(layout.height)) * 0.5;
         let center = layout.rows.partition_point(|r| r.y + r.height < midpoint);
@@ -588,7 +632,8 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
         let first = layout
             .rows
             .partition_point(|r| r.y + r.height < viewport.top() - 60.);
-        for (i, row) in layout.rows.iter().enumerate().skip(first) {
+        for i in first..layout.rows.len() {
+            let row = &layout.rows[i];
             if row.y > viewport.bottom() + 60. {
                 break;
             }
@@ -596,7 +641,7 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
                 origin + vec2(0., row.y),
                 vec2(ui.available_width(), row.height),
             );
-            if line(ui, r, row, i, diff, columns, c.discard_mode)
+            if line(ui, r, layout, i, diff, c.discard_mode, interactive)
                 && let Some(choice) = diff.lines[i].selection
                 // Focus follows a keyboard action after refresh. Repeating
                 // the held key must not also move the next change.
@@ -618,7 +663,7 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
                     session.branches.edit = Some(EditReview::discard(diff.clone(), Some(choice)));
                     continue;
                 }
-                let mut anchor = Anchor::new(row, side, viewport.top());
+                let mut anchor = Anchor::new(&layout.rows[i], side, viewport.top());
                 anchor.kind = Some(choice);
                 anchor.keyboard =
                     ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
@@ -635,6 +680,13 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn wrapped_rows_keep_character_offsets_and_whole_tabs() {
+        let rows: Vec<_> = wrapped("café\t雪", 6).collect();
+        assert_eq!(rows, [(0, "café"), (4, "\t雪")]);
+        assert_eq!(wrapped("", 12).count(), 1);
+    }
+
     #[test]
     fn anchor_tracks_worktree_when_staging_and_head_when_unstaging() {
         let row = |old, new, choice| Row {

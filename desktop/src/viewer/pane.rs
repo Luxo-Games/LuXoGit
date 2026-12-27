@@ -6,8 +6,8 @@ const PAPER: Color32 = Color32::from_rgb(22, 25, 32);
 const GUTTER: Color32 = Color32::from_rgb(23, 28, 36);
 
 impl Viewer {
-    pub(super) fn contents(&mut self, ui: &mut Ui, rect: Rect) -> bool {
-        let compact = rect.width() < 470.;
+    pub(super) fn contents(&mut self, ui: &mut Ui, rect: Rect, session: &mut Session) -> bool {
+        let compact = rect.width() < 535.;
         let header = rect.with_max_y(rect.top() + if compact { 62. } else { 50. });
         let footer = rect.with_min_y(rect.bottom() - 32.);
         ui.painter().rect_filled(rect, 0, PAPER);
@@ -15,6 +15,15 @@ impl Viewer {
         ui.painter()
             .hline(rect.x_range(), header.bottom() - 0.5, (1., LINE));
         let close = self.title(ui, header, compact);
+        if self.diff {
+            let mut patch = pane(ui, rect.with_min_y(header.bottom()), "full patch");
+            if self.side.is_some() {
+                crate::changes::show_patch(&mut patch, session, !self.busy());
+            } else if let Some(inspector) = session.inspector.as_mut() {
+                inspector.show_patch(&mut patch, &mut session.workspace.prefs.structural);
+            }
+            return close;
+        }
         let mut body = rect.with_min_y(header.bottom()).with_max_y(footer.top());
         if let Some(message) = &self.warning {
             let recover = self.document.as_ref().is_some_and(Snapshot::editable);
@@ -53,7 +62,15 @@ impl Viewer {
                 ui.spinner();
             });
         } else if self.document.is_some() && body.is_positive() {
-            let cursor = self.editor(ui, body, compact);
+            // Edit working copy can show a different version than the
+            // selected historical or staged comparison.
+            let marks = match self.side {
+                Some(ChangeSide::Unstaged) => session.changes.marks(),
+                _ if self.document.as_ref().is_some_and(Snapshot::editable) => None,
+                Some(ChangeSide::Staged) => session.changes.marks(),
+                None => session.inspector.as_mut().and_then(|i| i.marks()),
+            };
+            let cursor = self.editor(ui, body, compact, marks);
             self.status(ui, footer, cursor);
         }
         close
@@ -70,7 +87,13 @@ impl Viewer {
         let mut save = false;
         let mut close = false;
         let editable = self.document.as_ref().is_some_and(Snapshot::editable);
-        let revision = if editable {
+        let revision = if self.diff {
+            if self.side == Some(ChangeSide::Unstaged) {
+                "Unstaged · saved on disk".into()
+            } else {
+                self.source.clone()
+            }
+        } else if editable {
             let branch = self
                 .repo
                 .branch
@@ -97,6 +120,36 @@ impl Viewer {
                 })
                 .inner
                 .clicked();
+            if ui
+                .add_enabled(
+                    !self.saving(),
+                    Button::new(
+                        RichText::new(if self.diff { "Full file" } else { "Diff" })
+                            .size(12.)
+                            .color(TEAL),
+                    )
+                    .min_size(vec2(45., 29.)),
+                )
+                .on_hover_text(if self.diff {
+                    "Return to the full file"
+                } else {
+                    "Show the selected Git comparison. Unsaved edits are excluded."
+                })
+                .clicked()
+            {
+                self.diff = !self.diff;
+                ui.ctx().request_repaint();
+            }
+            if self.diff {
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if self.dirty() {
+                        ui.colored_label(AMBER, "Unsaved edits excluded");
+                    } else if !compact {
+                        ui.add(Label::new(label.clone()).truncate());
+                    }
+                });
+                return;
+            }
             if let Some(doc) = &self.document
                 && self.load.is_none()
             {
@@ -172,7 +225,13 @@ impl Viewer {
         close
     }
 
-    fn editor(&mut self, ui: &mut Ui, rect: Rect, compact: bool) -> (usize, usize) {
+    fn editor(
+        &mut self,
+        ui: &mut Ui,
+        rect: Rect,
+        compact: bool,
+        marks: Option<&Marks>,
+    ) -> (usize, usize) {
         let doc = self.document.as_ref().unwrap();
         let editable = doc.editable();
         let saving = self.saving();
@@ -188,6 +247,8 @@ impl Viewer {
         let inner = rect.with_min_x(gutter.right());
         let pad = if compact { 9 } else { 15 };
         let mut code = pane(ui, inner, "viewer code");
+        let background = code.painter().add(Shape::Noop);
+        let mut highlights = Vec::new();
         code.spacing_mut().interact_size.y = line_height;
         code.style_mut().visuals.selection.bg_fill = Color32::from_rgb(39, 70, 100);
         let shown = ScrollArea::both()
@@ -248,6 +309,7 @@ impl Viewer {
                 )
             });
         let (row, col, y, galley) = shown.inner;
+        let marks = marks.filter(|_| !self.dirty());
         let p = ui.painter().with_clip_rect(gutter);
         p.rect_filled(gutter, 0, GUTTER);
         // Follow the actual rounded baselines even at fractional display scales.
@@ -264,7 +326,29 @@ impl Viewer {
             if row == i {
                 p.rect_filled(line, 0, Color32::from_rgb(37, 49, 65));
             }
-            if editable && (!doc.exists() || self.changed.get(i) == Some(&true)) {
+            if let Some(marks) = marks {
+                let last = i + 1 == galley.rows.len();
+                let deleted = marks.deleted_file && !(last && doc.text().ends_with('\n'));
+                if deleted || marks.added.binary_search(&i).is_ok() {
+                    let (ink, fill) = if deleted {
+                        (CORAL, Color32::from_rgb(54, 39, 47))
+                    } else {
+                        (GREEN, Color32::from_rgb(27, 52, 48))
+                    };
+                    p.rect_filled(line.with_max_x(line.left() + 3.), 0, ink);
+                    highlights.push(Shape::rect_filled(
+                        Rect::from_x_y_ranges(inner.x_range(), line.y_range()),
+                        0,
+                        fill,
+                    ));
+                }
+                if !deleted && marks.removed_before.binary_search(&i).is_ok() {
+                    p.hline(line.left()..=line.left() + 12., line.top(), (3., CORAL));
+                }
+                if last && marks.removed_before.binary_search(&(i + 1)).is_ok() {
+                    p.hline(line.left()..=line.left() + 12., line.bottom(), (3., CORAL));
+                }
+            } else if editable && (!doc.exists() || self.changed.get(i) == Some(&true)) {
                 p.rect_filled(line.with_max_x(line.left() + 3.), 0, GREEN);
             }
             let large = i >= 9999;
@@ -280,6 +364,7 @@ impl Viewer {
                 },
             );
         }
+        code.painter().set(background, Shape::Vec(highlights));
         p.vline(gutter.right() - 0.5, gutter.y_range(), (1., LINE));
         (row, col)
     }

@@ -5,6 +5,10 @@ use super::*;
 #[derive(Default)]
 pub(super) struct DiffPosition(pub(super) Vec2);
 
+pub(super) fn patch_focus(id: Id, focused: Id) -> bool {
+    focused == id || (0..=1).any(|column| focused == id.with(("selection", column)))
+}
+
 impl DiffPosition {
     pub(super) fn scroll(
         &mut self,
@@ -16,15 +20,13 @@ impl DiffPosition {
     ) {
         let area = ui.available_rect_before_wrap();
         let limit = (content - area.size()).max(Vec2::ZERO);
-        let focus = ui.interact(area, id, Sense::focusable_noninteractive());
-        if ui.rect_contains_pointer(area) && ui.input(|i| i.pointer.primary_clicked()) {
-            focus.request_focus();
-        }
+        ui.interact(area, id, Sense::focusable_noninteractive());
+        let focused = ui.memory(|m| m.focused()).filter(|f| patch_focus(id, *f));
         let mut offset = self.visible(limit);
-        if focus.has_focus() {
+        if let Some(focus) = focused {
             ui.memory_mut(|m| {
                 m.set_focus_lock_filter(
-                    id,
+                    focus,
                     EventFilter {
                         vertical_arrows: true,
                         ..Default::default()
@@ -61,7 +63,7 @@ impl DiffPosition {
             output.state.offset,
             (output.content_size - output.inner_rect.size()).max(Vec2::ZERO),
         );
-        if focus.has_focus() {
+        if focused.is_some() {
             ui.painter()
                 .rect_stroke(output.inner_rect, 2, (1.0, TEAL), StrokeKind::Inside);
         }
@@ -92,6 +94,7 @@ pub(super) struct PatchLines {
     pub(super) binary_size: Option<u64>,
     images: Option<images::Images>,
     pub(super) mode_changed: bool,
+    pub(super) marks: crate::viewer::Marks,
 }
 
 fn starts(line: &str) -> Option<[usize; 2]> {
@@ -175,6 +178,7 @@ impl PatchLines {
             binary_size: None,
             images: None,
             mode_changed: patch.lines().any(|line| line.starts_with("old mode ")),
+            marks: crate::viewer::Marks::new(patch.lines(), false),
         }
     }
 }
@@ -184,6 +188,7 @@ pub(super) struct Patch {
     pub(super) file_id: Id,
     pub(super) data: Read<PatchLines>,
     pub(super) position: DiffPosition,
+    selection: crate::diff_selection::Selection,
     structural: structural::Preview,
     zoom: Option<f32>,
 }
@@ -205,10 +210,12 @@ impl Patch {
             zoom: None,
             file_id,
             position: DiffPosition::default(),
+            selection: Default::default(),
             structural: structural::Preview::new(repo.clone(), range.clone()),
             data: Read::Loading(Job::spawn(ctx, move || {
                 let (patch, binary_size) = range.inspect_patch(&repo, &file)?;
                 let mut lines = PatchLines::new(&patch);
+                lines.marks.deleted_file = file.status == 'D';
                 lines.binary_size = binary_size;
                 if binary_size.is_some() {
                     lines.images = images::Images::load(&textures, &repo, &range, &file);
@@ -335,6 +342,15 @@ impl Patch {
         let content = vec2(width, HEIGHT * lines.rows.len() as f32);
         self.position
             .scroll(ui, id, self.file_id, content, |ui, area, viewport| {
+                self.selection
+                    .begin(ui, area, id.with(("selection", 0)), lines.rows.len(), |i| {
+                        let (line, color) = &lines.rows[i];
+                        Some(if *color == TEXT {
+                            line.strip_prefix(' ').unwrap_or(line)
+                        } else {
+                            line
+                        })
+                    });
                 let top = ui.min_rect().min;
                 let start = (viewport.top() / HEIGHT).floor() as usize;
                 let end = ((viewport.bottom() / HEIGHT).ceil() as usize).min(lines.rows.len());
@@ -379,7 +395,7 @@ impl Patch {
                     let right = if both { left + gutter } else { left };
                     let clip = Rect::from_min_max(pos2(right, rect.top()), rect.max);
                     let p = p.with_clip_rect(clip);
-                    if color == GREEN || color == CORAL {
+                    let (p, x, galley) = if color == GREEN || color == CORAL {
                         let mut job = text::LayoutJob::default();
                         let style = TextFormat {
                             font_id: font.clone(),
@@ -394,7 +410,7 @@ impl Patch {
                         );
                         let galley = p.layout_job(job);
                         let start = top.x + if both { gutter + 1.0 } else { 10.0 };
-                        p.galley(pos2(start, y - galley.size().y * 0.5), galley, color);
+                        (p, start, galley)
                     } else {
                         let x = top.x
                             + if color == TEXT {
@@ -414,14 +430,12 @@ impl Patch {
                             ),
                             rect.max,
                         ));
-                        p.text(
-                            pos2(x, y),
-                            Align2::LEFT_CENTER,
-                            visible,
-                            font.clone(),
-                            color,
-                        );
-                    }
+                        let galley = p.layout_no_wrap(visible.into(), font.clone(), color);
+                        (p, x, galley)
+                    };
+                    let pos = pos2(x, y - galley.size().y * 0.5);
+                    self.selection.paint(&p, index, 0, rect, pos, &galley);
+                    p.galley(pos, galley, color);
                 }
             });
         open

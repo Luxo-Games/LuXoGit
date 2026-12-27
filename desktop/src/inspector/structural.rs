@@ -96,7 +96,7 @@ impl Preview {
         {
             self.data = Some(Read::Ready(result));
         }
-        match &self.data {
+        match &mut self.data {
             Some(Read::Ready(Ok(layout))) => {
                 layout.show(ui, id, &mut self.position, change);
                 return true;
@@ -118,6 +118,7 @@ fn notice(ui: &mut Ui, message: &str, color: Color32) {
 
 struct Layout {
     diff: StructuralDiff,
+    selections: [crate::diff_selection::Selection; 3],
     // Source row and side for compact panes. A replacement expands into
     // two lines, while a matched context line is shown only once.
     inline: Vec<(usize, usize)>,
@@ -152,13 +153,14 @@ impl Layout {
         }
         Self {
             diff,
+            selections: Default::default(),
             inline,
             columns,
             digits,
         }
     }
 
-    fn show(&self, ui: &mut Ui, id: Id, position: &mut DiffPosition, file: &Change) {
+    fn show(&mut self, ui: &mut Ui, id: Id, position: &mut DiffPosition, file: &Change) {
         let width = ui.available_width();
         let split = width >= 640.;
         let count = if split {
@@ -229,6 +231,32 @@ impl Layout {
             id.with(("structural", &file.path, split)),
             content,
             |ui, area, viewport| {
+                // In split mode each revision has its own text selection.
+                let columns = if split {
+                    &mut self.selections[..2]
+                } else {
+                    &mut self.selections[2..]
+                };
+                for (col, selection) in columns.iter_mut().enumerate() {
+                    let x = area.left() + col as f32 * column;
+                    let bounds = area.with_min_x(x).with_max_x(x + column);
+                    selection.begin(
+                        ui,
+                        bounds,
+                        id.with(("selection", col as i32)),
+                        count,
+                        |index| {
+                            let (i, side) = if split {
+                                (index, col)
+                            } else {
+                                self.inline[index]
+                            };
+                            self.diff.rows[i][side]
+                                .as_ref()
+                                .map(|line| line.text.as_str())
+                        },
+                    );
+                }
                 let top = ui.min_rect().min;
                 let start = (viewport.top() / HEIGHT).floor() as usize;
                 let end = ((viewport.bottom() / HEIGHT).ceil() as usize).min(count);
@@ -247,12 +275,16 @@ impl Layout {
                         p.text(r.center(), Align2::CENTER_CENTER, "···", bold(14.), MUTED);
                         continue;
                     }
-                    for col in 0..=usize::from(split) {
+                    for (col, selection) in columns.iter_mut().enumerate() {
                         let side = first + col;
                         let x = area.left() + col as f32 * column;
                         let rect = Rect::from_min_size(pos2(x, y), vec2(column, HEIGHT));
                         if let Some(line) = &pair[side] {
-                            paint(p, rect, line, side, gutter, viewport.left(), &font);
+                            let (pos, galley) =
+                                paint(p, rect, line, side, gutter, viewport.left(), &font);
+                            let p = p.with_clip_rect(rect.with_min_x(x + gutter + 1.));
+                            selection.paint(&p, index, 0, rect, pos, &galley);
+                            p.galley(pos, galley, TEXT);
                         }
                     }
                 }
@@ -272,7 +304,7 @@ fn paint(
     gutter: f32,
     scroll: f32,
     font: &FontId,
-) {
+) -> (Pos2, Arc<Galley>) {
     let y = rect.center().y;
     let color = [CORAL, GREEN][side];
     let changed = !line.changes.is_empty();
@@ -295,7 +327,6 @@ fn paint(
         MUTED,
     );
     p.vline(left, rect.y_range(), (1., LINE));
-    let p = p.with_clip_rect(Rect::from_min_max(pos2(left + 1., rect.top()), rect.max));
     let mut job = text::LayoutJob::default();
     let normal = TextFormat {
         font_id: font.clone(),
@@ -315,9 +346,64 @@ fn paint(
     }
     job.append(&line.text[cursor..], 0., normal);
     let galley = p.layout_job(job);
-    p.galley(
-        pos2(left + 8. - scroll, y - galley.size().y * 0.5),
-        galley,
-        TEXT,
-    );
+    (pos2(left + 8. - scroll, y - galley.size().y * 0.5), galley)
+}
+
+#[test]
+fn drag_copies_only_the_selected_revision_in_split_mode() {
+    let ctx = Context::default();
+    crate::theme::setup(&ctx);
+    let line = |number, text: &str| {
+        Some(Line {
+            number,
+            text: text.into(),
+            changes: vec![],
+        })
+    };
+    let mut layout = Layout::new(StructuralDiff {
+        language: "Text".into(),
+        rows: vec![
+            [line(1, "old"), line(1, "new")],
+            [line(2, "gone"), None],
+            [line(3, "left"), line(2, "right")],
+        ],
+    });
+    let mut position = DiffPosition::default();
+    let file = Change {
+        status: 'M',
+        path: "text".into(),
+        from: None,
+    };
+    let mut draw = |events| {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900., 400.))),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    layout.show(ui, Id::new("test patch"), &mut position, &file)
+                });
+            },
+        )
+    };
+    draw(vec![]);
+    let pointer = |pos, pressed| {
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    // Drag backwards from the last line to the first in the right column.
+    draw(pointer(pos2(620., 110.), true));
+    draw(vec![Event::PointerMoved(pos2(500., 50.))]);
+    draw(pointer(pos2(500., 50.), false));
+    let commands = draw(vec![Event::Copy]).platform_output.commands;
+    assert!(matches!(commands.as_slice(), [OutputCommand::CopyText(text)] if text == "new\nright"));
 }

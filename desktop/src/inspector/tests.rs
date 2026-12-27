@@ -251,7 +251,7 @@ fn beside_wraps_only_long_titles_and_keeps_metadata_separate() {
             let output = ctx.run(input, |ctx| {
                 CentralPanel::default().show(ctx, |ui| {
                     ui.set_width(width);
-                    details.show(ui, &mut Preferences::default(), true, View::Details);
+                    details.show(ui, &mut Preferences::default(), true, View::Details, None);
                 });
             });
             let shape = |value: &str| {

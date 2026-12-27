@@ -4,6 +4,95 @@ use eframe::egui::{Event, Key, Modifiers};
 use std::fs;
 
 #[test]
+fn full_view_follows_working_files_and_keeps_drafts_safe() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    fs::write(root.join("toolbar.toml"), "Print\nExport\n").unwrap();
+    fs::write(root.join("notes.md"), "Notes\n").unwrap();
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.click("2 files · 0 staged");
+    let pos = ui.wait("toolbar.toml");
+    ui.click_at(pos);
+    ui.click_at(pos);
+    ui.wait("Print\nExport\n");
+    ui.click("Diff");
+    ui.wait("+Export");
+    ui.click("notes.md");
+    ui.wait("+Notes");
+    ui.click("Full file");
+    ui.wait("Notes\n");
+    ui.click("toolbar.toml");
+    ui.wait("Print\nExport\n");
+    ui.click("Print\nExport\n");
+    ui.key(Key::End, Modifiers::COMMAND);
+    ui.frame(vec![Event::Text("Draft".into())]);
+    ui.wait("Unsaved edits");
+    ui.click("notes.md");
+    ui.click("Keep editing");
+    ui.wait("Print\nExportDraft\n");
+    ui.click("notes.md");
+    ui.click("Save and switch");
+    ui.wait("Notes\n");
+    ui.size = eframe::egui::vec2(760., 480.);
+    ui.click("Notes\n");
+    ui.frame(vec![Event::Text("Temporary".into())]);
+    ui.wait("Unsaved edits");
+    ui.click("toolbar.toml");
+    ui.click("Discard edits");
+    ui.wait("Print\nExportDraft\n");
+    assert_eq!(
+        fs::read_to_string(root.join("toolbar.toml")).unwrap(),
+        "Print\nExportDraft\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("notes.md")).unwrap(),
+        "Notes\n"
+    );
+    assert!(ui.app.operation.is_none());
+    ui.click("← Graph");
+    assert!(ui.app.tabs[0].viewer.is_none());
+}
+
+#[test]
+fn history_full_view_switches_files_and_shows_the_selected_commit_diff() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    fs::write(root.join("toolbar.toml"), "Export\n").unwrap();
+    fs::write(root.join("notes.md"), "Notes\n").unwrap();
+    for args in [&["add", "."][..], &["commit", "-qm", "Two files"]] {
+        assert!(super::git(&root).args(args).status().unwrap().success());
+    }
+    fs::write(root.join("toolbar.toml"), "Edited after commit\n").unwrap();
+    let mut tab = Session::open(root).unwrap();
+    let row = (0..tab.entries.len())
+        .find(|&i| tab.entries[i].commit.subject == "Two files")
+        .unwrap();
+    tab.select(&ui.ctx, row, true);
+    ui.app.tabs[0] = tab;
+    let pos = ui.wait("notes.md");
+    ui.click_at(pos);
+    ui.click_at(pos);
+    ui.wait("Notes\n");
+    ui.click("toolbar.toml");
+    ui.wait("Export\n");
+    ui.click("Diff");
+    ui.wait("-Print");
+    ui.wait("+Export");
+    ui.click("notes.md");
+    ui.wait("+Notes");
+    ui.click("Full file");
+    ui.wait("Notes\n");
+    ui.click("Layout");
+    ui.click("Below");
+    ui.click("toolbar.toml");
+    ui.wait("Export\n");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(ui.app.tabs[0].viewer.is_none());
+    assert_eq!(ui.app.tabs[0].selected, Some(row));
+    ui.wait("+Export");
+}
+
+#[test]
 fn history_viewer_switches_to_the_current_copy_and_preserves_a_tab_draft() {
     let mut ui = BranchUi::new();
     let another = BranchUi::new();
@@ -122,6 +211,14 @@ fn changes_viewer_keeps_the_staged_snapshot_and_commit_message() {
     ui.wait("Commit Share");
     row(&mut ui, 1);
     ui.wait("Staged · read-only");
+    ui.wait("Print\nShare\n");
+    ui.click("Diff");
+    ui.wait("+Share");
+    ui.click("Show unstaged");
+    ui.wait("Show staged");
+    ui.click("Show staged");
+    ui.wait("+Share");
+    ui.click("Full file");
     ui.wait("Print\nShare\n");
     ui.click("Edit working copy");
     ui.wait("Working copy · main");
