@@ -202,7 +202,45 @@ pub struct Changes {
     height: f32,
 }
 
+/// Only keep a reference to a file. The next status read validates the
+/// path and staging side before asking Git for a fresh patch.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct ChangesView {
+    open: bool,
+    path: Option<PathBuf>,
+    staged: bool,
+    filter: String,
+    width: f32,
+    height: f32,
+    split: Option<f32>,
+}
+
 impl Changes {
+    pub(super) fn view(&self) -> ChangesView {
+        ChangesView {
+            open: self.open,
+            path: self.selection.as_ref().map(|(path, _)| path.clone()),
+            staged: matches!(self.selection, Some((_, Staged))),
+            filter: self.filter.clone(),
+            width: self.width,
+            height: self.height,
+            split: self.split,
+        }
+    }
+
+    pub(super) fn resume(&mut self, view: ChangesView) {
+        self.open = view.open;
+        self.filter = view.filter;
+        self.filter_open = !self.filter.is_empty();
+        self.width = view.width;
+        self.height = view.height;
+        self.split = view.split;
+        self.selection = view
+            .path
+            .map(|path| (path, if view.staged { Staged } else { Unstaged }));
+    }
+
     pub fn reset_sizes(&mut self) {
         self.width = 0.;
         self.height = 0.;

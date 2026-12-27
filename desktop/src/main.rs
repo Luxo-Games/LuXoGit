@@ -25,6 +25,7 @@ mod operation;
 mod profile;
 mod projects;
 mod resolve;
+mod resume;
 mod review;
 mod session;
 mod settings;
@@ -77,10 +78,16 @@ fn main() -> DesktopResult {
     #[cfg(feature = "g4")]
     let path = path.filter(|p| !benchmark || p != "--g4-startup");
     let opening = path.map(|path| Opening::read(None, path.into()));
+    #[cfg(not(feature = "g4"))]
+    let benchmark = false;
+    let file = profile::path()
+        .filter(|_| !benchmark)
+        .map(|path| path.with_file_name("session.json"));
+    let (resume, closed, restore_error) = resume::Resume::load(file);
     let icon = cup();
-    let viewport = ViewportBuilder::default()
+    let viewport = resume
+        .viewport(ViewportBuilder::default())
         .with_title("LuXoGit")
-        .with_inner_size([1280.0, 760.0])
         .with_min_inner_size([760.0, 480.0])
         .with_icon(icon.clone());
     let create = move |ctx: &Context, _renderer: &str| -> Box<dyn Client> {
@@ -96,12 +103,13 @@ fn main() -> DesktopResult {
             clone: Default::default(),
             logo,
             tabs: vec![],
-            closed: Default::default(),
+            closed,
+            resume,
             exit: Default::default(),
             active: 0,
             opening,
             operation: None,
-            error,
+            error: error.or(restore_error),
             settings,
         };
         #[cfg(feature = "g4")]
@@ -152,7 +160,8 @@ struct App {
     clone: clone::CloneView,
     logo: TextureHandle,
     tabs: Vec<Session>,
-    closed: Vec<Session>,
+    closed: Vec<resume::Closed>,
+    resume: resume::Resume,
     exit: exit::State,
     active: usize,
     opening: Option<Opening>,
@@ -207,23 +216,14 @@ impl App {
                         }
                         self.active = index;
                     } else {
-                        if let Some(index) = self
-                            .closed
-                            .iter()
-                            .position(|old| old.repo.root == session.repo.root)
-                        {
-                            session.restore(ctx, &mut self.closed.remove(index));
-                        } else if let Some(prefs) =
-                            self.settings.view.workspaces.get(&session.repo.root)
-                        {
-                            session.workspace.prefs = prefs.clone();
-                        }
+                        self.prepare_tab(ctx, &mut session);
                         self.active = self.tabs.len();
                         self.tabs.push(session);
                     }
                 }
             }
         }
+        self.poll_restore(ctx);
         if let Some(session) = self.tabs.get_mut(self.active) {
             session.poll(ctx);
             if session.warning.is_some() {
@@ -596,6 +596,7 @@ impl App {
 
 impl Client for App {
     fn update(&mut self, ctx: &Context, _previous_cpu_seconds: f32) {
+        self.resume.observe_window(ctx);
         if self.handle_quit(ctx) {
             return;
         }
@@ -767,15 +768,24 @@ impl Client for App {
                 self.error = None;
             }
         }
-        if self.opening.is_some() {
+        if self.opening.is_some() || self.resume.restoring() {
             // A startup job can predate the GUI context and its repaint hook.
             ctx.request_repaint_after(std::time::Duration::from_millis(16));
             TopBottomPanel::top("loading").show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     ui.spinner();
-                    ui.label("Reading repository…");
+                    let restoring = self.opening.is_none();
+                    ui.label(if restoring {
+                        "Restoring tabs…"
+                    } else {
+                        "Reading repository…"
+                    });
                     if ui.button("Cancel").clicked() {
-                        self.opening = None;
+                        if restoring {
+                            self.resume.cancel();
+                        } else {
+                            self.opening = None;
+                        }
                     }
                 });
             });

@@ -280,7 +280,7 @@ fn keyboard_tabs_follow_worktrees_and_resume_after_closing() {
     assert_eq!(ui.app.active, 0);
     ui.key(Key::Delete, Modifiers::NONE);
     assert_eq!(ui.app.tabs.len(), 1);
-    assert!(ui.app.closed.iter().any(|s| s.repo.root == path));
+    assert!(ui.app.closed.iter().any(|s| s.root() == path));
     ui.app.open(&ui.ctx, path.clone());
     ui.wait(&label);
     assert_eq!(ui.app.tabs[ui.app.active].selected, Some(3));
@@ -316,6 +316,7 @@ impl BranchUi {
             tabs: vec![Session::open(dir.path().into()).unwrap()],
             active: 0,
             closed: Default::default(),
+            resume: Default::default(),
             exit: Default::default(),
             opening: None,
             operation: None,
@@ -1379,6 +1380,7 @@ mod integration;
 mod layout_preview;
 mod navigation;
 mod pull;
+mod restart;
 mod staging_keys;
 #[path = "tabs/tests.rs"]
 mod tab_navigation;

@@ -1,5 +1,5 @@
 //! Native close requests and in-app quit decisions share a guard on both renderers.
-use crate::{App, Session, accounts::sheet, tabs, theme::*};
+use crate::{App, Session, accounts::sheet, resume::Closed, tabs, theme::*};
 use eframe::egui::*;
 
 #[derive(Default, PartialEq)]
@@ -7,6 +7,7 @@ pub(super) enum State {
     #[default]
     Idle,
     Review,
+    SaveFailed(String),
     Approved,
 }
 
@@ -33,7 +34,13 @@ impl App {
             let mut add = |target, detail, message| {
                 rows.push(Draft {
                     target,
-                    title: tabs::worktree_title(root, self.tabs.iter().chain(&self.closed)),
+                    title: tabs::worktree_title(
+                        root,
+                        self.tabs
+                            .iter()
+                            .map(|tab| tab.repo.root.as_path())
+                            .chain(self.closed.iter().map(Closed::root)),
+                    ),
                     path: root.display().to_string(),
                     detail,
                     message,
@@ -73,8 +80,10 @@ impl App {
         for (index, session) in self.tabs.iter().enumerate() {
             collect(session, Target::Open(index));
         }
-        for (index, session) in self.closed.iter().enumerate().rev() {
-            collect(session, Target::Closed(index));
+        for (index, closed) in self.closed.iter().enumerate().rev() {
+            if let Closed::Live(session) = closed {
+                collect(session, Target::Closed(index));
+            }
         }
         rows
     }
@@ -85,7 +94,10 @@ impl App {
                 self.active = index;
                 &mut self.tabs[index]
             }
-            Target::Closed(index) => &mut self.closed[index],
+            Target::Closed(index) => match &mut self.closed[index] {
+                Closed::Live(session) => session.as_mut(),
+                Closed::Saved(_) => return,
+            },
             Target::Paused => return,
         };
         if row.message.is_some() {
@@ -97,11 +109,51 @@ impl App {
         }
     }
 
+    fn finish_quit(&mut self, ctx: &Context, explicit: bool) {
+        if let Err(error) = self.save_session() {
+            self.exit = State::SaveFailed(error.to_string());
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            ctx.request_repaint();
+        } else if explicit {
+            self.exit = State::Approved;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
     /// Intercept the request before workspace shortcuts, modal Esc handlers,
     /// or the welcome screen can consume input intended for the quit sheet.
     pub(super) fn handle_quit(&mut self, ctx: &Context) -> bool {
         let requested = ctx.input(|i| i.viewport().close_requested());
         if self.exit == State::Approved {
+            return true;
+        }
+        if let State::SaveFailed(error) = &self.exit {
+            let mut quit = false;
+            let mut keep = false;
+            keep |= sheet::show(
+                ctx,
+                "save session",
+                "BEFORE YOU QUIT",
+                "Couldn't save the session",
+                |ui| {
+                    sheet::note(ui, error);
+                    ui.horizontal_wrapped(|ui| {
+                        keep |= primary(ui, "Keep working").clicked();
+                        quit = ui.button("Quit without saving session").clicked();
+                    });
+                },
+            );
+            if quit {
+                self.exit = State::Approved;
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+            } else {
+                if requested {
+                    ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                }
+                if keep {
+                    self.exit = State::Idle;
+                }
+            }
             return true;
         }
         if !requested && self.exit == State::Idle {
@@ -126,6 +178,7 @@ impl App {
 
         let drafts = self.drafts();
         if drafts.is_empty() {
+            self.finish_quit(ctx, false);
             return true;
         }
         self.exit = State::Review;
@@ -168,8 +221,7 @@ impl App {
             });
         });
         if discard {
-            self.exit = State::Approved;
-            ctx.send_viewport_cmd(ViewportCommand::Close);
+            self.finish_quit(ctx, true);
         } else {
             if requested {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);

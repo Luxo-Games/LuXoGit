@@ -37,6 +37,15 @@ impl<T: Send + 'static> Read<T> {
     }
 }
 
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub(super) struct Inspection {
+    parent: usize,
+    file: Option<(PathBuf, [f32; 2])>,
+    filter: String,
+    status: Option<char>,
+}
+
 pub struct Inspector {
     commit: Commit,
     description: Option<Read<String>>,
@@ -53,6 +62,7 @@ pub struct FileView {
     files: Read<Vec<Change>>,
     patch: Option<Patch>,
     open_file: Option<usize>,
+    resume_file: Option<(PathBuf, [f32; 2])>,
     filter: String,
     status: Option<char>,
     enter: bool,
@@ -68,14 +78,46 @@ impl Inspector {
         self.commit.id == id && matches!(self.view.files, Read::Ready(Ok(_)))
     }
 
+    pub(super) fn inspection(&self) -> Inspection {
+        let file = match (&self.view.files, &self.view.patch) {
+            (Read::Ready(Ok(files)), Some(patch)) => {
+                Some((files[patch.index].path.clone(), patch.position.0.into()))
+            }
+            _ => self.view.resume_file.clone(),
+        };
+        Inspection {
+            parent: self.parent,
+            file,
+            filter: self.view.filter.clone(),
+            status: self.view.status,
+        }
+    }
+
     pub fn new(ctx: &Context, repo: Arc<Repository>, commit: &Commit) -> Self {
+        Self::resume(ctx, repo, commit, Inspection::default())
+    }
+
+    pub(super) fn resume(
+        ctx: &Context,
+        repo: Arc<Repository>,
+        commit: &Commit,
+        saved: Inspection,
+    ) -> Self {
+        let parent = if saved.parent < commit.parents.len() {
+            saved.parent
+        } else {
+            0
+        };
         Self {
             commit: commit.clone(),
             description: None,
-            parent: 0,
+            parent,
             view: FileView {
                 is_commit: true,
-                ..FileView::new(ctx, repo, Diff::for_commit(commit, 0).unwrap())
+                resume_file: saved.file,
+                filter: saved.filter,
+                status: saved.status,
+                ..FileView::new(ctx, repo, Diff::for_commit(commit, parent).unwrap())
             },
             menu: None,
             jump: None,
@@ -446,6 +488,7 @@ impl FileView {
             conflicts: HashSet::new(),
             patch: None,
             open_file: None,
+            resume_file: None,
             filter: String::new(),
             status: None,
             enter: false,
@@ -469,6 +512,7 @@ impl FileView {
         self.range = range;
         self.patch = None;
         self.open_file = None;
+        self.resume_file = None;
         self.list = ListState::default();
     }
 
@@ -617,16 +661,19 @@ impl FileView {
             enter: std::mem::take(&mut self.enter),
         };
         if self.is_commit && self.patch.is_none() {
-            let index = list.first_match();
+            let (index, offset) = self
+                .resume_file
+                .take()
+                .and_then(|(path, offset)| {
+                    let index = files.iter().position(|file| file.path == path)?;
+                    Some((index, Vec2::from(offset).max(Vec2::ZERO)))
+                })
+                .unwrap_or_else(|| (list.first_match(), Vec2::ZERO));
             list.selected = Some(index);
-            self.patch = Some(Patch::load(
-                ui.ctx(),
-                &self.repo,
-                &self.range,
-                index,
-                &files[index],
-                id,
-            ));
+            let mut patch =
+                Patch::load(ui.ctx(), &self.repo, &self.range, index, &files[index], id);
+            patch.position = DiffPosition(offset);
+            self.patch = Some(patch);
         }
         let result = self
             .list

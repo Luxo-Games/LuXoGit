@@ -144,10 +144,17 @@ fn navigation(ui: &mut Ui, icon: &str, title: &str, active: bool) -> Response {
     hit.on_hover_cursor(CursorIcon::PointingHand)
 }
 
-fn section(ui: &mut Ui, label: &str, open: bool, session: Option<&Session>) -> bool {
-    let remote = session.is_some();
+fn section(ui: &mut Ui, session: &mut Session, label: &str, open: bool, remote: bool) -> bool {
     let id = ui.id().with(("section", remote, label));
-    let mut expanded = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(open);
+    let toggled = &mut session.workspace.toggled;
+    let remote_key;
+    let key = if remote {
+        remote_key = format!("remote/{label}");
+        &remote_key
+    } else {
+        label
+    };
+    let mut expanded = open ^ toggled.contains(key);
     let (_, mut rect) = ui.allocate_space(vec2(ui.available_width(), 34.));
     if remote {
         rect.max.x -= 27.;
@@ -157,7 +164,9 @@ fn section(ui: &mut Ui, label: &str, open: bool, session: Option<&Session>) -> b
         .on_hover_cursor(CursorIcon::PointingHand);
     if hit.clicked() {
         expanded = !expanded;
-        ui.data_mut(|d| d.insert_temp(id, expanded));
+        if !toggled.remove(key) {
+            toggled.insert(key.to_owned());
+        }
     }
     hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
     if hit.hovered() || hit.has_focus() {
@@ -175,7 +184,7 @@ fn section(ui: &mut Ui, label: &str, open: bool, session: Option<&Session>) -> b
         12.,
         MUTED,
     );
-    if let Some(session) = session {
+    if remote {
         owners::header(ui, &hit, rect, session, label);
         text(
             ui.painter(),
@@ -292,7 +301,7 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
                 (RefKind::Tag, "Tags"),
             ] {
                 ui.add_space(if wide { 25. } else { 15. });
-                if !section(ui, title, kind != RefKind::Tag, None) {
+                if !section(ui, session, title, kind != RefKind::Tag, false) {
                     continue;
                 }
                 let mut start = session.repo.refs.partition_point(|r| r.kind < kind);
@@ -304,12 +313,13 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
                             .color(MUTED),
                     );
                 } else if kind == RefKind::Remote {
+                    let repo = session.repo.clone();
                     while start < end {
-                        let refs = &session.repo.refs[start..end];
+                        let refs = &repo.refs[start..end];
                         let remote = refs[0].short().split('/').next().unwrap_or_default();
                         let next = start
                             + refs.partition_point(|r| r.short().split('/').next() == Some(remote));
-                        if section(ui, remote, false, Some(session)) {
+                        if section(ui, session, remote, false, true) {
                             jump = ref_rows(ui, session, start, next, true).or(jump.take());
                         }
                         start = next;
@@ -319,7 +329,7 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
                 }
             }
             ui.add_space(if wide { 25. } else { 15. });
-            if section(ui, "Stashes", false, None) {
+            if section(ui, session, "Stashes", false, false) {
                 session.stash.sidebar(ui, &session.repo);
             }
         });

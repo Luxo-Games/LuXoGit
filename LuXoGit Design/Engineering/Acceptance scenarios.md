@@ -136,6 +136,9 @@ These checks cover the proposed [[Branch management]] menu. Start with a disposa
 | R14 | Link two users on each provider. Change the default, override it for one clone, add another account during cloning, then unlink a default in Settings. | Only the selected account’s projects appear. The destination survives the trip through Settings. Duplicate links on the same host are blocked. Removing the default selects a remaining account on that host and leaves existing remotes alone. |
 | R15 | Open Folio and Atlas on the same host with different accounts. Change one repository, change the host default, close both tabs and reopen them. | Each checkout remembers its explicit account. The toolbar follows the active tab. The commit author, repository owner and push destination stay unchanged. |
 | R16 | Clone using a nondefault account, then clone a repository by URL on the same server. Try a second GitLab installation on a different path. | The provider clone uses the chosen account. The URL clone asks before assigning an identity. The picker offers only accounts from the matching provider and instance. |
+| R17 | In the desktop app, open Folio, Atlas and a linked worktree. Reorder the tabs, inspect an older commit in the middle tab and restart. | All three tabs return in order. The middle tab is active with the same commit, file and graph position. |
+| R18 | Quit, switch Folio to another branch externally and move Atlas out of its saved folder. Restart. | Folio shows the current branch and edits. LuXoGit identifies the missing folder and opens the remaining worktrees without switching branches. |
+| R19 | Type a summary, close the last tab and choose **Discard and quit**. Restart and press **Ctrl+Shift+T**. | The welcome screen appears first. The shortcut reopens the last tab with its selection and an empty summary. |
 
 ## Evidence to retain
 
