@@ -198,22 +198,49 @@ impl App {
                         }
                     });
                 });
-            if ui
-                .add(
-                    Button::new(RichText::new("+").size(21.0))
-                        .frame(false)
-                        .min_size(vec2(38.0, 38.0)),
-                )
-                .on_hover_text("Open repository   Ctrl+O")
-                .clicked()
-            {
-                self.pick(ui.ctx());
-            }
+            ui.menu_button(RichText::new("+").size(21.0), |ui| {
+                ui.set_min_width(210.0);
+                if ui.button("Open repository…").clicked() {
+                    ui.close();
+                    self.pick(ui.ctx());
+                }
+                if ui.button("Clone repository…").clicked() {
+                    ui.close();
+                    self.start_clone();
+                }
+                ui.separator();
+                ui.colored_label(MUTED, "Settings");
+                if ui.button("Repository account…").clicked() {
+                    ui.close();
+                    self.manage_accounts(true);
+                }
+                if ui.button("Hosting accounts…").clicked() {
+                    ui.close();
+                    self.manage_accounts(false);
+                }
+                if ui.button("Cloning…").clicked() {
+                    ui.close();
+                    self.clone_settings();
+                }
+            })
+            .response
+            .on_hover_text("Open, clone or manage accounts");
         });
         if reorder.is_some() || switch.is_some() {
             ui.memory_mut(|m| m.move_focus(FocusDirection::None));
         }
         if let Some(i) = close {
+            if self.tabs[i]
+                .viewer
+                .as_ref()
+                .is_some_and(|v| v.dirty() || v.saving())
+            {
+                self.active = i;
+                self.error = Some(
+                    "Save or discard the edits in the file viewer before closing the tab.".into(),
+                );
+                return;
+            }
             let mut closed = self.tabs.remove(i);
             closed.suspend();
             self.closed.insert(closed.repo.root.clone(), closed);

@@ -6,13 +6,17 @@ use crate::{
     review::ReviewView,
 };
 use eframe::egui::Context;
-use luxogit_core::{Checkout, MergeStep, Repository, Revision};
+use luxogit_core::{
+    Checkout, MergeStep, RebaseAction, ReplayState, Repository, Revision, WorkingChanges,
+};
 use std::{
     io::{self, Error},
     sync::Arc,
 };
 
 pub enum Request {
+    Rebase(Pair, RebaseAction),
+    Resume(Box<ReplayState>, RebaseAction, Arc<WorkingChanges>),
     Sync(crate::sync::Command),
     Stash(crate::stash::Command),
     Changes(Box<crate::changes::Write>),
@@ -53,6 +57,15 @@ fn message(error: Error) -> String {
 impl Request {
     fn label(&self) -> String {
         match self {
+            Self::Rebase(pair, RebaseAction::Checkout) => {
+                format!("Switching to {}…", name(&pair.source))
+            }
+            Self::Rebase(pair, _) => format!(
+                "Rebasing {} onto {}…",
+                name(&pair.source),
+                name(&pair.target)
+            ),
+            Self::Resume(_, action, _) => format!("{action:?} rebase…"),
             Self::Changes(op) => op.label(),
             Self::Sync(op) => op.label(),
             Self::Stash(op) => op.label(),
@@ -70,6 +83,18 @@ impl Request {
 
     fn perform(mut self, repo: &Repository) -> io::Result<Completed> {
         let result = match &mut self {
+            Self::Rebase(pair, action) => repo.start_rebase(&pair.source, &pair.target, *action),
+            Self::Resume(state, action, status) => {
+                if repo
+                    .working_changes()
+                    .as_ref()
+                    .is_ok_and(|s| s == status.as_ref())
+                {
+                    repo.resume_rebase(state, *action)
+                } else {
+                    Err(Error::other("The checkout changed. Review Changes again."))
+                }
+            }
             Self::Changes(op) => op.perform(repo),
             Self::Sync(op) => op.perform(repo),
             Self::Stash(op) => op.perform(repo),
@@ -131,6 +156,35 @@ impl Completed {
         let mut review = None;
         let mut select_head = false;
         match self.request {
+            Request::Rebase(pair, RebaseAction::Checkout) => match self.result {
+                Ok(()) => {
+                    select_head = true;
+                    review = Some(ReviewView::new(ctx, repo, pair, Mode::Rebase));
+                }
+                Err(e) => fresh.warning = Some(message(e)),
+            },
+            Request::Rebase(_, action) | Request::Resume(_, action, _) => {
+                let paused = repo.branch.is_none();
+                fresh.restore(ctx, tab);
+                fresh.changes.open = paused;
+                if let Err(e) = self.result {
+                    fresh.warning = Some(message(e));
+                } else if !paused {
+                    fresh.branches.receipt = Some(
+                        if action == RebaseAction::Abort {
+                            "Rebase aborted"
+                        } else {
+                            "Rebase complete"
+                        }
+                        .into(),
+                    );
+                    if let Some(id) = fresh.repo.head.clone() {
+                        fresh.seek(ctx, id, false);
+                    }
+                }
+                *tab = self.session;
+                return;
+            }
             Request::Changes(op) => {
                 fresh.restore(ctx, tab);
                 op.apply(fresh, self.result);
@@ -228,6 +282,7 @@ impl Completed {
             }
         }
         if select_head && let Some(head) = repo.head.clone() {
+            fresh.changes.restore(&mut tab.changes);
             fresh.workspace.prefs = tab.workspace.prefs.clone();
             fresh.seek(
                 ctx,

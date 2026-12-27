@@ -237,14 +237,22 @@ impl Document {
                 for (col, label, name, color, empty) in [
                     (
                         0,
-                        "Current",
+                        if input.progress.is_some() {
+                            ""
+                        } else {
+                            "Current  ·  "
+                        },
                         &input.current_name,
                         TEAL,
                         input.current.is_empty(),
                     ),
                     (
                         1,
-                        "Incoming",
+                        if input.progress.is_some() {
+                            ""
+                        } else {
+                            "Incoming  ·  "
+                        },
                         &input.incoming_name,
                         BLUE,
                         input.incoming.is_empty(),
@@ -253,7 +261,7 @@ impl Document {
                     let suffix = if empty { " · Empty file" } else { "" };
                     cols[col].add(
                         Label::new(
-                            RichText::new(format!("{label}  ·  {name}{suffix}"))
+                            RichText::new(format!("{label}{name}{suffix}"))
                                 .strong()
                                 .color(color),
                         )
@@ -433,9 +441,14 @@ impl Editor {
                         Label::new(
                             RichText::new(format!(
                                 "{}  ·  {}",
-                                self.document
-                                    .as_ref()
-                                    .map_or("Conflict", |doc| doc.input.operation),
+                                self.document.as_ref().map_or_else(
+                                    || "Conflict".to_owned(),
+                                    |doc| match doc.input.progress {
+                                        Some((current, total)) =>
+                                            format!("Rebase · {current} of {total}"),
+                                        None => doc.input.operation.to_owned(),
+                                    }
+                                ),
                                 self.path.display()
                             ))
                             .size(17.0)

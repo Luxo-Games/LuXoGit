@@ -1,0 +1,118 @@
+use luxogit_core::{
+    ChangeSide::{Staged, Unstaged},
+    Repository,
+};
+use std::{fs, path::Path, process::Command};
+
+fn git(p: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(p)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "Git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim_end().into()
+}
+
+fn fixture() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    git(p, &["init", "-b", "main"]);
+    for (key, value) in [
+        ("user.name", "Folio Tester"),
+        ("user.email", "folio@example.org"),
+        ("core.autocrlf", "false"),
+        ("core.hooksPath", ".git/hooks"),
+        ("commit.gpgSign", "false"),
+    ] {
+        git(p, &["config", key, value]);
+    }
+    dir
+}
+
+fn start(p: &Path, content: &str) -> Repository {
+    fs::write(p.join("toolbar"), content).unwrap();
+    git(p, &["add", "toolbar"]);
+    git(p, &["commit", "-m", "Root"]);
+    Repository::open(p).unwrap()
+}
+
+#[test]
+fn history_index_and_disk_are_distinct_and_saving_keeps_staging() {
+    let dir = fixture();
+    let p = dir.path();
+    let file = Path::new("toolbar");
+    let repo = start(p, "Share\n");
+    let tip = repo.head.as_deref().unwrap();
+    fs::write(p.join(file), "Print\n").unwrap();
+    git(p, &["add", "toolbar"]);
+    fs::write(p.join(file), "Print\r\nPreview\r\n").unwrap();
+    let before = fs::read(p.join(".git/index")).unwrap();
+    let history = repo.commit_file(tip, file).unwrap();
+    let changes = repo.working_changes().unwrap();
+    let staged = repo.change_file(&changes, file, Staged).unwrap();
+    let work = repo.change_file(&changes, file, Unstaged).unwrap();
+    assert_eq!(history.text(), "Share\n");
+    assert_eq!(staged.text(), "Print\n");
+    assert!(staged.save(&repo, "Wrong\n").is_err());
+    assert!(history.save(&repo, "Wrong\n").is_err());
+    assert_eq!(history.edit(&repo).unwrap().text(), work.text());
+    assert_eq!(staged.edit(&repo).unwrap().text(), work.text());
+    let saved = work.save(&repo, "Print\nPreview\nMore\n").unwrap();
+    assert_eq!(
+        fs::read(p.join(file)).unwrap(),
+        b"Print\r\nPreview\r\nMore\r\n"
+    );
+    assert_eq!(before, fs::read(p.join(".git/index")).unwrap());
+    // An external EOL-only change also invalidates the old draft.
+    fs::write(p.join(file), "Print\nPreview\nMore\n").unwrap();
+    assert!(saved.save(&repo, "Lost\n").is_err());
+    assert_eq!(fs::read(p.join(file)).unwrap(), b"Print\nPreview\nMore\n");
+    assert!(repo.change_file(&changes, file, Unstaged).is_err());
+}
+
+#[test]
+fn creation_never_overwrites_a_file_that_appeared_or_a_switched_branch() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "Share\n");
+    let file = Path::new("toolbar");
+    let history = || {
+        repo.commit_file(repo.head.as_deref().unwrap(), file)
+            .unwrap()
+    };
+    fs::remove_file(p.join(file)).unwrap();
+    let draft = history().edit(&repo).unwrap();
+    assert!(!draft.exists());
+    assert_eq!(draft.text(), "Share\n");
+    fs::write(p.join(file), "new").unwrap();
+    assert!(draft.save(&repo, "Wrong").is_err());
+    assert_eq!(fs::read(p.join(file)).unwrap(), b"new");
+    fs::remove_file(p.join(file)).unwrap();
+    let created = draft.save(&repo, "Local").unwrap();
+    assert_eq!(fs::read(p.join(file)).unwrap(), b"Local");
+    git(p, &["switch", "-c", "another"]);
+    assert!(created.save(&repo, "Wrong").is_err());
+    assert_eq!(fs::read(p.join(file)).unwrap(), b"Local");
+}
+
+#[test]
+fn refuse_unreviewed_paths_and_binary_content() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "Share\n");
+    fs::write(p.join("toolbar"), b"binary\0").unwrap();
+    let status = repo.working_changes().unwrap();
+    for file in ["toolbar", "../toolbar", ".git/config", ".git/HEAD"] {
+        assert!(
+            repo.change_file(&status, Path::new(file), Unstaged)
+                .is_err()
+        );
+    }
+    assert!(repo.commit_file("--help", Path::new("toolbar")).is_err());
+}

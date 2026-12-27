@@ -129,6 +129,7 @@ impl Reader {
 
 pub struct Session {
     pub changes: crate::changes::Changes,
+    pub viewer: Option<crate::viewer::Viewer>,
     pub sync: crate::sync::SyncView,
     pub stash: crate::stash::StashView,
     pub branches: Branches,
@@ -167,6 +168,7 @@ impl Session {
         let repo = Arc::new(repo);
         let mut session = Self {
             changes: Default::default(),
+            viewer: None,
             sync: crate::sync::SyncView::new(&repo),
             stash: Default::default(),
             branches: Branches::default(),
@@ -269,6 +271,7 @@ impl Session {
     }
 
     pub fn restore(&mut self, ctx: &Context, previous: &mut Self) {
+        self.viewer = previous.viewer.take();
         self.changes.restore(&mut previous.changes);
         self.sync.restore(&previous.sync);
         self.workspace = std::mem::take(&mut previous.workspace);

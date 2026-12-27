@@ -84,7 +84,7 @@ impl SyncView {
         }
     }
 
-    fn poll(&mut self, ctx: &Context) {
+    pub fn poll(&mut self, ctx: &Context) {
         let Some(job) = &self.job else {
             return;
         };
@@ -260,7 +260,6 @@ impl SyncView {
     }
 
     pub fn toolbar(&mut self, ui: &mut Ui, repo: &Repository) {
-        self.poll(ui.ctx());
         let compact = ui.available_width() < 760.0;
         ui.scope(|ui| {
             ui.spacing_mut().button_padding.x = 6.0;

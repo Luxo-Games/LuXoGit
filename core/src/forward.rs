@@ -34,6 +34,10 @@ pub(crate) fn check_ignored(
         new,
         "--",
     ]))?;
+    check_ignored_additions(root, &additions)
+}
+
+pub(crate) fn check_ignored_additions(root: &Path, additions: &[u8]) -> Result<()> {
     if additions.is_empty() {
         return Ok(());
     }
@@ -77,7 +81,7 @@ pub(crate) fn check_ignored(
                     break;
                 }
                 return Err(Error::other(format!(
-                    "Move the ignored file {} before merging.",
+                    "Move the ignored file {} before integrating these changes.",
                     file.display()
                 )));
             }

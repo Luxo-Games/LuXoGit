@@ -251,6 +251,8 @@ impl BranchUi {
         let mut settings = Settings::default();
         settings.transient = true;
         let app = App {
+            accounts: Default::default(),
+            clone: Default::default(),
             logo: ctx.load_texture(
                 "cup",
                 ColorImage::filled([1, 1], TEAL),
@@ -1203,3 +1205,4 @@ fn forward_preview_cancels_without_moving_the_target() {
         Some(before)
     );
 }
+mod viewer;

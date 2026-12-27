@@ -1,4 +1,4 @@
-//! Resolve one UTF-8 path in a two-head merge or conflicted stash apply. Saving never calls git add.
+//! Resolve one UTF-8 path in a merge, linear replay or conflicted stash apply. Saving never calls git add.
 //! Keep the input object IDs and a hash of the approved bytes in the
 //! worktree's private Git directory, so staging cannot erase the comparison.
 use crate::{
@@ -19,6 +19,7 @@ const RECORD: &str = "LUXOGIT_RESOLUTIONS";
 #[derive(Debug)]
 pub struct Resolution {
     pub operation: &'static str,
+    pub progress: Option<(usize, usize)>,
     pub current: String,
     pub incoming: String,
     pub base: Option<String>,
@@ -43,6 +44,8 @@ fn invalid() -> Error {
 fn identity(repo: &Repository, dir: &Path) -> Result<(String, String)> {
     let operation = if dir.join("MERGE_HEAD").try_exists()? {
         "MERGE_HEAD"
+    } else if dir.join("rebase-merge").try_exists()? {
+        "REBASE_HEAD"
     } else {
         "LUXOGIT_STASH"
     };
@@ -69,6 +72,8 @@ fn operation(repo: &Repository, dir: &Path) -> Result<Option<&'static str>> {
         if active_operations(&repo.root)? == ["Merge in progress"] {
             return Ok(Some("Merge"));
         }
+    } else if dir.join("rebase-merge").try_exists()? && repo.replay_state()?.is_some() {
+        return Ok(Some("Rebase"));
     } else if dir.join("LUXOGIT_STASH").try_exists()?
         && active_operations(&repo.root)?.is_empty()
         && !run(git(&repo.root).args(["ls-files", "-u", "-z"]))?.is_empty()
@@ -309,7 +314,7 @@ impl Repository {
         let root = &self.root;
         let dir = git_path(root, &["--absolute-git-dir"])?;
         let operation = operation(self,&dir)?.ok_or_else(|| Error::other(
-                "Resolve this operation externally. The editor supports two-head merges and stash conflicts."
+                "Resolve this operation externally. The editor supports two-head merges, linear replays and stash conflicts."
             ))?;
         let (identity, tip) = identity(self, &dir)?;
         let index = stages(root, path)?;
@@ -330,21 +335,35 @@ impl Repository {
             .transpose()?;
         let disk = text(fs::read(checked_file(root, path)?)?)?;
         let draft = initial_draft(&disk)?;
+        let progress = if operation == "Rebase" {
+            self.replay_state()?.map(|s| (s.current, s.total))
+        } else {
+            None
+        };
         Ok(Resolution {
             operation,
+            progress,
             current,
             incoming,
             base,
             draft,
             path: path.to_owned(),
             disk,
-            current_name: self
-                .branch
-                .as_deref()
-                .unwrap_or("HEAD")
-                .trim_start_matches("refs/heads/")
-                .to_owned(),
-            incoming_name: if operation == "Stash" {
+            current_name: if operation == "Rebase" {
+                format!(
+                    "Rebased so far · {}",
+                    &self.head.as_deref().ok_or_else(invalid)?[..8]
+                )
+            } else {
+                self.branch
+                    .as_deref()
+                    .unwrap_or("HEAD")
+                    .trim_start_matches("refs/heads/")
+                    .to_owned()
+            },
+            incoming_name: if operation == "Rebase" {
+                format!("Commit being replayed · {}", &tip[..8])
+            } else if operation == "Stash" {
                 format!("Stash {}", &tip[..8])
             } else {
                 self.refs

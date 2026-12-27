@@ -42,6 +42,7 @@ pub struct FileView {
     conflicts: HashSet<PathBuf>,
     files: Read<Vec<Change>>,
     patch: Option<Patch>,
+    open_file: Option<PathBuf>,
     filter: String,
     status: Option<char>,
     enter: bool,
@@ -60,6 +61,13 @@ impl Inspector {
             parent: 0,
             view: FileView::new(ctx, repo, Diff::for_commit(commit, 0).unwrap()),
         }
+    }
+
+    pub fn take_file(&mut self) -> Option<(String, PathBuf)> {
+        self.view
+            .open_file
+            .take()
+            .map(|path| (self.commit.id.clone(), path))
     }
 
     pub fn enter(&mut self) {
@@ -180,6 +188,7 @@ impl FileView {
             range,
             conflicts: HashSet::new(),
             patch: None,
+            open_file: None,
             filter: String::new(),
             status: None,
             enter: false,
@@ -344,7 +353,10 @@ impl FileView {
                     }
                 }
             });
-        if let Some((index, file_id)) = rows.clicked
+        if let Some((index, _, true)) = rows.clicked {
+            self.open_file = Some(files[index].path.clone());
+        }
+        if let Some((index, file_id, _)) = rows.clicked
             && selected != Some(index)
         {
             let repo = self.repo.clone();
@@ -510,7 +522,7 @@ struct FileRows<'a> {
     files: &'a [Change],
     conflicts: &'a HashSet<PathBuf>,
     selected: Option<usize>,
-    clicked: Option<(usize, Id)>,
+    clicked: Option<(usize, Id, bool)>,
     id: Id,
     reveal: bool,
 }
@@ -641,7 +653,9 @@ impl FileRows<'_> {
             } else {
                 response.request_focus();
             }
-            self.clicked = Some((index, row_id));
+            let open = crate::theme::file_double_click(&response)
+                || ui.input(|i| i.key_pressed(Key::Enter));
+            self.clicked = Some((index, row_id, open));
         }
         response
             .on_hover_cursor(CursorIcon::PointingHand)
@@ -903,6 +917,59 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(8));
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[test]
+    fn double_click_and_enter_open_the_selected_commit_file() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let ctx = Context::default();
+        let mut tab = Session::open(dir.path().into()).unwrap();
+        let merge = tab.entries[255].commit.clone();
+        tab.select(&ctx, 255, true);
+        tab.top = 250.0;
+        wait_for_read(&ctx, &mut tab);
+        let view = &tab.inspector.as_ref().unwrap().view;
+        let Read::Ready(Ok(files)) = &view.files else {
+            panic!()
+        };
+        let row = path_id(view.id(), &files[1]);
+        let expected = (merge.id, files[1].path.clone());
+        let pos = ctx.read_response(row).unwrap().rect.center();
+        for click in 0..2 {
+            for pressed in [true, false] {
+                frame(
+                    &ctx,
+                    &mut tab,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: PointerButton::Primary,
+                            pressed,
+                            modifiers: Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+            let request = tab.inspector.as_mut().unwrap().take_file();
+            assert_eq!(request, (click == 1).then(|| expected.clone()));
+        }
+        tab.workspace.prefs.tree = false;
+        frame(&ctx, &mut tab, vec![]);
+        ctx.memory_mut(|m| m.request_focus(row));
+        frame(
+            &ctx,
+            &mut tab,
+            vec![Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert_eq!(tab.inspector.as_mut().unwrap().take_file(), Some(expected));
     }
 
     // Exercise the real renderer and Git reader, including a non-default

@@ -3,8 +3,10 @@
     windows_subsystem = "windows"
 )]
 
+mod accounts;
 mod branches;
 mod changes;
+mod clone;
 mod columns;
 mod dates;
 #[cfg(windows)]
@@ -16,6 +18,7 @@ mod inspector;
 mod lanes;
 mod operation;
 mod profile;
+mod projects;
 mod resolve;
 mod review;
 mod session;
@@ -26,6 +29,7 @@ mod tabs;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod viewer;
 mod workspace;
 
 use eframe::egui::*;
@@ -82,6 +86,8 @@ fn main() -> DesktopResult {
         );
         let (settings, error) = Settings::load();
         let app = App {
+            accounts: Default::default(),
+            clone: Default::default(),
             logo,
             tabs: vec![],
             closed: Default::default(),
@@ -114,6 +120,8 @@ fn main() -> DesktopResult {
 }
 
 struct App {
+    accounts: accounts::Picker,
+    clone: clone::CloneView,
     logo: TextureHandle,
     tabs: Vec<Session>,
     closed: std::collections::HashMap<PathBuf, Session>,
@@ -300,7 +308,11 @@ impl App {
             return;
         }
         if self.tabs.get(self.active).is_some_and(|s| {
-            s.branches.busy() || s.stash.busy() || s.sync.busy() || s.changes.editor.is_some()
+            s.viewer.is_some()
+                || s.branches.busy()
+                || s.stash.busy()
+                || s.sync.busy()
+                || s.changes.editor.is_some()
         }) {
             return;
         }
@@ -411,17 +423,39 @@ impl App {
 impl Client for App {
     fn update(&mut self, ctx: &Context, _previous_cpu_seconds: f32) {
         self.poll(ctx);
+        self.show_clone(ctx);
+        self.account_dialog(ctx);
+        if let Some(session) = self.tabs.get_mut(self.active) {
+            session.sync.poll(ctx);
+            let (user, required) = session
+                .sync
+                .account_endpoint()
+                .filter(|_| session.sync.account_host().is_some())
+                .map(|url| {
+                    self.settings
+                        .view
+                        .accounts
+                        .selection(&session.repo.root, url)
+                })
+                .unwrap_or_default();
+            session.sync.set_account(user, required);
+        }
         let working = self.operation.is_some();
         let editing = self
             .tabs
             .get(self.active)
-            .is_some_and(|s| s.changes.editor.is_some());
+            .is_some_and(|s| s.changes.editor.is_some() || s.viewer.is_some());
         let saving = self
             .tabs
             .get(self.active)
             .and_then(|s| s.changes.editor.as_ref())
-            .is_some_and(resolve::Editor::saving);
-        if !working {
+            .is_some_and(resolve::Editor::saving)
+            || self
+                .tabs
+                .get(self.active)
+                .and_then(|s| s.viewer.as_ref())
+                .is_some_and(viewer::Viewer::saving);
+        if !working && !editing && !self.clone.busy() && !self.accounts.open {
             if let Some(session) = self.tabs.get_mut(self.active)
                 && let Some(id) = session.branches.single_click(ctx)
             {
@@ -545,8 +579,20 @@ impl Client for App {
                     }
                     ui.add_space(3.0);
                     ui.colored_label(MUTED, "Ctrl+O   ·   or drop a folder here");
+                    if ui.button("Clone repository…").clicked() {
+                        self.start_clone();
+                    }
+                    if ui.button("Hosting accounts…").clicked() {
+                        self.manage_accounts(false);
+                    }
+                    if ui.button("Cloning settings…").clicked() {
+                        self.clone_settings();
+                    }
                 });
             });
+            if let Some(error) = self.settings.persist(ctx) {
+                self.error = Some(error);
+            }
             return;
         };
         TopBottomPanel::bottom("status")
@@ -611,12 +657,13 @@ impl Client for App {
         CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
             .show(ctx, |ui| {
-                if working {
+                if working || session.viewer.is_some() {
                     ui.disable();
                 }
                 workspace::show(ui, session, &mut self.settings);
             });
         session.branches.overlay(ctx, &session.repo);
+        viewer::show(ctx, session);
         let workspaces = &mut self.settings.view.workspaces;
         let prefs = &session.workspace.prefs;
         if workspaces.get(&session.repo.root) != Some(prefs) {
@@ -641,6 +688,11 @@ impl Client for App {
             && let Some(cmd) = session.stash.dialogs(ctx, &session.repo)
         {
             session.branches.request = Some(operation::Request::Stash(cmd));
+        }
+        if session.sync.take_account_request() {
+            self.manage_accounts(true);
+            ctx.request_repaint();
+            return;
         }
         if let Some(request) = session.branches.request.take() {
             self.begin_operation(ctx, request);

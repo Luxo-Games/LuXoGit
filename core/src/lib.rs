@@ -6,8 +6,10 @@ mod forward;
 mod git;
 pub mod graph;
 mod inspect;
+mod replay;
 mod resolve;
 mod review;
+pub use replay::{RebaseAction, ReplayState};
 pub use resolve::Resolution;
 
 pub use changes::*;
@@ -19,5 +21,7 @@ pub use review::{
     Forecast, MergeKind, MergePlan, RebaseKind, RebasePlan, ReplayStep, Review, Revision, Side,
     StepStatus,
 };
+pub mod clone;
+pub mod file;
 pub mod stash;
 pub mod sync;

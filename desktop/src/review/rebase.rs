@@ -1,9 +1,9 @@
 //! A rebase moves the source. Keep its original IDs visible and never
 //! assign a speculative ID to a replacement commit.
 use super::{Action, Pair, name};
-use crate::theme::*;
+use crate::{operation::Request, theme::*};
 use eframe::egui::{epaint::CubicBezierShape, *};
-use luxogit_core::{RebaseKind, RebasePlan, ReplayStep, StepStatus};
+use luxogit_core::{RebaseAction, RebaseKind, RebasePlan, ReplayStep, StepStatus};
 
 pub(super) fn show(ui: &mut Ui, pair: &Pair, plan: &RebasePlan, action: &mut Action) -> bool {
     let replay = plan.kind == RebaseKind::Replay;
@@ -57,7 +57,7 @@ pub(super) fn show(ui: &mut Ui, pair: &Pair, plan: &RebasePlan, action: &mut Act
             ),
         };
         let mut detail_ui = ui.new_child(UiBuilder::new().max_rect(right));
-        detail_ui.colored_label(MUTED, "Read-only preview");
+        detail_ui.colored_label(MUTED, "Proposed outcome");
         detail_ui.label(RichText::new(heading).strong().size(17.0));
         detail_ui
             .add(Label::new(&detail).wrap())
@@ -78,6 +78,40 @@ pub(super) fn show(ui: &mut Ui, pair: &Pair, plan: &RebasePlan, action: &mut Act
     }
     if let Some(reason) = &plan.unavailable {
         warnings.push(format!("Conflict check unavailable. {reason}"));
+    }
+    let checkout = plan.blockers.len() == 1
+        && (plan.blockers[0] == format!("{} is not checked out", name(&pair.source))
+            || plan.blockers[0] == "Detached HEAD");
+    if (replay || plan.kind == RebaseKind::FastForward)
+        && plan.unavailable.is_none()
+        && (plan.blockers.is_empty() || checkout)
+    {
+        let (step, label, detail) = if checkout {
+            (
+                RebaseAction::Checkout,
+                format!("Checkout {}", name(&pair.source)),
+                "Review again before starting the rebase.",
+            )
+        } else if replay {
+            (
+                RebaseAction::Start,
+                "Start rebase".to_owned(),
+                "Rewrite the source branch locally. The target stays fixed.",
+            )
+        } else {
+            (
+                RebaseAction::Start,
+                format!("Fast-forward {}", name(&pair.source)),
+                "Move the source to the target without creating commits.",
+            )
+        };
+        ui.horizontal(|ui| {
+            if primary(ui, &label).on_hover_text(detail).clicked() {
+                *action = Action::Request(Request::Rebase(pair.clone(), step));
+            }
+            ui.add(Label::new(RichText::new(detail).color(MUTED)).truncate())
+                .on_hover_text(detail);
+        });
     }
     if !warnings.is_empty() {
         let value = warnings.join("   ·   ");
@@ -129,7 +163,7 @@ fn history(ui: &mut Ui, area: Rect, pair: &Pair, plan: &RebasePlan, after: bool)
         p.text(
             pos2(area.right(), y),
             Align2::RIGHT_CENTER,
-            "Preview only",
+            "After replay",
             FontId::proportional(13.0),
             MUTED,
         );

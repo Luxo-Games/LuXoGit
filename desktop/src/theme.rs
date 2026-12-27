@@ -101,6 +101,34 @@ pub fn checkmark(p: &Painter, center: Pos2) {
     ));
 }
 
+// egui counts successive pointer clicks across widgets. An unrelated click
+// that opened a file list must not count as the first click on a filename.
+pub fn file_double_click(hit: &Response) -> bool {
+    if !hit.clicked_by(PointerButton::Primary) {
+        return false;
+    }
+    let Some(pos) = hit.interact_pointer_pos() else {
+        return false;
+    };
+    let now = hit.ctx.input(|i| i.time);
+    let options = hit.ctx.options(|o| o.input_options);
+    let key = Id::new("last clicked file");
+    hit.ctx.data_mut(|d| {
+        let old = d.get_temp::<(Id, Pos2, f64)>(key);
+        let twice = old.is_some_and(|(id, point, time)| {
+            id == hit.id
+                && pos.distance(point) <= options.max_click_dist
+                && now - time <= options.max_double_click_delay
+        });
+        if twice {
+            d.remove::<(Id, Pos2, f64)>(key);
+        } else {
+            d.insert_temp(key, (hit.id, pos, now));
+        }
+        twice
+    })
+}
+
 pub fn text(p: &Painter, left: f32, y: f32, width: f32, value: &str, font: FontId, color: Color32) {
     if width < 4.0 {
         return;

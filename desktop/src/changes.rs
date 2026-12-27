@@ -11,7 +11,8 @@ use crate::{
 use eframe::egui::*;
 use luxogit_core::{
     ChangeSide::{self, *},
-    Repository, StageSelection, WorkingChanges, WorkingDiff, WorkingFile,
+    RebaseAction, ReplayState, Repository, StageSelection, WorkingChanges, WorkingDiff,
+    WorkingFile,
     sync::Destination,
 };
 use std::{
@@ -21,7 +22,7 @@ use std::{
 };
 
 type FileKey = (PathBuf, ChangeSide);
-type Snapshot = (Arc<WorkingChanges>, Vec<PathBuf>);
+type Snapshot = (Arc<WorkingChanges>, Vec<PathBuf>, Option<ReplayState>);
 
 pub enum Write {
     File(Arc<WorkingChanges>, FileKey),
@@ -147,6 +148,8 @@ pub struct Changes {
     description: String,
     parents: Vec<String>,
     confirm_abort: bool,
+    replay: Option<ReplayState>,
+    confirm_replay: Option<RebaseAction>,
     filter: String,
     width: f32,
     height: f32,
@@ -157,6 +160,8 @@ impl Changes {
         *self = std::mem::take(old);
         self.confirm_abort = false;
         self.job = None;
+        self.replay = None;
+        self.confirm_replay = None;
         self.snapshot = None;
         self.diff = None;
         self.diff_job = None;
@@ -174,6 +179,9 @@ impl Changes {
         self.diff_error = None;
     }
     pub fn escape(&mut self) {
+        if self.confirm_replay.take().is_some() {
+            return;
+        }
         if self.confirm_abort {
             self.confirm_abort = false;
         } else if self.selection.is_some() {
@@ -195,13 +203,24 @@ impl Changes {
         let repo = repo.clone();
         self.job = Some(Job::spawn(ctx, move || {
             let status = repo.working_changes()?;
-            let saved =
-                if status.merge_parents.is_empty() && !status.files.iter().any(|f| f.unmerged) {
-                    vec![]
-                } else {
-                    repo.saved_resolutions().unwrap_or_default()
-                };
-            Ok((Arc::new(status), saved))
+            let replay = if status
+                .operations
+                .iter()
+                .any(|op| op == "Rebase in progress")
+            {
+                repo.replay_state()?
+            } else {
+                None
+            };
+            let saved = if replay.is_some()
+                || !status.merge_parents.is_empty()
+                || status.files.iter().any(|f| f.unmerged)
+            {
+                repo.saved_resolutions()?
+            } else {
+                vec![]
+            };
+            Ok((Arc::new(status), saved, replay))
         }));
     }
     pub fn poll(&mut self, ctx: &Context, repo: &Arc<Repository>) {
@@ -212,7 +231,8 @@ impl Changes {
             self.job = None;
             match result {
                 Err(e) => self.error = Some(e.to_string()),
-                Ok((status, saved)) => {
+                Ok((status, saved, replay)) => {
+                    self.replay = replay;
                     if self.parents != status.merge_parents {
                         self.reset_draft();
                         self.parents = status.merge_parents.clone();
@@ -397,7 +417,22 @@ fn group(ui: &mut Ui, session: &mut Session, snapshot: &Arc<WorkingChanges>, sid
                         )
                         .on_hover_text(name);
                     hit.dnd_set_drag_payload(DragFile(session.repo.root.clone(), key.clone()));
-                    if hit.clicked() {
+                    if file_double_click(&hit)
+                        || (hit.has_focus() && ui.input(|k| k.key_pressed(Key::Enter)))
+                    {
+                        if resolve {
+                            changes.editor =
+                                Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
+                        } else {
+                            session.viewer = Some(crate::viewer::Viewer::changes(
+                                ui.ctx(),
+                                &session.repo,
+                                snapshot.clone(),
+                                path.clone(),
+                                side,
+                            ));
+                        }
+                    } else if hit.clicked() {
                         changes.select(ui.ctx(), &session.repo, key.clone());
                     }
                     if resolve
@@ -517,6 +552,29 @@ fn panel(ui: &mut Ui, session: &mut Session) {
                 }
             }
             ui.separator();
+            if let Some(state)=&session.changes.replay {
+                ui.colored_label(TEAL,format!("Rebase {} onto {}  ·  Step {} of {}",state.branch.trim_start_matches("refs/heads/"),&state.onto[..8], state.current,state.total));
+                ui.label(format!("Replaying {}",&state.patch[..8]));
+                let ready=status.files.iter().all(|f| !f.unmerged && f.unstaged.is_none()) && status.files.iter().any(|f| f.staged.is_some());
+                let mut next=None;
+                ui.horizontal_wrapped(|ui|{
+                    if ui.add_enabled(ready,Button::new("Continue rebase")).on_disabled_hover_text("Resolve and stage all changes or review an empty patch before skipping.").clicked(){next=Some(RebaseAction::Continue);}
+                    if ui.button("Skip commit…").clicked(){session.changes.confirm_replay=Some(RebaseAction::Skip);}
+                    if ui.button("Abort rebase…").clicked(){session.changes.confirm_replay=Some(RebaseAction::Abort);}
+                });
+                if let Some(action)=session.changes.confirm_replay {
+                    let title=if action==RebaseAction::Skip {"Skip this commit"} else {"Restore original branch"};
+                    ui.colored_label(CORAL,format!("{title} and discard tracked edits, including staged and saved resolutions?"));
+                    ui.horizontal_wrapped(|ui|{
+                        if ui.button("Keep working").clicked(){session.changes.confirm_replay=None;}
+                        if ui.button(title).clicked(){next=Some(action);}
+                    });
+                }
+                if let Some(action)=next {
+                    session.branches.request=Some(Request::Resume(Box::new(state.clone()),action,status));
+                }
+                return;
+            }
             let branch = session
                 .repo
                 .branch
