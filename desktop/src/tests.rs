@@ -339,6 +339,8 @@ fn branch_gestures_review_real_files_and_keep_the_graph_intact() {
     assert!(ui.app.tabs[0].branches.review.is_none());
     ui.click("Merge feature/share into main…");
     ui.wait("1 predicted conflict");
+    ui.wait("Two-parent merge");
+    ui.wait("1 file changed");
     ui.wait("! Conflict");
     ui.click("Conflicts (1)");
     ui.wait("toolbar.toml");
@@ -346,7 +348,10 @@ fn branch_gestures_review_real_files_and_keep_the_graph_intact() {
     ui.click("toolbar.toml");
     ui.wait("-Start");
     ui.wait("+Share");
+    ui.wait("+1");
+    ui.wait("-1");
     ui.click("Compare");
+    ui.wait("Branches have diverged");
     ui.click("toolbar.toml");
     ui.wait("-Print");
     ui.wait("+Share");
@@ -383,7 +388,15 @@ fn sidebar_cancel_keyboard_and_narrow_toolbar() {
     let (a, b) = (sidebar("feature/share"), sidebar("main"));
     ui.pointer(a, true);
     ui.frame(vec![Event::PointerMoved(b)]);
+    let copies = |ui: &BranchUi| {
+        ui.labels
+            .iter()
+            .filter(|(t, _)| t == "feature/share")
+            .count()
+    };
+    let dragging = copies(&ui);
     ui.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(copies(&ui) + 1, dragging);
     ui.pointer(b, false);
     assert!(!ui.app.tabs[0].branches.busy());
     ui.drag(a, b);
@@ -452,6 +465,20 @@ fn drag_feedback_tracks_the_drop_and_stays_clear_of_dense_rows() {
     ui.frame(vec![Event::PointerMoved(target)]);
     let hint = ui.wait("Release for branch actions");
     assert!(hint.y < target.y.min(source.y) - 10.0);
+    // Both positions hit the same branch. The label must follow the mouse
+    // independently of the drop rectangle and the underlying graph.
+    let ghost = |ui: &BranchUi| {
+        ui.labels
+            .iter()
+            .find(|(t, pos)| t == "feature/share" && pos.y < target.y && pos.x > target.x)
+            .map(|(_, pos)| *pos)
+    };
+    let before = ghost(&ui).unwrap();
+    assert!(before.y > hint.y && before.distance(target) < 110.0);
+    let motion = vec2(16.0, 3.0);
+    ui.frame(vec![Event::PointerMoved(target + motion)]);
+    let after = ghost(&ui).unwrap();
+    assert!((after - before - motion).length() < 1.0);
 
     // The pointer is close to the right edge, on the subject row.
     let row = pos2(ui.size.x - 26.0, source.y + 20.0);
@@ -463,7 +490,17 @@ fn drag_feedback_tracks_the_drop_and_stays_clear_of_dense_rows() {
     ui.frame(vec![Event::PointerMoved(outside)]);
     let hint = ui.wait("Drop on a branch or commit");
     assert!(hint.x < outside.x && hint.y < outside.y);
+    let near_edge = |ui: &BranchUi| {
+        ui.labels.iter().any(|(t, p)| {
+            t == "feature/share"
+                && p.x < outside.x
+                && p.y < outside.y
+                && p.distance(outside) < 100.0
+        })
+    };
+    assert!(near_edge(&ui));
     ui.pointer(outside, false);
+    assert!(!near_edge(&ui));
     assert!(!ui.app.tabs[0].branches.busy());
     assert!(ui.app.tabs[0].branches.review.is_none());
     assert_eq!(ui.app.tabs[0].selected, None);

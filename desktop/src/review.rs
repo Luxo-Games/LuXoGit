@@ -1,12 +1,17 @@
+mod overview;
+
 use crate::{
-    branches::{Pair, name},
+    branches::{
+        Pair, name,
+        visuals::{arrows, branch_icon},
+    },
     inspector::{FileView, Read},
     session::Job,
     theme::*,
     workspace::{Preferences, View},
 };
 use eframe::egui::*;
-use luxogit_core::{Diff, Forecast, MergeKind, MergePlan, Repository, Review, Revision, Side};
+use luxogit_core::{Diff, Forecast, MergePlan, Repository, Review, Revision, Side};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,14 +79,15 @@ impl ReviewView {
         );
         let ui = &mut body;
         ui.horizontal(|ui| {
-            let title = self.pair.title(self.merge);
-            ui.add_sized(
-                [(ui.available_width() - 375.0).max(100.0), 30.0],
-                Label::new(RichText::new(&title).size(20.0).strong())
-                    .halign(Align::Min)
-                    .truncate(),
-            )
-            .on_hover_text(title);
+            let accent = if self.merge { TEAL } else { BLUE };
+            let (icon, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+            ui.painter()
+                .rect_filled(icon, 8, accent.gamma_multiply(0.13));
+            if self.merge {
+                branch_icon(ui.painter(), icon.center(), accent, true);
+            } else {
+                arrows(ui.painter(), icon.center(), true, accent);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .button("Close")
@@ -95,17 +101,28 @@ impl ReviewView {
                     .on_hover_text("Check these tips and worktree again")
                     .clicked();
                 swap = ui.button("Swap sides").clicked();
+                let mode = if self.merge {
+                    "Compare"
+                } else {
+                    "Merge preview"
+                };
+                let color = if self.merge { BLUE } else { TEAL };
                 toggle = ui
                     .add_enabled(
                         self.merge || self.pair.mergeable(),
-                        Button::new(if self.merge {
-                            "Compare"
-                        } else {
-                            "Merge preview"
-                        }),
+                        Button::new(RichText::new(mode).color(color))
+                            .corner_radius(5)
+                            .fill(color.gamma_multiply(0.12))
+                            .stroke((1.0, color.gamma_multiply(0.45))),
                     )
                     .on_disabled_hover_text("Choose a named source and a local target.")
                     .clicked();
+
+                let title = self.pair.title(self.merge);
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(Label::new(RichText::new(&title).size(20.0).strong()).truncate())
+                        .on_hover_text(title);
+                });
             });
         });
         if swap || toggle || refresh {
@@ -117,26 +134,6 @@ impl ReviewView {
             *self = Self::new(ui.ctx(), repo, pair, merge);
         }
         let pair = &self.pair;
-        ui.horizontal(|ui| {
-            let width = (ui.available_width() - 12.0) / 2.0;
-            for (label, rev, color) in [
-                ("Source", &pair.source, BLUE),
-                ("Target", &pair.target, TEAL),
-            ] {
-                let text = format!("{label}    {}    {}", &rev.id()[..8], name(rev));
-                let full = match rev {
-                    Revision::Named(r) => format!("{}\n{}", r.name, r.tip),
-                    Revision::Commit(id) => id.clone(),
-                };
-                ui.add_sized(
-                    [width, 20.0],
-                    Label::new(RichText::new(text).color(color))
-                        .halign(Align::Min)
-                        .truncate(),
-                )
-                .on_hover_text(full);
-            }
-        });
         let Some(data) = self.data.show(ui) else {
             return action;
         };
@@ -151,7 +148,6 @@ impl ReviewView {
             }) => paths.as_slice(),
             _ => &[],
         };
-        summary(ui, pair, data, base);
         // Multiple best bases need Git's recursive calculation. Never show a
         // per-side file list against an arbitrary ancestor in this case.
         if (base.is_none() && matches!(self.scope, Scope::Incoming | Scope::Current))
@@ -159,22 +155,8 @@ impl ReviewView {
         {
             self.scope = Scope::Tips;
         }
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.scope, Scope::Tips, "Tip diff");
-            if base.is_some() {
-                ui.selectable_value(&mut self.scope, Scope::Incoming, "Incoming files");
-                ui.selectable_value(&mut self.scope, Scope::Current, "Target changes");
-            }
-            ui.selectable_value(&mut self.scope, Scope::Commits, "Commits");
-            if !conflicts.is_empty() {
-                ui.selectable_value(
-                    &mut self.scope,
-                    Scope::Conflicts,
-                    RichText::new(format!("Conflicts ({})", conflicts.len())).color(AMBER),
-                );
-            }
-        });
-        ui.separator();
+        overview::show(ui, pair, data, self.scope);
+        tabs(ui, &mut self.scope, base.is_some(), conflicts.len());
         match self.scope {
             Scope::Commits => {
                 ui.columns(2, |cols| {
@@ -184,22 +166,19 @@ impl ReviewView {
                     ] {
                         let ui = &mut cols[col];
                         ui.push_id(col, |ui| {
-                            commits(ui, rev, side, &mut action, &mut more);
+                            commits(
+                                ui,
+                                rev,
+                                side,
+                                if col == 0 { BLUE } else { TEAL },
+                                &mut action,
+                                &mut more,
+                            );
                         });
                     }
                 });
             }
-            Scope::Conflicts => {
-                ui.colored_label(
-                    AMBER,
-                    "Git predicts conflicts in these paths. No merge has started.",
-                );
-                ScrollArea::both().show(ui, |ui| {
-                    for path in conflicts {
-                        ui.monospace(path.display().to_string());
-                    }
-                });
-            }
+            Scope::Conflicts => conflict_list(ui, conflicts),
             scope => {
                 if self.files.as_ref().map(|(s, _)| *s) != Some(scope) {
                     let a = pair.source.id();
@@ -214,6 +193,7 @@ impl ReviewView {
                     self.files = Some((scope, files));
                 }
                 let (_, files) = self.files.as_mut().unwrap();
+                ui.visuals_mut().extreme_bg_color = TOOLBAR;
                 files.show(ui, prefs, false, View::Files);
             }
         }
@@ -225,14 +205,83 @@ impl ReviewView {
     }
 }
 
-fn commits(ui: &mut Ui, rev: &Revision, side: &Side, action: &mut Action, more: &mut bool) {
+fn tabs(ui: &mut Ui, current: &mut Scope, has_base: bool, conflicts: usize) {
+    let area = ui
+        .horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().button_padding = vec2(12.0, 7.0);
+            ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+            let mut tab = |scope, label: &str| {
+                let active = *current == scope;
+                let accent = if scope == Scope::Conflicts {
+                    AMBER
+                } else {
+                    TEAL
+                };
+                let ink = if active || scope == Scope::Conflicts {
+                    accent
+                } else {
+                    TEXT
+                };
+                let response = ui
+                    .add(Button::new(RichText::new(label).color(ink)))
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                if active {
+                    let r = response.rect.shrink2(vec2(7.0, 0.0));
+                    ui.painter()
+                        .hline(r.x_range(), r.bottom() - 1.0, (2.0, accent));
+                }
+                if response.clicked() {
+                    *current = scope;
+                }
+            };
+            tab(Scope::Tips, "Tip diff");
+            if has_base {
+                tab(Scope::Incoming, "Incoming files");
+                tab(Scope::Current, "Target changes");
+            }
+            tab(Scope::Commits, "Commits");
+            if conflicts > 0 {
+                tab(Scope::Conflicts, &format!("Conflicts ({conflicts})"));
+            }
+        })
+        .response
+        .rect;
+    ui.painter().hline(
+        ui.available_rect_before_wrap().x_range(),
+        area.bottom(),
+        (1.0, LINE),
+    );
+    ui.add_space(2.0);
+}
+
+fn commits(
+    ui: &mut Ui,
+    rev: &Revision,
+    side: &Side,
+    color: Color32,
+    action: &mut Action,
+    more: &mut bool,
+) {
     let title = format!("{} only on {}", side.count, name(rev));
-    ui.add(Label::new(RichText::new(&title).strong()).truncate())
-        .on_hover_text(title);
+    let (header, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    ui.painter()
+        .rect_filled(header, 5, color.gamma_multiply(0.08));
+    text(
+        ui.painter(),
+        header.left() + 14.0,
+        header.center().y,
+        header.width() - 28.0,
+        &title,
+        FontId::proportional(15.0),
+        color,
+    );
+    response.on_hover_text(title);
     let rows = side.commits.len() + usize::from(side.count > side.commits.len());
     ScrollArea::vertical()
         .id_salt(rev.id())
-        .show_rows(ui, 30.0, rows, |ui, range| {
+        .show_rows(ui, 32.0, rows, |ui, range| {
             for index in range {
                 let Some((id, subject)) = side.commits.get(index) else {
                     if ui.button("Show more commits").clicked() {
@@ -240,13 +289,47 @@ fn commits(ui: &mut Ui, rev: &Revision, side: &Side, action: &mut Action, more: 
                     }
                     continue;
                 };
-                if ui
-                    .add(
-                        Button::new(format!("{}    {subject}", &id[..8]))
-                            .min_size(vec2(0.0, 30.0))
-                            .frame(false)
-                            .truncate(),
-                    )
+                let (r, response) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, subject));
+                let p = ui.painter();
+                if response.hovered() || response.has_focus() {
+                    p.rect_filled(r, 5, TOOLBAR);
+                }
+                let node = r.left_center() + vec2(17.0, 0.0);
+                if index > 0 {
+                    p.vline(
+                        node.x,
+                        r.top() - 6.0..=node.y,
+                        (1.5, color.gamma_multiply(0.48)),
+                    );
+                }
+                if index + 1 < side.commits.len() {
+                    p.vline(
+                        node.x,
+                        node.y..=r.bottom(),
+                        (1.5, color.gamma_multiply(0.48)),
+                    );
+                }
+                p.circle(node, 4.0, CANVAS, (1.8, color));
+                text(
+                    p,
+                    node.x + 15.0,
+                    node.y,
+                    r.width() - 128.0,
+                    subject,
+                    FontId::proportional(15.0),
+                    TEXT,
+                );
+                p.text(
+                    r.right_center() - vec2(12.0, 0.0),
+                    Align2::RIGHT_CENTER,
+                    &id[..8],
+                    FontId::monospace(13.0),
+                    MUTED,
+                );
+                if response
+                    .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text(format!("{id}\n{subject}\nOpen in history"))
                     .clicked()
                 {
@@ -256,160 +339,37 @@ fn commits(ui: &mut Ui, rev: &Revision, side: &Side, action: &mut Action, more: 
         });
 }
 
-fn summary(ui: &mut Ui, pair: &Pair, data: &Review, base: Option<&str>) {
-    Frame::new()
-        .fill(PANEL)
-        .corner_radius(6)
-        .inner_margin(10)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                if let Some(plan) = &data.plan {
-                    diagram(ui, plan, base, pair.source.id() == pair.target.id());
-                }
-                ui.vertical(|ui| {
-                    let base_text = match base {
-                        Some(id) => format!("Base {}", &id[..8]),
-                        None if data.bases.is_empty() => "No verified shared history".into(),
-                        _ => "Multiple merge bases".into(),
-                    };
-                    let counts = format!(
-                        "{} incoming commit{}   ·   {} only on target   ·   {base_text}",
-                        data.incoming.count,
-                        if data.incoming.count == 1 { "" } else { "s" },
-                        data.current.count
-                    );
-                    ui.add(Label::new(RichText::new(&counts).strong()).truncate())
-                        .on_hover_text(counts);
-                    if let Some(plan) = &data.plan {
-                        let outcome = match plan.kind {
-                            MergeKind::UpToDate => {
-                                "Already up to date. Neither branch would move.".into()
-                            }
-                            MergeKind::FastForward => format!(
-                                "Fast-forward {} to {}. No new commit.",
-                                name(&pair.target),
-                                &pair.source.id()[..8]
-                            ),
-                            MergeKind::TwoParents => format!(
-                                "Two-parent commit on {}. {} stays at {}.",
-                                name(&pair.target),
-                                name(&pair.source),
-                                &pair.source.id()[..8]
-                            ),
-                            MergeKind::NoSharedBase => {
-                                "Compare only. A shared ancestor could not be established.".into()
-                            }
-                        };
-                        ui.add(Label::new(&outcome).truncate())
-                            .on_hover_text(outcome);
-                        let (color, forecast) = match &plan.forecast {
-                            Forecast::Clean => (GREEN, "No conflicts predicted".into()),
-                            Forecast::Conflicts(paths) => (
-                                AMBER,
-                                format!(
-                                    "{} predicted conflict{}",
-                                    paths.len(),
-                                    if paths.len() == 1 { "" } else { "s" }
-                                ),
-                            ),
-                            Forecast::Unavailable(reason) => {
-                                (AMBER, format!("Conflict check unavailable. {reason}"))
-                            }
-                            Forecast::NotNeeded => (MUTED, "Read-only preview".into()),
-                        };
-                        let status = if plan.blockers.is_empty() {
-                            forecast
-                        } else {
-                            format!("{forecast}  ·  {}", plan.blockers.join("  ·  "))
-                        };
-                        let color = if plan.blockers.is_empty() {
-                            color
-                        } else {
-                            AMBER
-                        };
-                        ui.add(Label::new(RichText::new(&status).color(color)).truncate())
-                            .on_hover_text(status);
-                    } else {
-                        ui.colored_label(
-                            MUTED,
-                            "Tip diff shows the changes from the target snapshot to the source.",
-                        );
-                    }
-                });
-            });
-        });
-}
-
-/// A compact topology sketch. Solid edges are history and dashed edges are
-/// the proposed operation. Never draw a shared ancestor for unrelated tips.
-fn diagram(ui: &mut Ui, plan: &MergePlan, base: Option<&str>, same_tip: bool) {
-    let (rect, _) = ui.allocate_exact_size(vec2(198.0, 64.0), Sense::hover());
-    let p = ui.painter();
-    let point = |x, y| rect.min + vec2(x, y);
-    let dot = |pos, ink| {
-        p.circle_filled(pos, 4.0, ink);
-    };
-    let label = |pos, title: &str, ink| {
-        p.text(
-            pos,
-            Align2::CENTER_CENTER,
-            title,
-            FontId::proportional(12.0),
-            ink,
-        );
-    };
-    let target = point(95.0, 20.0);
-    let source = point(95.0, 45.0);
-    if same_tip {
-        dot(point(95.0, 32.0), TEAL);
-        label(point(95.0, 14.0), "Same tip", TEXT);
-        return;
-    }
-    if plan.kind == MergeKind::TwoParents {
-        if base.is_some() {
-            let start = point(20.0, 20.0);
-            p.line_segment([start, target], (2.0, TEAL));
-            p.add(Shape::line(
-                vec![start, point(45.0, 45.0), source],
-                (2.0, BLUE),
-            ));
-            dot(start, MUTED);
-            label(point(20.0, 7.0), "Base", MUTED);
+fn conflict_list(ui: &mut Ui, paths: &[std::path::PathBuf]) {
+    ui.colored_label(
+        MUTED,
+        "Git predicts conflicts in these paths. No merge has started.",
+    );
+    ScrollArea::vertical().show_rows(ui, 34.0, paths.len(), |ui, range| {
+        for path in &paths[range] {
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+            let p = ui.painter();
+            p.rect_filled(rect, 5, if response.hovered() { TOOLBAR } else { PANEL });
+            let c = rect.left_center() + vec2(20.0, 0.0);
+            p.circle_stroke(c, 8.0, (1.5, AMBER));
+            p.text(
+                c,
+                Align2::CENTER_CENTER,
+                "!",
+                FontId::monospace(13.0),
+                AMBER,
+            );
+            let value = path.to_string_lossy();
+            text(
+                p,
+                c.x + 20.0,
+                c.y,
+                rect.width() - 50.0,
+                &value,
+                FontId::monospace(14.0),
+                TEXT,
+            );
+            response.on_hover_text(value.as_ref());
         }
-        let end = point(171.0, 20.0);
-        p.extend(Shape::dashed_line(
-            &[target, end, point(146.0, 45.0), source],
-            (1.7, GREEN),
-            5.0,
-            4.0,
-        ));
-        p.circle_stroke(end, 5.0, (2.0, GREEN));
-        label(point(171.0, 7.0), "Merge", GREEN);
-    } else if plan.kind != MergeKind::NoSharedBase {
-        let forward = plan.kind == MergeKind::FastForward;
-        let (start, end) = if forward {
-            (target - vec2(52.0, 0.0), source + vec2(52.0, 0.0))
-        } else {
-            (source - vec2(52.0, 0.0), target + vec2(52.0, 0.0))
-        };
-        p.line_segment([start, end], (2.0, MUTED));
-        dot(start, if forward { TEAL } else { BLUE });
-        dot(end, if forward { BLUE } else { TEAL });
-        label(
-            point(if forward { 43.0 } else { 147.0 }, 7.0),
-            "Target",
-            TEAL,
-        );
-        label(
-            point(if forward { 147.0 } else { 43.0 }, 58.0),
-            "Source",
-            BLUE,
-        );
-        return;
-    }
-    dot(target, TEAL);
-    dot(source, BLUE);
-    label(point(95.0, 7.0), "Target", TEAL);
-    label(point(95.0, 58.0), "Source", BLUE);
+    });
 }

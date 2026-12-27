@@ -112,7 +112,7 @@ fn guide(p: &Painter, from: Rect, to: Rect) {
     ));
 }
 
-fn branch_icon(p: &Painter, center: Pos2, color: Color32, merge: bool) {
+pub(crate) fn branch_icon(p: &Painter, center: Pos2, color: Color32, merge: bool) {
     let tip = center + vec2(6.0, -6.0);
     let top = center + vec2(-5.0, -7.0);
     let bottom = center + vec2(-5.0, 7.0);
@@ -139,7 +139,7 @@ fn branch_icon(p: &Painter, center: Pos2, color: Color32, merge: bool) {
     }
 }
 
-fn arrows(p: &Painter, center: Pos2, compare: bool, color: Color32) {
+pub(crate) fn arrows(p: &Painter, center: Pos2, compare: bool, color: Color32) {
     if compare {
         p.arrow(center + vec2(-8.0, -3.5), vec2(16.0, 0.0), (1.6, color));
         p.arrow(center + vec2(8.0, 3.5), vec2(-16.0, 0.0), (1.6, color));
@@ -151,101 +151,92 @@ fn arrows(p: &Painter, center: Pos2, compare: bool, color: Color32) {
 pub(super) fn drag_badge(
     ctx: &Context,
     pointer: Pos2,
-    source: &Revision,
+    source: &str,
+    style: super::Pill,
     from: Option<Rect>,
     target: Option<&(Revision, Rect)>,
 ) {
-    // A paint-only layer follows the pointer immediately, never capturing a drop.
+    // Both layers are paint-only. The graph and sidebar still own every hit.
     let p = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::new("branch drag")));
-    let mut anchor = Rect::from_center_size(pointer, Vec2::ZERO);
-    let mut hint = "Drop on a branch or commit";
-    let mut compare = false;
-    if let Some((rev, rect)) = target {
-        compare = !rev.local();
-        hint = if compare {
-            "Release to compare"
-        } else {
-            "Release for branch actions"
-        };
-        if matches!(rev, Revision::Named(_)) {
-            anchor = *rect;
-            if let Some(from) = from {
-                guide(&p, from, anchor);
-            }
-        } else {
-            anchor.min.y = rect.top();
-            anchor.max.y = rect.bottom();
-        }
+    if let (Some(from), Some((Revision::Named(_), to))) = (from, target) {
+        guide(&p, from, *to);
     }
-    let a = name(source);
-    let b = target.map(|(rev, _)| name(rev));
-    let font = FontId::proportional(15.0);
+    let hint = match target {
+        None => "Drop on a branch or commit",
+        Some((rev, _)) if rev.local() => "Release for branch actions",
+        Some(_) => "Release to compare",
+    };
+    let bounds = ctx.content_rect().shrink(7.0);
+    let pointer = bounds.clamp(pointer);
+    let width = style
+        .width(&p, source)
+        .ceil()
+        .min(300.0)
+        .min(bounds.width());
+    let tip = target.map(|(rev, _)| name(rev));
+    let font = FontId::proportional(13.0);
     let measure = |s: &str| {
         p.layout_no_wrap(s.to_owned(), font.clone(), TEXT)
             .size()
             .x
             .ceil()
     };
-    let aw = measure(&a);
-    let bw = b.as_deref().map_or(0.0, measure);
-    let width = (aw + bw + if b.is_some() { 32.0 } else { 0.0 }).clamp(173.0, 324.0);
-    let size = vec2(width + 68.0, 56.0);
-    let screen = ctx.content_rect();
-    let mut pos = place(screen, anchor, size);
-    // Keep the text of the hovered commit readable. Prefer the side
-    // opposite the source so adjacent branches remain visible together.
-    let above = anchor.top() - size.y - 10.0;
-    let below = anchor.bottom() + 10.0;
-    let can_go_below = below + size.y <= screen.bottom() - 9.0;
-    pos.y = if above >= screen.top() + 9.0
-        && (!can_go_below || from.is_some_and(|r| r.center().y > anchor.center().y))
-    {
-        above
-    } else if can_go_below {
-        below
-    } else {
-        pos.y
+    let hint_width = measure(hint) + 20.0;
+    let tip_width = tip.as_deref().map_or(0.0, |s| measure(s).min(144.0) + 43.0);
+    let caption_width = hint_width + tip_width;
+    // Keep the label closest to the cursor, even when the caption has to
+    // flip above it. Moving within a single target still moves the ghost.
+    let above = pointer.y - 72.0 >= bounds.top()
+        && (pointer.y + 72.0 > bounds.bottom() || from.is_some_and(|r| r.center().y > pointer.y));
+    let dy = if above { -1.0 } else { 1.0 };
+    let left = |w: f32| {
+        if pointer.x + 10.0 + width > bounds.right() {
+            (pointer.x - 10.0 - w).max(bounds.left())
+        } else {
+            (pointer.x + 10.0).min(bounds.right() - w)
+        }
     };
-    let rect = Rect::from_min_size(pos.round(), size);
-    let pos = rect.min;
-    p.add(SHADOW.as_shape(rect, 9));
-    p.rect(rect, 9, SURFACE, (1.0, BORDER), StrokeKind::Inside);
-    let icon = pos + vec2(27.0, 28.0);
-    p.rect_filled(
-        Rect::from_center_size(icon, Vec2::splat(34.0)),
-        7,
-        BLUE.gamma_multiply(0.12),
+    let y = pointer.y + dy * 27.0;
+    let ghost = Rect::from_min_size(pos2(left(width), y - 11.0).round(), vec2(width, 22.0));
+    p.add(SHADOW.as_shape(ghost, 5));
+    p.rect_filled(ghost, 4, CANVAS.gamma_multiply(0.80));
+    style.paint(&p, ghost, source);
+    p.rect_stroke(
+        ghost,
+        4,
+        (1.0, style.color.gamma_multiply(0.8)),
+        StrokeKind::Inside,
     );
-    if compare {
-        arrows(&p, icon, true, BLUE);
-    } else {
-        branch_icon(&p, icon, BLUE, false);
-    }
-    let left = pos.x + 54.0;
-    let mid = pos.y + 18.0;
-    let a_width = if let Some(b) = b {
-        let room = width - 32.0;
-        let left_width = aw.min(room - bw.min(room * 0.5));
-        arrows(&p, pos2(left + left_width + 16.0, mid), compare, MUTED);
+
+    let caption = Rect::from_min_size(
+        pos2(left(caption_width), y + dy * 29.0 - 13.0).round(),
+        vec2(caption_width, 26.0),
+    );
+    p.add(SHADOW.as_shape(caption, 6));
+    p.rect(caption, 6, SURFACE, (1.0, BORDER), StrokeKind::Inside);
+    let start = caption.left_center();
+    if let (Some(label), Some((rev, _))) = (tip, target) {
+        arrows(&p, start + vec2(16.0, 0.0), !rev.local(), TEAL);
         text(
             &p,
-            left + left_width + 32.0,
-            mid,
-            room - left_width,
-            &b,
+            start.x + 32.0,
+            start.y,
+            tip_width - 42.0,
+            &label,
             font.clone(),
             TEAL,
         );
-        left_width
-    } else {
-        width
-    };
-    text(&p, left, mid, a_width, &a, font, BLUE);
+        p.vline(
+            start.x + tip_width,
+            start.y - 6.0..=start.y + 6.0,
+            (1.0, BORDER),
+        );
+    }
     p.text(
-        pos2(left, pos.y + 38.0),
+        start + vec2(tip_width + 10.0, 0.0),
         Align2::LEFT_CENTER,
         hint,
-        FontId::proportional(13.0),
+        font,
         TEXT,
     );
 }

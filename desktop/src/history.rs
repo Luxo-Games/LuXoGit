@@ -143,8 +143,17 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
                             vec2(block.width(), PITCH - 1.0),
                         );
                         let current = Some(&r.name) == session.repo.branch.as_ref();
-                        let response = reference(ui, rect, r, current, paired(session, r));
-                        session.branches.reference(ui, &session.repo, r, &response);
+                        let dual = paired(session, r);
+                        let response = reference(ui, rect, r, current, dual);
+                        let style = Pill {
+                            kind: Some(r.kind),
+                            dual,
+                            checked: current,
+                            color: if current { GREEN } else { BLUE },
+                        };
+                        session
+                            .branches
+                            .reference(ui, &session.repo, r, &response, style);
                         if response.clicked() {
                             jump = Some(r.tip.clone());
                         }
@@ -157,6 +166,64 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
     }
 }
 
+/// Shared by graph references and the paint-only copy carried by the pointer.
+#[derive(Clone, Copy)]
+pub struct Pill {
+    pub kind: Option<RefKind>,
+    pub dual: bool,
+    pub checked: bool,
+    pub color: Color32,
+}
+
+impl Pill {
+    fn icons(self) -> f32 {
+        if self.dual {
+            36.0
+        } else if self.kind.is_some() {
+            18.0
+        } else {
+            0.0
+        }
+    }
+
+    fn badge(self) -> f32 {
+        if self.checked { 20.0 } else { 0.0 }
+    }
+
+    pub fn width(self, p: &Painter, label: &str) -> f32 {
+        p.layout_no_wrap(label.to_owned(), FontId::proportional(13.5), self.color)
+            .size()
+            .x
+            + self.icons()
+            + self.badge()
+            + 14.0
+    }
+
+    pub fn paint(self, p: &Painter, pill: Rect, label: &str) {
+        let y = pill.center().y;
+        let x = pill.left();
+        p.rect_filled(pill, 4, self.color.gamma_multiply(0.18));
+        if let Some(k) = self.kind {
+            symbol(p, pos2(x + 13.0, y), k, self.color);
+        }
+        if self.dual {
+            symbol(p, pos2(x + 31.0, y), RefKind::Remote, self.color);
+        }
+        text(
+            p,
+            x + self.icons() + 7.0,
+            y,
+            pill.width() - self.icons() - self.badge() - 13.0,
+            label,
+            FontId::proportional(13.5),
+            self.color,
+        );
+        if self.checked {
+            checkmark(p, pill.right_center() - vec2(12.0, 0.0));
+        }
+    }
+}
+
 fn labels(
     first_lane: f32,
     lane_gap: f32,
@@ -165,7 +232,7 @@ fn labels(
     session: &Session,
     entry: &Entry,
     head: bool,
-) -> Option<(Rect, usize)> {
+) -> Option<(Rect, usize, Pill)> {
     let tips = session
         .tips
         .get(&entry.commit.id)
@@ -193,29 +260,21 @@ fn labels(
         label = r.short().to_owned();
         extra -= 1 + usize::from(dual);
     }
-    let badge = if head && !detached { 20.0 } else { 0.0 };
-    let icons = if dual {
-        36.0
-    } else if kind.is_some() {
-        18.0
-    } else {
-        0.0
+    let style = Pill {
+        kind,
+        dual,
+        checked: head && !detached,
+        color,
     };
     let extra_space = if extra > 0 { 33.0 } else { 0.0 };
-    let font = FontId::proportional(13.5);
-    let width = (p
-        .layout_no_wrap(label.clone(), font.clone(), color)
-        .size()
-        .x
-        + icons
-        + badge
-        + 14.0)
+    let width = style
+        .width(p, &label)
         .min(x - rect.left() - 6.0 - extra_space);
     let node_x = first_lane + entry.row.lane as f32 * lane_gap;
     p.hline(x..=node_x - 8.0, y, (1.0, color.gamma_multiply(0.55)));
     x -= width;
     let pill = Rect::from_min_size(pos2(x, y - 10.0), vec2(width, 20.0));
-    p.rect_filled(pill, 4, color.gamma_multiply(0.18));
+    style.paint(p, pill, &label);
     if extra > 0 {
         p.text(
             pos2(x - 4.0, y),
@@ -225,28 +284,10 @@ fn labels(
             MUTED,
         );
     }
-    if let Some(k) = kind {
-        symbol(p, pos2(x + 13.0, y), k, color);
-    }
-    if dual {
-        symbol(p, pos2(x + 31.0, y), RefKind::Remote, color);
-    }
-    text(
-        p,
-        x + icons + 7.0,
-        y,
-        width - icons - badge - 13.0,
-        &label,
-        font,
-        color,
-    );
-    if badge > 0.0 {
-        checkmark(p, pill.right_center() - vec2(12.0, 0.0));
-    }
     if detached {
         None
     } else {
-        Some((pill, tips[0]))
+        Some((pill, tips[0], style))
     }
 }
 
@@ -370,7 +411,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                             head,
                         );
                         let mut on_label = false;
-                        if let Some((pill, i)) = pill {
+                        if let Some((pill, i, style)) = pill {
                             let r = &session.repo.refs[i];
                             let hit = ui
                                 .interact(pill, response.id.with(&r.name), Sense::click_and_drag())
@@ -379,7 +420,9 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                                     "{}\nDrag to compare or preview a merge · Shift+F10",
                                     r.name
                                 ));
-                            session.branches.reference(ui, &session.repo, r, &hit);
+                            session
+                                .branches
+                                .reference(ui, &session.repo, r, &hit, style);
                             on_label = hit.contains_pointer();
                             if hit.clicked() {
                                 selected = Some(index);

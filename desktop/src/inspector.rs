@@ -218,7 +218,9 @@ impl FileView {
             return action;
         };
         if files.is_empty() {
-            ui.colored_label(MUTED, "No changed files in this comparison.");
+            ui.centered_and_justified(|ui| {
+                ui.colored_label(MUTED, "No changed files in this comparison.");
+            });
             return action;
         }
         let area = ui.available_rect_before_wrap();
@@ -365,10 +367,9 @@ impl FileView {
                 Rect::from_min_max(rect.min + padding, rect.max),
                 "patch",
             );
-            diff.add_space(4.0);
             match self.patch.as_mut() {
                 None => {
-                    diff.colored_label(MUTED, "Select a file to see its diff.");
+                    file_summary(&mut diff, files);
                 }
                 Some(patch) if !shown.contains(&patch.index) => {
                     diff.label("The selected file is hidden by the filters.");
@@ -385,6 +386,77 @@ impl FileView {
         }
         action
     }
+}
+
+fn file_summary(ui: &mut Ui, files: &[Change]) {
+    let area = ui.available_rect_before_wrap();
+    if area.height() < 112.0 {
+        ui.colored_label(MUTED, "Select a file to see its diff.");
+        return;
+    }
+    let mut counts = [0; 5];
+    for file in files {
+        counts[match file.status {
+            'A' => 0,
+            'M' => 1,
+            'D' => 2,
+            'R' => 3,
+            _ => 4,
+        }] += 1;
+    }
+    let kinds = [
+        ("added", GREEN),
+        ("modified", AMBER),
+        ("deleted", CORAL),
+        ("renamed", BLUE),
+        ("other", MUTED),
+    ];
+    let p = ui.painter();
+    let center = area.center();
+    let width = (area.width() - 24.0).clamp(0.0, 340.0);
+    let summary = counts
+        .iter()
+        .zip(kinds)
+        .filter(|(n, _)| **n > 0)
+        .map(|(n, (kind, _))| format!("{n} {kind}"))
+        .collect::<Vec<_>>()
+        .join("   ·   ");
+    let title = if files.len() == 1 {
+        "1 file changed".into()
+    } else {
+        format!("{} files changed", files.len())
+    };
+    p.text(
+        center - vec2(0.0, 40.0),
+        Align2::CENTER_CENTER,
+        title,
+        FontId::proportional(18.0),
+        TEXT,
+    );
+    let mut left = center.x - width * 0.5;
+    for (count, (_, color)) in counts.into_iter().zip(kinds) {
+        if count > 0 {
+            let w = width * count as f32 / files.len() as f32;
+            let rect =
+                Rect::from_min_size(pos2(left, center.y - 17.0), vec2((w - 2.0).max(1.0), 5.0));
+            p.rect_filled(rect, 2, color);
+            left += w;
+        }
+    }
+    ui.put(
+        Rect::from_center_size(center + vec2(0.0, 4.0), vec2(area.width(), 20.0)),
+        Label::new(RichText::new(&summary).size(14.0))
+            .truncate()
+            .halign(Align::Center),
+    )
+    .on_hover_text(summary);
+    ui.painter().text(
+        center + vec2(0.0, 39.0),
+        Align2::CENTER_CENTER,
+        "Select a file to see its diff.",
+        FontId::proportional(14.0),
+        MUTED,
+    );
 }
 
 fn subject(ui: &mut Ui, commit: &Commit) {
@@ -509,11 +581,17 @@ impl FileRows<'_> {
             p.rect_stroke(rect, 3, (1.0, TEAL), StrokeKind::Inside);
         }
         let y = rect.center().y;
+        let badge = rect.left_center() + vec2(12.0, 0.0);
+        p.rect_filled(
+            Rect::from_center_size(badge, Vec2::splat(18.0)),
+            4,
+            color.gamma_multiply(0.13),
+        );
         p.text(
-            pos2(rect.left() + 10.0, y),
+            badge,
             Align2::CENTER_CENTER,
             file.status,
-            FontId::monospace(14.0),
+            FontId::monospace(13.0),
             color,
         );
         let label = if file.from.is_some() {
@@ -527,9 +605,12 @@ impl FileRows<'_> {
                 .as_ref()
                 .is_some_and(|p| self.conflicts.contains(p));
         if conflict {
+            let tag =
+                Rect::from_center_size(rect.right_center() - vec2(38.0, 0.0), vec2(66.0, 20.0));
+            p.rect_filled(tag, 4, AMBER.gamma_multiply(0.11));
             p.text(
-                rect.right_center() - vec2(5.0, 0.0),
-                Align2::RIGHT_CENTER,
+                tag.center(),
+                Align2::CENTER_CENTER,
                 "! Conflict",
                 FontId::proportional(13.0),
                 AMBER,
@@ -537,9 +618,9 @@ impl FileRows<'_> {
         }
         text(
             p,
-            rect.left() + 23.0,
+            rect.left() + 28.0,
             y,
-            rect.width() - if conflict { 92.0 } else { 26.0 },
+            rect.width() - if conflict { 105.0 } else { 31.0 },
             &label,
             FontId::proportional(14.5),
             TEXT,
@@ -589,19 +670,49 @@ impl DiffPosition {
 }
 
 struct PatchLines {
-    rows: Vec<String>,
+    rows: Vec<(String, Color32)>,
     columns: usize,
+    added: usize,
+    removed: usize,
 }
 
 impl PatchLines {
     fn new(patch: &str) -> Self {
-        let rows: Vec<_> = patch.lines().map(str::to_owned).collect();
-        let columns = rows
-            .iter()
-            .map(|line| line.chars().map(|ch| if ch == '\t' { 4 } else { 1 }).sum())
-            .max()
-            .unwrap_or(0);
-        Self { rows, columns }
+        let mut in_hunk = false;
+        let mut added = 0;
+        let mut removed = 0;
+        let mut columns = 0;
+        let mut rows = Vec::new();
+        for line in patch.lines() {
+            // A type change can produce two sets of --- and +++ headers.
+            // Inside a hunk those same prefixes are real file content.
+            let color = if line.starts_with("diff --git ") {
+                in_hunk = false;
+                MUTED
+            } else if line.starts_with("@@") {
+                in_hunk = true;
+                BLUE
+            } else if !in_hunk {
+                MUTED
+            } else if line.starts_with('+') {
+                added += 1;
+                GREEN
+            } else if line.starts_with('-') {
+                removed += 1;
+                CORAL
+            } else {
+                TEXT
+            };
+            let width = line.chars().map(|ch| if ch == '\t' { 4 } else { 1 }).sum();
+            columns = columns.max(width);
+            rows.push((line.to_owned(), color));
+        }
+        Self {
+            rows,
+            columns,
+            added,
+            removed,
+        }
     }
 }
 
@@ -615,14 +726,40 @@ struct Patch {
 impl Patch {
     fn show(&mut self, ui: &mut Ui, change: &Change, id: Id) {
         let path = change.path.to_string_lossy();
-        ui.add(Label::new(RichText::new(path.as_ref()).color(TEAL)).truncate())
-            .on_hover_text(path.as_ref());
-        let Some(lines) = self.data.show(ui) else {
-            return;
-        };
+        let (header, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+        ui.painter().rect_filled(header, 5, TOOLBAR);
+        let lines = self.data.show(ui);
+        let p = ui.painter();
+        let mut right = header.right() - 10.0;
+        if let Some(lines) = lines {
+            for (prefix, n, color) in [("-", lines.removed, CORAL), ("+", lines.added, GREEN)] {
+                if n > 0 {
+                    let r = p.text(
+                        pos2(right, header.center().y),
+                        Align2::RIGHT_CENTER,
+                        format!("{prefix}{n}"),
+                        FontId::monospace(13.0),
+                        color,
+                    );
+                    right = r.left() - 12.0;
+                }
+            }
+        }
+        text(
+            p,
+            header.left() + 10.0,
+            header.center().y,
+            right - header.left() - 10.0,
+            &path,
+            FontId::proportional(14.5),
+            TEXT,
+        );
+        response.on_hover_text(path.as_ref());
+        let Some(lines) = lines else { return };
         const HEIGHT: f32 = 18.0;
         let font = FontId::monospace(13.0);
-        let width = ui.fonts_mut(|f| f.glyph_width(&font, 'M')) * lines.columns as f32 + 8.0;
+        let width = ui.fonts_mut(|f| f.glyph_width(&font, 'M')) * lines.columns as f32 + 18.0;
         let content = vec2(width, HEIGHT * lines.rows.len() as f32);
         let area = ui.available_rect_before_wrap();
         let limit = (content - area.size()).max(Vec2::ZERO);
@@ -668,16 +805,23 @@ impl Patch {
                 let top = ui.min_rect().min;
                 let start = (viewport.top() / HEIGHT).floor() as usize;
                 let end = ((viewport.bottom() / HEIGHT).ceil() as usize).min(lines.rows.len());
-                for (index, line) in lines.rows.iter().enumerate().take(end).skip(start) {
-                    let color = match line.as_bytes().first() {
-                        Some(b'+') => GREEN,
-                        Some(b'-') => CORAL,
-                        Some(b'@') => BLUE,
-                        _ => TEXT,
-                    };
-                    let pos = top + vec2(3.0, index as f32 * HEIGHT);
-                    ui.painter()
-                        .text(pos, Align2::LEFT_TOP, line, font.clone(), color);
+                for (index, (line, color)) in lines.rows.iter().enumerate().take(end).skip(start) {
+                    let color = *color;
+                    let pos = top + vec2(10.0, index as f32 * HEIGHT);
+                    let p = ui.painter();
+                    if matches!(color, GREEN | CORAL | BLUE) {
+                        let r = Rect::from_min_size(
+                            pos2(area.left(), pos.y),
+                            vec2(area.width(), HEIGHT),
+                        );
+                        p.rect_filled(r, 0, color.gamma_multiply(0.10));
+                        p.vline(
+                            r.left() + 1.0,
+                            r.y_range(),
+                            (2.0, color.gamma_multiply(0.72)),
+                        );
+                    }
+                    p.text(pos, Align2::LEFT_TOP, line, font.clone(), color);
                 }
             });
         self.position.record(
@@ -694,6 +838,17 @@ impl Patch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_totals_exclude_headers_across_file_sections() {
+        let patch = PatchLines::new(
+            "diff --git a/a b/a\n--- a/a\n+++ /dev/null\n@@ -1 +0,0 @@\n---old\ndiff --git a/a b/a\n--- /dev/null\n+++ b/a\n@@ -0,0 +1,2 @@\n+++new\n+more",
+        );
+        assert_eq!((patch.added, patch.removed), (2, 1));
+        assert_eq!(patch.rows[4].1, CORAL);
+        assert_eq!(patch.rows[7].1, MUTED);
+        assert_eq!(patch.rows[9].1, GREEN);
+    }
 
     #[test]
     fn temporary_clamping_restores_each_axis_until_the_reader_scrolls() {
@@ -802,7 +957,7 @@ mod tests {
         let row = lines
             .rows
             .iter()
-            .position(|line| line == "+toolbar entry 075")
+            .position(|(line, _)| line == "+toolbar entry 075")
             .unwrap();
         let offset = vec2(0.0, row as f32 * 18.0);
         patch.position = DiffPosition(offset);

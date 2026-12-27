@@ -1,7 +1,7 @@
 //! Per-worktree branch interactions. A drop can only open a menu or comparison.
-mod visuals;
+pub(crate) mod visuals;
 
-use crate::{inspector::Read, review::ReviewView, session::Job, theme::*};
+use crate::{history::Pill, inspector::Read, review::ReviewView, session::Job, theme::*};
 use eframe::egui::*;
 use luxogit_core::{Ref, RefKind, Repository, Revision};
 use std::sync::Arc;
@@ -64,7 +64,8 @@ impl Pair {
 }
 
 struct Drag {
-    source: Revision,
+    source: Ref,
+    style: Pill,
     origin: Id,
     from: Option<Rect>,
     target: Option<(Revision, Rect)>,
@@ -138,11 +139,19 @@ impl Branches {
 
     /// The same painted rect is used for picking and targeting a label in
     /// either pane. A name, not just its commit, identifies the branch.
-    pub fn reference(&mut self, ui: &Ui, repo: &Arc<Repository>, r: &Ref, response: &Response) {
+    pub fn reference(
+        &mut self,
+        ui: &Ui,
+        repo: &Arc<Repository>,
+        r: &Ref,
+        response: &Response,
+        style: Pill,
+    ) {
         let ctx = ui.ctx();
         if response.drag_started_by(PointerButton::Primary) {
             self.drag = Some(Drag {
-                source: Revision::Named(r.clone()),
+                source: r.clone(),
+                style,
                 origin: response.id,
                 from: None,
                 target: None,
@@ -160,7 +169,7 @@ impl Branches {
             if response.id == drag.origin && rect.is_positive() {
                 drag.from = Some(rect);
                 visuals::highlight(ui.painter(), response.rect, BLUE, false);
-            } else if response.contains_pointer() && !is_ref(&drag.source) {
+            } else if response.contains_pointer() && r.name != drag.source.name {
                 drag.target = Some((Revision::Named(r.clone()), rect));
                 visuals::highlight(ui.painter(), response.rect, TEAL, true);
             }
@@ -218,7 +227,7 @@ impl Branches {
                 && let Some((target, rect)) = target
             {
                 let pair = Pair {
-                    source: drag.source,
+                    source: Revision::Named(drag.source),
                     target,
                 };
                 if pair.mergeable() {
@@ -236,7 +245,14 @@ impl Branches {
             CursorIcon::NoDrop
         });
         if let Some(pos) = pointer {
-            visuals::drag_badge(ctx, pos, &drag.source, from, target.as_ref());
+            visuals::drag_badge(
+                ctx,
+                pos,
+                drag.source.short(),
+                drag.style,
+                from,
+                target.as_ref(),
+            );
         }
     }
 

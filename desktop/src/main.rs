@@ -281,9 +281,15 @@ impl App {
             if let Some(r) = session.repo.refs.first()
                 && Some(&r.name) == session.repo.branch.as_ref()
             {
+                let style = history::Pill {
+                    kind: Some(r.kind),
+                    dual: false,
+                    checked: true,
+                    color: GREEN,
+                };
                 session
                     .branches
-                    .reference(ui, &session.repo, r, &head_button);
+                    .reference(ui, &session.repo, r, &head_button, style);
             }
             if head_button.clicked()
                 && let Some(id) = head
