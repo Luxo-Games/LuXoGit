@@ -93,7 +93,7 @@ fn changes_follow_head_and_files_drag_in_both_directions() {
     }
     std::fs::write(path.join("toolbar.toml"), "Print\nShare\n").unwrap();
     ui.app.tabs[0] = Session::open(path.clone()).unwrap();
-    let label = "Working Changes     1 file · 0 staged";
+    let label = "1 file · 0 staged";
     let dirty = ui.wait(label);
     ui.frame(vec![]);
     let head = ui.pill("main");
@@ -113,7 +113,7 @@ fn changes_follow_head_and_files_drag_in_both_directions() {
         ui.wait_for_operation();
         ui.wait(status);
     }
-    ui.click("List");
+    ui.click_icon("List");
     let from = ui.wait("toolbar.toml");
     let to = ui.wait("Drop files here to stage");
     ui.pointer(from, true);
@@ -199,10 +199,10 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     ui.click("Start merge");
     ui.wait_for_operation();
     ui.wait("Staged   2");
-    ui.click("▾  src");
+    ui.click("src");
     ui.frame(vec![]);
     assert!(!ui.labels.iter().any(|(t, _)| t == "targets.rs"));
-    ui.click("▸  src");
+    ui.click("src");
     ui.wait("targets.rs");
     ui.click("Resolve");
     ui.click("Combine items");
@@ -243,18 +243,9 @@ fn toolbar_keeps_actions_in_bounds_in_a_small_window() {
     let mut ui = BranchUi::new();
     ui.size = vec2(760.0, 480.0);
     for label in [
-        "↓ Fetch",
-        "↓ Pull",
-        "↑ Push…",
-        "↓ Stash",
-        "↑ Pop ▾",
-        "Changes",
-        "Find",
-        "More",
-        "Layout",
-        "Open repository…",
+        "Fetch", "Pull", "Push", "Stash", "Pop", "Find", "More", "Layout", "Branches", "Plus",
     ] {
-        let pos = ui.wait(label);
+        let pos = ui.icon(label);
         assert!(
             pos.x > 0.0 && pos.x < ui.size.x && pos.y < 144.0,
             "{label} at {pos:?}"
@@ -263,8 +254,12 @@ fn toolbar_keeps_actions_in_bounds_in_a_small_window() {
     ui.key(Key::F, Modifiers::COMMAND);
     ui.wait("Find in history");
     ui.key(Key::Escape, Modifiers::NONE);
-    ui.click("More");
+    ui.click_icon("Plus");
+    ui.wait("Open repository…");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.click_icon("More");
     ui.wait("New branch…");
     ui.wait("Merge…");
     ui.wait("Rebase…");
+    ui.wait("Working Changes");
 }

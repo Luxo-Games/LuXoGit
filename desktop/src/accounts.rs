@@ -1,8 +1,12 @@
 //! Public account names and project paths only. Login remains with Git and
 //! the provider CLI. A default for new clones never selects a push account.
-use crate::{App, Job, theme::*};
+mod browser;
+pub(super) mod sheet;
+use crate::{App, theme::*};
+pub use browser::Browser;
 use eframe::egui::*;
 use serde::{Deserialize, Serialize};
+use sheet::Reply;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -151,300 +155,542 @@ impl Accounts {
     }
 }
 
-#[derive(Default)]
-pub struct Browser {
-    provider: usize,
-    custom: String,
-    host: String,
-    user: String,
-    new_user: String,
-    remove: Option<String>,
-    message: String,
-    selected: String,
-    path: String,
-    filter: String,
-    fetch: Option<Job<Vec<String>>>,
+const PROVIDERS: [&str; 3] = ["GitHub", "GitLab.com", "Self-hosted GitLab"];
+
+fn provider(host: &str) -> usize {
+    match host {
+        GITHUB => 0,
+        GITLAB => 1,
+        _ => 2,
+    }
 }
 
-impl Browser {
-    fn change(&mut self, host: &str, user: &str) {
-        if self.host != host || self.user != user {
-            self.host = host.to_owned();
-            self.user = user.to_owned();
-            self.selected.clear();
-            self.fetch = None;
-            self.path.clear();
-            self.filter.clear();
-            self.remove = None;
-            self.message.clear();
-        }
-    }
-    fn profiles(
-        &mut self,
-        ui: &mut Ui,
-        store: &mut Accounts,
-        fixed: Option<&str>,
-    ) -> Option<String> {
-        let host = if let Some(host) = fixed {
-            ui.label(RichText::new(host).color(TEAL));
-            host.to_owned()
-        } else {
-            ui.horizontal_wrapped(|ui| {
-                for (i, title) in ["GitHub", "GitLab.com", "Self-hosted GitLab"]
-                    .iter()
-                    .enumerate()
-                {
-                    ui.selectable_value(&mut self.provider, i, *title);
-                }
-            });
-            match self.provider {
-                0 => GITHUB.into(),
-                1 => GITLAB.into(),
-                _ => {
-                    ui.add(
-                        TextEdit::singleline(&mut self.custom)
-                            .hint_text("https://git.team.example:8443/gitlab")
-                            .desired_width(f32::INFINITY),
-                    );
-                    ui.horizontal_wrapped(|ui| {
-                        for known in store
-                            .hosts
-                            .keys()
-                            .filter(|s| !matches!(s.as_str(), GITHUB | GITLAB))
-                        {
-                            if ui.small_button(known).clicked() {
-                                self.custom = known.clone();
+fn host_field(ui: &mut Ui, store: &Accounts, index: usize, custom: &mut String) -> Option<String> {
+    match index {
+        0 => Some(GITHUB.to_owned()),
+        1 => Some(GITLAB.to_owned()),
+        _ => {
+            ui.horizontal(|ui| {
+                ui.colored_label(MUTED, "GitLab instance URL");
+                if store.hosts.keys().any(|h| provider(h) == 2) {
+                    ui.menu_button("Saved ▾", |ui| {
+                        for known in store.hosts.keys().filter(|h| provider(h) == 2) {
+                            if ui.selectable_label(known == custom, known).clicked() {
+                                custom.clone_from(known);
+                                ui.close();
                             }
                         }
                     });
-                    let Some(url) = instance(&self.custom) else {
-                        ui.colored_label(
-                            AMBER,
-                            "Enter the HTTPS instance address, including any installation path.",
-                        );
-                        self.change("", "");
-                        return None;
-                    };
-                    url
-                }
-            }
-        };
-        let users = store.hosts.get(&host).cloned().unwrap_or_default();
-        if self.host != host || !users.contains(&self.user) {
-            self.change(&host, users.first().map_or("", String::as_str));
-        }
-        for (index, user) in users.iter().enumerate() {
-            ui.horizontal_wrapped(|ui| {
-                let label = format!("@{user}{}", if index == 0 { "   ·   Default" } else { "" });
-                if ui.selectable_label(self.user == *user, label).clicked() {
-                    self.change(&host, user);
-                }
-                if index != 0 && ui.small_button("Make default").clicked() {
-                    let list = store.hosts.get_mut(&host).unwrap();
-                    let entry = list.remove(index);
-                    list.insert(0, entry);
-                }
-                if ui.small_button("Unlink…").clicked() {
-                    self.remove = Some(user.clone());
                 }
             });
+            sheet::input(ui, custom, "https://git.team.example");
+            let host = instance(custom);
+            if host.is_none() {
+                sheet::note(
+                    ui,
+                    "Use the HTTPS address of the GitLab installation, including its port or path.",
+                );
+            }
+            host
         }
-        if let Some(user) = self.remove.clone() {
-            ui.colored_label(
-                AMBER,
-                format!(
-                    "Unlink @{user} here? Existing remotes and saved Git credentials stay in place."
-                ),
-            );
-            ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
-                    self.remove = None;
-                }
-                if ui.button("Unlink").clicked() {
-                    store.unlink(&host, &user);
-                    self.change("", "");
-                    self.remove = None;
-                }
-            });
-            return None;
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                TextEdit::singleline(&mut self.new_user)
-                    .hint_text("Account username")
-                    .desired_width(200.0),
-            );
-            if ui.button("Add account").clicked() {
-                let name = self.new_user.trim().trim_start_matches('@').to_owned();
-                if store.add(&host, &name) {
-                    self.change(&host, &name);
-                    self.new_user.clear();
-                } else {
-                    self.message = "Use a valid username that isn’t listed on this host.".into();
-                }
-            }
-        });
-        if !self.message.is_empty() {
-            ui.colored_label(AMBER, &self.message);
-        }
-        ui.small("A profile records your expected login. Git still uses your computer’s credentials or SSH key. Never enter a password or token here.");
-        (!self.user.is_empty()).then(|| self.user.clone())
-    }
-    pub fn show(&mut self, ui: &mut Ui, store: &mut Accounts) -> Option<(String, String)> {
-        let user = self.profiles(ui, store, None)?;
-        let host = self.host.clone();
-        let key = format!("{host}@{user}");
-        let projects = store.projects.entry(key).or_default();
-        ui.separator();
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(self.fetch.is_none(), Button::new("Load projects"))
-                .on_hover_text("Use the matching signed-in gh or glab account")
-                .clicked()
-            {
-                let (h, u) = (host.clone(), user.clone());
-                self.message.clear();
-                self.fetch = Some(Job::spawn(ui.ctx(), move || {
-                    crate::projects::discover(&h, &u)
-                }));
-            }
-            if self.fetch.is_some() {
-                ui.spinner();
-            }
-            ui.add(
-                TextEdit::singleline(&mut self.filter)
-                    .hint_text("Find project")
-                    .desired_width(180.0),
-            );
-        });
-        if let Some(result) = self.fetch.as_ref().and_then(Job::poll) {
-            self.fetch = None;
-            match result {
-                Ok(paths) => projects.extend(paths.into_iter().filter(|p| project_name(p))),
-                Err(e) => self.message = e.to_string(),
-            }
-            ui.ctx().request_repaint();
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                TextEdit::singleline(&mut self.path)
-                    .desired_width(220.0)
-                    .hint_text("group/subgroup/project"),
-            );
-            if ui.button("Add project").clicked() {
-                let path = self.path.trim().trim_end_matches(".git");
-                if project_name(path) {
-                    self.selected = path.to_owned();
-                    projects.insert(self.selected.clone());
-                    self.path.clear();
-                    self.message.clear();
-                } else {
-                    self.message = "Enter a project with its full namespace.".into();
-                }
-            }
-        });
-        let filter = self.filter.to_lowercase();
-        ScrollArea::vertical()
-            .id_salt("projects")
-            .max_height(105.0)
-            .show(ui, |ui| {
-                for project in projects
-                    .iter()
-                    .filter(|p| p.to_lowercase().contains(&filter))
-                {
-                    ui.selectable_value(&mut self.selected, project.clone(), project);
-                }
-            });
-        (project_name(&self.selected) && projects.contains(&self.selected))
-            .then(|| (format!("{host}/{}.git", self.selected), user))
     }
 }
+
+fn dropdown(ui: &mut Ui, id: &str, label: &str, show: impl FnOnce(&mut Ui)) {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 34.0;
+        ui.style_mut().visuals.widgets.inactive.weak_bg_fill = CANVAS;
+        ComboBox::from_id_salt(id)
+            .selected_text(RichText::new(label).color(INK))
+            .width(ui.available_width())
+            .truncate()
+            .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+            .show_ui(ui, |ui| {
+                ui.spacing_mut().interact_size.y = 26.0;
+                show(ui);
+            })
+            .response
+            .on_hover_text(label);
+    });
+}
+
+fn account_select(ui: &mut Ui, users: &[String], selected: &mut String, show_default: bool) {
+    let label = |user: &str| {
+        if user.is_empty() {
+            "Choose account…".into()
+        } else if show_default && users.first().is_some_and(|s| s == user) {
+            format!("@{user} · Default")
+        } else {
+            format!("@{user}")
+        }
+    };
+    dropdown(ui, "account", &label(selected), |ui| {
+        for user in users {
+            if ui
+                .selectable_value(selected, user.clone(), label(user))
+                .clicked()
+            {
+                ui.close();
+            }
+        }
+    });
+}
+
+#[derive(Default)]
+struct Add {
+    provider: usize,
+    custom: String,
+    user: String,
+    repository: bool,
+    error: String,
+}
+
+enum AddReply {
+    Wait,
+    Cancel,
+    Added(String, String),
+}
+
+impl Add {
+    fn new(host: &str, repository: bool) -> Self {
+        Self {
+            provider: provider(host),
+            custom: if provider(host) == 2 {
+                host.into()
+            } else {
+                String::new()
+            },
+            repository,
+            ..Default::default()
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui, store: &mut Accounts) -> AddReply {
+        sheet::heading(ui, "Account details");
+        ui.colored_label(MUTED, "Provider");
+        let host = ui
+            .add_enabled_ui(!self.repository, |ui| {
+                dropdown(ui, "provider", PROVIDERS[self.provider], |ui| {
+                    for (i, p) in PROVIDERS.iter().enumerate() {
+                        if ui.selectable_value(&mut self.provider, i, *p).clicked() {
+                            self.error.clear();
+                            ui.close();
+                        }
+                    }
+                });
+                host_field(ui, store, self.provider, &mut self.custom)
+            })
+            .inner;
+        ui.colored_label(MUTED, "Username");
+        if sheet::input(ui, &mut self.user, "alex").changed() {
+            self.error.clear();
+        }
+        sheet::note(
+            ui,
+            "This saves the expected username on this computer. Git uses its existing credentials or SSH key. Never enter a password or token.",
+        );
+        if !self.error.is_empty() {
+            ui.colored_label(AMBER, &self.error);
+        }
+        let name = self.user.trim().trim_start_matches('@');
+        match sheet::footer(ui, "Add account", host.is_some() && !name.is_empty(), true) {
+            Reply::Accept => {
+                let Some(host) = host else {
+                    return AddReply::Wait;
+                };
+                if !valid(name) {
+                    self.error = "Enter a valid username.".into();
+                } else if store.add(&host, name) {
+                    return AddReply::Added(host, name.into());
+                } else {
+                    self.error = "This username is already linked on this host.".into();
+                }
+            }
+            Reply::Cancel => return AddReply::Cancel,
+            Reply::Wait => (),
+        }
+        AddReply::Wait
+    }
+}
+
+#[derive(Default, PartialEq, Eq, Clone, Copy)]
+enum Section {
+    #[default]
+    Accounts,
+    Repository,
+    Cloning,
+    Layout,
+}
+
 #[derive(Default)]
 pub struct Picker {
     pub open: bool,
-    browser: Browser,
-    target: Option<(PathBuf, String)>,
+    section: Section,
+    parent: String,
+    parent_error: bool,
+    chosen: Option<(String, String)>,
+    add: Option<Add>,
+    remove: Option<(String, String)>,
+    clone_host: Option<String>,
+    added: Option<(String, String)>,
+}
+
+fn badge(ui: &mut Ui, user: &str, index: usize) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+    let (fill, ink) = if index.is_multiple_of(2) {
+        (
+            Color32::from_rgb(32, 73, 92),
+            Color32::from_rgb(166, 226, 252),
+        )
+    } else {
+        (
+            Color32::from_rgb(38, 67, 63),
+            Color32::from_rgb(144, 234, 211),
+        )
+    };
+    ui.painter().circle_filled(rect.center(), 12.0, fill);
+    let initial = user.chars().next().unwrap_or('?').to_ascii_uppercase();
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        initial,
+        bold(12.0),
+        ink,
+    );
+}
+
+impl Picker {
+    fn profiles(&mut self, ui: &mut Ui, store: &mut Accounts) -> bool {
+        ui.horizontal(|ui| {
+            sheet::heading(ui, "Linked accounts");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if sheet::action(ui, "+ Add account").clicked() {
+                    self.add = Some(Add::new(
+                        self.clone_host.as_deref().unwrap_or(GITHUB),
+                        false,
+                    ));
+                }
+            });
+        });
+        let mut hosts: Vec<_> = store
+            .hosts
+            .iter()
+            .filter(|(_, users)| !users.is_empty())
+            .map(|(h, _)| h.clone())
+            .collect();
+        hosts.sort_by_key(|h| provider(h));
+        if hosts.is_empty() {
+            ui.add_space(6.0);
+            sheet::note(
+                ui,
+                "Add a GitHub, GitLab.com or self-hosted GitLab username to browse projects and choose a push account.",
+            );
+        }
+        for host in hosts {
+            ui.add_space(3.0);
+            ui.separator();
+            ui.add_space(2.0);
+            sheet::heading(ui, PROVIDERS[provider(&host)]);
+            if provider(&host) == 2 {
+                sheet::path(ui, &host);
+            }
+            let users = store.hosts.get_mut(&host).unwrap();
+            let mut preferred = None;
+            for (i, user) in users.iter().enumerate() {
+                ui.push_id((&host, user), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.set_height(32.0);
+                        badge(ui, user, i);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.spacing_mut().button_padding = vec2(7.0, 5.0);
+                            if ui
+                                .add(
+                                    Button::new(RichText::new("Unlink").size(12.0).color(MUTED))
+                                        .frame(false),
+                                )
+                                .clicked()
+                            {
+                                self.remove = Some((host.clone(), user.clone()));
+                            }
+                            if i == 0 {
+                                ui.label(RichText::new("Default").size(12.0).color(TEAL));
+                            } else if ui
+                                .add(
+                                    Button::new(RichText::new("Make default").size(12.0))
+                                        .fill(Color32::from_rgb(44, 52, 64))
+                                        .stroke(Stroke::NONE),
+                                )
+                                .clicked()
+                            {
+                                preferred = Some(i);
+                            }
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                let label = format!("@{user}");
+                                ui.add(
+                                    Label::new(RichText::new(&label).font(bold(13.0))).truncate(),
+                                )
+                                .on_hover_text(label);
+                            });
+                        });
+                    });
+                });
+            }
+            if let Some(i) = preferred {
+                let entry = users.remove(i);
+                users.insert(0, entry);
+            }
+        }
+        ui.add_space(7.0);
+        sheet::note(
+            ui,
+            "Each host has its own default for new clones. Git handles sign-in on this computer.",
+        );
+        sheet::footer(
+            ui,
+            if self.clone_host.is_some() {
+                "Back to clone"
+            } else {
+                "Done"
+            },
+            true,
+            false,
+        ) == Reply::Accept
+    }
+
+    fn repository(&mut self, ui: &mut Ui, store: &mut Accounts, session: &crate::Session) -> bool {
+        let root = &session.repo.root;
+        sheet::heading(ui, &root.file_name().unwrap_or_default().to_string_lossy());
+        sheet::path(ui, &root.display().to_string());
+        ui.add_space(8.0);
+        let remote = session.sync.account_endpoint();
+        if let Some(url) = remote {
+            let remote_name = session.sync.account_remote_name().unwrap_or("Remote");
+            if store
+                .host_for(url)
+                .is_none_or(|h| provider(&h) == 2 && !store.hosts.contains_key(&h))
+            {
+                ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                    crate::icons::paint(ui, "Remote", rect.center(), 16.0, MUTED);
+                    sheet::heading(ui, remote_name);
+                });
+            } else {
+                sheet::heading(ui, remote_name);
+            }
+            sheet::path(ui, url);
+        }
+        let Some((url, host)) = remote
+            .filter(|_| session.sync.account_host().is_some())
+            .and_then(|url| Some((url, store.host_for(url)?)))
+        else {
+            sheet::note(
+                ui,
+                "Choose an HTTPS or SSH remote in this repository to set a push account.",
+            );
+            return sheet::footer(ui, "Close", true, false) == Reply::Accept;
+        };
+        let users = store.hosts.get(&host).map_or(&[][..], Vec::as_slice);
+        if self.chosen.as_ref().is_none_or(|(h, _)| h != &host) {
+            self.chosen = Some((
+                host.clone(),
+                store.selection(root, url).0.unwrap_or_default(),
+            ));
+        }
+        let selected = &mut self.chosen.as_mut().unwrap().1;
+        if !users.contains(selected) {
+            selected.clear();
+        }
+        ui.add_space(7.0);
+        if !users.is_empty() {
+            ui.colored_label(MUTED, "Push account");
+            account_select(ui, users, selected, false);
+        }
+        if sheet::action(ui, "Add account…").clicked() {
+            self.add = Some(Add::new(&host, true));
+        }
+        ui.add_space(5.0);
+        sheet::note(
+            ui,
+            "This choice applies to Push and Commit & Push here. Your commit author and the default for new clones stay the same.",
+        );
+        sheet::note(
+            ui,
+            if url.starts_with("https://") {
+                "Git supplies the credentials. Verify the expected login when you push."
+            } else {
+                "The account is the expected identity. Your SSH key determines the actual login."
+            },
+        );
+        if users.is_empty() {
+            return sheet::footer(ui, "Close", true, false) == Reply::Accept;
+        }
+        match sheet::footer(ui, "Save account", !selected.is_empty(), true) {
+            Reply::Accept => {
+                store.assign(root, url, selected);
+                true
+            }
+            Reply::Cancel => true,
+            Reply::Wait => false,
+        }
+    }
+
+    fn cloning(&mut self, ui: &mut Ui, default: &mut Option<PathBuf>) -> bool {
+        ui.colored_label(MUTED, "Default parent folder");
+        if sheet::parent(ui, &mut self.parent) {
+            self.parent_error = false;
+        }
+        sheet::note(
+            ui,
+            "New clones start here. You can choose a different location for each clone. Existing checkouts stay where they are.",
+        );
+        let parent = Path::new(&self.parent);
+        if !parent.is_absolute() || self.parent_error {
+            ui.colored_label(AMBER, "Choose an existing folder with an absolute path.");
+        }
+        match sheet::footer(ui, "Save default", parent.is_absolute(), true) {
+            Reply::Accept if parent.is_dir() => {
+                *default = Some(parent.to_owned());
+                true
+            }
+            Reply::Accept => {
+                self.parent_error = true;
+                false
+            }
+            Reply::Cancel => true,
+            Reply::Wait => false,
+        }
+    }
 }
 
 impl App {
     pub fn manage_accounts(&mut self, repository: bool) {
-        let target = self
-            .tabs
-            .get(self.active)
-            .filter(|_| repository)
-            .and_then(|tab| {
-                let endpoint = tab.sync.account_endpoint()?;
-                tab.sync.account_host()?;
-                Some((tab.repo.root.clone(), endpoint.to_owned()))
-            });
-        if repository && target.is_none() {
-            self.error = Some("Choose an HTTPS or SSH remote in this repository first.".into());
-            return;
-        }
-        let mut browser = Browser::default();
-        if let Some((root, url)) = &target {
-            let store = &self.settings.view.accounts;
-            if let Some(host) = store.host_for(url) {
-                let (user, _) = store.selection(root, url);
-                if let Some(user) = user {
-                    browser.change(&host, &user);
-                }
-            }
-        }
         self.accounts = Picker {
             open: true,
-            target,
-            browser,
+            section: if repository && !self.tabs.is_empty() {
+                Section::Repository
+            } else {
+                Section::Accounts
+            },
+            parent: crate::clone::default_parent(self.settings.view.clone_parent.as_deref()),
+            ..Default::default()
         };
     }
+
+    pub fn clone_settings(&mut self) {
+        self.manage_accounts(false);
+        self.accounts.section = Section::Cloning;
+    }
+
+    pub fn clone_accounts(&mut self, host: String, add: bool) {
+        self.manage_accounts(false);
+        self.accounts.add = add.then(|| Add::new(&host, false));
+        self.accounts.clone_host = Some(host);
+    }
+
     pub fn account_dialog(&mut self, ctx: &Context) {
         let picker = &mut self.accounts;
         if !picker.open {
             return;
         }
         let store = &mut self.settings.view.accounts;
-        let mut close = false;
-        let modal = Modal::new(Id::new("account preferences")).show(ctx, |ui| {
-            ui.set_width(490.0_f32.min(ctx.content_rect().width() - 60.0));
-            ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
-            ui.heading(if picker.target.is_some() {
-                "Repository account"
-            } else {
-                "Hosting accounts"
-            });
-            ui.separator();
-            ScrollArea::vertical()
-                .max_height((ctx.content_rect().height() - 190.0).max(145.0))
-                .show(ui, |ui| {
-                    if let Some((root, url)) = &picker.target {
-                        ui.label(root.display().to_string());
-                        ui.label(url);
-                        ui.separator();
-                        if let Some(host) = store.host_for(url)
-                            && let Some(user) = picker.browser.profiles(ui, store, Some(&host))
-                        {
-                            ui.separator();
-                            ui.label(format!("Use @{user} for this checkout on {host}"));
-                            if primary(ui, "Save account").clicked() {
-                                store.assign(root, url, &user);
-                                close = true;
+        let default = &mut self.settings.view.clone_parent;
+        let repository = self
+            .tabs
+            .get(self.active)
+            .filter(|_| picker.clone_host.is_none());
+        let mut done = false;
+        let mut layout = false;
+        let title = picker
+            .remove
+            .as_ref()
+            .map(|(_, user)| format!("Unlink @{user}?"))
+            .unwrap_or_else(|| "Settings".into());
+        let dismissed = sheet::show(
+            ctx,
+            "account preferences",
+            "LuXoGit · Preferences",
+            &title,
+            |ui| {
+                if let Some((host, user)) = &picker.remove {
+                    sheet::path(ui, host);
+                    sheet::note(
+                        ui,
+                        "This removes the saved account and its project list from LuXoGit. Your local repositories, remotes and Git credentials stay in place.",
+                    );
+                    match sheet::footer(ui, "Unlink", true, true) {
+                        Reply::Accept => {
+                            store.unlink(host, user);
+                            picker.remove = None;
+                        }
+                        Reply::Cancel => picker.remove = None,
+                        Reply::Wait => (),
+                    }
+                    return;
+                }
+                let pages = if repository.is_some() {
+                    &[
+                        Section::Accounts,
+                        Section::Repository,
+                        Section::Cloning,
+                        Section::Layout,
+                    ][..]
+                } else {
+                    &[Section::Accounts, Section::Cloning][..]
+                };
+                let titles = if repository.is_some() {
+                    &["Accounts", "Repository", "Cloning", "Layout ↗"][..]
+                } else {
+                    &["Accounts", "Cloning"][..]
+                };
+                let selected = pages
+                    .iter()
+                    .position(|p| *p == picker.section)
+                    .unwrap_or_default();
+                if let Some(i) = sheet::sections(ui, selected, titles) {
+                    picker.section = pages[i];
+                    picker.add = None;
+                }
+                if let Some(add) = &mut picker.add {
+                    match add.show(ui, store) {
+                        AddReply::Wait => return,
+                        AddReply::Cancel => (),
+                        AddReply::Added(host, user) => {
+                            if add.repository {
+                                picker.chosen = Some((host, user));
+                            } else if picker.clone_host.is_some() {
+                                picker.added = Some((host, user));
+                                done = true;
                             }
                         }
-                    } else {
-                        picker.browser.profiles(ui, store, None);
                     }
-                });
-            if ui.button("Close").clicked() {
-                close = true;
-            }
-        });
-        if close || modal.should_close() {
+                    picker.add = None;
+                    return;
+                }
+                done = match picker.section {
+                    Section::Accounts => picker.profiles(ui, store),
+                    Section::Repository => {
+                        repository.is_none_or(|session| picker.repository(ui, store, session))
+                    }
+                    Section::Cloning => picker.cloning(ui, default),
+                    Section::Layout => {
+                        layout = true;
+                        true
+                    }
+                };
+            },
+        );
+        if dismissed || done {
             picker.open = false;
+            if picker.clone_host.is_some() {
+                self.clone.resume(picker.added.take(), default.as_deref());
+            }
+            if layout {
+                self.settings.open_columns();
+            }
             ctx.request_repaint();
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

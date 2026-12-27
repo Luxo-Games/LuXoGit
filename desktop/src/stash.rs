@@ -72,7 +72,7 @@ impl StashView {
         self.review.is_some()
     }
 
-    fn load(&mut self, ctx: &Context, repo: &Arc<Repository>, picker: bool) {
+    pub fn load(&mut self, ctx: &Context, repo: &Arc<Repository>, picker: bool) {
         self.picker = picker;
         self.selected = 0;
         self.paths = None;
@@ -83,16 +83,14 @@ impl StashView {
         })));
     }
 
-    pub fn toolbar(&mut self, ui: &mut Ui, repo: &Arc<Repository>) {
-        if ui
-            .button("↓ Stash")
+    pub fn toolbar(&mut self, ui: &mut Ui, repo: &Arc<Repository>, compact: bool) {
+        if crate::icons::tool(ui, "Stash", if compact { "" } else { "Stash" }, false, true)
             .on_hover_text("Review changes to set aside")
             .clicked()
         {
             self.load(ui.ctx(), repo, false);
         }
-        if ui
-            .button("↑ Pop ▾")
+        if crate::icons::tool(ui, "Pop", if compact { "" } else { "Pop" }, true, true)
             .on_hover_text("Choose a saved stash")
             .clicked()
         {

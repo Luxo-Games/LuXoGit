@@ -1,10 +1,17 @@
-//! A tab's identity is its worktree, independent of its position in the strip.
-use crate::{App, theme::*};
+//! Use canonical worktree paths for focus, drag and activation. Positions are
+//! measured before any drag displacement so nearby tabs cannot swap twice.
+use crate::{App, icons, theme::*};
 use eframe::egui::*;
 use std::path::PathBuf;
 
+const HEIGHT: f32 = 36.0;
+const GAP: f32 = 2.0;
+
 #[derive(Clone)]
-struct DragTab(PathBuf);
+struct DragTab {
+    path: PathBuf,
+    offset: f32,
+}
 
 fn moved_index(active: usize, from: usize, to: usize) -> usize {
     if active == from {
@@ -16,6 +23,164 @@ fn moved_index(active: usize, from: usize, to: usize) -> usize {
     } else {
         active
     }
+}
+
+struct Tab {
+    id: Id,
+    title: String,
+    status: Option<&'static str>,
+    rect: Rect,
+    active: bool,
+    compact: bool,
+}
+
+impl Tab {
+    fn body(&self) -> Rect {
+        let trailing =
+            if self.compact { 24.0 } else { 29.0 } + if self.active { 23.0 } else { 0.0 };
+        self.rect.with_max_x(self.rect.right() - trailing)
+    }
+
+    fn paint(&self, ui: &Ui, dx: f32, hovered: bool, focused: bool, moving: bool) {
+        let rect = self.rect.translate(vec2(dx, 0.0));
+        if !ui.is_rect_visible(rect) {
+            return;
+        }
+        let p = ui.painter();
+        if self.active || hovered || focused || moving {
+            p.rect_filled(
+                rect,
+                0,
+                if moving {
+                    Color32::from_rgb(38, 52, 67)
+                } else if self.active {
+                    TOOLBAR
+                } else {
+                    PANEL
+                },
+            );
+        }
+        if self.active || moving {
+            p.rect_filled(rect.with_max_y(rect.top() + 2.0), 0, TEAL);
+        } else {
+            p.vline(rect.right() - 0.5, rect.y_range(), (1.0, LINE));
+        }
+        if focused {
+            p.rect_stroke(
+                self.body().translate(vec2(dx, 0.0)).shrink(3.0),
+                4,
+                (1.0, BLUE),
+                StrokeKind::Inside,
+            );
+        }
+        let color = if self.active || moving { INK } else { MUTED };
+        if !self.compact {
+            icons::paint(
+                ui,
+                "Repository",
+                rect.left_center() + vec2(20.0, 0.0),
+                16.0,
+                if self.active { TEAL } else { color },
+            );
+        }
+        let start = rect.left() + if self.compact { 7.0 } else { 36.0 };
+        let room =
+            self.body().right() + dx - start - if self.status.is_some() { 20.0 } else { 5.0 };
+        let font = bold(if self.compact { 12.0 } else { 13.0 });
+        text(
+            p,
+            start,
+            rect.center().y,
+            room,
+            &self.title,
+            font.clone(),
+            color,
+        );
+        if let Some(status) = self.status {
+            let width = p
+                .layout_no_wrap(self.title.clone(), font, color)
+                .size()
+                .x
+                .min(room);
+            let at = pos2(start + width + 10.0, rect.center().y + 1.0);
+            if status == "Operation in progress" {
+                p.text(
+                    at,
+                    Align2::CENTER_CENTER,
+                    "◆",
+                    FontId::proportional(10.0),
+                    CORAL,
+                );
+            } else {
+                p.circle_filled(at, 2.7, AMBER);
+            }
+        }
+    }
+
+    fn control(&self, ui: &Ui, dx: f32, menu: bool) -> Response {
+        let (icon, label, size) = if menu {
+            ("Down", "Repository menu".into(), 11.0)
+        } else {
+            ("Close", format!("Close {}", self.title), 12.0)
+        };
+        let right = self.rect.right() - if self.compact { 13.0 } else { 17.0 };
+        let center = pos2(
+            right + dx - if menu { 23.0 } else { 0.0 },
+            self.rect.center().y,
+        );
+        let rect = Rect::from_center_size(center, vec2(21.0, 24.0));
+        let hit = ui.interact(rect, self.id.with(icon), Sense::click());
+        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, hit.enabled(), &label));
+        let hot = hit.hovered() || hit.has_focus();
+        if hot {
+            ui.painter().rect_filled(rect, 4, LINE);
+        }
+        icons::paint(ui, icon, center, size, if hot { INK } else { MUTED });
+        hit.on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(label)
+    }
+}
+
+fn drop_slot(tabs: &[Tab], from: usize, x: f32) -> usize {
+    tabs.iter()
+        .enumerate()
+        .filter(|(i, tab)| {
+            *i != from && x > tab.body().center().x + if *i < from { 12.0 } else { -12.0 }
+        })
+        .count()
+}
+
+fn item(ui: &mut Ui, icon: &str, label: &str) -> bool {
+    let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, hit.enabled(), label));
+    if hit.hovered() || hit.has_focus() {
+        ui.painter()
+            .rect_filled(rect, 4, Color32::from_rgb(49, 68, 88));
+    }
+    icons::paint(ui, icon, rect.left_center() + vec2(19.0, 0.0), 17.0, MUTED);
+    text(
+        ui.painter(),
+        rect.left() + 38.0,
+        rect.center().y,
+        rect.width() - 44.0,
+        label,
+        FontId::proportional(13.0),
+        INK,
+    );
+    if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+        ui.close();
+        return true;
+    }
+    false
+}
+
+fn menu(hit: &Response) -> Popup<'_> {
+    Popup::menu(hit).frame(
+        Frame::popup(&hit.ctx.style())
+            .fill(MENU)
+            .inner_margin(5)
+            .corner_radius(8),
+    )
 }
 
 impl App {
@@ -43,8 +208,13 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(vec2(32.0, 36.0), Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 15.0, SELECTED);
+                    icons::paint(ui, "Branch", rect.center(), 18.0, BLUE);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        dismiss = ui.button("Dismiss").clicked();
+                        dismiss = ui
+                            .add(Button::new(RichText::new("Dismiss").color(MUTED)).frame(false))
+                            .clicked();
                         accept = ui
                             .add_enabled_ui(
                                 self.opening.is_none() && self.operation.is_none(),
@@ -53,15 +223,24 @@ impl App {
                             .inner
                             .clicked();
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
                             let title = format!(
                                 "{} is already checked out in another worktree",
                                 target.branch()
                             );
-                            ui.add(Label::new(RichText::new(&title).strong()).truncate())
-                                .on_hover_text(title);
+                            ui.add(
+                                Label::new(RichText::new(&title).font(bold(13.0)).color(INK))
+                                    .truncate(),
+                            )
+                            .on_hover_text(title);
                             let path = target.path().display().to_string();
-                            ui.add(Label::new(RichText::new(&path).color(MUTED)).truncate())
-                                .on_hover_text(path);
+                            ui.add(
+                                Label::new(
+                                    RichText::new(&path).monospace().size(12.0).color(MUTED),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(path);
                         });
                     });
                 });
@@ -82,7 +261,8 @@ impl App {
         let count = self.tabs.len();
         let pointer = ui.ctx().pointer_interact_pos();
         let last = ui.id().with("last active worktree");
-        let strip_id = Id::new("worktree tab");
+        let strip = Id::new("worktree tab");
+        let drag_id = strip.with("drag");
         let current = &self.tabs[self.active].repo.root;
         let reveal = ui.data_mut(|d| {
             let changed = d.get_temp::<PathBuf>(last).as_ref() != Some(current);
@@ -91,197 +271,320 @@ impl App {
             }
             changed
         });
-        ui.horizontal(|ui| {
-            ui.set_height(38.0);
-            ui.add_space(3.0);
-            ui.image((self.logo.id(), vec2(38.0, 38.0)));
-            ScrollArea::horizontal()
-                .id_salt("tabs")
-                .max_width((ui.available_width() - 52.0).max(0.0))
-                .min_scrolled_height(38.0)
-                .max_height(38.0)
-                .show(ui, |ui| {
-                    ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        let clip = ui.clip_rect();
-                        let drag = DragAndDrop::payload::<DragTab>(ui.ctx());
-                        if drag.is_some()
-                            && let Some(p) = pointer.filter(|p| clip.contains(*p))
-                        {
-                            let direction = (p.x < clip.left() + 24.0) as i32
-                                - (p.x > clip.right() - 24.0) as i32;
-                            if direction != 0 {
-                                ui.scroll_with_delta(vec2(direction as f32 * 8.0, 0.0));
-                                ui.ctx().request_repaint();
-                            }
-                        }
-                        for (i, tab) in self.tabs.iter().enumerate() {
-                            let path = &tab.repo.root;
-                            let name = path
-                                .file_name()
-                                .unwrap_or(path.as_os_str())
-                                .to_string_lossy();
-                            let duplicate = self.tabs.iter().enumerate().any(|(j, s)| {
-                                j != i && s.repo.root.file_name() == path.file_name()
+        let mut repository = false;
+        let mut settings = false;
+        let mut find = false;
+        let whole = ui
+            .horizontal(|ui| {
+                ui.set_height(HEIGHT + 1.0);
+                ui.spacing_mut().item_spacing.x = 0.0;
+                ui.add_space(6.0);
+                ui.image((self.logo.id(), vec2(34.0, 34.0)));
+                ui.add_space(7.0);
+                let compact = ui.available_width() < 500.0;
+                ScrollArea::horizontal()
+                    .id_salt("tabs")
+                    .max_width((ui.available_width() - 42.0).max(0.0))
+                    .min_scrolled_height(HEIGHT)
+                    .max_height(HEIGHT)
+                    .show(ui, |ui| {
+                        ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+                            ui.spacing_mut().item_spacing.x = GAP;
+                            let clip = ui.clip_rect();
+                            let tabs: Vec<_> = self
+                                .tabs
+                                .iter()
+                                .enumerate()
+                                .map(|(i, tab)| {
+                                    let path = &tab.repo.root;
+                                    let name = path
+                                        .file_name()
+                                        .unwrap_or(path.as_os_str())
+                                        .to_string_lossy();
+                                    let duplicate = self.tabs.iter().enumerate().any(|(j, s)| {
+                                        j != i && s.repo.root.file_name() == path.file_name()
+                                    });
+                                    let title = if duplicate
+                                        && let Some(parent) =
+                                            path.parent().and_then(|p| p.file_name())
+                                    {
+                                        format!("{name} · {}", parent.to_string_lossy())
+                                    } else {
+                                        name.to_string()
+                                    };
+                                    let active = i == self.active;
+                                    let status = if tab.changes.paused() {
+                                        Some("Operation in progress")
+                                    } else if tab.viewer.as_ref().is_some_and(|v| v.dirty()) {
+                                        Some("Unsaved edits")
+                                    } else if tab.changes.counts().is_some_and(|(n, _)| n > 0) {
+                                        Some("Working changes")
+                                    } else {
+                                        None
+                                    };
+                                    let length = ui
+                                        .painter()
+                                        .layout_no_wrap(
+                                            title.clone(),
+                                            bold(if compact { 12.0 } else { 13.0 }),
+                                            INK,
+                                        )
+                                        .size()
+                                        .x;
+                                    let total = length
+                                        + if active { 23.0 } else { 0.0 }
+                                        + if status.is_some() { 15.0 } else { 0.0 };
+                                    let width = if compact {
+                                        (total + 38.0).clamp(92.0, 150.0)
+                                    } else {
+                                        (total + 73.0).clamp(128.0, 215.0)
+                                    };
+                                    let (_, rect) = ui.allocate_space(vec2(width.ceil(), HEIGHT));
+                                    Tab {
+                                        id: strip.with(path),
+                                        title,
+                                        status,
+                                        rect,
+                                        active,
+                                        compact,
+                                    }
+                                })
+                                .collect();
+                            let drag = ui.data(|d| d.get_temp::<DragTab>(drag_id));
+                            let from = drag.as_ref().and_then(|d| {
+                                self.tabs.iter().position(|tab| tab.repo.root == d.path)
                             });
-                            let label = if duplicate
-                                && let Some(parent) = path.parent().and_then(|p| p.file_name())
+                            let tab_area = clip.intersect(tabs[0].rect.union(tabs[count - 1].rect));
+                            let valid = pointer.filter(|p| tab_area.contains(*p));
+                            if drag.is_some() && from.is_none() {
+                                ui.data_mut(|d| d.remove::<DragTab>(drag_id));
+                            }
+                            let slot = from.zip(valid).map(|(from, p)| drop_slot(&tabs, from, p.x));
+                            if let Some(p) = valid
+                                && from.is_some()
                             {
-                                format!("{name} · {}", parent.to_string_lossy())
-                            } else {
-                                name.to_string()
-                            };
-                            let (_, rect) = ui
-                                .allocate_space(vec2(if duplicate { 215.0 } else { 165.0 }, 38.0));
-                            let id = strip_id.with(path);
-                            let hit = ui.interact(rect, id, Sense::click_and_drag());
-                            hit.widget_info(|| {
-                                WidgetInfo::labeled(WidgetType::Button, true, &label)
-                            });
-                            hit.dnd_set_drag_payload(DragTab(path.clone()));
-                            let active = i == self.active;
-                            if active && reveal {
-                                hit.scroll_to_me(None);
+                                ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+                                let delta = if p.x < clip.left() + 24.0 {
+                                    6.0
+                                } else if p.x > clip.right() - 24.0 {
+                                    -6.0
+                                } else {
+                                    0.0
+                                };
+                                if delta != 0.0 {
+                                    ui.scroll_with_delta(vec2(delta, 0.0));
+                                    ui.ctx().request_repaint();
+                                }
                             }
-                            if hit.has_focus() {
-                                ui.memory_mut(|m| {
-                                    m.set_focus_lock_filter(
-                                        id,
-                                        EventFilter {
-                                            horizontal_arrows: true,
-                                            ..Default::default()
-                                        },
+                            // Draw the moving tab last. The stable hit rectangles below
+                            // remain independent of animated neighbor positions.
+                            let origin = tabs[0].rect.left();
+                            for i in (0..count).filter(|i| Some(*i) != from).chain(from) {
+                                let tab = &tabs[i];
+                                let path = &self.tabs[i].repo.root;
+                                let hit = ui.interact(tab.body(), tab.id, Sense::click_and_drag());
+                                hit.widget_info(|| {
+                                    WidgetInfo::labeled(
+                                        WidgetType::Button,
+                                        hit.enabled(),
+                                        &tab.title,
                                     )
                                 });
-                                if ui.input_mut(|k| k.consume_key(Modifiers::NONE, Key::Delete)) {
+                                if tab.active && reveal {
+                                    ui.scroll_to_rect(tab.rect, None);
+                                }
+                                if hit.has_focus() {
+                                    ui.memory_mut(|m| {
+                                        m.set_focus_lock_filter(
+                                            tab.id,
+                                            EventFilter {
+                                                horizontal_arrows: true,
+                                                ..Default::default()
+                                            },
+                                        )
+                                    });
+                                    if ui.input_mut(|k| k.consume_key(Modifiers::NONE, Key::Delete))
+                                    {
+                                        close = Some(i);
+                                    }
+                                    for (key, next) in [
+                                        (Key::ArrowLeft, (i + count - 1) % count),
+                                        (Key::ArrowRight, (i + 1) % count),
+                                    ] {
+                                        if ui.input_mut(|k| k.consume_key(Modifiers::SHIFT, key)) {
+                                            if i.abs_diff(next) == 1
+                                                && ((next > i) == (key == Key::ArrowRight))
+                                            {
+                                                reorder = Some((i, next));
+                                            }
+                                        } else if ui
+                                            .input_mut(|k| k.consume_key(Modifiers::NONE, key))
+                                        {
+                                            switch = Some(next);
+                                        }
+                                    }
+                                    if ui.input_mut(|k| k.consume_key(Modifiers::NONE, Key::Home)) {
+                                        switch = Some(0);
+                                    }
+                                    if ui.input_mut(|k| k.consume_key(Modifiers::NONE, Key::End)) {
+                                        switch = Some(count - 1);
+                                    }
+                                }
+                                if hit.drag_started_by(PointerButton::Primary) {
+                                    let offset = ui
+                                        .input(|k| k.pointer.press_origin())
+                                        .map_or(tab.body().width() / 2.0, |p| {
+                                            p.x - tab.rect.left()
+                                        });
+                                    ui.data_mut(|d| {
+                                        d.insert_temp(
+                                            drag_id,
+                                            DragTab {
+                                                path: path.clone(),
+                                                offset,
+                                            },
+                                        )
+                                    });
+                                    ui.ctx().request_repaint();
+                                }
+                                let moving = Some(i) == from && slot.is_some();
+                                let mut dx = 0.0;
+                                if let Some(from) = from
+                                    && let Some(to) = slot
+                                {
+                                    let gap = tabs[from].rect.width() + GAP;
+                                    if i < from && i >= to {
+                                        dx = gap;
+                                    }
+                                    if i > from && i <= to {
+                                        dx = -gap;
+                                    }
+                                }
+                                let natural = tab.rect.left() - origin;
+                                let animation = tab.id.with("x");
+                                let dx = if moving {
+                                    let x = valid.unwrap().x - drag.as_ref().unwrap().offset;
+                                    // On release settle from the pointer, not the old slot.
+                                    ui.ctx().animate_value_with_time(animation, x - origin, 0.0);
+                                    x - tab.rect.left()
+                                } else {
+                                    ui.ctx()
+                                        .animate_value_with_time(animation, natural + dx, 0.11)
+                                        - natural
+                                };
+                                tab.paint(ui, dx, hit.hovered(), hit.has_focus(), moving);
+                                let status =
+                                    tab.status.map_or(String::new(), |s| format!(" · {s}"));
+                                let hit =
+                                    hit.on_hover_cursor(CursorIcon::Grab).on_hover_text(format!(
+                                        "{}{status}\nDrag to reorder · Shift+← / →",
+                                        path.display()
+                                    ));
+                                if hit.clicked() {
+                                    switch = Some(i);
+                                }
+                                let x = tab.control(ui, dx, false);
+                                if x.clicked() || x.middle_clicked() || hit.middle_clicked() {
                                     close = Some(i);
                                 }
-                                for (key, next) in [
-                                    (Key::ArrowLeft, (i + count - 1) % count),
-                                    (Key::ArrowRight, (i + 1) % count),
-                                ] {
-                                    if ui.input_mut(|k| k.consume_key(Modifiers::SHIFT, key)) {
-                                        if i.abs_diff(next) == 1
-                                            && ((next > i) == (key == Key::ArrowRight))
-                                        {
-                                            reorder = Some((i, next));
+                                if tab.active {
+                                    let arrow = tab.control(ui, dx, true);
+                                    if arrow.middle_clicked() {
+                                        close = Some(i);
+                                    }
+                                    menu(&arrow).width(264.0).show(|ui| {
+                                        ui.set_min_width(248.0);
+                                        ui.spacing_mut().item_spacing.y = 1.0;
+                                        ui.add(
+                                            Label::new(
+                                                RichText::new(path.display().to_string())
+                                                    .color(MUTED)
+                                                    .size(12.0),
+                                            )
+                                            .wrap(),
+                                        );
+                                        ui.separator();
+                                        repository = item(ui, "Tools", "Repository account…");
+                                        find = item(ui, "Find", "Find a commit…");
+                                        settings = item(ui, "Layout", "Settings…");
+                                        if item(ui, "Copy", "Copy repository path") {
+                                            ui.ctx().copy_text(path.display().to_string());
                                         }
-                                    } else if ui.input_mut(|k| k.consume_key(Modifiers::NONE, key))
+                                    });
+                                }
+                            }
+                            if let Some(from) = from {
+                                let released = ui.input(|k| k.pointer.primary_released());
+                                let cancelled = ui.input(|k| {
+                                    !k.focused
+                                        || k.key_pressed(Key::Escape)
+                                        || (!released && !k.pointer.primary_down())
+                                });
+                                if released || cancelled {
+                                    if released
+                                        && !cancelled
+                                        && let Some(to) = slot
+                                        && from != to
                                     {
-                                        switch = Some(next);
+                                        reorder = Some((from, to));
                                     }
-                                }
-                                if ui.input_mut(|k| k.consume_key(Modifiers::NONE, Key::Home)) {
-                                    switch = Some(0);
-                                }
-                                if ui.input_mut(|k| k.consume_key(Modifiers::NONE, Key::End)) {
-                                    switch = Some(count - 1);
+                                    ui.data_mut(|d| d.remove::<DragTab>(drag_id));
+                                    ui.ctx().request_repaint();
                                 }
                             }
-                            let paint = ui.painter();
-                            if active || hit.hovered() || hit.has_focus() {
-                                paint.rect_filled(rect, 0, if active { TOOLBAR } else { PANEL });
-                            }
-                            if active || hit.has_focus() {
-                                paint.hline(
-                                    rect.x_range(),
-                                    rect.top() + 1.0,
-                                    (2.0, if hit.has_focus() { BLUE } else { TEAL }),
-                                );
-                            }
-                            if tab.changes.paused() {
-                                paint.text(
-                                    rect.left_center() + vec2(8.0, 0.0),
-                                    Align2::CENTER_CENTER,
-                                    "◆",
-                                    FontId::proportional(11.0),
-                                    CORAL,
-                                );
-                            } else if tab.changes.counts().is_some_and(|(n, _)| n > 0) {
-                                paint.circle_filled(
-                                    rect.left_center() + vec2(7.0, 0.0),
-                                    3.0,
-                                    AMBER,
-                                );
-                            }
-                            text(
-                                paint,
-                                rect.left() + 14.0,
-                                rect.center().y,
-                                rect.width() - 44.0,
-                                &label,
-                                FontId::proportional(15.0),
-                                TEXT,
-                            );
-                            paint.text(
-                                rect.right_center() - vec2(16.0, 0.0),
-                                Align2::CENTER_CENTER,
-                                "×",
-                                FontId::proportional(18.0),
-                                MUTED,
-                            );
-                            if let Some(source) = &drag
-                                && hit.contains_pointer()
-                                && pointer.is_some_and(|p| clip.contains(p))
-                            {
-                                let from = self.tabs.iter().position(|t| t.repo.root == source.0);
-                                if let Some(from) = from
-                                    && from != i
-                                {
-                                    paint.vline(
-                                        if from < i { rect.right() } else { rect.left() },
-                                        rect.y_range(),
-                                        (3.0, TEAL),
-                                    );
-                                    if hit.dnd_release_payload::<DragTab>().is_some() {
-                                        reorder = Some((from, i));
-                                    }
-                                }
-                            }
-                            let hit = hit
-                                .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text(path.display().to_string());
-                            if hit.middle_clicked()
-                                || (hit.clicked()
-                                    && hit
-                                        .interact_pointer_pos()
-                                        .is_some_and(|p| p.x > rect.right() - 30.0))
-                            {
-                                close = Some(i);
-                            } else if hit.clicked() {
-                                switch = Some(i);
-                            }
-                        }
+                        });
                     });
+                ui.add_space(3.0);
+                let (_, rect) = ui.allocate_space(vec2(31.0, 30.0));
+                let plus = ui.interact(rect, strip.with("add"), Sense::click());
+                #[cfg(test)]
+                ui.ctx()
+                    .data_mut(|d| d.insert_temp(crate::icons::test_id("Plus"), rect.center()));
+                plus.widget_info(|| {
+                    WidgetInfo::labeled(
+                        WidgetType::Button,
+                        plus.enabled(),
+                        "Open or clone repository",
+                    )
                 });
-            ui.menu_button(RichText::new("+").size(21.0), |ui| {
-                ui.set_min_width(210.0);
-                if ui.button("Open repository…").clicked() {
-                    ui.close();
-                    self.pick(ui.ctx());
+                if plus.hovered() || plus.has_focus() {
+                    ui.painter().rect_filled(rect, 4, LINE);
                 }
-                if ui.button("Clone repository…").clicked() {
-                    ui.close();
-                    self.start_clone();
-                }
-                ui.separator();
-                ui.colored_label(MUTED, "Settings");
-                if ui.button("Repository account…").clicked() {
-                    ui.close();
-                    self.manage_accounts(true);
-                }
-                if ui.button("Hosting accounts…").clicked() {
-                    ui.close();
-                    self.manage_accounts(false);
-                }
-                if ui.button("Cloning…").clicked() {
-                    ui.close();
-                    self.clone_settings();
-                }
+                icons::paint(
+                    ui,
+                    "Plus",
+                    rect.center(),
+                    16.0,
+                    if plus.hovered() { INK } else { TEXT },
+                );
+                let plus = plus
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Open, clone or manage accounts");
+                menu(&plus).width(224.0).show(|ui| {
+                    ui.set_min_width(214.0);
+                    ui.spacing_mut().item_spacing.y = 1.0;
+                    if item(ui, "Folder", "Open repository…") {
+                        self.pick(ui.ctx());
+                    }
+                    if item(ui, "Fetch", "Clone repository…") {
+                        self.start_clone();
+                    }
+                    ui.separator();
+                    if item(ui, "Tools", "Settings…") {
+                        settings = true;
+                    }
+                });
             })
             .response
-            .on_hover_text("Open, clone or manage accounts");
-        });
+            .rect;
+        ui.painter()
+            .hline(whole.x_range(), whole.bottom() - 0.5, (1.0, LINE));
+        if find {
+            self.tabs[self.active].find.open();
+        }
+        if repository || settings {
+            self.manage_accounts(repository);
+        }
         if reorder.is_some() || switch.is_some() {
             ui.memory_mut(|m| m.move_focus(FocusDirection::None));
         }
@@ -312,11 +615,10 @@ impl App {
         } else if let Some(i) = switch {
             self.active = i;
             self.error = None;
-            ui.memory_mut(|m| m.request_focus(strip_id.with(&self.tabs[i].repo.root)));
+            ui.memory_mut(|m| m.request_focus(strip.with(&self.tabs[i].repo.root)));
         }
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

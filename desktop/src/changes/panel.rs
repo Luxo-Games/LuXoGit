@@ -1,0 +1,716 @@
+use super::*;
+use crate::icons;
+
+fn heading_width(ui: &Ui, value: &str, font: FontId) -> f32 {
+    ui.painter()
+        .layout_no_wrap(value.into(), font, TEXT)
+        .size()
+        .x
+}
+
+pub(super) fn outlined(ui: &mut Ui, rect: Rect, label: &str, ink: Color32) -> Response {
+    // Keep each action a single line inside the file row, including at the
+    // minimum pane width. Button padding from the global style is larger.
+    let hit = ui
+        .interact(rect, ui.id().with(label), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
+    if hit.gained_focus() {
+        hit.scroll_to_me(None);
+    }
+    let hot = hit.hovered() || hit.has_focus();
+    let edge = if hot {
+        ink
+    } else if ink == TEAL {
+        Color32::from_rgb(56, 102, 95)
+    } else {
+        Color32::from_rgb(60, 73, 89)
+    };
+    let p = ui.painter();
+    if hot {
+        p.rect_filled(rect, 5, ink.gamma_multiply(0.12));
+    }
+    p.rect_stroke(rect, 5, (1.0, edge), StrokeKind::Inside);
+    p.text(rect.center(), Align2::CENTER_CENTER, label, bold(12.0), ink);
+    hit
+}
+
+fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, reviewing: bool) {
+    let r = ui.max_rect();
+    let p = ui.painter().clone();
+    p.rect_filled(
+        r,
+        0,
+        if reviewing {
+            Color32::from_rgb(26, 30, 38)
+        } else {
+            PANEL
+        },
+    );
+    p.hline(r.x_range(), r.bottom() - 0.5, (1.0, LINE));
+    let active = status.filter(|s| !s.merge_parents.is_empty() || s.transplant.is_some());
+    let mut left = r.left() + 12.0;
+    let mut right = r.right() - 12.0;
+    let center = r.center().y;
+    if reviewing {
+        if ui
+            .put(
+                Rect::from_center_size(pos2(left + 33.0, center), vec2(67.0, 29.0)),
+                Button::new(RichText::new("← Graph").color(TEAL).size(13.0)).frame(false),
+            )
+            .on_hover_text("Back to graph · Esc")
+            .clicked()
+        {
+            session.changes.clear_file();
+        }
+        left += 78.0;
+    }
+    let close = Rect::from_center_size(pos2(right - 12.0, center), vec2(26., 28.));
+    if icons::button(
+        &mut pane(ui, close, "close"),
+        "Close",
+        "Close commit panel",
+        false,
+    )
+    .clicked()
+    {
+        session.changes.open = false;
+    }
+    right -= 30.;
+    let mut heading = match status {
+        Some(s) if !s.operations.is_empty() => s.operations.join(" · "),
+        _ => "Changes".to_owned(),
+    };
+    let mut detail = None;
+    if let Some(s) = active {
+        let action = match s.transplant {
+            Some(luxogit_core::Transplant::Squash) => "squash merge",
+            Some(luxogit_core::Transplant::CherryPick(_)) => "cherry-pick",
+            None => "merge",
+        };
+        let label = format!("Abort {action}…");
+        let width = heading_width(ui, &label, bold(12.0)) + 20.;
+        if outlined(
+            ui,
+            Rect::from_center_size(pos2(right - width / 2., center), vec2(width, 30.)),
+            &label,
+            CORAL,
+        )
+        .clicked()
+        {
+            session.changes.confirm_abort = true;
+        }
+        right -= width + 10.;
+        heading = s
+            .merge_message
+            .lines()
+            .next()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or(match s.transplant {
+                Some(luxogit_core::Transplant::Squash) => "Squash merge",
+                Some(luxogit_core::Transplant::CherryPick(_)) => "Cherry-pick",
+                None => "Merge",
+            })
+            .to_owned();
+        detail = Some(if let Some(source) = &s.transplant_source {
+            format!("Source · {}", &source[..8])
+        } else {
+            format!(
+                "Parents · {}",
+                s.merge_parents
+                    .iter()
+                    .map(|id| &id[..8])
+                    .collect::<Vec<_>>()
+                    .join(" + ")
+            )
+        });
+        if session.changes.confirm_abort {
+            let response = Modal::new(ui.id().with("abort")).show(ui.ctx(), |ui| {
+                ui.set_width(340.0);
+                ui.heading(format!("Abort {action}?"));
+                ui.label("This discards the resolution work, including saved files.");
+                ui.horizontal(|ui| {
+                    if ui.button("Keep working").clicked() {
+                        ui.close();
+                    }
+                    if ui
+                        .button(RichText::new("Discard and abort").color(CORAL))
+                        .clicked()
+                    {
+                        session.branches.request = Some(Request::Changes(Box::new(Write::Abort(
+                            session.changes.snapshot.clone().unwrap(),
+                        ))));
+                        ui.close();
+                    }
+                });
+            });
+            if response.should_close() {
+                session.changes.confirm_abort = false;
+            }
+        }
+    }
+    let multi = detail.is_some() && right - left < 480.;
+    let y = if multi { center - 9. } else { center };
+    icons::paint(ui, "Branch", pos2(left + 10., y), 20., TEAL);
+    left += 27.;
+    let caption = Rect::from_min_max(pos2(left, r.top()), pos2(right.max(left), r.bottom()));
+    let detail_space = detail
+        .as_ref()
+        .map_or(0., |s| heading_width(ui, s, FontId::monospace(12.)) + 12.);
+    let width = if multi {
+        right - left
+    } else {
+        right - left - detail_space
+    };
+    text(&p, left, y, width, &heading, bold(14.), INK);
+    if let Some(detail) = detail {
+        let x = if multi {
+            left
+        } else {
+            left + heading_width(ui, &heading, bold(14.)).min(width) + 12.
+        };
+        text(
+            &p,
+            x,
+            if multi { center + 10. } else { center },
+            right - x,
+            &detail,
+            FontId::monospace(12.),
+            MUTED,
+        );
+        ui.interact(caption, ui.id().with("operation"), Sense::hover())
+            .on_hover_text(format!("{heading}\n{detail}"));
+    }
+}
+
+pub(super) fn header(ui: &mut Ui, session: &mut Session, area: Rect, reviewing: bool) -> Rect {
+    let height = if area.height() < 315. { 38. } else { 50. };
+    let (top, body) = area.split_top_bottom_at_y(area.top() + height);
+    let status = session.changes.snapshot.clone();
+    title(
+        &mut pane(ui, top, "changes heading"),
+        session,
+        status.as_deref(),
+        reviewing,
+    );
+    body
+}
+
+fn file_button(ui: &Ui, row: Rect, action: &str) -> Rect {
+    let width = heading_width(ui, action, bold(12.)) + 18.;
+    Rect::from_min_max(
+        pos2(row.right() - width - 4., row.top() + 2.),
+        row.right_bottom() - vec2(4., 2.),
+    )
+}
+
+fn path_line(
+    ui: &mut Ui,
+    session: &mut Session,
+    status: &Arc<WorkingChanges>,
+    side: ChangeSide,
+    file: &WorkingFile,
+    nested: bool,
+) {
+    let path = &file.path;
+    let key = (path.clone(), side);
+    let changes = &mut session.changes;
+    let saved = changes.saved.contains(path);
+    let selected = changes.selection.as_ref() == Some(&key);
+    let unresolved = file.unmerged && !saved;
+    let partial = file.staged.is_some() && file.unstaged.is_some();
+    let label = if nested {
+        path.file_name().unwrap_or_default()
+    } else {
+        path.as_os_str()
+    }
+    .to_string_lossy();
+    let state = status_for(file, side).unwrap();
+    let color = match state {
+        'U' if saved => AMBER,
+        'D' | 'U' => CORAL,
+        'A' | '?' => GREEN,
+        _ => AMBER,
+    };
+    let action = if unresolved { "Resolve" } else { verb(side) };
+    let (_, r) = ui.allocate_space(vec2(ui.available_width(), 32.));
+    if !selected && !ui.is_rect_visible(r.expand(32.)) {
+        return;
+    }
+    let button = file_button(ui, r, action);
+    let path_area = Rect::from_min_max(r.min, pos2(button.left() - 4., r.bottom()));
+    let hit = ui.interact(path_area, ui.id().with("file"), Sense::click_and_drag());
+    let dragging = hit.dragged() && !unresolved;
+    let p = ui.painter();
+    if selected || hit.hovered() {
+        p.rect_filled(r, 4, if selected { SELECTED } else { TOOLBAR });
+        if selected {
+            p.rect_filled(Rect::from_min_size(r.min, vec2(2., r.height())), 1, BLUE);
+        }
+    }
+    if hit.has_focus() {
+        p.rect_stroke(path_area, 4, (1., TEAL), StrokeKind::Inside);
+    }
+    let y = r.center().y;
+    let x = r.left() + if nested { 32. } else { 14. };
+    p.text(
+        pos2(x, y),
+        Align2::CENTER_CENTER,
+        match state {
+            'U' if saved => 'M',
+            'U' => '!',
+            '?' => 'A',
+            c => c,
+        },
+        FontId::monospace(12.),
+        color,
+    );
+    let name_x = x + 15.;
+    let width = (path_area.right() - name_x - 3.).max(0.);
+    let show_partial = partial && width > 84.;
+    let name_width = if show_partial { width - 45. } else { width };
+    let font = FontId::proportional(13.);
+    text(
+        p,
+        name_x,
+        y,
+        name_width,
+        &label,
+        font.clone(),
+        if dragging { MUTED } else { TEXT },
+    );
+    if show_partial {
+        let tag_x = name_x + heading_width(ui, &label, font).min(name_width) + 7.;
+        p.text(
+            pos2(tag_x, y),
+            Align2::LEFT_CENTER,
+            "Partial",
+            FontId::proportional(11.),
+            AMBER,
+        );
+    }
+    let tip = format!(
+        "{} · {side:?}{}{}\nDouble-click or press Enter to open",
+        path.display(),
+        if state == '?' { " · Untracked" } else { "" },
+        if partial { " · Partially staged" } else { "" }
+    );
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &tip));
+    if !unresolved {
+        hit.dnd_set_drag_payload(DragFile(session.repo.root.clone(), key.clone()));
+    }
+    if hit.gained_focus() || (selected && changes.reveal_file) {
+        hit.scroll_to_me(None);
+    }
+    if file_double_click(&hit) || (hit.has_focus() && ui.input(|k| k.key_pressed(Key::Enter))) {
+        if file.unmerged || saved {
+            changes.editor = Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
+        } else {
+            session.viewer = Some(crate::viewer::Viewer::changes(
+                ui.ctx(),
+                &session.repo,
+                status.clone(),
+                path.clone(),
+                side,
+            ));
+        }
+    } else if hit.clicked() {
+        changes.select(ui.ctx(), &session.repo, key.clone());
+    }
+    hit.on_hover_cursor(if unresolved {
+        CursorIcon::PointingHand
+    } else {
+        CursorIcon::Grab
+    })
+    .on_hover_text(tip);
+    let ink = if side == Staged { TEXT } else { TEAL };
+    if outlined(ui, button, action, ink)
+        .on_hover_text(format!("{action} {}", path.display()))
+        .clicked()
+    {
+        if unresolved {
+            changes.editor = Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
+        } else {
+            session.branches.request =
+                Some(Request::Changes(Box::new(Write::File(status.clone(), key))));
+        }
+    }
+}
+
+fn folder(ui: &mut Ui, changes: &mut Changes, path: &Path, side: ChangeSide) -> bool {
+    let key = (path.to_path_buf(), side);
+    let mut collapsed = changes.filter.is_empty() && changes.folded.contains(&key);
+    let (_, r) = ui.allocate_space(vec2(ui.available_width(), 26.));
+    let hit = ui.interact(r, ui.id().with(&key), Sense::click());
+    if hit.clicked() && changes.filter.is_empty() {
+        collapsed = !collapsed;
+        if collapsed {
+            changes.folded.insert(key);
+        } else {
+            changes.folded.remove(&key);
+        }
+    }
+    if hit.gained_focus() {
+        hit.scroll_to_me(None);
+    }
+    hit.widget_info(|| {
+        WidgetInfo::labeled(
+            WidgetType::Button,
+            changes.filter.is_empty(),
+            path.display().to_string(),
+        )
+    });
+    let p = ui.painter();
+    if hit.hovered() {
+        p.rect_filled(r, 4, TOOLBAR);
+    }
+    if hit.has_focus() {
+        p.rect_stroke(r, 3, (1., TEAL), StrokeKind::Inside);
+    }
+    let y = r.center().y;
+    let origin = pos2(r.left() + 10., y);
+    icons::paint(
+        ui,
+        if collapsed { "Chevron" } else { "Down" },
+        origin,
+        10.,
+        MUTED,
+    );
+    icons::paint(ui, "Folder", origin + vec2(19., 0.), 16., MUTED);
+    text(
+        p,
+        r.left() + 44.,
+        y,
+        r.width() - 48.,
+        &path.to_string_lossy(),
+        FontId::proportional(12.),
+        MUTED,
+    );
+    hit.on_hover_text(path.display().to_string());
+    collapsed
+}
+
+fn group(
+    ui: &mut Ui,
+    session: &mut Session,
+    status: &Arc<WorkingChanges>,
+    side: ChangeSide,
+    files: &[&WorkingFile],
+) {
+    let tree = session.workspace.prefs.tree;
+    let r = ui.max_rect();
+    let drop = ui.interact(r, ui.id().with("drop"), Sense::hover());
+    if let Some(payload) = DragAndDrop::payload::<DragFile>(ui.ctx())
+        && payload.0 == session.repo.root
+        && payload.1.1 != side
+    {
+        let over = drop.contains_pointer();
+        let (bg, line) = if over {
+            (Color32::from_rgb(29, 60, 58), TEAL)
+        } else {
+            (
+                Color32::from_rgb(27, 44, 49),
+                Color32::from_rgb(54, 117, 104),
+            )
+        };
+        ui.painter().rect_filled(r, 0, bg);
+        ui.painter()
+            .rect_stroke(r, 0, (if over { 2. } else { 1. }, line), StrokeKind::Inside);
+        if drop.dnd_release_payload::<DragFile>().is_some() {
+            session.branches.request = Some(Request::Changes(Box::new(Write::File(
+                status.clone(),
+                payload.1.clone(),
+            ))));
+        }
+    }
+    let header = if r.height() < 99. { 31. } else { 42. };
+    let (top, body) = r.split_top_bottom_at_y(r.top() + header);
+    let mut title = pane(ui, top.shrink2(vec2(12., 0.)), "title");
+    title.horizontal_centered(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.;
+        let mut job = text::LayoutJob::default();
+        job.append(&format!("{side:?}"), 0., TextFormat::simple(bold(13.), INK));
+        job.append(
+            &format!("   {}", files.len()),
+            0.,
+            TextFormat::simple(FontId::proportional(13.), MUTED),
+        );
+        ui.label(job);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let clear = session.changes.filter.is_empty();
+            if !files.is_empty()
+                && clear
+                && files
+                    .iter()
+                    .all(|f| !f.unmerged || session.changes.saved.contains(&f.path))
+                && ui
+                    .add(
+                        Button::new(RichText::new(format!("{} all", verb(side))).size(12.))
+                            .frame(false),
+                    )
+                    .clicked()
+            {
+                session.branches.request = Some(Request::Changes(Box::new(Write::Group(
+                    status.clone(),
+                    side,
+                ))));
+            }
+            if side == Unstaged {
+                if (status.files.len() > 6 || !clear || session.changes.filter_open)
+                    && icons::button(ui, "Filter", "Filter paths", session.changes.filter_open)
+                        .clicked()
+                {
+                    session.changes.filter_open = !session.changes.filter_open;
+                    if !session.changes.filter_open {
+                        session.changes.filter.clear();
+                    }
+                }
+                if icons::button(ui, "List", "List", !tree).clicked() {
+                    session.workspace.prefs.tree = false;
+                }
+                if icons::button(ui, "Tree", "Tree", tree).clicked() {
+                    session.workspace.prefs.tree = true;
+                }
+            }
+        });
+    });
+    let mut list = pane(ui, body.shrink2(vec2(8., 0.)), "paths");
+    list.spacing_mut().item_spacing.y = 0.;
+    ScrollArea::vertical()
+        .id_salt(side)
+        .min_scrolled_height(0.)
+        .auto_shrink(false)
+        .show(&mut list, |ui| {
+            if side == Unstaged && session.changes.filter_open {
+                ui.add(
+                    TextEdit::singleline(&mut session.changes.filter)
+                        .hint_text("Filter paths")
+                        .desired_width(f32::INFINITY),
+                );
+            }
+            if !tree {
+                session.workspace.prefs.file_order.headings(ui);
+            }
+            if files.is_empty() {
+                let msg = if !session.changes.filter.is_empty() {
+                    "No files match.".into()
+                } else if status.files.is_empty() {
+                    if side == Staged {
+                        "No staged files".into()
+                    } else {
+                        "Working tree clean".into()
+                    }
+                } else {
+                    format!("Drop files here to {}", verb(other(side)).to_lowercase())
+                };
+                ui.add_space(6.);
+                ui.label(RichText::new(msg).size(12.).color(MUTED));
+            }
+            let mut previous = None;
+            let mut folded = false;
+            for file in files {
+                let parent = file.path.parent().unwrap_or(Path::new(""));
+                let nested = tree && !parent.as_os_str().is_empty();
+                if nested && previous != Some(parent) {
+                    folded = folder(ui, &mut session.changes, parent, side);
+                }
+                previous = Some(parent);
+                if !folded {
+                    ui.push_id(&file.path, |ui| {
+                        path_line(ui, session, status, side, file, nested)
+                    });
+                }
+            }
+            if side == Staged {
+                for path in &session.changes.saved {
+                    if !status.files.iter().any(|f| f.path == *path)
+                        && ui
+                            .button(format!("Edit result   {}", path.display()))
+                            .clicked()
+                    {
+                        session.changes.editor =
+                            Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
+                    }
+                }
+            }
+            ui.add_space(5.);
+        });
+}
+
+fn groups(ui: &mut Ui, session: &mut Session, status: &Arc<WorkingChanges>) {
+    let filter = session.changes.filter.to_lowercase();
+    let prefs = &session.workspace.prefs;
+    let files = [Unstaged, Staged].map(|side| {
+        let mut files = status
+            .files
+            .iter()
+            .filter(|f| {
+                status_for(f, side).is_some()
+                    && (filter.is_empty()
+                        || f.path.to_string_lossy().to_lowercase().contains(&filter))
+            })
+            .collect::<Vec<_>>();
+        if prefs.tree {
+            files.sort_by_key(|file| file.path.parent());
+        } else {
+            files.sort_by(|a, b| {
+                prefs.file_order.compare(
+                    (&a.path, status_for(a, side).unwrap()),
+                    (&b.path, status_for(b, side).unwrap()),
+                )
+            });
+        }
+        files
+    });
+    let area = ui.max_rect();
+    let estimate = |files: &[&WorkingFile]| {
+        let mut previous = None;
+        let mut height = 48_f32;
+        for f in files.iter().take(10) {
+            let parent = f.path.parent();
+            if prefs.tree && parent != previous && parent.is_some_and(|p| !p.as_os_str().is_empty())
+            {
+                height += 26.;
+            }
+            previous = parent;
+            height += 32.;
+        }
+        height
+    };
+    let h = area.height();
+    let min = h.min(200.) * 0.5;
+    let height = session
+        .changes
+        .split
+        .map_or_else(
+            || (h + (estimate(&files[0]) - estimate(&files[1])).clamp(-h * 0.4, h * 0.4)) / 2.,
+            |fraction| fraction * h,
+        )
+        .round()
+        .clamp(min, h - min);
+    let y = area.top() + height;
+    let (upper, lower) = area.split_top_bottom_at_y(y);
+    group(
+        &mut pane(ui, upper, "unstaged"),
+        session,
+        status,
+        Unstaged,
+        &files[0],
+    );
+    group(
+        &mut pane(ui, lower, "staged"),
+        session,
+        status,
+        Staged,
+        &files[1],
+    );
+    let grip = Rect::from_center_size(pos2(area.center().x, y), vec2(area.width(), 7.));
+    let hit = ui
+        .interact(grip, ui.id().with("divider"), Sense::click_and_drag())
+        .on_hover_cursor(CursorIcon::ResizeVertical);
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Slider, true, "Height of unstaged files"));
+    if hit.double_clicked() {
+        session.changes.split = None;
+    } else if hit.dragged()
+        && let Some(p) = hit.interact_pointer_pos()
+    {
+        session.changes.split = Some(((p.y - area.top()) / h).clamp(0., 1.));
+    } else if hit.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                hit.id,
+                EventFilter {
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            )
+        });
+        let dy = ui.input_mut(|i| {
+            i.consume_key(Modifiers::NONE, Key::ArrowDown) as i32
+                - i.consume_key(Modifiers::NONE, Key::ArrowUp) as i32
+        });
+        if dy != 0 {
+            session.changes.split = Some(((height + dy as f32 * 8.) / h).clamp(0., 1.));
+        }
+    }
+    let hot = hit.hovered() || hit.dragged() || hit.has_focus();
+    ui.painter()
+        .hline(area.x_range(), y, if hot { (2., TEAL) } else { (1., LINE) });
+    session.changes.reveal_file = false;
+}
+
+pub(super) fn show(ui: &mut Ui, session: &mut Session) {
+    let Some(status) = session.changes.snapshot.clone() else {
+        if let Some(reason) = &session.changes.error {
+            ui.colored_label(AMBER, reason);
+        } else {
+            ui.spinner();
+        }
+        return;
+    };
+    let r = ui.max_rect();
+    if r.height() < 390. && r.width() >= 538. {
+        let x = r.left() + (r.width() * 0.49).max(267.);
+        let (left, right) = r.split_left_right_at_x(x);
+        groups(&mut pane(ui, left, "files"), session, &status);
+        ui.painter().vline(x, r.y_range(), (1., LINE));
+        composer::show(&mut pane(ui, right, "commit"), session, status);
+    } else if r.height() < 345. {
+        ScrollArea::vertical()
+            .id_salt("short panel")
+            .auto_shrink(false)
+            .show(ui, |ui| {
+                let (_, list) = ui.allocate_space(vec2(ui.available_width(), 245.));
+                groups(&mut pane(ui, list, "files"), session, &status);
+                let (_, commit) = ui.allocate_space(vec2(
+                    ui.available_width(),
+                    composer::height(ui, session, &status),
+                ));
+                composer::show(&mut pane(ui, commit, "commit"), session, status);
+            });
+    } else {
+        let commit = composer::height(ui, session, &status).min(r.height() - 190.);
+        let (list, bottom) = r.split_top_bottom_at_y(r.bottom() - commit);
+        groups(&mut pane(ui, list, "files"), session, &status);
+        ui.painter().hline(r.x_range(), bottom.top(), (1., LINE));
+        composer::show(&mut pane(ui, bottom, "commit"), session, status);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_actions_fit_one_line_in_compact_rows() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut buttons = vec![];
+        let output = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                buttons.clear();
+                for label in ["Stage", "Unstage", "Resolve"] {
+                    let (_, row) = ui.allocate_space(vec2(252., 32.));
+                    let button = file_button(ui, row, label);
+                    buttons.push((label, outlined(ui, button, label, TEAL).rect));
+                }
+            });
+        });
+        for (label, button) in buttons {
+            let text = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == label => Some(t),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(text.galley.rows.len(), 1);
+            let actual = text.galley.rect.translate(text.pos.to_vec2());
+            assert!(
+                button.shrink(2.).contains_rect(actual),
+                "{label} {actual:?} outside {button:?}"
+            );
+        }
+    }
+}

@@ -137,7 +137,7 @@ pub fn draw(p: &Painter, session: &Session, range: Range<usize>, origin: Pos2, v
         if row.parents.len() > 1 {
             p.circle_stroke(center, 4.1, (2.0, ink));
         } else {
-            p.circle_filled(center, 4.4, ink);
+            p.circle_filled(center, 3.8, ink);
         }
     }
 }

@@ -1,5 +1,9 @@
 use eframe::egui::*;
 
+pub const INK: Color32 = Color32::from_rgb(242, 245, 250);
+pub const RAIL: Color32 = Color32::from_rgb(21, 24, 30);
+pub const MENU: Color32 = Color32::from_rgb(36, 42, 52);
+pub const INPUT: Color32 = Color32::from_rgb(22, 27, 35);
 pub const CANVAS: Color32 = Color32::from_rgb(23, 26, 33);
 pub const PANEL: Color32 = Color32::from_rgb(28, 32, 40);
 pub const TOOLBAR: Color32 = Color32::from_rgb(32, 37, 46);
@@ -42,7 +46,23 @@ pub fn setup(ctx: &Context) {
         s.visuals.widgets.noninteractive.bg_stroke.color = LINE;
         s.visuals.widgets.noninteractive.fg_stroke.color = TEXT;
         s.visuals.widgets.inactive.fg_stroke.color = TEXT;
-        s.visuals.widgets.inactive.weak_bg_fill = LINE;
+        s.visuals.extreme_bg_color = INPUT;
+        s.visuals.window_stroke = Stroke::new(1.0_f32, LINE);
+        s.visuals.window_corner_radius = 7.into();
+        s.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+        s.visuals.widgets.inactive.bg_fill = INPUT;
+        s.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(59, 70, 85));
+        s.visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, MUTED);
+        s.visuals.widgets.hovered.fg_stroke.color = INK;
+        s.visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, TEAL);
+        s.visuals.widgets.active.weak_bg_fill = SELECTED;
+        s.visuals.widgets.active.fg_stroke.color = TEAL;
+        s.visuals.widgets.open.weak_bg_fill = MENU;
+        s.visuals.widgets.open.fg_stroke.color = INK;
+        s.spacing.scroll.bar_width = 7.;
+        s.spacing.scroll.floating_width = 3.;
+        s.spacing.menu_margin = 6.into();
+        s.spacing.interact_size.y = 25.;
         s.visuals.widgets.hovered.weak_bg_fill = SELECTED;
         s.visuals.selection.bg_fill = SELECTED;
         s.visuals.selection.stroke = Stroke::new(1.0_f32, TEAL);
@@ -50,26 +70,95 @@ pub fn setup(ctx: &Context) {
         s.spacing.button_padding = vec2(10.0, 5.0);
         s.spacing.item_spacing = vec2(8.0, 6.0);
         s.text_styles
-            .insert(TextStyle::Body, FontId::proportional(15.0));
+            .insert(TextStyle::Body, FontId::proportional(14.0));
         s.text_styles
-            .insert(TextStyle::Button, FontId::proportional(15.0));
+            .insert(TextStyle::Button, FontId::proportional(14.0));
     });
 
+    let mut fonts = FontDefinitions::default();
+    let semibold = FontFamily::Name("Semibold".into());
+    fonts.families.insert(
+        semibold.clone(),
+        fonts.families[&FontFamily::Proportional].clone(),
+    );
     #[cfg(windows)]
-    if let Some(dir) = std::env::var_os("WINDIR")
-        && let Ok(font) = std::fs::read(std::path::Path::new(&dir).join("Fonts/segoeui.ttf"))
-    {
-        let mut fonts = FontDefinitions::default();
-        fonts
-            .font_data
-            .insert("Segoe UI".into(), FontData::from_owned(font).into());
-        fonts
-            .families
-            .get_mut(&FontFamily::Proportional)
-            .unwrap()
-            .insert(0, "Segoe UI".into());
-        ctx.set_fonts(fonts);
+    if let Some(dir) = std::env::var_os("WINDIR") {
+        let path = std::path::Path::new(&dir).join("Fonts");
+        for (file, family) in [
+            ("segoeui.ttf", FontFamily::Proportional),
+            ("seguisb.ttf", semibold.clone()),
+            ("consola.ttf", FontFamily::Monospace),
+        ] {
+            if let Ok(font) = std::fs::read(path.join(file)) {
+                fonts
+                    .font_data
+                    .insert(file.into(), FontData::from_owned(font).into());
+                fonts
+                    .families
+                    .get_mut(&family)
+                    .unwrap()
+                    .insert(0, file.into());
+            }
+        }
+        if let Ok(font) = std::fs::read(path.join("seguisym.ttf")) {
+            fonts
+                .font_data
+                .insert("Symbols".into(), FontData::from_owned(font).into());
+            for family in fonts.families.values_mut() {
+                family.push("Symbols".into());
+            }
+        }
     }
+    ctx.set_fonts(fonts);
+}
+
+pub fn bold(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name("Semibold".into()))
+}
+
+pub fn portrait(p: &Painter, center: Pos2, diameter: f32, author: &str) {
+    // The sample project's portraits live in the prototype. Other authors
+    // use a stable monogram without making requests to avatar services.
+    let face = match author {
+        "Maya Chen" => Some("lx-portrait-0"),
+        "Leo Rossi" => Some("lx-portrait-1"),
+        "Nia Brooks" => Some("lx-portrait-2"),
+        "Sam Rivera" => Some("lx-portrait-3"),
+        _ => None,
+    };
+    if let Some(name) = face {
+        crate::icons::draw(p, name, center, diameter, Color32::WHITE);
+        return;
+    }
+    let colors = [
+        Color32::from_rgb(66, 79, 108),
+        Color32::from_rgb(39, 92, 99),
+        Color32::from_rgb(105, 74, 96),
+        Color32::from_rgb(89, 80, 130),
+    ];
+    let index = author.bytes().fold(0u8, |n, c| n.wrapping_add(c));
+    let initials: String = author
+        .split_whitespace()
+        .filter_map(|s| s.chars().next())
+        .take(2)
+        .collect::<String>()
+        .to_uppercase();
+    p.circle_filled(
+        center,
+        diameter * 0.5,
+        colors[index as usize % colors.len()],
+    );
+    p.text(
+        center,
+        Align2::CENTER_CENTER,
+        initials,
+        bold(diameter * 0.49),
+        INK,
+    );
+}
+
+pub fn avatar(ui: &Ui, center: Pos2, diameter: f32, author: &str) {
+    portrait(ui.painter(), center, diameter, author);
 }
 
 pub fn cup() -> IconData {
@@ -83,7 +172,7 @@ pub fn cup() -> IconData {
 
 pub fn primary(ui: &mut Ui, title: &str) -> Response {
     ui.add(
-        Button::new(RichText::new(title).color(CANVAS).strong())
+        Button::new(RichText::new(title).color(CANVAS).font(bold(14.)))
             .fill(TEAL)
             .corner_radius(5)
             .min_size(vec2(0.0, 32.0)),
@@ -97,7 +186,7 @@ pub fn checkmark(p: &Painter, center: Pos2) {
             center + vec2(-1.5, 3.5),
             center + vec2(5.5, -4.0),
         ],
-        Stroke::new(1.8_f32, GREEN),
+        Stroke::new(1.8_f32, TEAL),
     ));
 }
 

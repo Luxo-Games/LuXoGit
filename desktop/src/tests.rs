@@ -162,6 +162,7 @@ fn wheel_moves_visible_rows_in_the_receiving_frame_only_over_the_graph() {
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path());
     let ctx = Context::default();
+    setup(&ctx);
     let mut tab = Session::open(dir.path().into()).unwrap();
     let row = tab.row_id(8);
     let mut settings = Settings::default();
@@ -255,7 +256,7 @@ impl BranchUi {
             clone: Default::default(),
             logo: ctx.load_texture(
                 "cup",
-                ColorImage::filled([1, 1], TEAL),
+                ColorImage::from_rgba_unmultiplied([128, 128], &cup().rgba),
                 TextureOptions::LINEAR,
             ),
             tabs: vec![Session::open(dir.path().into()).unwrap()],
@@ -360,6 +361,35 @@ impl BranchUi {
         }
     }
 
+    fn wait_for_branch(&mut self, branch: &str) {
+        let start = Instant::now();
+        let name = format!("refs/heads/{branch}");
+        loop {
+            self.frame(vec![]);
+            if self.app.tabs[self.app.active].repo.branch.as_ref() == Some(&name) {
+                self.wait(branch);
+                return;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(15),
+                "Did not switch to {branch}"
+            );
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    }
+
+    fn icon(&mut self, name: &str) -> Pos2 {
+        self.frame(vec![]);
+        self.ctx
+            .data(|d| d.get_temp(icons::test_id(name)))
+            .unwrap_or_else(|| panic!("Missing icon {name}"))
+    }
+
+    fn click_icon(&mut self, name: &str) {
+        let pos = self.icon(name);
+        self.click_at(pos);
+    }
+
     fn click(&mut self, text: &str) {
         let pos = self.wait(text);
         self.pointer(pos, true);
@@ -389,13 +419,13 @@ fn changes_panel_stages_one_line_and_keeps_unstaged_work_on_commit() {
     }
     std::fs::write(path.join("toolbar.toml"), "Print\nShare\nExport\n").unwrap();
     ui.app.tabs[0] = Session::open(path.clone()).unwrap();
-    ui.click("Working Changes     1 file · 0 staged");
+    ui.click("1 file · 0 staged");
     ui.click("toolbar.toml");
     ui.click("+Share");
-    ui.wait("Partial  toolbar.toml");
+    ui.wait("Partial");
     ui.wait("+Export");
     ui.key(Key::Escape, Modifiers::NONE);
-    ui.wait("Working Changes     1 file · 1 staged");
+    ui.wait("1 file · 1 staged");
     ui.click("Summary");
     ui.frame(vec![Event::Text("Add Share".into())]);
     ui.click("Commit");
@@ -418,7 +448,7 @@ fn changes_panel_stages_one_line_and_keeps_unstaged_work_on_commit() {
         std::fs::read_to_string(path.join("toolbar.toml")).unwrap(),
         "Print\nShare\nExport\n"
     );
-    ui.wait("Working Changes     1 file · 0 staged");
+    ui.wait("1 file · 0 staged");
 }
 
 #[test]
@@ -567,10 +597,10 @@ fn sidebar_cancel_keyboard_and_narrow_toolbar() {
     ui.key(Key::Escape, Modifiers::NONE);
     ui.size = vec2(760.0, 480.0);
     ui.frame(vec![]);
-    ui.click("Branches");
+    ui.click_icon("Branches");
     ui.click("Merge feature/share into main…");
     ui.wait("toolbar.toml");
-    for title in ["Open repository…", "Close", "Conflicts (1)", "toolbar.toml"] {
+    for title in ["Close", "Conflicts (1)", "toolbar.toml"] {
         let pos = ui.wait(title);
         assert!(pos.x < ui.size.x && pos.y < ui.size.y, "{title} at {pos:?}");
     }
@@ -769,7 +799,7 @@ fn graph_and_sidebar_double_click_switch_once_and_update_the_worktree() {
     ui.click_at(source);
     ui.wait_for_operation();
     assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
-    ui.wait("On feature/share");
+    ui.wait_for_branch("feature/share");
     let file = ui._dir.path().join("toolbar.toml");
     assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "Share");
     assert_eq!(
@@ -781,7 +811,7 @@ fn graph_and_sidebar_double_click_switch_once_and_update_the_worktree() {
     ui.click_at(target);
     ui.wait_for_operation();
     assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
-    ui.wait("On main");
+    ui.wait_for_branch("main");
     assert_eq!(std::fs::read_to_string(file).unwrap().trim(), "Print");
     let log = git(ui._dir.path())
         .args(["reflog", "--format=%gs", "HEAD"])
@@ -885,7 +915,7 @@ fn keyboard_checkout_switches_the_focused_branch() {
     }
     ui.key(Key::Enter, Modifiers::NONE);
     ui.wait_for_operation();
-    ui.wait("On feature/share");
+    ui.wait_for_branch("feature/share");
 }
 
 impl BranchUi {
@@ -949,10 +979,10 @@ fn commit_menu_keeps_selection_until_confirm_and_can_rescue_detached_head() {
     ui.size = vec2(760.0, 480.0);
     ui.frame(vec![]);
     ui.wait(&format!("Detached HEAD · {}", &share[..8]));
-    for label in ["Create branch here", "Open repository…"] {
-        assert!(ui.wait(label).x < ui.size.x);
+    for action in ["Create branch here", "Plus"] {
+        assert!(ui.icon(action).x < ui.size.x);
     }
-    ui.click("Create branch here");
+    ui.click_icon("Create branch here");
     ui.wait("Local branch name");
     ui.frame(vec![Event::Text("main".into())]);
     ui.wait("A local branch already has this name.");
@@ -960,17 +990,18 @@ fn commit_menu_keeps_selection_until_confirm_and_can_rescue_detached_head() {
     assert!(ui.app.operation.is_none());
     ui.key(Key::Escape, Modifiers::NONE);
     ui.frame(vec![]);
-    ui.click("Create branch here");
+    ui.click_icon("Create branch here");
     ui.wait("Local branch name");
     ui.frame(vec![Event::Text("saved/share".into())]);
     ui.click("Create and switch");
     ui.wait_for_operation();
-    ui.wait("On saved/share");
+    ui.wait_for_branch("saved/share");
     assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&share));
+    assert!(ui.app.tabs[0].repo.branch.is_some());
     assert!(
-        !ui.labels
+        ui.labels
             .iter()
-            .any(|(label, _)| label == "Create branch here")
+            .any(|(label, p)| label == "saved/share" && p.y < 80.)
     );
 }
 
@@ -991,7 +1022,7 @@ fn commit_menu_lists_every_local_tip_and_checks_out_the_chosen_name() {
     ui.wait("Checkout feature/share");
     ui.click("Checkout alias");
     ui.wait_for_operation();
-    ui.wait("On alias");
+    ui.wait_for_branch("alias");
     assert_eq!(
         ui.app.tabs[0].repo.branch.as_deref(),
         Some("refs/heads/alias")
@@ -1022,7 +1053,7 @@ fn commit_keyboard_menu_can_compare_copy_and_create_at_a_non_tip() {
     ui.frame(vec![Event::Text("feature/root".into())]);
     ui.key(Key::Enter, Modifiers::NONE);
     ui.wait_for_operation();
-    ui.wait("On feature/root");
+    ui.wait_for_branch("feature/root");
     assert_eq!(ui.app.tabs[0].repo.head, Some(root));
 }
 
@@ -1043,7 +1074,7 @@ fn detached_marker_keeps_the_branch_at_its_tip_clickable_in_a_narrow_graph() {
     ui.click_at(pill);
     ui.click_at(pill);
     ui.wait_for_operation();
-    ui.wait("On main");
+    ui.wait_for_branch("main");
     assert_eq!(ui.app.tabs[0].repo.head, Some(tip));
 }
 
@@ -1210,6 +1241,8 @@ fn forward_preview_cancels_without_moving_the_target() {
         Some(before)
     );
 }
+#[path = "accounts/tests.rs"]
+mod account_forms;
 mod tracking;
 mod viewer;
 mod workflows;

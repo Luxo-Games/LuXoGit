@@ -3,6 +3,7 @@ use crate::{
     git::{git, run},
 };
 use std::{
+    collections::HashMap,
     io::{Error, Read, Result},
     path::PathBuf,
     process::{Command, Stdio},
@@ -102,6 +103,41 @@ impl Diff {
             });
         }
         Ok(changes)
+    }
+
+    /// One count pass for the entire comparison. Keep this independent of
+    /// the quick path list so a large patch cannot delay tree navigation.
+    /// Binary files have no text counts. Renames use the destination path.
+    pub fn line_counts(&self, repo: &Repository) -> Result<HashMap<PathBuf, Option<[usize; 2]>>> {
+        let bytes = run(&mut self.comparison(repo, &["--numstat", "-z"]))?;
+        let mut fields = bytes.split(|&b| b == 0);
+        let mut counts = HashMap::new();
+        let bad = || Error::other("Incomplete Git line counts.");
+        while let Some(record) = fields.next().filter(|s| !s.is_empty()) {
+            let mut chunks = record.splitn(3, |&b| b == b'\t');
+            let a = chunks.next().ok_or_else(bad)?;
+            let d = chunks.next().ok_or_else(bad)?;
+            let mut raw = chunks.next().ok_or_else(bad)?;
+            if raw.is_empty() {
+                // -z gives a rename as an empty path followed by two
+                // separate NUL-delimited names. Either can contain a tab.
+                fields.next().filter(|p| !p.is_empty()).ok_or_else(bad)?;
+                raw = fields.next().filter(|p| !p.is_empty()).ok_or_else(bad)?;
+            }
+            let entry = counts.entry(path(raw)?).or_insert(Some([0usize; 2]));
+            if (a, d) == (b"-", b"-") {
+                *entry = None;
+            } else if let Some(totals) = entry {
+                for (total, raw) in totals.iter_mut().zip([a, d]) {
+                    let n = std::str::from_utf8(raw)
+                        .map_err(|_| bad())?
+                        .parse()
+                        .map_err(|_| bad())?;
+                    *total = total.checked_add(n).ok_or_else(bad)?;
+                }
+            }
+        }
+        Ok(counts)
     }
 
     pub fn patch(&self, repo: &Repository, file: &Change) -> Result<String> {

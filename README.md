@@ -14,9 +14,9 @@ On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the
 
 ## Open or clone a checkout
 
-- Choose **Open repository**, press **Ctrl+O** or drop a folder. Each worktree has one tab. Drag a tab to reorder it. With a tab focused, use **Left/Right** to switch, **Shift+Left/Right** to reorder and **Delete** to close. Reopening its path in the same launch restores the session. Save file edits before closing a tab.
-- Choose **+ → Clone repository** and enter an HTTPS or SSH address or an absolute local path. Check the destination before starting. The parent must exist and the new folder must be free. **+ → Cloning** sets a default parent for future clones.
-- **+ → Hosting accounts** records expected usernames for GitHub, GitLab.com and self-hosted GitLab instances. Choose **Browse accounts** during cloning to add a project by its full namespace. **Load projects** uses an existing matching login in `gh` or `glab`. For an installation under a URL prefix, enter the namespace manually.
+- Choose **+ → Open repository**, press **Ctrl+O** or drop a folder. Each worktree has one tab. Drag a tab to reorder it. With a tab focused, use **Left/Right** to switch, **Shift+Left/Right** to reorder and **Delete** to close. Reopening its path in the same launch restores the session. Save file edits before closing a tab.
+- Choose **+ → Clone repository** and enter an HTTPS or SSH address or an absolute local path. Check the destination before starting. The parent must exist and the new folder must be free. **Settings → Cloning** sets a default parent for future clones.
+- **Settings → Accounts** records expected usernames for GitHub, GitLab.com and self-hosted GitLab instances. Choose the hosting service during cloning to add a project by its full namespace. **Load projects** uses an existing matching login in `gh` or `glab`. For an installation under a URL prefix, enter the namespace manually.
 - Choose **More → Repository account** to associate an expected login with this checkout. Git uses the computer’s configured credentials or SSH key. Check the destination before publishing. The profile does not sign you in, verify the Git credential or set the commit author. Keep passwords and tokens out of these fields.
 
 ## Browse history
@@ -24,7 +24,7 @@ On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the
 - Use **Find** or **Ctrl+F** to search subjects, branches, authors and commit IDs. Choose **All branches** in the graph header to limit the walk to a local branch or restore the full graph. Changing the history scope leaves the checkout in place.
 - Click a branch or tag to find its tip. During a long jump, choose **Cancel jump**, press **Esc** or select another commit to stop the jump. The green checkmark stays on the checked-out branch. Click the branch in the toolbar to return to HEAD.
 - Click a row, or use **Up**, **Down** and **Enter** to inspect a commit. **Esc** closes the inspector.
-- Choose a parent to compare a merge against it. Select a changed file to see the patch. Switch between **Tree** and **List** without losing the comparison.
+- Choose a parent to compare a merge against it. The inspector previews the first file. Select another path to see its patch, or expand the file list to compare addition and deletion counts. Use the **Tree** and **List** icons to switch views without losing the comparison.
 - Use **F5** to refresh after changing the checkout elsewhere.
 
 Browsing reads local branches, remote-tracking refs, tags and HEAD without fetching. Patch previews and the whole-file viewer have a 512 KiB limit.
@@ -43,8 +43,8 @@ Browsing reads local branches, remote-tracking refs, tags and HEAD without fetch
 
 ## Switch local branches
 
-- **Double-click a local branch label** in the graph or sidebar to switch the working tree to that branch. You can also focus the label, press **Shift+F10** and choose **Checkout** followed by the branch name. After Git confirms the switch, the toolbar, sidebar, graph and status bar show the checked-out branch.
-- A single click inspects the tip. Starting a drag cancels a pending double-click. Drops only offer previews. Double-click a remote-tracking ref to choose an existing tracking branch or create a local one.
+- **Double-click a local branch label** in the graph or sidebar to switch the working tree to that branch. You can also focus the label, press **Shift+F10** and choose **Checkout** followed by the branch name. After Git confirms the switch, the toolbar, sidebar and graph show the checked-out branch.
+- A single click inspects the tip. Starting a drag cancels a pending double-click. Drops only offer previews. Expand a remote under **Remotes** and double-click its branch to choose an existing tracking branch or create a local one.
 - LuXoGit uses `git switch` without forcing, stashing or updating submodules. Git can carry unrelated edits across a switch. Overlapping changes, ignored files that would be overwritten, active operations, moved tips and branches held by other worktrees can block checkout.
 - If another worktree already has that branch checked out, LuXoGit shows its folder. Choose **Open in new tab** or **Switch to tab** if it’s already open. **Dismiss** leaves you in the current worktree. Opening the other worktree leaves both branches and their edits in place.
 - For checkouts that need a content filter or checkout-related hook, review the configuration and switch with Git outside LuXoGit. Press **F5** to refresh afterward.

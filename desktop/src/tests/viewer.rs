@@ -43,7 +43,7 @@ fn history_viewer_switches_to_the_current_copy_and_preserves_a_tab_draft() {
     let disk = fs::read_to_string(first.join("toolbar.toml")).unwrap();
     assert!(disk.contains("Print") && disk.contains("Draft"));
     assert!(!disk.contains("Share"));
-    ui.wait("Working Changes     1 file · 0 staged");
+    ui.wait("1 file · 0 staged");
 }
 
 #[test]
@@ -61,22 +61,22 @@ fn changes_viewer_keeps_the_staged_snapshot_and_commit_message() {
     );
     fs::write(&toolbar, "Print\nShare\nExport\n").unwrap();
     ui.app.tabs[0] = Session::open(root.clone()).unwrap();
-    ui.click("Working Changes     1 file · 1 staged");
+    ui.click("1 file · 1 staged");
     ui.click("Summary");
     ui.frame(vec![Event::Text("Commit Share".into())]);
     let row = |ui: &mut BranchUi, index| {
-        ui.wait("Partial  toolbar.toml");
+        ui.wait("Partial");
         let p = ui
             .labels
             .iter()
-            .filter(|(s, _)| s == "Partial  toolbar.toml")
+            .filter(|(s, _)| s == "toolbar.toml")
             .nth(index)
             .unwrap()
             .1;
         ui.click_at(p);
         ui.click_at(p);
     };
-    row(&mut ui, 1);
+    row(&mut ui, 0);
     ui.wait("Working copy · main");
     ui.click("Print\nShare\nExport\n");
     ui.key(Key::End, Modifiers::COMMAND);
@@ -91,7 +91,7 @@ fn changes_viewer_keeps_the_staged_snapshot_and_commit_message() {
         std::thread::sleep(std::time::Duration::from_millis(8));
     }
     ui.wait("Commit Share");
-    row(&mut ui, 0);
+    row(&mut ui, 1);
     ui.wait("Staged · read-only");
     ui.wait("Print\nShare\n");
     ui.click("Edit working copy");

@@ -13,8 +13,10 @@ pub enum Dock {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum Column {
+pub(crate) enum Column {
     Status,
+    Added,
+    Removed,
     #[default]
     #[serde(other)]
     Path,
@@ -23,8 +25,8 @@ enum Column {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FileOrder {
-    column: Column,
-    descending: bool,
+    pub(crate) column: Column,
+    pub(crate) descending: bool,
 }
 
 impl FileOrder {
@@ -35,7 +37,7 @@ impl FileOrder {
     ) -> std::cmp::Ordering {
         let paths = a.0.as_os_str().cmp(b.0.as_os_str());
         let order = match self.column {
-            Column::Path => paths,
+            Column::Path | Column::Added | Column::Removed => paths,
             Column::Status => a.1.cmp(&b.1),
         };
         // Status groups keep full path order in either direction.
@@ -104,12 +106,12 @@ impl Default for Preferences {
         Self {
             dock: Dock::Beside,
             sidebar: true,
-            sidebar_width: 206.0,
-            beside_width: 410.0,
+            sidebar_width: 0.0,
+            beside_width: 0.0,
             below_height: 310.0,
             files_height: 192.0,
             files_width: 330.0,
-            expanded_width: 365.0,
+            expanded_width: 440.0,
             tree: true,
             file_order: FileOrder::default(),
         }
@@ -129,6 +131,7 @@ pub struct Workspace {
     pub prefs: Preferences,
     pub view: View,
     pub focus_graph: bool,
+    pub open_settings: bool,
     // Preserve the last focused workspace control while Layout owns focus.
     focused: Option<Id>,
     pub restore_focus: bool,
@@ -219,13 +222,26 @@ pub fn split(
     let axis = usize::from(!horizontal);
     let sign = if far { -1.0 } else { 1.0 };
     let origin = if far { rect.max[axis] } else { rect.min[axis] };
-    const HALF: f32 = 5.0;
+    const HALF: f32 = 0.5;
+    let preferred = |width: f32| {
+        if width > 0.0 {
+            width
+        } else {
+            match side {
+                Side::Left => (rect.width() * 0.14).round().clamp(154., 208.),
+                Side::Right => (ui.ctx().content_rect().width() * 0.24)
+                    .round()
+                    .clamp(266., 400.),
+                _ => min,
+            }
+        }
+    };
     let max = (rect.size()[axis] - keep - HALF * 2.0).max(0.0);
     let range = |value: f32| value.clamp(min.min(max), max);
-    let line = origin + sign * (range(*size) + HALF);
+    let line = origin + sign * (range(preferred(*size)) + HALF);
     let mut grip = rect;
-    grip.min[axis] = line - HALF;
-    grip.max[axis] = line + HALF;
+    grip.min[axis] = line - 4.;
+    grip.max[axis] = line + 4.;
     let id = ui.id().with(name);
     let hit = ui
         .interact(grip, id, Sense::click_and_drag())
@@ -260,10 +276,10 @@ pub fn split(
             i.consume_key(Modifiers::NONE, inc) as i32 - i.consume_key(Modifiers::NONE, dec) as i32
         });
         if delta != 0 {
-            *size = range(range(*size) + sign * delta as f32 * 8.0);
+            *size = range(range(preferred(*size)) + sign * delta as f32 * 8.0);
         }
     }
-    let line = origin + sign * (range(*size) + HALF);
+    let line = origin + sign * (range(preferred(*size)) + HALF);
     let mut first = rect;
     let mut second = rect;
     first.max[axis] = line - HALF;
@@ -274,26 +290,10 @@ pub fn split(
         LINE
     };
     if horizontal {
-        ui.painter().vline(line, rect.y_range(), (1.5, ink));
+        ui.painter().vline(line, rect.y_range(), (1.0, ink));
     } else {
-        ui.painter().hline(rect.x_range(), line, (1.5, ink));
+        ui.painter().hline(rect.x_range(), line, (1.0, ink));
     }
-    let mut center = rect.center();
-    center[axis] = line;
-    let handle = if horizontal {
-        vec2(3.0, 30.0)
-    } else {
-        vec2(30.0, 3.0)
-    };
-    ui.painter().rect_filled(
-        Rect::from_center_size(center, handle),
-        2,
-        if ink == LINE {
-            MUTED.gamma_multiply(0.45)
-        } else {
-            TEAL
-        },
-    );
     (first, second)
 }
 
@@ -361,21 +361,19 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                 keep,
             );
             area = rest;
-            ui.painter().rect_filled(left, 0, PANEL);
+            ui.painter().rect_filled(left, 0, RAIL);
             history::sidebar(&mut pane(ui, left.shrink(9.0), "sidebar"), session);
         } else {
             let rail = area.split_left_right_at_x(area.left() + 38.0).0;
             area.min.x = rail.right();
-            ui.painter().rect_filled(rail, 0, PANEL);
+            ui.painter().rect_filled(rail, 0, RAIL);
             let mut strip = pane(ui, rail.shrink(4.0), "rail");
-            strip
-                .menu_button("☰", |ui| {
-                    ui.set_width(235.0);
-                    ui.set_max_height(420.0);
-                    history::sidebar(ui, session);
-                })
-                .response
-                .on_hover_text("Repository sidebar");
+            let toggle = crate::icons::button(&mut strip, "List", "Repository sidebar", false);
+            Popup::menu(&toggle).show(|ui| {
+                ui.set_width(235.0);
+                ui.set_max_height(420.0);
+                history::sidebar(ui, session);
+            });
         }
     }
 
@@ -394,7 +392,7 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                 area,
                 Side::Right,
                 &mut prefs.beside_width,
-                330.0,
+                260.0,
                 410.0,
             );
             (Some(a), Some(b))
@@ -416,7 +414,7 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
         && let Some(details) = &mut session.inspector
     {
         ui.painter().rect_filled(rect, 0, PANEL);
-        let mut panel = pane(ui, rect.shrink(10.0), "inspector");
+        let mut panel = pane(ui, rect, "inspector");
         let view = session.workspace.view;
         let action = details.show(
             &mut panel,
@@ -424,6 +422,7 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
             placement == Placement::Beside,
             view,
         );
+        let jump = details.take_actions(ui.ctx(), &mut session.branches);
         if let Some(next) = action {
             if next == View::History {
                 session.hide_details();
@@ -432,6 +431,9 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                 session.workspace.restore_focus = true;
             }
             ui.ctx().request_repaint();
+        }
+        if let Some(id) = jump {
+            session.seek(ui.ctx(), id, true);
         }
     }
     if let Some(rect) = graph {

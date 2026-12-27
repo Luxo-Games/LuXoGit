@@ -15,6 +15,7 @@ mod find;
 #[cfg(feature = "g4")]
 mod g4;
 mod history;
+mod icons;
 mod inspector;
 mod lanes;
 mod operation;
@@ -216,12 +217,31 @@ impl App {
 
     fn toolbar(&mut self, ui: &mut Ui) {
         let session = &mut self.tabs[self.active];
-        let mut pick = false;
         let mut refresh = false;
-        let compact = ui.available_width() < 1240.0 || session.repo.branch.is_none();
-        ui.horizontal(|ui| {
-            ui.set_height(48.0);
-            ui.add_space(8.0);
+        let width = ui.available_width();
+        let compact = width < 960.;
+        let tools_width = if compact {
+            329.
+        } else if width >= 1440. {
+            655.
+        } else {
+            571.
+        };
+        let right_width = if compact { 124. } else { 182. };
+        let center = ((width - tools_width) * 0.5)
+            .min(width - tools_width - right_width)
+            .max(108.);
+        let (bar, _) = ui.allocate_exact_size(vec2(width, 44.), Sense::hover());
+        ui.painter()
+            .hline(bar.x_range(), bar.bottom() - 0.5, (1., LINE));
+        let group = |ui: &mut Ui, start: f32, end: f32, dir: Layout| {
+            let rect = Rect::from_x_y_ranges(bar.left() + start..=bar.left() + end, bar.y_range());
+            let mut child = ui.new_child(UiBuilder::new().max_rect(rect).layout(dir));
+            child.spacing_mut().item_spacing.x = 3.;
+            child
+        };
+        {
+            let ui = &mut group(ui, 10., center - 4., Layout::left_to_right(Align::Center));
             let branch = session
                 .repo
                 .branch
@@ -233,32 +253,28 @@ impl App {
                 });
             let head = session.repo.head.clone();
             let detached = session.repo.branch.is_none() && head.is_some();
-            if session.repo.branch.is_some() {
-                let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-                checkmark(ui.painter(), rect.center());
-            }
-            let head_button = ui
-                .scope(|ui| {
-                    ui.set_max_width(if detached {
-                        224.0
-                    } else {
-                        (ui.available_width() - if compact { 580.0 } else { 1100.0 })
-                            .clamp(64.0, 245.0)
-                    });
-                    ui.add_enabled(
-                        head.is_some(),
-                        Button::new(RichText::new(&branch).color(if detached {
-                            AMBER
-                        } else {
-                            GREEN
-                        }))
-                        .frame(false)
-                        .truncate()
-                        .min_size(vec2(0.0, 30.0)),
-                    )
-                    .on_hover_text(format!("{branch}\nGo to HEAD"))
-                })
-                .inner;
+            let font = FontId::proportional(14.);
+            let label_width = ui
+                .painter()
+                .layout_no_wrap(branch.clone(), font.clone(), TEXT)
+                .size()
+                .x;
+            let reserve = if detached { 94. } else { 62. };
+            let name_width = label_width.min((ui.available_width() - reserve).max(40.));
+            let (r, head_button) =
+                ui.allocate_exact_size(vec2(name_width + 37., 34.), Sense::click_and_drag());
+            let ink = icons::tool_bg(ui, &head_button, "Current branch");
+            icons::paint(ui, "Branch", r.left_center() + vec2(17., 0.), 22., ink);
+            text(
+                ui.painter(),
+                r.left() + 35.,
+                r.center().y,
+                name_width + 1.,
+                &branch,
+                font,
+                if detached { AMBER } else { ink },
+            );
+            let head_button = head_button.on_hover_text(format!("{branch}\nGo to HEAD"));
             if let Some(r) = session.repo.refs.first()
                 && Some(&r.name) == session.repo.branch.as_ref()
             {
@@ -272,8 +288,26 @@ impl App {
                     .branches
                     .reference(ui, &session.repo, r, &head_button, style);
             }
+            let (r, actions) = ui.allocate_exact_size(vec2(22., 32.), Sense::click());
+            let ink = icons::tool_bg(ui, &actions, "Branches");
+            icons::paint(ui, "Down", r.center() + vec2(-3., 3.), 13., ink);
+            if actions
+                .on_hover_text("Check out or compare branches · Shift+F10")
+                .clicked()
+            {
+                session
+                    .branches
+                    .picker(ui.ctx(), &session.repo, None, Some(head_button.id));
+            }
             if detached {
-                let create = ui.button("Create branch here");
+                let create = if ui.available_width() >= 139. {
+                    ui.button("Create branch here")
+                } else {
+                    let (rect, hit) = ui.allocate_exact_size(vec2(29., 32.), Sense::click());
+                    let ink = icons::tool_bg(ui, &hit, "Create branch here");
+                    icons::paint(ui, "Plus", rect.center(), 20., ink);
+                    hit.on_hover_text("Create branch here")
+                };
                 if create.clicked()
                     && let Some(id) = &head
                 {
@@ -286,103 +320,100 @@ impl App {
                 session.branches.review = None;
                 session.seek(ui.ctx(), id, false);
             }
-            let actions = ui
-                .add_enabled(session.repo.refs.len() > 1, Button::new("Branches"))
-                .on_hover_text(
-                    "Check out or compare branches, or preview a merge or rebase   Shift+F10",
-                )
-                .on_disabled_hover_text("Open a repository with at least two refs.");
-            if actions.clicked() {
-                session
-                    .branches
-                    .picker(ui.ctx(), &session.repo, None, Some(actions.id));
-            }
-            if !compact {
-                session.sync.toolbar(ui, &session.repo);
+        }
+        {
+            let ui = &mut group(
+                ui,
+                center,
+                width - right_width,
+                Layout::left_to_right(Align::Center),
+            );
+            session.sync.toolbar(ui, &session.repo, compact);
+            let (divider, _) = ui.allocate_exact_size(vec2(13., 21.), Sense::hover());
+            ui.painter().vline(
+                divider.center().x,
+                divider.y_range(),
+                (1., Color32::from_rgb(60, 67, 78)),
+            );
+            session.stash.toolbar(ui, &session.repo, compact);
+        }
+        {
+            let ui = &mut group(
+                ui,
+                width - right_width,
+                width - 9.,
+                Layout::right_to_left(Align::Center),
+            );
+            let more = icons::tool(ui, "More", "", false, true).on_hover_text("More actions");
+            Popup::menu(&more).show(|ui| {
+                ui.set_min_width(204.);
+                if ui.button("Branches").clicked() {
+                    session
+                        .branches
+                        .picker(ui.ctx(), &session.repo, None, Some(more.id));
+                    ui.close();
+                }
+                if ui.button("Working Changes").clicked() {
+                    session.branches.review = None;
+                    session.changes.open = true;
+                    ui.close();
+                }
                 ui.separator();
-                session.stash.toolbar(ui, &session.repo);
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(8.0);
-                pick = primary(ui, "Open repository…")
-                    .on_hover_text("Ctrl+O")
-                    .clicked();
-                ui.menu_button("More", |ui| {
-                    ui.set_min_width(186.0);
-                    let at = session
-                        .selected
-                        .and_then(|i| session.entries.get(i))
-                        .map(|e| &e.commit.id)
-                        .or(session.repo.head.as_ref());
-                    let create = ui.add_enabled(at.is_some(), Button::new("New branch…"));
-                    if create.clicked()
-                        && let Some(id) = at
-                    {
-                        session.branches.create_here(ui.ctx(), id, create.id);
-                        ui.close();
-                    }
-                    for (title, mode) in [
-                        ("Merge…", branches::Mode::Merge),
-                        ("Rebase…", branches::Mode::Rebase),
-                        ("Compare…", branches::Mode::Compare),
-                        ("Squash merge…", branches::Mode::Squash),
-                    ] {
-                        if ui
-                            .add_enabled(session.repo.refs.len() > 1, Button::new(title))
-                            .clicked()
-                        {
-                            session
-                                .branches
-                                .choose_action(ui.ctx(), &session.repo, mode);
-                            ui.close();
-                        }
-                    }
-                    ui.separator();
-                    if ui.button("Repository account…").clicked() {
-                        session.sync.request_account();
-                        ui.close();
-                    }
-                    if ui.button("Refresh   F5").clicked() {
-                        refresh = true;
-                        ui.close();
-                    }
-                });
-                ui.menu_button("Layout", |ui| {
-                    workspace::menu(ui, session);
-                    self.settings.layout_menu(ui);
-                });
-                find::button(ui, session);
-                if !compact
-                    && ui
-                        .selectable_label(session.changes.open, "Changes")
+                let at = session
+                    .selected
+                    .and_then(|i| session.entries.get(i))
+                    .map(|e| &e.commit.id)
+                    .or(session.repo.head.as_ref());
+                let create = ui.add_enabled(at.is_some(), Button::new("New branch…"));
+                if create.clicked()
+                    && let Some(id) = at
+                {
+                    session.branches.create_here(ui.ctx(), id, create.id);
+                    ui.close();
+                }
+                for (title, mode) in [
+                    ("Merge…", branches::Mode::Merge),
+                    ("Rebase…", branches::Mode::Rebase),
+                    ("Compare…", branches::Mode::Compare),
+                    ("Squash merge…", branches::Mode::Squash),
+                ] {
+                    if ui
+                        .add_enabled(session.repo.refs.len() > 1, Button::new(title))
                         .clicked()
-                {
-                    session.branches.review = None;
-                    session.changes.open = !session.changes.open;
+                    {
+                        session
+                            .branches
+                            .choose_action(ui.ctx(), &session.repo, mode);
+                        ui.close();
+                    }
                 }
-            });
-        });
-        if compact {
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
-                session.sync.toolbar(ui, &session.repo);
                 ui.separator();
-                session.stash.toolbar(ui, &session.repo);
-                if ui
-                    .selectable_label(session.changes.open, "Changes")
-                    .clicked()
-                {
-                    session.branches.review = None;
-                    session.changes.open = !session.changes.open;
+                if ui.button("Repository account…").clicked() {
+                    session.sync.request_account();
+                    ui.close();
+                }
+                if ui.button("Refresh   F5").clicked() {
+                    refresh = true;
+                    ui.close();
                 }
             });
+            let layout = icons::tool(
+                ui,
+                "Layout",
+                if compact { "" } else { "Layout" },
+                false,
+                true,
+            )
+            .on_hover_text("Layout");
+            Popup::menu(&layout).show(|ui| {
+                workspace::menu(ui, session);
+                self.settings.layout_menu(ui);
+            });
+            find::button(ui, session);
         }
         if refresh {
             let path = session.repo.root.clone();
             self.open(ui.ctx(), path);
-        }
-        if pick {
-            self.pick(ui.ctx());
         }
     }
 
@@ -690,65 +721,67 @@ impl Client for App {
             }
             return;
         };
-        TopBottomPanel::bottom("status")
-            .frame(
-                Frame::NONE
-                    .fill(PANEL)
-                    .inner_margin(Margin::symmetric(12, 4)),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    let count = session.entries.len();
-                    let plus = if session.more() { "+" } else { "" };
-                    ui.colored_label(
-                        MUTED,
-                        format!("{count}{plus} commit{}", if count == 1 { "" } else { "s" }),
-                    );
-                    if session.loading() {
-                        ui.spinner();
-                    }
-                    if session.seeking()
-                        && ui
-                            .small_button("Cancel jump")
-                            .on_hover_text("Esc")
-                            .clicked()
-                    {
-                        session.cancel_jump();
-                    }
-                    ui.separator();
-                    let branch = if let Some(op) = &self.operation {
-                        ui.spinner();
-                        op.label.clone()
-                    } else {
-                        session.repo.branch.as_deref().map_or_else(
-                            || {
-                                session.repo.head.as_deref().map_or_else(
-                                    || "No HEAD".to_owned(),
-                                    |id| format!("Detached HEAD · {}", &id[..8]),
-                                )
-                            },
-                            |branch| format!("On {}", branch.trim_start_matches("refs/heads/")),
-                        )
-                    };
-                    ui.scope(|ui| {
-                        ui.set_max_width(ui.available_width().min(300.0));
-                        let ink = if session.repo.branch.is_none() && self.operation.is_none() {
-                            AMBER
+        if session.loading() || session.seeking() || self.operation.is_some() {
+            TopBottomPanel::bottom("status")
+                .frame(
+                    Frame::NONE
+                        .fill(PANEL)
+                        .inner_margin(Margin::symmetric(12, 4)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        let count = session.entries.len();
+                        let plus = if session.more() { "+" } else { "" };
+                        ui.colored_label(
+                            MUTED,
+                            format!("{count}{plus} commit{}", if count == 1 { "" } else { "s" }),
+                        );
+                        if session.loading() {
+                            ui.spinner();
+                        }
+                        if session.seeking()
+                            && ui
+                                .small_button("Cancel jump")
+                                .on_hover_text("Esc")
+                                .clicked()
+                        {
+                            session.cancel_jump();
+                        }
+                        ui.separator();
+                        let branch = if let Some(op) = &self.operation {
+                            ui.spinner();
+                            op.label.clone()
                         } else {
-                            TEAL
+                            session.repo.branch.as_deref().map_or_else(
+                                || {
+                                    session.repo.head.as_deref().map_or_else(
+                                        || "No HEAD".to_owned(),
+                                        |id| format!("Detached HEAD · {}", &id[..8]),
+                                    )
+                                },
+                                |branch| format!("On {}", branch.trim_start_matches("refs/heads/")),
+                            )
                         };
-                        ui.add(Label::new(RichText::new(&branch).color(ink)).truncate())
-                            .on_hover_text(branch);
+                        ui.scope(|ui| {
+                            ui.set_max_width(ui.available_width().min(300.0));
+                            let ink = if session.repo.branch.is_none() && self.operation.is_none() {
+                                AMBER
+                            } else {
+                                TEAL
+                            };
+                            ui.add(Label::new(RichText::new(&branch).color(ink)).truncate())
+                                .on_hover_text(branch);
+                        });
+                        ui.separator();
+                        ui.add(
+                            Label::new(
+                                RichText::new(session.repo.root.display().to_string()).color(MUTED),
+                            )
+                            .truncate(),
+                        );
                     });
-                    ui.separator();
-                    ui.add(
-                        Label::new(
-                            RichText::new(session.repo.root.display().to_string()).color(MUTED),
-                        )
-                        .truncate(),
-                    );
                 });
-            });
+        }
         CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
             .show(ctx, |ui| {
@@ -786,6 +819,11 @@ impl Client for App {
         }
         if !working && !editing {
             find::dialogs(ctx, session);
+        }
+        if std::mem::take(&mut session.workspace.open_settings) {
+            self.manage_accounts(false);
+            ctx.request_repaint();
+            return;
         }
         if session.sync.take_account_request() {
             self.manage_accounts(true);

@@ -305,14 +305,21 @@ impl Find {
             rect.center().y,
             rect.width() - 34.0,
             self.title(),
-            FontId::proportional(14.0),
+            bold(13.),
             color,
         );
-        p.text(
-            rect.right_center() - vec2(8.0, 0.0),
-            Align2::RIGHT_CENTER,
-            "▾",
-            FontId::proportional(13.0),
+        let title_width = p
+            .layout_no_wrap(self.title().to_string(), bold(13.), color)
+            .size()
+            .x;
+        crate::icons::draw(
+            p,
+            "Down",
+            pos2(
+                (rect.left() + title_width + 25.).min(rect.right() - 10.),
+                rect.center().y + 2.,
+            ),
+            13.,
             color,
         );
         if response.clicked() {
@@ -329,8 +336,7 @@ impl Find {
 }
 
 pub fn button(ui: &mut Ui, session: &mut Session) {
-    if ui
-        .button("Find")
+    if crate::icons::tool(ui, "Find", "", false, true)
         .on_hover_text("Find in history   Ctrl+F")
         .clicked()
     {

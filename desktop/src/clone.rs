@@ -2,7 +2,8 @@
 //! preference is applied to new drafts only. Each checkout gets its own tab.
 use crate::{
     App, Job,
-    accounts::{Accounts, Browser},
+    accounts::{Accounts, Browser, sheet},
+    icons,
     theme::*,
 };
 use eframe::egui::*;
@@ -43,8 +44,8 @@ impl Drop for Transfer {
 
 #[derive(Default)]
 struct Draft {
-    settings: bool,
-    browse: bool,
+    source: usize,
+    original_parent: String,
     browser: Browser,
     url: String,
     parent: String,
@@ -57,11 +58,11 @@ struct Draft {
 enum Action {
     Cancel,
     Open(PathBuf),
-    SaveDefault(PathBuf),
+    Manage(String, bool),
     Clone(String, Option<String>),
 }
 
-fn default_parent(saved: Option<&Path>) -> String {
+pub(super) fn default_parent(saved: Option<&Path>) -> String {
     saved
         .map(Path::to_owned)
         .or_else(|| {
@@ -81,139 +82,159 @@ impl Draft {
         }
     }
 
-    fn destination(&mut self, ui: &mut Ui) -> Option<Action> {
-        ui.label(if self.settings {
-            "Default parent folder"
-        } else {
-            "Parent folder"
-        });
+    fn name_field(&mut self, ui: &mut Ui, source: &str) {
+        ui.colored_label(MUTED, "Local folder name");
         ui.horizontal(|ui| {
-            ui.add(
-                TextEdit::singleline(&mut self.parent)
-                    .desired_width((ui.available_width() - 100.0).max(85.0)),
-            );
-            if ui.button("Browse…").clicked()
-                && let Some(parent) = rfd::FileDialog::new()
-                    .set_title("Choose parent folder")
-                    .pick_folder()
-            {
-                self.parent = parent.display().to_string();
-            }
-        });
-        if self.settings {
-            let path = Path::new(&self.parent);
-            ui.label("Use this location for future clones. Existing repositories stay in place.");
-            if !path.is_absolute() {
-                ui.colored_label(AMBER, "Choose an absolute parent folder.");
-            } else if primary(ui, "Save default").clicked() {
-                if path.is_dir() {
-                    return Some(Action::SaveDefault(path.to_owned()));
-                }
-                self.error = Some("Choose an existing folder.".into());
-            }
-        }
-        None
-    }
-
-    fn form(&mut self, ui: &mut Ui, accounts: &mut Accounts) -> Option<Action> {
-        if self.settings {
-            return self.destination(ui);
-        }
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.browse, false, "URL");
-            ui.selectable_value(&mut self.browse, true, "Browse accounts");
-        });
-        let (source, username) = if self.browse {
-            match self.browser.show(ui, accounts) {
-                Some((url, user)) => {
-                    ui.label(RichText::new(&url).color(TEAL));
-                    ui.label(format!(
-                        "Expected @{user} · Git verifies access with your saved credentials."
-                    ));
-                    (url, Some(user))
-                }
-                None => (String::new(), None),
-            }
-        } else {
-            ui.label("Repository address");
-            ui.add(
-                TextEdit::singleline(&mut self.url)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("https://git.example/studio/Beacon.git"),
-            );
-            ui.small("HTTPS, SSH or an absolute local path. Leave passwords and tokens out. Git uses this computer’s credentials or SSH key.");
-            (self.url.clone(), None)
-        };
-        self.suggest(&source);
-        ui.separator();
-        self.destination(ui);
-        ui.label("Local folder name");
-        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 3.0;
+            let width = ui.available_width() - if self.manual { 54.0 } else { 16.0 };
             if ui
                 .add(
                     TextEdit::singleline(&mut self.name)
-                        .desired_width((ui.available_width() - 125.0).max(75.0)),
+                        .margin(Margin::symmetric(8, 7))
+                        .desired_width(width.max(58.0)),
                 )
                 .changed()
             {
                 self.manual = true;
             }
-            if self.manual && ui.button("Use suggestion").clicked() {
+            if self.manual
+                && icons::button(ui, "History", "Use suggested folder name", false).clicked()
+            {
                 self.manual = false;
-                self.suggest(&source);
+                self.suggest(source);
             }
         });
-        let target = destination(Path::new(&self.parent), &self.name);
-        if let Ok(path) = &target {
-            ui.label(RichText::new(path.display().to_string()).color(TEAL));
-            if self.collision.as_ref() == Some(path) {
-                ui.colored_label(AMBER,"This folder already exists. Choose another destination or open the existing repository.");
-                if ui.button("Open existing…").clicked() {
-                    return Some(Action::Open(path.clone()));
+    }
+
+    fn destination(&mut self, ui: &mut Ui, source: &str) {
+        self.suggest(source);
+        ui.add_space(6.0);
+        let width = ui.available_width();
+        if width < 365.0 {
+            ui.colored_label(MUTED, "Parent folder");
+            sheet::parent(ui, &mut self.parent);
+            self.name_field(ui, source);
+        } else {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                let left = (width - 12.0) * 5.0 / 9.0;
+                ui.allocate_ui_with_layout(vec2(left, 52.0), Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(left);
+                    ui.colored_label(MUTED, "Parent folder");
+                    sheet::parent(ui, &mut self.parent);
+                });
+                ui.allocate_ui_with_layout(
+                    vec2(width - left - 12.0, 52.0),
+                    Layout::top_down(Align::Min),
+                    |ui| {
+                        ui.set_width(width - left - 12.0);
+                        self.name_field(ui, source);
+                    },
+                );
+            });
+        }
+    }
+
+    fn form(&mut self, ui: &mut Ui, accounts: &mut Accounts) -> Option<Action> {
+        if let Some(i) = sheet::sections(
+            ui,
+            self.source,
+            &["URL", "GitHub", "GitLab.com", "Self-hosted GitLab"],
+        ) && i != self.source
+        {
+            self.source = i;
+            self.error = None;
+            self.browser.change_source(accounts, i);
+        }
+        let project = if self.source == 0 {
+            ui.colored_label(MUTED, "Repository URL · HTTPS or SSH");
+            if sheet::input(ui, &mut self.url, "git@host:group/project.git").changed() {
+                self.error = None;
+            }
+            Some((self.url.clone(), None))
+        } else {
+            let selected = self.browser.show(ui, accounts, self.source);
+            if let Some((host, add)) = self.browser.manage.take() {
+                return Some(Action::Manage(host, add));
+            }
+            selected.map(|(url, user)| (url, Some(user)))
+        };
+
+        let mut submit = None;
+        if let Some((source, user)) = project {
+            self.destination(ui, &source);
+            let target = destination(Path::new(&self.parent), &self.name);
+            if let Ok(path) = &target {
+                ui.colored_label(TEAL, path.display().to_string());
+                if self.collision.as_ref() == Some(path) {
+                    ui.colored_label(AMBER, "This folder already exists. Choose another destination or open the existing repository.");
+                    if sheet::action(ui, "Open existing…").clicked() {
+                        return Some(Action::Open(path.clone()));
+                    }
                 }
-                return None;
+            }
+            if !source.is_empty() {
+                match suggested_name(&source).and(target) {
+                    Ok(path) if self.collision.as_ref() != Some(&path) => {
+                        submit = Some(Action::Clone(source, user))
+                    }
+                    Ok(_) => (),
+                    Err(error) => {
+                        ui.colored_label(AMBER, error.to_string());
+                    }
+                }
             }
         }
-        ui.separator();
-        let valid = !source.is_empty()
-            && match suggested_name(&source).and(target) {
-                Ok(_) => true,
-                Err(error) => {
-                    ui.colored_label(AMBER, error.to_string());
-                    false
-                }
-            };
-        let response = ui
-            .add_enabled_ui(valid, |ui| primary(ui, "Clone & open"))
-            .inner;
-        if response.clicked() {
-            return Some(Action::Clone(source, username));
+        ui.add_space(4.0);
+        sheet::note(
+            ui,
+            if self.source == 0 {
+                "Absolute local paths also work. Git uses saved credentials or an SSH key. Omit passwords and tokens."
+            } else {
+                "Git supplies the credentials for cloning. The selected username is the expected login."
+            },
+        );
+        if let Some(error) = &self.error {
+            ui.colored_label(AMBER, error);
         }
-        None
+        match sheet::footer(ui, "Clone & open", submit.is_some(), true) {
+            sheet::Reply::Accept => submit,
+            sheet::Reply::Cancel => Some(Action::Cancel),
+            sheet::Reply::Wait => None,
+        }
+    }
+}
+
+impl CloneView {
+    pub fn resume(&mut self, added: Option<(String, String)>, default: Option<&Path>) {
+        if let Some(draft) = &mut self.draft {
+            if let Some((host, user)) = added {
+                draft.source = draft.browser.resume(&host, &user);
+            }
+            if draft.parent == draft.original_parent {
+                draft.parent = default_parent(default);
+            }
+            draft.original_parent = default_parent(default);
+        }
     }
 }
 
 impl App {
     pub fn start_clone(&mut self) {
         if !self.clone.busy() {
+            let parent = default_parent(self.settings.view.clone_parent.as_deref());
             self.clone.draft = Some(Draft {
-                parent: default_parent(self.settings.view.clone_parent.as_deref()),
-                ..Default::default()
-            });
-        }
-    }
-
-    pub fn clone_settings(&mut self) {
-        if !self.clone.busy() {
-            self.clone.draft = Some(Draft {
-                settings: true,
-                parent: default_parent(self.settings.view.clone_parent.as_deref()),
+                original_parent: parent.clone(),
+                parent,
                 ..Default::default()
             });
         }
     }
 
     pub fn show_clone(&mut self, ctx: &Context) {
+        if self.accounts.open {
+            return;
+        }
         let Some(draft) = &mut self.clone.draft else {
             return;
         };
@@ -237,60 +258,40 @@ impl App {
                 Err(error) => draft.error = Some(error.to_string()),
             }
         }
-        let modal = Modal::new(Id::new("clone repository")).show(ctx, |ui| {
-            ui.set_width((ctx.content_rect().width() - 60.0).clamp(240.0, 510.0));
-            ui.heading(if draft.settings {
-                "Cloning"
-            } else {
-                "Clone repository"
-            });
-            ui.separator();
-            if let Some(transfer) = &self.clone.running {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label(transfer.progress.label());
-                });
-                ui.label(transfer.target.display().to_string());
-                if ui.button("Cancel clone").clicked() {
-                    transfer.progress.cancel();
-                }
-                return None;
-            }
-            let action = ScrollArea::vertical()
-                .max_height((ctx.content_rect().height() - 154.0).max(100.0))
-                .show(ui, |ui| {
-                    ui.style_mut().wrap_mode = Some(TextWrapMode::Wrap);
-                    let action = draft.form(ui, &mut self.settings.view.accounts);
-                    if let Some(error) = &draft.error {
-                        ui.colored_label(AMBER, error);
+        let mut action = None;
+        let close = sheet::show(
+            ctx,
+            "clone repository",
+            "Remote repository",
+            "Clone repository",
+            |ui| {
+                if let Some(transfer) = &self.clone.running {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(transfer.progress.label());
+                    });
+                    sheet::path(ui, &transfer.target.display().to_string());
+                    if ui.button("Cancel clone").clicked() {
+                        transfer.progress.cancel();
                     }
-                    action
-                })
-                .inner;
-            if ui.button("Cancel").clicked() {
-                Some(Action::Cancel)
-            } else {
-                action
-            }
-        });
-        let action = if modal.should_close() {
+                } else {
+                    action = draft.form(ui, &mut self.settings.view.accounts);
+                }
+            },
+        );
+        if close {
             if let Some(transfer) = &self.clone.running {
                 transfer.progress.cancel();
                 return;
             }
-            Some(Action::Cancel)
-        } else {
-            modal.inner
-        };
+            action = Some(Action::Cancel);
+        }
         match action {
             Some(Action::Open(path)) => {
                 self.clone.draft = None;
                 self.open(ctx, path);
             }
-            Some(Action::SaveDefault(parent)) => {
-                self.settings.view.clone_parent = Some(parent);
-                self.clone.draft = None;
-            }
+            Some(Action::Manage(host, add)) => self.clone_accounts(host, add),
             Some(Action::Cancel) => self.clone.draft = None,
             Some(Action::Clone(source, username)) => {
                 let parent = PathBuf::from(&draft.parent);

@@ -14,12 +14,14 @@ fn remote_double_click_can_create_then_offer_an_existing_tracking_branch() {
     }
     ui.app.tabs[0] = Session::open(root.clone()).unwrap();
     let from = ui.app.tabs[0].repo.head.clone();
+    ui.click("origin");
     let open = |ui: &mut BranchUi| {
-        ui.wait("origin/shared");
+        let origin = ui.wait("origin");
+        ui.wait("shared");
         let p = ui
             .labels
             .iter()
-            .find(|(t, p)| t == "origin/shared" && p.x < 210.0)
+            .find(|(t, p)| t == "shared" && p.x < 210.0 && p.y > origin.y)
             .unwrap()
             .1;
         ui.click_at(p);
@@ -42,7 +44,7 @@ fn remote_double_click_can_create_then_offer_an_existing_tracking_branch() {
     open(&mut ui);
     ui.click("Checkout shared");
     ui.wait_for_operation();
-    ui.wait("On shared");
+    ui.wait_for_branch("shared");
     assert_eq!(
         ui.app.tabs[0].repo.head.as_deref(),
         Some(ui.commit_id("Share").as_str())

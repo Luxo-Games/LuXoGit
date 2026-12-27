@@ -28,7 +28,7 @@ fn value(entry: &Entry, col: Column, columns: &Columns, now: i64) -> String {
     match col {
         Column::Author => c.author.clone(),
         Column::Committer => c.committer.clone(),
-        Column::Id => c.id[..8].to_owned(),
+        Column::Id => c.id[..7].to_owned(),
         Column::Subject if c.subject.is_empty() => "(no subject)".into(),
         Column::Subject => c.subject.clone(),
         Column::Date => columns.dates.label(entry.timestamp.as_ref(), now),
@@ -37,9 +37,9 @@ fn value(entry: &Entry, col: Column, columns: &Columns, now: i64) -> String {
 
 fn font(id: Column) -> FontId {
     match id {
-        Column::Id => FontId::monospace(13.0),
-        Column::Subject => FontId::proportional(15.0),
-        _ => FontId::proportional(14.0),
+        Column::Id => FontId::monospace(12.0),
+        Column::Subject => FontId::proportional(14.0),
+        _ => FontId::proportional(12.5),
     }
 }
 
@@ -85,12 +85,7 @@ fn fit<'a>(
 
 fn avatar(p: &Painter, center: Pos2, radius: f32, author: &str) {
     p.circle_filled(center, radius, Color32::from_rgb(41, 74, 88));
-    let initials: String = author
-        .split_whitespace()
-        .take(2)
-        .filter_map(|s| s.chars().next())
-        .collect();
-    if initials.is_empty() {
+    if author.is_empty() {
         p.circle_stroke(center - vec2(0.0, 2.4), 2.3, (1.0, TEAL));
         p.add(Shape::line(
             vec![
@@ -102,13 +97,7 @@ fn avatar(p: &Painter, center: Pos2, radius: f32, author: &str) {
             (1.0, TEAL),
         ));
     } else {
-        p.text(
-            center,
-            Align2::CENTER_CENTER,
-            initials,
-            FontId::proportional(radius + 1.0),
-            TEAL,
-        );
+        portrait(p, center, radius * 2., author);
     }
 }
 
@@ -116,8 +105,8 @@ impl Grid {
     /// This is a per-frame projection. Never store temporary hiding or
     /// avatar-only collapse back into the user's column preferences.
     pub fn new(header: Rect, lanes: f32, prefs: &Columns, date_min: f32) -> Self {
-        let first_lane = header.left() + if header.width() > 790.0 { 204.0 } else { 152.0 };
-        let start = first_lane + lanes + 15.0;
+        let first_lane = header.left() + (header.width() * 0.23).round().clamp(145., 218.);
+        let start = first_lane + lanes + 10.;
         let space = header.right() - start - 8.0;
         let mut author = prefs.author;
         let mut widths: Vec<_> = prefs
@@ -134,7 +123,7 @@ impl Grid {
             })
             .collect();
         let mut available = space - widths.iter().map(|(_, width)| width).sum::<f32>();
-        let min_subject = if space < 300.0 { 84.0 } else { 126.0 };
+        let min_subject = if space < 300.0 { 116.0 } else { 126.0 };
         for optional in [Column::Committer, Column::Id, Column::Date, Column::Author] {
             if available >= min_subject {
                 break;
@@ -191,7 +180,7 @@ impl Grid {
         now: i64,
     ) {
         let p = ui.painter();
-        p.rect_filled(header, 0, PANEL);
+        p.rect_filled(header, 0, CANVAS);
         p.hline(header.x_range(), header.bottom(), (1.0, LINE));
         let y = header.center().y;
         let mut open = find.scope_button(
@@ -249,7 +238,7 @@ impl Grid {
             open |= hit.secondary_clicked();
             if id == Column::Date {
                 Popup::menu(&hit).show(|ui| settings.date_menu(ui));
-                let x = rect.left() + 48.0;
+                let x = rect.right() - 15.;
                 p.add(Shape::line(
                     vec![
                         pos2(x, y - 2.0),
@@ -275,15 +264,21 @@ impl Grid {
             } else {
                 text(
                     p,
-                    rect.left() + 8.0,
+                    if id == Column::Date {
+                        rect.right() - 52.
+                    } else {
+                        rect.left() + 6.
+                    },
                     y,
-                    rect.width() - 12.0,
+                    rect.width() - 10.0,
                     id.title(),
-                    FontId::proportional(14.0),
+                    bold(13.),
                     MUTED,
                 );
             }
-            p.vline(rect.left(), y - 8.0..=y + 8.0, (1.0, LINE));
+            if i != 0 {
+                p.vline(rect.left(), y - 8.0..=y + 8.0, (1.0, LINE));
+            }
             if id == Column::Subject || (id == Column::Author && self.author == Author::Avatar) {
                 continue;
             }
@@ -328,13 +323,21 @@ impl Grid {
         }
     }
 
-    pub fn paint(&self, p: &Painter, rect: Rect, entry: &Entry, cols: &Columns, now: i64) {
+    pub fn paint(
+        &self,
+        p: &Painter,
+        rect: Rect,
+        entry: &Entry,
+        cols: &Columns,
+        now: i64,
+        selected: bool,
+    ) {
         let y = rect.center().y;
         for &Cell { id, rect: bounds } in &self.cells {
             if bounds.left() > p.clip_rect().right() || bounds.right() < p.clip_rect().left() {
                 continue;
             }
-            let mut left = bounds.left() + 8.0;
+            let mut left = bounds.left() + 6.0;
             if id == Column::Author && self.author != Author::Name {
                 let radius = if rect.height() <= 20.0 { 8.0 } else { 9.0 };
                 let x = if self.author == Author::Avatar {
@@ -348,7 +351,14 @@ impl Grid {
                 }
                 left += 24.0;
             }
-            let ink = if matches!(id, Column::Date | Column::Id) {
+            let value = value(entry, id, cols, now);
+            if id == Column::Date {
+                let w = measure(p, &value, font(id));
+                left = left.max(bounds.right() - w - 6.);
+            }
+            let ink = if id == Column::Subject && selected {
+                INK
+            } else if id != Column::Subject {
                 MUTED
             } else {
                 TEXT
@@ -357,9 +367,13 @@ impl Grid {
                 p,
                 left,
                 y,
-                bounds.right() - left - 8.0,
-                &value(entry, id, cols, now),
-                font(id),
+                bounds.right() - left - 5.0,
+                &value,
+                if id == Column::Subject && selected {
+                    bold(14.)
+                } else {
+                    font(id)
+                },
                 ink,
             );
         }

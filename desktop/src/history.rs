@@ -1,6 +1,6 @@
 use crate::{
     columns::Grid,
-    lanes,
+    icons, lanes,
     session::{Entry, Session},
     settings::Settings,
     theme::*,
@@ -11,22 +11,9 @@ use luxogit_core::{Ref, RefKind};
 use std::time::Duration;
 
 fn symbol(p: &Painter, center: Pos2, kind: RefKind, color: Color32) {
-    let stroke = Stroke::new(1.3_f32, color);
     match kind {
-        RefKind::Local => {
-            p.rect_stroke(
-                Rect::from_center_size(center - vec2(0.0, 1.0), vec2(12.0, 8.0)),
-                1,
-                stroke,
-                StrokeKind::Middle,
-            );
-            p.line_segment([center + vec2(-7.0, 5.0), center + vec2(7.0, 5.0)], stroke);
-        }
-        RefKind::Remote => {
-            p.circle_stroke(center, 6.3, stroke);
-            p.add(Shape::ellipse_stroke(center, vec2(2.7, 6.3), stroke));
-            p.line_segment([center - vec2(6.0, 0.0), center + vec2(6.0, 0.0)], stroke);
-        }
+        RefKind::Local => icons::draw(p, "Local", center, 16., color),
+        RefKind::Remote => icons::draw(p, "Remote", center, 16., color),
         RefKind::Tag => {
             p.text(
                 center,
@@ -39,19 +26,29 @@ fn symbol(p: &Painter, center: Pos2, kind: RefKind, color: Color32) {
     }
 }
 
-fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, paired: bool) -> Response {
+fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, label: &str) -> Response {
     let response = ui.interact(rect, ui.id().with(&r.name), Sense::click_and_drag());
     let p = ui.painter();
-    let color = if checked { GREEN } else { TEXT };
+    let color = if checked { INK } else { TEXT };
     if response.hovered() || response.has_focus() {
         p.rect_filled(rect, 4, LINE);
     }
-    symbol(p, rect.left_center() + vec2(13.0, 0.0), r.kind, color);
-    let mut left = rect.left() + 28.0;
-    if paired {
-        symbol(p, pos2(left + 5.0, rect.center().y), RefKind::Remote, color);
-        left += 18.0;
+    if r.kind == RefKind::Tag {
+        symbol(p, rect.left_center() + vec2(20., 0.), r.kind, color);
+    } else {
+        icons::draw(
+            p,
+            if r.kind == RefKind::Local {
+                "Local"
+            } else {
+                "Remote"
+            },
+            rect.left_center() + vec2(21., 0.),
+            19.,
+            color,
+        );
     }
+    let left = rect.left() + 40.;
     if checked {
         checkmark(p, rect.right_center() - vec2(12.0, 0.0));
     }
@@ -59,9 +56,13 @@ fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, paired: bool) -> R
         p,
         left,
         rect.center().y,
-        rect.right() - left - 22.0,
-        r.short(),
-        FontId::proportional(14.0),
+        rect.right() - left - if checked { 21. } else { 3. },
+        label,
+        if checked {
+            bold(13.5)
+        } else {
+            FontId::proportional(13.5)
+        },
         color,
     );
     let mut tooltip = r.name.clone();
@@ -108,79 +109,206 @@ fn paired(session: &Session, local: &Ref) -> bool {
         })
 }
 
+fn navigation(ui: &mut Ui, icon: &str, title: &str, active: bool) -> Response {
+    let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 35.), Sense::click());
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), title));
+    let p = ui.painter();
+    if active || hit.hovered() || hit.has_focus() {
+        p.rect_filled(
+            rect,
+            5,
+            if active {
+                Color32::from_rgb(36, 50, 62)
+            } else {
+                TOOLBAR
+            },
+        );
+    }
+    let ink = if icon == "Tools" { MUTED } else { TEXT };
+    icons::draw(
+        p,
+        icon,
+        rect.left_center() + vec2(18., 0.),
+        19.,
+        if active { TEAL } else { ink },
+    );
+    text(
+        p,
+        rect.left() + 37.,
+        rect.center().y,
+        rect.width() - 40.,
+        title,
+        if active {
+            bold(13.5)
+        } else {
+            FontId::proportional(13.5)
+        },
+        if active { INK } else { ink },
+    );
+    hit.on_hover_cursor(CursorIcon::PointingHand)
+}
+
+fn section(ui: &mut Ui, label: &str, open: bool, remote: bool) -> bool {
+    let id = ui.id().with(("section", remote, label));
+    let mut expanded = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(open);
+    let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 34.));
+    let hit = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if hit.clicked() {
+        expanded = !expanded;
+        ui.data_mut(|d| d.insert_temp(id, expanded));
+    }
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
+    if hit.hovered() || hit.has_focus() {
+        ui.painter().rect_filled(rect, 4, TOOLBAR);
+    }
+    let arrow = if remote {
+        rect.right_center() - vec2(10., 0.)
+    } else {
+        rect.left_center() + vec2(12., 1.)
+    };
+    icons::paint(
+        ui,
+        if expanded { "Down" } else { "Chevron" },
+        arrow,
+        12.,
+        MUTED,
+    );
+    if remote {
+        icons::paint(ui, "Remote", rect.left_center() + vec2(21., 0.), 19., TEXT);
+        text(
+            ui.painter(),
+            rect.left() + 40.,
+            rect.center().y,
+            rect.width() - 61.,
+            label,
+            FontId::proportional(13.5),
+            TEXT,
+        );
+    } else {
+        text(
+            ui.painter(),
+            rect.left() + 24.,
+            rect.center().y,
+            rect.width() - 26.,
+            label,
+            bold(12.),
+            MUTED,
+        );
+    }
+    expanded
+}
+
+// Keep one scroll area for the entire rail, laying out only visible names.
+fn ref_rows(
+    ui: &mut Ui,
+    session: &mut Session,
+    start: usize,
+    end: usize,
+    remote: bool,
+) -> Option<String> {
+    const PITCH: f32 = 37.;
+    let (_, block) = ui.allocate_space(vec2(ui.available_width(), (end - start) as f32 * PITCH));
+    let clip = ui.clip_rect();
+    let first = ((clip.top() - block.top()) / PITCH).floor() as usize;
+    let last = ((clip.bottom() - block.top()) / PITCH).ceil() as usize;
+    let mut jump = None;
+    for i in first..last.min(end - start) {
+        let r = &session.repo.refs[start + i];
+        let mut rect = Rect::from_min_size(
+            block.min + vec2(0., i as f32 * PITCH),
+            vec2(block.width(), PITCH - 2.),
+        );
+        let mut label = r.short();
+        if remote {
+            rect.min.x += 10.;
+            label = label.split_once('/').map_or(label, |(_, name)| name);
+        }
+        let current = Some(&r.name) == session.repo.branch.as_ref();
+        let response = reference(ui, rect, r, current, label);
+        let style = Pill {
+            kind: Some(r.kind),
+            dual: paired(session, r),
+            checked: current,
+            color: if current { GREEN } else { BLUE },
+        };
+        session
+            .branches
+            .reference(ui, &session.repo, r, &response, style);
+        if session.branches.inspect_click(&response, r, current) {
+            jump = Some(r.tip.clone());
+        }
+    }
+    jump
+}
+
 pub fn sidebar(ui: &mut Ui, session: &mut Session) {
     let mut jump = None;
-    ui.add_space(6.0);
-    ui.label(RichText::new("Repository").strong().size(16.0));
-    ui.horizontal_wrapped(|ui| {
-        if ui
-            .selectable_label(!session.changes.open, "History")
-            .clicked()
-        {
-            session.changes.open = false;
-        }
-        if ui
-            .selectable_label(session.changes.open, "Changes")
-            .clicked()
-        {
-            session.changes.open = true;
-        }
-    });
-    ui.add_space(4.0);
-    ui.separator();
-    ScrollArea::vertical().id_salt("refs").show(ui, |ui| {
-        if session.branches.dragging() {
-            edge_scroll(ui);
-        }
-        for (kind, title) in [
-            (RefKind::Local, "Local branches"),
-            (RefKind::Remote, "Remotes"),
-            (RefKind::Tag, "Tags"),
-        ] {
-            let refs = &session.repo.refs;
-            let start = refs.partition_point(|r| r.kind < kind);
-            let end = refs.partition_point(|r| r.kind <= kind);
-            if start == end {
-                continue;
+    ui.spacing_mut().item_spacing.y = 2.;
+    ui.add_space(7.);
+    if navigation(ui, "History", "History", !session.changes.open).clicked() {
+        session.changes.open = false;
+    }
+    let count = session.changes.counts().map_or(0, |(n, _)| n);
+    let changes = if count == 0 {
+        "Changes".to_owned()
+    } else {
+        format!("Changes · {count}")
+    };
+    if navigation(ui, "Changes", &changes, session.changes.open).clicked() {
+        session.changes.open = true;
+    }
+    let available = (ui.available_height() - 40.).max(60.);
+    ScrollArea::vertical()
+        .id_salt("refs")
+        .auto_shrink([false, false])
+        .max_height(available)
+        .show(ui, |ui| {
+            if session.branches.dragging() {
+                edge_scroll(ui);
             }
-            ui.add_space(6.0);
-            CollapsingHeader::new(RichText::new(format!("{title}   {}", end - start)).color(MUTED))
-                .default_open(kind != RefKind::Tag)
-                .show_unindented(ui, |ui| {
-                    // Keep the entire section in the shared scrollbar. Only
-                    // measure names and resolve tracking pairs in the viewport.
-                    const PITCH: f32 = 29.0;
-                    let count = end - start;
-                    let (_, block) =
-                        ui.allocate_space(vec2(ui.available_width(), count as f32 * PITCH - 1.0));
-                    let clip = ui.clip_rect();
-                    let first = ((clip.top() - block.top()) / PITCH).floor() as usize;
-                    let last = ((clip.bottom() - block.top()) / PITCH).ceil() as usize;
-                    for i in first..last.min(count) {
-                        let r = &session.repo.refs[start + i];
-                        let rect = Rect::from_min_size(
-                            block.min + vec2(0.0, i as f32 * PITCH),
-                            vec2(block.width(), PITCH - 1.0),
-                        );
-                        let current = Some(&r.name) == session.repo.branch.as_ref();
-                        let dual = paired(session, r);
-                        let response = reference(ui, rect, r, current, dual);
-                        let style = Pill {
-                            kind: Some(r.kind),
-                            dual,
-                            checked: current,
-                            color: if current { GREEN } else { BLUE },
-                        };
-                        session
-                            .branches
-                            .reference(ui, &session.repo, r, &response, style);
-                        if session.branches.inspect_click(&response, r, current) {
-                            jump = Some(r.tip.clone());
+            for (kind, title) in [
+                (RefKind::Local, "Local branches"),
+                (RefKind::Remote, "Remotes"),
+                (RefKind::Tag, "Tags"),
+            ] {
+                ui.add_space(15.);
+                if !section(ui, title, kind != RefKind::Tag, false) {
+                    continue;
+                }
+                let mut start = session.repo.refs.partition_point(|r| r.kind < kind);
+                let end = session.repo.refs.partition_point(|r| r.kind <= kind);
+                if start == end {
+                    ui.label(
+                        RichText::new(format!("      No {}", title.to_lowercase()))
+                            .size(12.)
+                            .color(MUTED),
+                    );
+                } else if kind == RefKind::Remote {
+                    while start < end {
+                        let refs = &session.repo.refs[start..end];
+                        let remote = refs[0].short().split('/').next().unwrap_or_default();
+                        let next = start
+                            + refs.partition_point(|r| r.short().split('/').next() == Some(remote));
+                        if section(ui, remote, false, true) {
+                            jump = ref_rows(ui, session, start, next, true).or(jump.take());
                         }
+                        start = next;
                     }
-                });
-        }
-    });
+                } else {
+                    jump = ref_rows(ui, session, start, end, false).or(jump.take());
+                }
+            }
+            ui.add_space(15.);
+            if section(ui, "Stashes", false, false) {
+                ui.data_mut(|d| d.insert_temp(ui.id().with(("section", false, "Stashes")), false));
+                session.stash.load(ui.ctx(), &session.repo, true);
+            }
+        });
+    if navigation(ui, "Tools", "Settings", false).clicked() {
+        session.workspace.open_settings = true;
+    }
     if let Some(id) = jump {
         session.seek(ui.ctx(), id, true);
     }
@@ -207,11 +335,11 @@ impl Pill {
     }
 
     fn badge(self) -> f32 {
-        if self.checked { 20.0 } else { 0.0 }
+        if self.checked { 16.0 } else { 0.0 }
     }
 
     pub fn width(self, p: &Painter, label: &str) -> f32 {
-        p.layout_no_wrap(label.to_owned(), FontId::proportional(13.5), self.color)
+        p.layout_no_wrap(label.to_owned(), bold(12.), self.color)
             .size()
             .x
             + self.icons()
@@ -222,7 +350,7 @@ impl Pill {
     pub fn paint(self, p: &Painter, pill: Rect, label: &str) {
         let y = pill.center().y;
         let x = pill.left();
-        p.rect_filled(pill, 4, self.color.gamma_multiply(0.18));
+        p.rect_filled(pill, 4, self.color.gamma_multiply(0.12));
         if let Some(k) = self.kind {
             symbol(p, pos2(x + 13.0, y), k, self.color);
         }
@@ -235,7 +363,7 @@ impl Pill {
             y,
             pill.width() - self.icons() - self.badge() - 13.0,
             label,
-            FontId::proportional(13.5),
+            bold(12.),
             self.color,
         );
         if self.checked {
@@ -301,7 +429,7 @@ fn labels(
         checked: head && !detached,
         color: if detached { BLUE } else { color },
     };
-    let extra_space = if extra > 0 { 33.0 } else { 0.0 };
+    let extra_space = if extra > 0 { 23.0 } else { 0.0 };
     let width = style
         .width(p, r.short())
         .min(x - rect.left() - 6.0 - extra_space);
@@ -336,7 +464,8 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
             ui,
             ui.available_width(),
             settings.view.row,
-            ui.next_widget_position().x + 35.0,
+            ui.next_widget_position().x + 151.,
+            ui.next_widget_position().x + 174.,
         );
         ui.vertical_centered(|ui| {
             ui.add_space(90.0);
@@ -361,7 +490,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
         .id_salt(("graph_x", &session.repo.root))
         .auto_shrink(false)
         .show(ui, |ui| {
-            let (header, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
+            let (header, _) = ui.allocate_exact_size(vec2(width, 50.0), Sense::hover());
             let columns = Grid::layout(ui, header, extent, &settings.view.columns);
             let rows = session.graph_rows();
             let count = rows.visual(session.entries.len());
@@ -426,7 +555,8 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                     );
                     for item in range.clone() {
                         if rows.changes == Some(item) {
-                            session.changes.row(ui, width, height, columns.first_lane + extent + 15.0);
+                            let head_lane=session.entries.get(rows.commit(item)).map_or(0, |e| e.row.lane);
+                            session.changes.row(ui,width,height,columns.first_lane+head_lane as f32 * settings.view.lane,columns.first_lane+extent+16.);
                             continue;
                         }
                         let index = rows.commit(item);
@@ -451,7 +581,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                             });
                         }
                         let p = ui.painter();
-                        if session.selected == Some(index) {
+                        if session.selected == Some(index) && !session.changes.open {
                             p.rect_filled(rect, 0, SELECTED);
                             p.vline(rect.left() + 1.5, rect.y_range(), (3.0, BLUE));
                         } else if response.hovered() || response.has_focus() {
@@ -503,7 +633,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                         if session.branches.menu_commit() == Some(&entry.commit.id) {
                             p.rect_stroke(rect.shrink(0.5), 3, (1.0, BLUE), StrokeKind::Inside);
                         }
-                        columns.paint(p, rect, entry, &settings.view.columns, now);
+                        columns.paint(p, rect, entry, &settings.view.columns, now,session.selected==Some(index) && !session.changes.open);
                         if let Some(wait) = entry
                             .timestamp
                             .as_ref()

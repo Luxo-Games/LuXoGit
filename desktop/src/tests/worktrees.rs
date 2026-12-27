@@ -37,7 +37,7 @@ fn occupied_worktree_offers_a_new_tab_then_focuses_it_without_losing_edits() {
     // HEAD can move the target while status loads asynchronously.
     ui.size = vec2(760.0, 480.0);
     ui.app.tabs[0] = Session::open(ui._dir.path().to_owned()).unwrap();
-    ui.wait("Working Changes     1 file · 0 staged");
+    ui.wait("1 file · 0 staged");
     ui.frame(vec![]);
     let pill = ui.pill("feature/share");
     checkout(&mut ui, pill);
@@ -56,7 +56,7 @@ fn occupied_worktree_offers_a_new_tab_then_focuses_it_without_losing_edits() {
     let sidebar = ui.sidebar_label("feature/share");
     checkout(&mut ui, sidebar);
     ui.click("Open in new tab");
-    ui.wait("On feature/share");
+    ui.wait_for_branch("feature/share");
     assert_eq!(ui.app.active, 1);
     assert_eq!(ui.app.tabs.len(), 2);
     assert_eq!(ui.app.tabs[1].repo.root, path);
@@ -76,13 +76,13 @@ fn occupied_worktree_offers_a_new_tab_then_focuses_it_without_losing_edits() {
         .to_string_lossy()
         .into_owned();
     ui.click(&first);
-    ui.wait("On main");
-    ui.wait("Working Changes     1 file · 0 staged");
+    ui.wait_for_branch("main");
+    ui.wait("1 file · 0 staged");
     ui.frame(vec![]);
     let pill = ui.pill("feature/share");
     checkout(&mut ui, pill);
     ui.click("Switch to tab");
-    ui.wait("On feature/share");
+    ui.wait_for_branch("feature/share");
     assert_eq!(ui.app.active, 1);
     assert_eq!(ui.app.tabs.len(), 2);
     assert!(std::sync::Arc::ptr_eq(&ui.app.tabs[1].repo, &open));
@@ -123,7 +123,7 @@ fn occupied_worktree_from_merge_preview_only_opens_the_target() {
     ui.click("Checkout main");
     ui.wait_for_operation();
     ui.click("Open in new tab");
-    ui.wait("On main");
+    ui.wait_for_branch("main");
     assert_eq!(ui.app.active, 1);
     assert_eq!(ui.app.tabs[1].repo.head.as_ref(), Some(&before));
     assert!(ui.app.tabs[1].branches.review.is_none());

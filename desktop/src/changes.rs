@@ -21,6 +21,10 @@ use std::{
     sync::Arc,
 };
 
+mod composer;
+mod panel;
+mod patch;
+
 type FileKey = (PathBuf, ChangeSide);
 type Snapshot = (Arc<WorkingChanges>, Vec<PathBuf>, Option<ReplayState>);
 
@@ -164,6 +168,10 @@ pub struct Changes {
     folded: std::collections::HashSet<FileKey>,
     additions: usize,
     deletions: usize,
+    layout: patch::Layout,
+    reveal_file: bool,
+    split: Option<f32>,
+    filter_open: bool,
     width: f32,
     height: f32,
 }
@@ -187,6 +195,7 @@ impl Changes {
         self.description.clear();
     }
     fn clear_file(&mut self) {
+        self.layout.clear();
         self.selection = None;
         self.diff = None;
         self.diff_job = None;
@@ -304,6 +313,10 @@ impl Changes {
     }
     fn select(&mut self, ctx: &Context, repo: &Arc<Repository>, key: FileKey) {
         self.clear_file();
+        if let Some(parent) = key.0.parent() {
+            self.folded.remove(&(parent.to_owned(), key.1));
+        }
+        self.reveal_file = true;
         self.selection = Some(key.clone());
         let Some(snapshot) = self.snapshot.clone() else {
             return;
@@ -326,7 +339,7 @@ impl Changes {
             .as_ref()
             .is_some_and(|s| !s.files.is_empty() || self.paused)
     }
-    pub fn row(&mut self, ui: &mut Ui, width: f32, height: f32, text_x: f32) {
+    pub fn row(&mut self, ui: &mut Ui, width: f32, height: f32, lane: f32, text_x: f32) {
         let Some((total, staged)) = self.counts() else {
             return;
         };
@@ -339,23 +352,37 @@ impl Changes {
             hit.request_focus();
         }
         let ink = if self.paused() { CORAL } else { AMBER };
-        if hit.hovered() || hit.has_focus() || self.open {
-            ui.painter().rect_filled(r, 0, SELECTED);
+        let p = ui.painter();
+        if self.open || hit.hovered() || hit.has_focus() {
+            p.rect_filled(r, 0, Color32::from_rgb(55, 49, 40));
+            p.vline(r.left() + 1., r.y_range(), (2., ink));
+        } else {
+            p.rect_filled(r, 0, Color32::from_rgb(33, 34, 41));
         }
-        ui.painter()
-            .circle_stroke(r.left_center() + vec2(18.0, 0.0), 5.0, (2.0, ink));
-        text(
-            ui.painter(),
-            text_x,
-            r.center().y,
-            r.right() - text_x - 5.0,
-            &format!(
-                "Working Changes     {total} file{} · {staged} staged",
-                if total == 1 { "" } else { "s" }
-            ),
-            FontId::proportional(14.0),
+        let y = r.center().y;
+        let center = pos2(lane, y);
+        p.circle_stroke(center, 6.3, (1.6, ink));
+        crate::icons::draw(p, "Plus", center, 12., ink);
+        p.vline(lane, y + 7.5..=r.bottom(), (1.3, ink));
+        let counts = format!(
+            "{total} file{} · {staged} staged",
+            if total == 1 { "" } else { "s" }
+        );
+        p.text(
+            pos2(lane - 20., y),
+            Align2::RIGHT_CENTER,
+            counts,
+            FontId::proportional(12.),
+            Color32::from_rgb(220, 204, 182),
+        );
+        let title = p.text(
+            pos2(text_x, y),
+            Align2::LEFT_CENTER,
+            "Working Changes",
+            bold(12.),
             ink,
         );
+        crate::icons::draw(p, "File", title.right_center() + vec2(12., 0.), 12., ink);
         hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, "Working Changes"));
         if hit.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             self.open = true;
@@ -380,190 +407,6 @@ fn verb(side: ChangeSide) -> &'static str {
 
 #[derive(Clone)]
 struct DragFile(PathBuf, FileKey);
-fn group(ui: &mut Ui, session: &mut Session, snapshot: &Arc<WorkingChanges>, side: ChangeSide) {
-    let changes = &mut session.changes;
-    let tree = session.workspace.prefs.tree;
-    let title = if side == Staged { "Staged" } else { "Unstaged" };
-    let filter = changes.filter.to_lowercase();
-    let mut files = snapshot
-        .files
-        .iter()
-        .filter(|f| {
-            status_for(f, side).is_some()
-                && f.path.to_string_lossy().to_lowercase().contains(&filter)
-        })
-        .collect::<Vec<_>>();
-    if tree {
-        // Keep all direct children together even when another folder's
-        // path would otherwise split them into two groups.
-        files.sort_by_key(|file| file.path.parent());
-    } else {
-        let order = session.workspace.prefs.file_order;
-        files.sort_by(|a, b| {
-            order.compare(
-                (&a.path, status_for(a, side).unwrap()),
-                (&b.path, status_for(b, side).unwrap()),
-            )
-        });
-    }
-    let mut previous = None;
-    let mut collapsed = false;
-    let area = Frame::new()
-        .fill(CANVAS)
-        .corner_radius(5)
-        .inner_margin(7)
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.set_min_height(52.0);
-            ui.horizontal(|ui| {
-                ui.colored_label(
-                    if side == Staged { GREEN } else { MUTED },
-                    format!("{title}   {}", files.len()),
-                );
-                if !files.is_empty()
-                    && filter.is_empty()
-                    && files
-                        .iter()
-                        .all(|f| !f.unmerged || changes.saved.contains(&f.path))
-                {
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if ui.small_button(format!("{} all", verb(side))).clicked() {
-                            session.branches.request = Some(Request::Changes(Box::new(
-                                Write::Group(snapshot.clone(), side),
-                            )));
-                        }
-                    });
-                }
-            });
-            if files.is_empty() {
-                ui.small(format!(
-                    "Drop files here to {}",
-                    verb(other(side)).to_lowercase()
-                ));
-            }
-            for f in files {
-                let path = &f.path;
-                let name = path.display().to_string();
-                let parent = path.parent().unwrap_or(Path::new(""));
-                if tree && previous != Some(parent) && !parent.as_os_str().is_empty() {
-                    let folder = (parent.to_owned(), side);
-                    collapsed = changes.folded.contains(&folder) && filter.is_empty();
-                    let icon = if collapsed { "▸" } else { "▾" };
-                    let title = format!("{icon}  {}", parent.display());
-                    if ui
-                        .add_enabled(filter.is_empty(), Button::new(title).frame(false))
-                        .clicked()
-                    {
-                        if collapsed {
-                            changes.folded.remove(&folder);
-                        } else {
-                            changes.folded.insert(folder);
-                        }
-                        collapsed = !collapsed;
-                    }
-                }
-                previous = Some(parent);
-                if collapsed {
-                    continue;
-                }
-                let key = (path.clone(), side);
-                let saved = changes.saved.contains(path);
-                let selected = changes.selection.as_ref() == Some(&key);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    let state = status_for(f, side).unwrap();
-                    let color = match state {
-                        'D' | 'U' => CORAL,
-                        'A' | '?' => GREEN,
-                        _ => AMBER,
-                    };
-                    ui.colored_label(color, state.to_string());
-                    let base = if tree {
-                        path.file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .into_owned()
-                    } else {
-                        name.clone()
-                    };
-                    let label = if saved && f.unmerged {
-                        format!("✓ Saved  {base}")
-                    } else if f.staged.is_some() && f.unstaged.is_some() {
-                        format!("Partial  {base}")
-                    } else {
-                        base
-                    };
-                    let resolve = f.unmerged || saved;
-                    let width =
-                        (ui.available_width() - if resolve { 154.0 } else { 76.0 }).max(60.0);
-                    let hit = ui
-                        .add_sized(
-                            [width, 25.0],
-                            Button::new(label)
-                                .selected(selected)
-                                .frame(selected)
-                                .truncate()
-                                .sense(Sense::click_and_drag()),
-                        )
-                        .on_hover_text(name);
-                    if !f.unmerged || saved {
-                        hit.dnd_set_drag_payload(DragFile(session.repo.root.clone(), key.clone()));
-                    }
-                    if file_double_click(&hit)
-                        || (hit.has_focus() && ui.input(|k| k.key_pressed(Key::Enter)))
-                    {
-                        if resolve {
-                            changes.editor =
-                                Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
-                        } else {
-                            session.viewer = Some(crate::viewer::Viewer::changes(
-                                ui.ctx(),
-                                &session.repo,
-                                snapshot.clone(),
-                                path.clone(),
-                                side,
-                            ));
-                        }
-                    } else if hit.clicked() {
-                        changes.select(ui.ctx(), &session.repo, key.clone());
-                    }
-                    if resolve
-                        && ui
-                            .small_button(if saved { "Edit result" } else { "Resolve" })
-                            .clicked()
-                    {
-                        changes.editor =
-                            Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
-                    }
-                    if ui
-                        .add_enabled(!f.unmerged || saved, Button::new(verb(side)).small())
-                        .on_disabled_hover_text("Resolve and save this file first.")
-                        .clicked()
-                    {
-                        session.branches.request = Some(Request::Changes(Box::new(Write::File(
-                            snapshot.clone(),
-                            key,
-                        ))));
-                    }
-                });
-            }
-        })
-        .response;
-    if let Some(file) = area.dnd_hover_payload::<DragFile>()
-        && file.0 == session.repo.root
-        && file.1.1 != side
-    {
-        ui.painter()
-            .rect_stroke(area.rect, 5, (1.5, TEAL), StrokeKind::Inside);
-        if area.dnd_release_payload::<DragFile>().is_some() {
-            session.branches.request = Some(Request::Changes(Box::new(Write::File(
-                snapshot.clone(),
-                file.1.clone(),
-            ))));
-        }
-    }
-}
-
 fn replay_controls(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChanges>) {
     let Some(state) = &session.changes.replay else {
         return;
@@ -608,320 +451,84 @@ fn replay_controls(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
         } else {
             "Restore original branch"
         };
-        ui.colored_label(
-            CORAL,
-            format!("{title} and discard tracked edits, including staged and saved resolutions?"),
-        );
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Keep working").clicked() {
-                session.changes.confirm_replay = None;
-            }
-            if ui.button(title).clicked() {
-                next = Some(action);
-            }
+        let response = Modal::new(ui.id().with("confirm rebase change")).show(ui.ctx(), |ui| {
+            ui.set_width(380.);
+            ui.heading(format!("{title}?"));
+            ui.label("This discards tracked edits, including staged and saved resolutions.");
+            ui.add_space(6.);
+            ui.horizontal(|ui| {
+                if ui.button("Keep working").clicked() {
+                    ui.close();
+                }
+                if ui.button(RichText::new(title).color(CORAL)).clicked() {
+                    next = Some(action);
+                    ui.close();
+                }
+            });
         });
+        if response.should_close() {
+            session.changes.confirm_replay = None;
+        }
     }
     if let Some(action) = next {
         session.branches.request = Some(Request::Resume(Box::new(state.clone()), action, status));
     }
 }
 
-fn panel(ui: &mut Ui, session: &mut Session) {
-    ui.horizontal(|ui| {
-        ui.heading("Changes");
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui.button("×").on_hover_text("Back to history").clicked() {
-                session.changes.open = false;
-            }
-            ui.selectable_value(&mut session.workspace.prefs.tree, false, "List");
-            ui.selectable_value(&mut session.workspace.prefs.tree, true, "Tree");
-        });
-    });
-    let Some(status) = session.changes.snapshot.clone() else {
-        if let Some(e) = &session.changes.error {
-            ui.colored_label(AMBER, e);
-        } else {
-            ui.spinner();
-        }
-        return;
-    };
-    let merging = status.merge_parents.len() >= 2 || status.transplant.is_some();
-    let action = match status.transplant {
-        Some(luxogit_core::Transplant::Squash) => "squash merge",
-        Some(luxogit_core::Transplant::CherryPick(_)) => "cherry-pick",
-        None => "merge",
-    };
-    ScrollArea::vertical()
-        .id_salt("changes")
-        .auto_shrink(false)
-        .show(ui, |ui| {
-            if !status.operations.is_empty() {
-                ui.colored_label(AMBER, status.operations.join(" · "));
-            }
-            if merging {
-                if let Some(id) = &status.transplant_source {
-                    ui.label(format!("Source   {}", &id[..8]));
-                } else {
-                    let parents = status.merge_parents.iter()
-                        .map(|id| &id[..8])
-                        .collect::<Vec<_>>().join("  +  ");
-                    ui.label(format!("Parents   {parents}"));
-                }
-                if ui.small_button(format!("Abort {action}…")).clicked() {
-                    session.changes.confirm_abort = true;
-                }
-                if session.changes.confirm_abort {
-                    ui.colored_label(
-                        CORAL,
-                        format!("Abort this {action} and discard all resolution work, including saved files?"),
-                    );
-                    ui.horizontal(|ui| {
-                        if ui.button("Keep working").clicked() {
-                            session.changes.confirm_abort = false;
-                        }
-                        if ui.button("Discard and abort").clicked() {
-                            session.branches.request =
-                                Some(Request::Changes(Box::new(Write::Abort(status.clone()))));
-                        }
-                    });
-                }
-            }
-            if status.files.is_empty() && !merging {
-                ui.colored_label(MUTED, "Working tree clean");
-            }
-            if status.files.len() > 6 || !session.changes.filter.is_empty() {
-                ui.add(
-                    TextEdit::singleline(&mut session.changes.filter)
-                        .hint_text("Filter paths")
-                        .desired_width(f32::INFINITY),
-                );
-            }
-            if !session.workspace.prefs.tree {
-                session.workspace.prefs.file_order.headings(ui);
-            }
-            for side in [Staged, Unstaged] {
-                ui.push_id(side, |ui| group(ui, session, &status, side));
-            }
-            for path in &session.changes.saved {
-                if !status.files.iter().any(|f| f.path == *path)
-                    && ui
-                        .button(format!("Edit result   {}", path.display()))
-                        .clicked()
-                {
-                    session.changes.editor =
-                        Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
-                }
-            }
-            ui.separator();
-            if session.changes.replay.is_some() {
-                replay_controls(ui, session, status);
-                return;
-            }
-            let branch = session
-                .repo
-                .branch
-                .as_deref()
-                .map_or("Detached HEAD", |s| s.trim_start_matches("refs/heads/"));
-            ui.colored_label(TEAL, format!("Commit to   {branch}"));
-            let changes = &mut session.changes;
-            ui.add(
-                TextEdit::singleline(&mut changes.summary)
-                    .hint_text("Summary")
-                    .desired_width(f32::INFINITY),
-            );
-            ui.add(
-                TextEdit::multiline(&mut changes.description)
-                    .hint_text("Description (optional)")
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY),
-            );
-            let blocked = status.commit_blocker().or_else(|| {
-                changes
-                    .summary
-                    .trim()
-                    .is_empty()
-                    .then(|| "Enter a summary.".into())
-            });
-            let mut submit = false;
-            ui.horizontal(|ui| {
-                let label = if merging {
-                    match status.transplant {
-                        Some(luxogit_core::Transplant::Squash) => "Create squash commit",
-                        Some(luxogit_core::Transplant::CherryPick(_)) => "Continue cherry-pick",
-                        None => "Finish merge",
-                    }.into()
-                } else {
-                    session.sync.commit_label()
-                };
-                let width = (ui.available_width() - if merging { 0.0 } else { 50.0 }).max(100.0);
-                submit = ui
-                    .add_enabled(
-                        blocked.is_none(),
-                        Button::new(RichText::new(label).color(CANVAS).strong())
-                            .fill(TEAL)
-                            .wrap()
-                            .min_size(vec2(width, 34.0)),
-                    )
-                    .clicked();
-                if !merging {
-                    ui.menu_button("▾", |ui| {
-                        ui.set_max_width(380.0);
-                        if ui
-                            .selectable_label(!session.sync.is_commit_push(), "Commit")
-                            .clicked()
-                        {
-                            session.sync.reset_commit();
-                            ui.close();
-                        }
-                        let disabled = session.sync.commit_disabled();
-                        if ui
-                            .add_enabled(
-                                disabled.is_none(),
-                                Button::new(session.sync.commit_option())
-                                    .wrap()
-                                    .selected(session.sync.is_commit_push()),
-                            )
-                            .clicked()
-                        {
-                            session.sync.choose_commit_push();
-                            ui.close();
-                        }
-                        if let Some(reason) = disabled {
-                            ui.colored_label(MUTED, reason);
-                        }
-                    });
-                }
-            });
-            if let Some(reason) = blocked {
-                ui.colored_label(MUTED, reason);
-            }
-            if submit {
-                let route = if !merging && session.sync.is_commit_push() {
-                    let Some(route) = session.sync.commit_route() else {
-                        session.warning =
-                            Some("Review the push destination before committing.".into());
-                        return;
-                    };
-                    Some(Box::new(route))
-                } else {
-                    None
-                };
-                session.branches.request = Some(Request::Changes(Box::new(Write::Commit {
-                    snapshot: status,
-                    summary: changes.summary.clone(),
-                    description: changes.description.clone(),
-                    route,
-                    created: None,
-                    receipt: None,
-                })));
-            }
-        });
-}
-
-fn patch(ui: &mut Ui, session: &mut Session) {
-    let changes = &mut session.changes;
-    let (path, side) = changes.selection.clone().unwrap();
-    let mut back = false;
-    ui.horizontal(|ui| {
-        back = ui.button("← Graph").on_hover_text("Esc").clicked();
-        if changes.diff.is_some() && changes.additions + changes.deletions > 0 {
-            ui.colored_label(GREEN, format!("+{}", changes.additions));
-            ui.colored_label(CORAL, format!("−{}", changes.deletions));
-        }
-        ui.add(Label::new(format!("{side:?}   {}", path.display())).truncate());
-    });
-    if back {
-        changes.clear_file();
-        return;
-    }
-    if let Some(e) = &changes.diff_error {
-        ui.colored_label(AMBER, e);
-        return;
-    }
-    let Some(diff) = &changes.diff else {
-        ui.spinner();
-        return;
-    };
-    if let Some(note) = &diff.notice {
-        ui.colored_label(AMBER, note);
-    }
-    ui.spacing_mut().item_spacing.y = 0.0;
-    ScrollArea::both()
-        .id_salt(("working patch", path))
-        .auto_shrink(false)
-        .show_rows(ui, 24.0, diff.lines.len(), |ui, range| {
-            for i in range {
-                let line = &diff.lines[i];
-                let ink = match line.text.as_bytes().first() {
-                    Some(b'+') => GREEN,
-                    Some(b'-') => CORAL,
-                    Some(b'@') => BLUE,
-                    _ => TEXT,
-                };
-                let caption = if matches!(line.selection, Some(StageSelection::Hunk(_))) {
-                    format!("{} hunk    {}", verb(side), line.text)
-                } else {
-                    line.text.clone()
-                };
-                let text = RichText::new(caption).monospace().color(ink);
-                let response = ui.add(
-                    Button::new(text)
-                        .frame(false)
-                        .sense(if line.selection.is_some() {
-                            Sense::click()
-                        } else {
-                            Sense::hover()
-                        })
-                        .min_size(vec2(0.0, 24.0))
-                        .wrap_mode(TextWrapMode::Extend),
-                );
-                if let Some(choice) = line.selection
-                    && response
-                        .on_hover_text(format!("{} this change", verb(side)))
-                        .clicked()
-                {
-                    session.branches.request = Some(Request::Changes(Box::new(Write::Partial(
-                        diff.clone(),
-                        choice,
-                    ))));
-                }
-            }
-        });
-}
-
 pub fn show(ui: &mut Ui, area: Rect, session: &mut Session, settings: &mut Settings) {
+    let reviewing = session.changes.selection.is_some();
+    let outer = if reviewing {
+        panel::header(ui, session, area, true)
+    } else {
+        area
+    };
     let changes = &mut session.changes;
-    let (center, right) = if area.width() >= 800.0 {
-        if changes.width == 0.0 {
-            changes.width = 395.0;
-        }
-        split(
+    let (center, right) = if outer.width() > 660. {
+        let automatic = (ui.ctx().content_rect().width() * 0.28)
+            .round()
+            .clamp(300., 430.);
+        let mut width = if changes.width == 0. {
+            automatic
+        } else {
+            changes.width
+        };
+        let before = width;
+        let split = split(
             ui,
             "Changes width",
-            area,
+            outer,
             Side::Right,
-            &mut changes.width,
-            330.0,
-            365.0,
-        )
+            &mut width,
+            296.,
+            310.,
+        );
+        if width != before {
+            changes.width = width;
+        }
+        split
     } else {
-        if changes.height == 0.0 {
-            changes.height = 280.0;
+        if changes.height == 0. {
+            changes.height = if outer.height() < 430. { 190. } else { 280. };
         }
         split(
             ui,
             "Changes height",
-            area,
+            outer,
             Side::Bottom,
             &mut changes.height,
-            170.0,
-            112.0,
+            170.,
+            112.,
         )
     };
     ui.painter().rect_filled(right, 0, PANEL);
-    panel(&mut pane(ui, right.shrink(10.0), "commit panel"), session);
-    if session.changes.selection.is_some() {
-        patch(&mut pane(ui, center.shrink(9.0), "working patch"), session);
+    let body = if reviewing {
+        right
+    } else {
+        panel::header(ui, session, right, false)
+    };
+    panel::show(&mut pane(ui, body, "commit panel"), session);
+    if reviewing {
+        patch::show(&mut pane(ui, center, "working patch"), session);
     } else {
         history::graph(&mut pane(ui, center, "graph"), session, settings);
     }
