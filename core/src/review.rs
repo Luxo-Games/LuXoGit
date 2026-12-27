@@ -1,0 +1,343 @@
+//! Branch reviews always use pinned objects. A forecast never updates a ref,
+//! the index, the working tree or the repository's object database.
+use crate::{
+    Ref, RefKind, Repository,
+    git::{diagnostic, git, lookup, run},
+    inspect::path,
+};
+use std::{
+    io::{Error, Result},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+#[derive(Clone, Debug)]
+pub enum Revision {
+    Named(Ref),
+    Commit(String),
+}
+
+impl Revision {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Named(r) => &r.tip,
+            Self::Commit(id) => id,
+        }
+    }
+
+    pub fn local(&self) -> bool {
+        matches!(self, Self::Named(r) if r.kind == RefKind::Local)
+    }
+
+    fn verify(&self, root: &Path) -> Result<()> {
+        if !valid_id(self.id()) {
+            return Err(Error::other("Expected a full commit ID."));
+        }
+        if let Self::Named(r) = self {
+            let name = format!("{}^{{commit}}", r.name);
+            let current = lookup(
+                root,
+                &["rev-parse", "--verify", "-q", "--end-of-options", &name],
+            )?;
+            if current.as_deref() != Some(&r.tip) {
+                return Err(Error::other(format!(
+                    "{} moved or was removed. Refresh the repository and choose the branches again.",
+                    r.name
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn valid_id(id: &str) -> bool {
+    matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+#[derive(Debug)]
+pub struct Side {
+    pub count: usize,
+    /// Full commit IDs and subjects, newest first. Bound the initial read
+    /// independently of the size of the graph loaded by the UI.
+    pub commits: Vec<(String, String)>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum MergeKind {
+    UpToDate,
+    FastForward,
+    TwoParents,
+    NoSharedBase,
+}
+
+#[derive(Debug)]
+pub enum Forecast {
+    NotNeeded,
+    Clean,
+    Conflicts(Vec<PathBuf>),
+    Unavailable(String),
+}
+
+#[derive(Debug)]
+pub struct MergePlan {
+    pub kind: MergeKind,
+    pub forecast: Forecast,
+    pub blockers: Vec<String>,
+}
+
+#[derive(Debug)]
+pub struct Review {
+    pub incoming: Side,
+    pub current: Side,
+    pub bases: Vec<String>,
+    pub plan: Option<MergePlan>,
+}
+
+impl Repository {
+    pub fn verify_pair(&self, source: &Revision, target: &Revision) -> Result<()> {
+        source.verify(&self.root)?;
+        target.verify(&self.root)
+    }
+
+    pub fn review(
+        &self,
+        source: &Revision,
+        target: &Revision,
+        merge: bool,
+        limit: usize,
+    ) -> Result<Review> {
+        self.verify_pair(source, target)?;
+        let (a, b) = (source.id(), target.id());
+        let bases: Vec<String> = lookup(&self.root, &["merge-base", "--all", a, b])?
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        if bases.iter().any(|id| !valid_id(id)) {
+            return Err(Error::other("Invalid merge base."));
+        }
+        let counts = run(git(&self.root).args([
+            "rev-list",
+            "--left-right",
+            "--count",
+            &format!("{a}...{b}"),
+            "--",
+        ]))?;
+        let counts = String::from_utf8_lossy(&counts);
+        let mut counts = counts.split_ascii_whitespace();
+        let mut side = |tip: &str, other: &str| -> Result<Side> {
+            let count = counts
+                .next()
+                .and_then(|n| n.parse().ok())
+                .ok_or_else(|| Error::other("Missing commit count."))?;
+            let mut commits = vec![];
+            if count > 0 {
+                let bytes = run(git(&self.root).args([
+                    "log",
+                    "--topo-order",
+                    "--no-color",
+                    "--no-notes",
+                    "--no-show-signature",
+                    "--no-decorate",
+                    "--encoding=UTF-8",
+                    "--format=%H%x00%s",
+                    "-z",
+                    &format!("--max-count={limit}"),
+                    tip,
+                    &format!("^{other}"),
+                    "--",
+                ]))?;
+                let text = String::from_utf8_lossy(&bytes);
+                let mut fields = text.split_terminator('\0');
+                while let Some(id) = fields.next() {
+                    let Some(subject) = fields.next().filter(|_| valid_id(id)) else {
+                        return Err(Error::other("Incomplete comparison history."));
+                    };
+                    commits.push((id.to_owned(), subject.to_owned()));
+                }
+            }
+            Ok(Side { count, commits })
+        };
+        let incoming = side(a, b)?;
+        let current = side(b, a)?;
+        let plan = if merge {
+            let (Revision::Named(_), Revision::Named(dest)) = (source, target) else {
+                return Err(Error::other("A merge preview requires named refs."));
+            };
+            if !target.local() {
+                return Err(Error::other("Choose a local destination branch."));
+            }
+            let (kind, forecast) = if bases.is_empty() {
+                (MergeKind::NoSharedBase, Forecast::NotNeeded)
+            } else if incoming.count == 0 {
+                (MergeKind::UpToDate, Forecast::NotNeeded)
+            } else if current.count == 0 {
+                (MergeKind::FastForward, Forecast::NotNeeded)
+            } else {
+                let forecast = forecast(&self.root, b, a)
+                    .unwrap_or_else(|e| Forecast::Unavailable(e.to_string()));
+                (MergeKind::TwoParents, forecast)
+            };
+            let blockers = blockers(&self.root, dest)
+                .unwrap_or_else(|e| vec![format!("Could not check the worktree. {e}")]);
+            Some(MergePlan {
+                kind,
+                forecast,
+                blockers,
+            })
+        } else {
+            None
+        };
+        self.verify_pair(source, target)?;
+        Ok(Review {
+            incoming,
+            current,
+            bases,
+            plan,
+        })
+    }
+}
+
+fn git_path(root: &Path, args: &[&str]) -> Result<PathBuf> {
+    let bytes = run(git(root).arg("rev-parse").args(args))?;
+    path(bytes.strip_suffix(b"\n").unwrap_or(&bytes))
+}
+
+// Even a status check can invoke a clean filter on a modified file. Use
+// command-local overrides, leaving required filters free to report failure.
+fn without_filters(root: &Path) -> Result<Command> {
+    let mut cmd = git(root);
+    if let Some(keys) = lookup(
+        root,
+        &[
+            "config",
+            "--null",
+            "--name-only",
+            "--get-regexp",
+            r"^filter\..*\.(process|clean|smudge)$",
+        ],
+    )? {
+        for key in keys.split_terminator('\0') {
+            if key.contains(['=', '\n', '\u{fffd}']) {
+                return Err(Error::other("Unsupported Git filter name."));
+            }
+            cmd.arg("-c").arg(format!("{key}="));
+        }
+    }
+    Ok(cmd)
+}
+
+fn forecast(root: &Path, target: &str, source: &str) -> Result<Forecast> {
+    // A configured custom driver can execute arbitrary programs during a
+    // merge, even when Git is only asked for a tree.
+    if lookup(
+        root,
+        &[
+            "config",
+            "--name-only",
+            "--get-regexp",
+            r"^merge\..*\.driver$",
+        ],
+    )?
+    .is_some()
+    {
+        return Err(Error::other(
+            "Custom merge drivers are unsupported in read-only previews.",
+        ));
+    }
+    let objects = git_path(root, &["--path-format=absolute", "--git-path", "objects"])?;
+    let temp = tempfile::tempdir()?;
+    let out = without_filters(root)?
+        .env("GIT_OBJECT_DIRECTORY", temp.path())
+        .env(
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            std::env::join_paths([objects]).map_err(Error::other)?,
+        )
+        .args([
+            "merge-tree",
+            "--write-tree",
+            "--name-only",
+            "-z",
+            "--no-messages",
+            target,
+            source,
+        ])
+        .output()?;
+    if !matches!(out.status.code(), Some(0 | 1)) {
+        return Err(diagnostic(&out.stderr));
+    }
+    let mut fields = out.stdout.split(|&b| b == 0);
+    if !fields
+        .next()
+        .is_some_and(|s| valid_id(&String::from_utf8_lossy(s)))
+    {
+        return Err(Error::other("Missing merge tree ID."));
+    }
+    let paths = fields
+        .take_while(|p| !p.is_empty())
+        .map(path)
+        .collect::<Result<Vec<_>>>()?;
+    match (out.status.success(), paths.is_empty()) {
+        (true, true) => Ok(Forecast::Clean),
+        (false, false) => Ok(Forecast::Conflicts(paths)),
+        _ => Err(Error::other("Git did not identify the conflicting paths.")),
+    }
+}
+
+fn blockers(root: &Path, dest: &Ref) -> Result<Vec<String>> {
+    let mut reasons = vec![];
+    match lookup(root, &["symbolic-ref", "-q", "HEAD"])? {
+        None => reasons.push("Detached HEAD".into()),
+        Some(name) if name != dest.name => {
+            reasons.push(format!("{} is not checked out", dest.short()))
+        }
+        _ => {}
+    }
+    let dir = git_path(root, &["--absolute-git-dir"])?;
+    for (marker, operation) in [
+        ("rebase-merge", "Rebase"),
+        ("rebase-apply", "Rebase or apply"),
+        ("MERGE_HEAD", "Merge"),
+        ("CHERRY_PICK_HEAD", "Cherry-pick"),
+        ("REVERT_HEAD", "Revert"),
+        ("BISECT_LOG", "Bisect"),
+        ("sequencer", "Sequencer"),
+    ] {
+        if dir.join(marker).try_exists()? {
+            reasons.push(format!("{operation} in progress"));
+        }
+    }
+    let status = run(without_filters(root)?.args([
+        "status",
+        "--porcelain=v1",
+        "-z",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+    ]))?;
+    let mut entries = status.split(|&b| b == 0);
+    let (mut staged, mut unstaged, mut untracked) = (false, false, false);
+    while let Some(entry) = entries.next() {
+        match entry {
+            [] => break,
+            [b'?', b'?', ..] => untracked = true,
+            [x, y, b' ', ..] => {
+                staged |= *x != b' ';
+                unstaged |= *y != b' ';
+                if matches!(x, b'R' | b'C') || matches!(y, b'R' | b'C') {
+                    entries.next();
+                }
+            }
+            _ => return Err(Error::other("Invalid status record.")),
+        }
+    }
+    for (found, reason) in [
+        (staged, "Staged changes"),
+        (unstaged, "Unstaged changes"),
+        (untracked, "Untracked files"),
+    ] {
+        if found {
+            reasons.push(reason.into());
+        }
+    }
+    Ok(reasons)
+}

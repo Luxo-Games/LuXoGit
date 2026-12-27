@@ -1,4 +1,4 @@
-use luxogit_core::{RefKind, Repository, graph::Layout};
+use luxogit_core::{Diff, Forecast, MergeKind, RefKind, Repository, Revision, graph::Layout};
 use std::{fs, path::Path, process::Command};
 
 fn git(dir: &Path, args: &[&str]) -> String {
@@ -189,4 +189,197 @@ fn changes_keep_rename_paths_binary_markers_and_literal_names() {
     assert!(patch("image.bin").contains("Binary files"));
     assert!(patch("file[1]").contains("+literal"));
     assert!(!patch("file[1]").contains("wrong match"));
+}
+
+fn named(repo: &Repository, name: &str) -> Revision {
+    Revision::Named(
+        repo.refs
+            .iter()
+            .find(|r| r.short() == name)
+            .unwrap()
+            .clone(),
+    )
+}
+
+#[test]
+fn folio_preview_keeps_objects_index_refs_and_files_intact() {
+    let dir = fixture();
+    let p = dir.path();
+    fs::create_dir(p.join("config")).unwrap();
+    fs::create_dir(p.join("src")).unwrap();
+    let toolbar = "config/toolbar.toml";
+    let base = commit(p, toolbar, "Open Save\n", "Start");
+    git(p, &["branch", "feature/share"]);
+    commit(p, toolbar, "Open Save Print\n", "Print");
+    git(p, &["switch", "feature/share"]);
+    commit(p, "src/targets.rs", "targets\n", "Add targets");
+    fs::write(p.join("src/share.rs"), "share\n").unwrap();
+    git(p, &["add", "src/share.rs"]);
+    commit(p, toolbar, "Open Save Share\n", "Share");
+    git(p, &["switch", "main"]);
+    let snapshot = || {
+        (
+            git(p, &["show-ref", "--head"]),
+            git(p, &["count-objects", "-v"]),
+            fs::read(p.join(".git/HEAD")).unwrap(),
+            fs::read(p.join(".git/index")).unwrap(),
+            fs::read(p.join(toolbar)).unwrap(),
+            git(p, &["ls-files", "-o"]),
+        )
+    };
+    let before = snapshot();
+    let repo = Repository::open(p).unwrap();
+    let a = named(&repo, "feature/share");
+    let b = named(&repo, "main");
+    let review = repo.review(&a, &b, true, 100).unwrap();
+    assert_eq!(review.bases, std::slice::from_ref(&base));
+    assert_eq!((review.incoming.count, review.current.count), (2, 1));
+    assert_eq!(review.incoming.commits[1].1, "Add targets");
+    assert_eq!(review.current.commits[0].1, "Print");
+    let plan = review.plan.unwrap();
+    assert_eq!(plan.kind, MergeKind::TwoParents);
+    assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+    let Forecast::Conflicts(paths) = plan.forecast else {
+        panic!("{:?}", plan.forecast)
+    };
+    assert_eq!(paths, [Path::new(toolbar)]);
+    let incoming = Diff::between(&base, a.id());
+    let files = incoming.changes(&repo).unwrap();
+    assert_eq!(files.len(), 3);
+    assert!(
+        incoming
+            .patch(&repo, &files[0])
+            .unwrap()
+            .contains("-Open Save\n")
+    );
+    let tips = Diff::between(b.id(), a.id());
+    let patch = tips.patch(&repo, &files[0]).unwrap();
+    assert!(patch.contains("-Open Save Print") && patch.contains("+Open Save Share"));
+    let swapped = repo.review(&b, &a, false, 1).unwrap();
+    assert!(swapped.plan.is_none());
+    assert_eq!(swapped.current.count, 2);
+    assert_eq!(swapped.current.commits.len(), 1);
+    assert!(
+        Diff::between(a.id(), b.id())
+            .patch(&repo, &files[0])
+            .unwrap()
+            .contains("+Open Save Print")
+    );
+    assert_eq!(before, snapshot());
+    git(p, &["branch", "-f", "feature/share", &base]);
+    assert!(
+        repo.review(&a, &b, true, 10)
+            .unwrap_err()
+            .to_string()
+            .contains("moved")
+    );
+}
+
+#[test]
+fn outcomes_cover_containment_detached_head_and_unrelated_roots() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "one", "one", "First");
+    git(p, &["branch", "old"]);
+    commit(p, "two", "two", "Second");
+    git(p, &["branch", "same"]);
+    git(p, &["switch", "--orphan", "other"]);
+    commit(p, "three", "three", "Independent");
+    git(p, &["switch", "--detach", "main"]);
+    let repo = Repository::open(p).unwrap();
+    let preview = |a, b| {
+        repo.review(&named(&repo, a), &named(&repo, b), true, 20)
+            .unwrap()
+            .plan
+            .unwrap()
+    };
+    assert_eq!(preview("old", "main").kind, MergeKind::UpToDate);
+    assert_eq!(preview("same", "main").kind, MergeKind::UpToDate);
+    let ff = preview("main", "old");
+    assert_eq!(ff.kind, MergeKind::FastForward);
+    assert!(ff.blockers.contains(&"Detached HEAD".into()));
+    assert_eq!(preview("other", "main").kind, MergeKind::NoSharedBase);
+    git(p, &["tag", "-a", "v1", "old", "-m", "annotated"]);
+    git(p, &["update-ref", "refs/remotes/origin/main", "main"]);
+    let repo = Repository::open(p).unwrap();
+    let tag = named(&repo, "v1");
+    let remote = named(&repo, "origin/main");
+    assert!(repo.review(&tag, &remote, true, 10).is_err());
+    assert_eq!(
+        repo.review(&tag, &remote, false, 10).unwrap().current.count,
+        1
+    );
+}
+
+#[test]
+fn forecast_distinguishes_clean_history_from_dirty_worktree_and_unsupported_driver() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "file", "one", "Root");
+    git(p, &["branch", "side"]);
+    commit(p, "left", "two", "Left");
+    git(p, &["switch", "side"]);
+    commit(p, "right", "three", "Right");
+    fs::write(p.join("file"), "staged").unwrap();
+    git(p, &["add", "file"]);
+    fs::write(p.join("file"), "unstaged").unwrap();
+    fs::write(p.join("scratch"), "untracked").unwrap();
+    let index = fs::read(p.join(".git/index")).unwrap();
+    let repo = Repository::open(p).unwrap();
+    let preview = || {
+        repo.review(&named(&repo, "side"), &named(&repo, "main"), true, 10)
+            .unwrap()
+            .plan
+            .unwrap()
+    };
+    let plan = preview();
+    assert!(matches!(plan.forecast, Forecast::Clean), "{plan:?}");
+    assert_eq!(
+        plan.blockers,
+        [
+            "main is not checked out",
+            "Staged changes",
+            "Unstaged changes",
+            "Untracked files"
+        ]
+    );
+    git(p, &["config", "merge.custom.driver", "false"]);
+    assert!(matches!(preview().forecast, Forecast::Unavailable(_)));
+    fs::create_dir(p.join(".git/rebase-merge")).unwrap();
+    assert!(
+        preview()
+            .blockers
+            .contains(&"Rebase in progress".to_owned())
+    );
+    assert_eq!(index, fs::read(p.join(".git/index")).unwrap());
+    assert_eq!(fs::read_to_string(p.join("file")).unwrap(), "unstaged");
+}
+
+#[test]
+fn checking_status_skips_repository_filters() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "file", "initial\n", "Root");
+    git(p, &["branch", "side"]);
+    fs::write(p.join(".gitattributes"), "file filter=example\n").unwrap();
+    git(
+        p,
+        &[
+            "config",
+            "filter.example.clean",
+            "echo called > filter-ran && cat",
+        ],
+    );
+    fs::write(p.join("file"), "changed\n").unwrap();
+    let repo = Repository::open(p).unwrap();
+    let plan = repo
+        .review(&named(&repo, "side"), &named(&repo, "main"), true, 10)
+        .unwrap()
+        .plan
+        .unwrap();
+    assert!(!p.join("filter-ran").exists());
+    assert!(
+        plan.blockers.contains(&"Unstaged changes".into()),
+        "{plan:?}"
+    );
 }

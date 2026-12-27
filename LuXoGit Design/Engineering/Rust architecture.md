@@ -71,6 +71,10 @@ Keep fetch separate from integration. For Pop, pin the stash object and verify t
 
 ## Planning a merge
 
+The desktop client implements the read-only part of [[Drag and drop]] and [[Merge preview]]. A review belongs to one open worktree. The menu checks the selected refs, and the background reader verifies them again before and after computing the review. A changed tip requires a repository refresh. **Recheck** repeats the review against the pinned pair. No operation runner is connected.
+
+The inspector uses the same file and patch reader for a parent comparison, a tip comparison and either side of a single merge base. Git supplies the unique commit counts and the first 100 subjects on each side. The reviewer can request more. The forecast writes into a temporary object directory and reads the checkout’s objects through Git alternates. Custom merge drivers make the forecast unavailable. Status and forecast commands disable external content filters for the duration of the read. The preview describes committed history separately from worktree warnings.
+
 A `MergePlan` holds the repository and worktree identities, checked-out ref, destination and source IDs, relevant status observations, outcome type, comparison range, forecast and blockers. The displayed short IDs are labels. Resolve full identities before constructing arguments.
 
 | Information needed | Candidate Git operation | Design implication |

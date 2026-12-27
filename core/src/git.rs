@@ -79,7 +79,7 @@ pub(super) fn git(dir: &Path) -> Command {
     cmd
 }
 
-fn diagnostic(stderr: &[u8]) -> Error {
+pub(super) fn diagnostic(stderr: &[u8]) -> Error {
     let msg = String::from_utf8_lossy(stderr);
     if msg.trim().is_empty() {
         Error::other("Git could not read this history.")
@@ -99,7 +99,7 @@ pub(super) fn run(cmd: &mut Command) -> Result<Vec<u8>> {
     }
 }
 
-fn lookup(dir: &Path, args: &[&str]) -> Result<Option<String>> {
+pub(super) fn lookup(dir: &Path, args: &[&str]) -> Result<Option<String>> {
     let out = git(dir).args(args).output()?;
     match out.status.code() {
         Some(0) => Ok(Some(

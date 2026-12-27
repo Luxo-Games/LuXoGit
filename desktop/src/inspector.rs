@@ -1,16 +1,16 @@
 use crate::workspace::{Preferences, Side, View, pane, split};
 use crate::{session::Job, theme::*};
 use eframe::egui::*;
-use luxogit_core::{Change, Commit, Repository};
-use std::{io, sync::Arc};
+use luxogit_core::{Change, Commit, Diff, Repository};
+use std::{collections::HashSet, io, path::PathBuf, sync::Arc};
 
-enum Read<T> {
+pub enum Read<T> {
     Loading(Job<T>),
     Ready(io::Result<T>),
 }
 
 impl<T: Send + 'static> Read<T> {
-    fn show(&mut self, ui: &mut Ui) -> Option<&T> {
+    pub fn show(&mut self, ui: &mut Ui) -> Option<&T> {
         if let Self::Loading(job) = self
             && let Some(result) = job.poll()
         {
@@ -31,9 +31,15 @@ impl<T: Send + 'static> Read<T> {
 }
 
 pub struct Inspector {
-    repo: Arc<Repository>,
     commit: Commit,
     parent: usize,
+    view: FileView,
+}
+
+pub struct FileView {
+    repo: Arc<Repository>,
+    range: Diff,
+    conflicts: HashSet<PathBuf>,
     files: Read<Vec<Change>>,
     patch: Option<Patch>,
     filter: String,
@@ -45,48 +51,28 @@ pub struct Inspector {
 impl Inspector {
     #[cfg(feature = "g4")]
     pub fn loaded_for(&self, id: &str) -> bool {
-        self.commit.id == id && matches!(self.files, Read::Ready(Ok(_)))
+        self.commit.id == id && matches!(self.view.files, Read::Ready(Ok(_)))
     }
 
     pub fn new(ctx: &Context, repo: Arc<Repository>, commit: &Commit) -> Self {
-        let files = Self::load_files(ctx, repo.clone(), commit.clone(), 0);
         Self {
-            repo,
             commit: commit.clone(),
             parent: 0,
-            files,
-            patch: None,
-            filter: String::new(),
-            status: None,
-            enter: false,
-            last_size: Vec2::ZERO,
+            view: FileView::new(ctx, repo, Diff::for_commit(commit, 0).unwrap()),
         }
     }
 
-    fn load_files(
-        ctx: &Context,
-        repo: Arc<Repository>,
-        commit: Commit,
-        parent: usize,
-    ) -> Read<Vec<Change>> {
-        Read::Loading(Job::spawn(ctx, move || repo.changes(&commit, parent)))
-    }
-
-    fn id(&self) -> Id {
-        Id::new(("comparison", &self.repo.root, &self.commit.id, self.parent))
-    }
-
     pub fn enter(&mut self) {
-        self.enter = true;
+        self.view.enter = true;
     }
 
     pub fn can_return(&self, focused: Option<Id>) -> bool {
         let Some(focused) = focused else { return true };
-        let comparison = self.id();
+        let comparison = self.view.id();
         if focused == comparison.with("diff") {
             return true;
         }
-        match &self.files {
+        match &self.view.files {
             Read::Ready(Ok(files)) => files
                 .iter()
                 .any(|file| path_id(comparison, file) == focused),
@@ -165,13 +151,10 @@ impl Inspector {
             });
         }
         if previous != self.parent {
-            self.files = Self::load_files(
+            self.view.change(
                 ui.ctx(),
-                self.repo.clone(),
-                self.commit.clone(),
-                self.parent,
+                Diff::for_commit(&self.commit, self.parent).unwrap(),
             );
-            self.patch = None;
         }
         ui.separator();
         action
@@ -184,7 +167,52 @@ impl Inspector {
         beside: bool,
         view: View,
     ) -> Option<View> {
-        let mut action = self.heading(ui, beside, view);
+        let action = self.heading(ui, beside, view);
+        self.view.show(ui, prefs, beside, view).or(action)
+    }
+}
+
+impl FileView {
+    pub fn new(ctx: &Context, repo: Arc<Repository>, range: Diff) -> Self {
+        Self {
+            files: Self::load(ctx, repo.clone(), range.clone()),
+            repo,
+            range,
+            conflicts: HashSet::new(),
+            patch: None,
+            filter: String::new(),
+            status: None,
+            enter: false,
+            last_size: Vec2::ZERO,
+        }
+    }
+
+    pub fn mark_conflicts(&mut self, paths: &[PathBuf]) {
+        self.conflicts.extend(paths.iter().cloned());
+    }
+
+    fn load(ctx: &Context, repo: Arc<Repository>, range: Diff) -> Read<Vec<Change>> {
+        Read::Loading(Job::spawn(ctx, move || range.changes(&repo)))
+    }
+
+    fn change(&mut self, ctx: &Context, range: Diff) {
+        self.files = Self::load(ctx, self.repo.clone(), range.clone());
+        self.range = range;
+        self.patch = None;
+    }
+
+    fn id(&self) -> Id {
+        Id::new(("comparison", &self.repo.root, &self.range))
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        prefs: &mut Preferences,
+        beside: bool,
+        view: View,
+    ) -> Option<View> {
+        let mut action = None;
         let id = self.id();
         let Some(files) = self.files.show(ui) else {
             return action;
@@ -285,6 +313,7 @@ impl Inspector {
         }
         let mut rows = FileRows {
             files,
+            conflicts: &self.conflicts,
             selected,
             clicked: None,
             id,
@@ -317,15 +346,14 @@ impl Inspector {
             && selected != Some(index)
         {
             let repo = self.repo.clone();
-            let commit = self.commit.clone();
+            let range = self.range.clone();
             let file = files[index].clone();
-            let parent = self.parent;
             self.patch = Some(Patch {
                 index,
                 file_id,
                 position: DiffPosition::default(),
                 data: Read::Loading(Job::spawn(ui.ctx(), move || {
-                    let patch = repo.patch(&commit, parent, &file)?;
+                    let patch = range.patch(&repo, &file)?;
                     Ok(PatchLines::new(&patch))
                 })),
             });
@@ -408,6 +436,7 @@ fn matching(files: &[Change], filter: &str, status: Option<char>) -> Vec<usize> 
 // filtered list refer to its original indices, never visible row numbers.
 struct FileRows<'a> {
     files: &'a [Change],
+    conflicts: &'a HashSet<PathBuf>,
     selected: Option<usize>,
     clicked: Option<(usize, Id)>,
     id: Id,
@@ -492,16 +521,35 @@ impl FileRows<'_> {
         } else {
             name.to_string_lossy()
         };
+        let conflict = self.conflicts.contains(&file.path)
+            || file
+                .from
+                .as_ref()
+                .is_some_and(|p| self.conflicts.contains(p));
+        if conflict {
+            p.text(
+                rect.right_center() - vec2(5.0, 0.0),
+                Align2::RIGHT_CENTER,
+                "! Conflict",
+                FontId::proportional(13.0),
+                AMBER,
+            );
+        }
         text(
             p,
             rect.left() + 23.0,
             y,
-            rect.width() - 26.0,
+            rect.width() - if conflict { 92.0 } else { 26.0 },
             &label,
             FontId::proportional(14.5),
             TEXT,
         );
-        let detail = format!("{} · {path}", status_name(file.status));
+        let suffix = if conflict {
+            " · Predicted merge conflict"
+        } else {
+            ""
+        };
+        let detail = format!("{} · {path}{suffix}", status_name(file.status));
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &detail));
         if self.reveal && selected {
             response.scroll_to_me(None);
@@ -685,7 +733,7 @@ mod tests {
         let start = Instant::now();
         loop {
             frame(ctx, tab, vec![]);
-            let details = tab.inspector.as_ref().unwrap();
+            let details = &tab.inspector.as_ref().unwrap().view;
             if matches!(details.files, Read::Ready(_))
                 && !matches!(
                     details.patch,
@@ -716,12 +764,13 @@ mod tests {
         tab.top = 250.0;
         let details = tab.inspector.as_mut().unwrap();
         details.parent = 1;
-        details.files = Inspector::load_files(&ctx, tab.repo.clone(), merge.clone(), 1);
+        let details = &mut details.view;
+        details.change(&ctx, Diff::for_commit(&merge, 1).unwrap());
         details.filter = "toolbar".into();
         details.status = Some('A');
         let id = details.id();
         wait_for_read(&ctx, &mut tab);
-        let Read::Ready(Ok(files)) = &tab.inspector.as_ref().unwrap().files else {
+        let Read::Ready(Ok(files)) = &tab.inspector.as_ref().unwrap().view.files else {
             panic!()
         };
         assert_eq!(files.len(), 2);
@@ -746,7 +795,7 @@ mod tests {
         }
         wait_for_read(&ctx, &mut tab);
         let diff = id.with("diff");
-        let patch = tab.inspector.as_mut().unwrap().patch.as_mut().unwrap();
+        let patch = tab.inspector.as_mut().unwrap().view.patch.as_mut().unwrap();
         let Read::Ready(Ok(lines)) = &patch.data else {
             panic!()
         };
@@ -783,6 +832,7 @@ mod tests {
             let details = tab.inspector.as_ref().unwrap();
             assert_eq!(details.commit.id, merge.id);
             assert_eq!(details.parent, 1);
+            let details = &details.view;
             assert_eq!(details.filter, "toolbar");
             assert_eq!(details.status, Some('A'));
             let patch = details.patch.as_ref().unwrap();
@@ -797,6 +847,7 @@ mod tests {
             tab.inspector
                 .as_ref()
                 .unwrap()
+                .view
                 .patch
                 .as_ref()
                 .unwrap()
@@ -805,6 +856,6 @@ mod tests {
             offset
         );
         tab.select(&ctx, 254, true);
-        assert!(tab.inspector.as_ref().unwrap().patch.is_none());
+        assert!(tab.inspector.as_ref().unwrap().view.patch.is_none());
     }
 }

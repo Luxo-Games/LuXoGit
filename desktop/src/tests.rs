@@ -192,3 +192,249 @@ fn wheel_moves_visible_rows_in_the_receiving_frame_only_over_the_graph() {
     assert_eq!(redraw(pos2(80.0, 180.0), -6.0), y - 6.0);
     assert_eq!(redraw(point, 6.0), y);
 }
+
+struct BranchUi {
+    ctx: Context,
+    app: App,
+    size: Vec2,
+    labels: Vec<(String, Pos2)>,
+    _dir: tempfile::TempDir,
+}
+
+impl BranchUi {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| assert!(git(dir.path()).args(args).status().unwrap().success());
+        run(&["init", "-q", "-b", "main"]);
+        let commit = |message: &str| {
+            std::fs::write(dir.path().join("toolbar.toml"), format!("{message}\n")).unwrap();
+            run(&["add", "toolbar.toml"]);
+            run(&["commit", "-qm", message]);
+        };
+        commit("Start");
+        run(&["switch", "-qc", "feature/share"]);
+        commit("Share");
+        run(&["switch", "-q", "main"]);
+        commit("Print");
+        let ctx = Context::default();
+        setup(&ctx);
+        let mut settings = Settings::default();
+        settings.transient = true;
+        let app = App {
+            logo: ctx.load_texture(
+                "cup",
+                ColorImage::filled([1, 1], TEAL),
+                TextureOptions::LINEAR,
+            ),
+            tabs: vec![Session::open(dir.path().into()).unwrap()],
+            active: 0,
+            opening: None,
+            error: None,
+            settings,
+        };
+        let mut ui = Self {
+            ctx,
+            app,
+            size: vec2(1280.0, 720.0),
+            labels: vec![],
+            _dir: dir,
+        };
+        ui.frame(vec![]);
+        ui.frame(vec![]);
+        ui
+    }
+
+    fn frame(&mut self, events: Vec<Event>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
+            events,
+            ..Default::default()
+        };
+        let output = self.ctx.run(input, |ctx| self.app.update(ctx, 0.0));
+        self.labels = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                Shape::Text(t) => Some((t.galley.text().to_owned(), t.pos + t.galley.size() * 0.5)),
+                _ => None,
+            })
+            .collect();
+    }
+
+    fn wait(&mut self, text: &str) -> Pos2 {
+        let start = Instant::now();
+        loop {
+            self.frame(vec![]);
+            if let Some((_, pos)) = self.labels.iter().find(|(t, _)| t == text) {
+                return *pos;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "Missing {text} in {:?}",
+                self.labels
+            );
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    }
+
+    fn pill(&self, name: &str) -> Pos2 {
+        let tab = &self.app.tabs[0];
+        let r = tab.repo.refs.iter().find(|r| r.short() == name).unwrap();
+        let row = (0..tab.entries.len())
+            .find(|&i| tab.entries[i].commit.id == r.tip)
+            .unwrap();
+        self.ctx
+            .read_response(tab.row_id(row).with(&r.name))
+            .unwrap()
+            .rect
+            .center()
+    }
+
+    fn pointer(&mut self, pos: Pos2, pressed: bool) {
+        self.frame(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers) {
+        for pressed in [true, false] {
+            self.frame(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            }]);
+        }
+    }
+
+    fn click(&mut self, text: &str) {
+        let pos = self.wait(text);
+        self.pointer(pos, true);
+        self.pointer(pos, false);
+    }
+
+    fn drag(&mut self, from: Pos2, to: Pos2) {
+        self.pointer(from, true);
+        self.frame(vec![Event::PointerMoved(to)]);
+        assert!(self.app.tabs[0].branches.dragging());
+        self.pointer(to, false);
+    }
+}
+
+#[test]
+fn branch_gestures_review_real_files_and_keep_the_graph_intact() {
+    let mut ui = BranchUi::new();
+    let head = ui.app.tabs[0].repo.head.clone();
+    let source = ui.pill("feature/share");
+    let target = ui.pill("main");
+    ui.drag(source, target);
+    ui.wait("Compare branches");
+    assert!(ui.app.tabs[0].branches.review.is_none());
+    ui.click("Merge feature/share into main…");
+    ui.wait("1 predicted conflict");
+    ui.wait("! Conflict");
+    ui.click("Conflicts (1)");
+    ui.wait("toolbar.toml");
+    ui.click("Incoming files");
+    ui.click("toolbar.toml");
+    ui.wait("-Start");
+    ui.wait("+Share");
+    ui.click("Compare");
+    ui.click("toolbar.toml");
+    ui.wait("-Print");
+    ui.wait("+Share");
+    ui.click("Swap sides");
+    ui.click("toolbar.toml");
+    ui.wait("-Share");
+    ui.wait("+Print");
+    ui.click("Commits");
+    ui.wait("1 only on main");
+    ui.wait("1 only on feature/share");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(ui.app.tabs[0].branches.review.is_none());
+    assert_eq!(ui.app.tabs[0].selected, None);
+    assert_eq!(ui.app.tabs[0].repo.head, head);
+    ui.drag(source, target + vec2(160.0, 0.0));
+    ui.wait("Tip diff");
+    assert!(
+        ui.labels
+            .iter()
+            .any(|(t, _)| t.starts_with("Compare Commit "))
+    );
+}
+
+#[test]
+fn sidebar_cancel_keyboard_and_narrow_toolbar() {
+    let mut ui = BranchUi::new();
+    let sidebar = |name: &str| {
+        ui.labels
+            .iter()
+            .find(|(t, pos)| t == name && pos.x < 200.0 && pos.y > 100.0)
+            .unwrap()
+            .1
+    };
+    let (a, b) = (sidebar("feature/share"), sidebar("main"));
+    ui.pointer(a, true);
+    ui.frame(vec![Event::PointerMoved(b)]);
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.pointer(b, false);
+    assert!(!ui.app.tabs[0].branches.busy());
+    ui.drag(a, b);
+    ui.wait("Merge feature/share into main…");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.key(Key::F10, Modifiers::SHIFT);
+    ui.wait("Merge feature/share into main…");
+    ui.key(Key::ArrowDown, Modifiers::NONE);
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait("Compare main → feature/share");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.size = vec2(760.0, 480.0);
+    ui.frame(vec![]);
+    ui.click("Branches");
+    ui.click("Merge feature/share into main…");
+    ui.wait("toolbar.toml");
+    for title in ["Open repository…", "Close", "Conflicts (1)", "toolbar.toml"] {
+        let pos = ui.wait(title);
+        assert!(pos.x < ui.size.x && pos.y < ui.size.y, "{title} at {pos:?}");
+    }
+}
+
+#[test]
+fn same_branch_is_a_no_op_and_toolbar_drop_revalidates_both_tips() {
+    let mut ui = BranchUi::new();
+    let source = ui.pill("feature/share");
+    ui.drag(source, source + vec2(15.0, 0.0));
+    assert!(!ui.app.tabs[0].branches.busy());
+    assert!(ui.app.tabs[0].branches.review.is_none());
+    let head_button = ui
+        .labels
+        .iter()
+        .find(|(t, p)| t == "main" && p.y < 90.0)
+        .unwrap()
+        .1;
+    ui.drag(source, head_button);
+    ui.wait("Merge feature/share into main…");
+    let path = &ui.app.tabs[0].repo.root;
+    assert!(
+        git(path)
+            .args(["branch", "-f", "feature/share", "main"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.click("Merge feature/share into main…");
+    ui.wait("refs/heads/feature/share moved or was removed. Refresh the repository and choose the branches again.");
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(t, _)| t.contains("predicted conflict"))
+    );
+    assert_eq!(ui.app.tabs[0].selected, None);
+}

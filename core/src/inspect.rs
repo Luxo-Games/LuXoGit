@@ -15,7 +15,7 @@ pub struct Change {
     pub from: Option<PathBuf>,
 }
 
-fn path(bytes: &[u8]) -> Result<PathBuf> {
+pub(super) fn path(bytes: &[u8]) -> Result<PathBuf> {
     #[cfg(unix)]
     {
         use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
@@ -29,9 +29,37 @@ fn path(bytes: &[u8]) -> Result<PathBuf> {
     }
 }
 
-impl Repository {
-    fn comparison(&self, commit: &Commit, parent: usize) -> Result<Command> {
-        let mut cmd = git(&self.root);
+/// Immutable snapshots for both the file list and its on-demand patches.
+#[derive(Clone, Debug, Hash)]
+pub struct Diff {
+    base: Option<String>,
+    tip: String,
+}
+
+impl Diff {
+    pub fn between(base: &str, tip: &str) -> Self {
+        Self {
+            base: Some(base.into()),
+            tip: tip.into(),
+        }
+    }
+
+    pub fn for_commit(commit: &Commit, parent: usize) -> Result<Self> {
+        if commit.parents.is_empty() && parent == 0 {
+            return Ok(Self {
+                base: None,
+                tip: commit.id.clone(),
+            });
+        }
+        let base = commit
+            .parents
+            .get(parent)
+            .ok_or_else(|| Error::other("Missing parent."))?;
+        Ok(Self::between(base, &commit.id))
+    }
+
+    fn comparison(&self, repo: &Repository, options: &[&str]) -> Command {
+        let mut cmd = git(&repo.root);
         cmd.args([
             "diff-tree",
             "-r",
@@ -42,24 +70,19 @@ impl Repository {
             "--ignore-submodules=none",
             "-M",
         ]);
-        if commit.parents.is_empty() && parent == 0 {
+        if self.base.is_none() {
             cmd.arg("--root");
-        } else {
-            cmd.arg(
-                commit
-                    .parents
-                    .get(parent)
-                    .ok_or_else(|| Error::other("Missing parent."))?,
-            );
         }
-        cmd.arg(&commit.id);
-        Ok(cmd)
+        cmd.args(options)
+            .arg("--end-of-options")
+            .args(&self.base)
+            .arg(&self.tip)
+            .arg("--");
+        cmd
     }
 
-    pub fn changes(&self, commit: &Commit, parent: usize) -> Result<Vec<Change>> {
-        let bytes = run(self
-            .comparison(commit, parent)?
-            .args(["--name-status", "-z", "--"]))?;
+    pub fn changes(&self, repo: &Repository) -> Result<Vec<Change>> {
+        let bytes = run(&mut self.comparison(repo, &["--name-status", "-z"]))?;
         let mut fields = bytes.split(|&b| b == 0);
         let mut changes = vec![];
         while let Some(status) = fields.next() {
@@ -81,10 +104,10 @@ impl Repository {
         Ok(changes)
     }
 
-    pub fn patch(&self, commit: &Commit, parent: usize, file: &Change) -> Result<String> {
+    pub fn patch(&self, repo: &Repository, file: &Change) -> Result<String> {
         const LIMIT: u64 = 512 * 1024;
-        let mut cmd = self.comparison(commit, parent)?;
-        cmd.args(["-p", "--"]).args(&file.from).arg(&file.path);
+        let mut cmd = self.comparison(repo, &["-p"]);
+        cmd.args(&file.from).arg(&file.path);
         let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
         let mut data = vec![];
         let read = child
@@ -107,5 +130,15 @@ impl Repository {
             ));
         }
         Ok(String::from_utf8_lossy(&data).into_owned())
+    }
+}
+
+impl Repository {
+    pub fn changes(&self, commit: &Commit, parent: usize) -> Result<Vec<Change>> {
+        Diff::for_commit(commit, parent)?.changes(self)
+    }
+
+    pub fn patch(&self, commit: &Commit, parent: usize, file: &Change) -> Result<String> {
+        Diff::for_commit(commit, parent)?.patch(self, file)
     }
 }

@@ -3,6 +3,7 @@
     windows_subsystem = "windows"
 )]
 
+mod branches;
 mod columns;
 mod dates;
 #[cfg(windows)]
@@ -13,6 +14,7 @@ mod history;
 mod inspector;
 mod lanes;
 mod profile;
+mod review;
 mod session;
 mod settings;
 #[cfg(test)]
@@ -263,9 +265,9 @@ impl App {
                 let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
                 checkmark(ui.painter(), rect.center());
             }
-            if ui
+            let head_button = ui
                 .scope(|ui| {
-                    ui.set_max_width((ui.available_width() - 645.0).clamp(85.0, 330.0));
+                    ui.set_max_width((ui.available_width() - 735.0).clamp(70.0, 330.0));
                     ui.add_enabled(
                         head.is_some(),
                         Button::new(RichText::new(&branch).color(GREEN))
@@ -274,14 +276,30 @@ impl App {
                             .min_size(vec2(0.0, 30.0)),
                     )
                     .on_hover_text(format!("{branch}\nGo to HEAD"))
-                    .clicked()
                 })
-                .inner
+                .inner;
+            if let Some(r) = session.repo.refs.first()
+                && Some(&r.name) == session.repo.branch.as_ref()
+            {
+                session
+                    .branches
+                    .reference(ui, &session.repo, r, &head_button);
+            }
+            if head_button.clicked()
                 && let Some(id) = head
             {
+                session.branches.review = None;
                 session.seek(ui.ctx(), id, false);
             }
-            ui.add_space(12.0);
+            let actions = ui
+                .add_enabled(session.repo.refs.len() > 1, Button::new("Branches"))
+                .on_hover_text("Compare branches or preview a merge   Shift+F10")
+                .on_disabled_hover_text("Open a repository with at least two refs.");
+            if actions.clicked() {
+                session
+                    .branches
+                    .picker(ui.ctx(), &session.repo, None, Some(actions.id));
+            }
             read_only_actions(ui);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(8.0);
@@ -311,6 +329,13 @@ impl App {
         if self.settings.editing() || Popup::is_any_open(ctx) {
             return;
         }
+        if self
+            .tabs
+            .get(self.active)
+            .is_some_and(|s| s.branches.busy())
+        {
+            return;
+        }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
             self.pick(ctx);
         }
@@ -323,6 +348,26 @@ impl App {
             return;
         }
         if session.entries.is_empty() {
+            return;
+        }
+        if session.branches.review.is_some() {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+                session.branches.review = None;
+                session.workspace.restore_focus = true;
+            }
+            return;
+        }
+        let focus = ctx.memory(|m| m.focused());
+        let current = session.selected.unwrap_or(0);
+        if (focus.is_none() || focus == Some(session.row_id(current)))
+            && ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F10))
+        {
+            let source = session
+                .tips
+                .get(&session.entries[current].commit.id)
+                .and_then(|tips| tips.first())
+                .map(|&idx| &session.repo.refs[idx]);
+            session.branches.picker(ctx, &session.repo, source, focus);
             return;
         }
         if session.seeking() && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -340,8 +385,6 @@ impl App {
             }
             return;
         }
-        let current = session.selected.unwrap_or(0);
-        let focus = ctx.memory(|m| m.focused());
         if session.showing_details()
             && let Some(details) = &session.inspector
             && ctx.input(|i| i.key_pressed(Key::ArrowLeft))
@@ -481,6 +524,7 @@ impl Client for App {
         CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
             .show(ctx, |ui| workspace::show(ui, session, &mut self.settings));
+        session.branches.overlay(ctx, &session.repo);
         let workspaces = &mut self.settings.view.workspaces;
         let prefs = &session.workspace.prefs;
         if workspaces.get(&session.repo.root) != Some(prefs) {

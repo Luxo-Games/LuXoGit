@@ -9,7 +9,7 @@ use eframe::egui::*;
 
 #[derive(Default)]
 pub struct Settings {
-    #[cfg(feature = "g4")]
+    #[cfg(any(test, feature = "g4"))]
     pub transient: bool,
     pub view: Profile,
     saved: Profile,
@@ -67,7 +67,7 @@ impl Settings {
     }
 
     pub fn persist(&mut self, ctx: &Context) -> Option<String> {
-        #[cfg(feature = "g4")]
+        #[cfg(any(test, feature = "g4"))]
         if self.transient {
             return None;
         }

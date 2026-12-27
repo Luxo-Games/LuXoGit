@@ -3,6 +3,8 @@
 mod git;
 pub mod graph;
 mod inspect;
+mod review;
 
 pub use git::{Commit, History, Ref, RefKind, Repository};
-pub use inspect::Change;
+pub use inspect::{Change, Diff};
+pub use review::{Forecast, MergeKind, MergePlan, Review, Revision, Side};

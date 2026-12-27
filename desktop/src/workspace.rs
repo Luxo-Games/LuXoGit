@@ -229,6 +229,21 @@ pub fn pane(ui: &mut Ui, rect: Rect, name: &str) -> Ui {
 }
 
 pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
+    if let Some(review) = &mut session.branches.review {
+        let action = review.show(ui, &session.repo, &mut session.workspace.prefs);
+        match action {
+            crate::review::Action::Close => {
+                session.branches.review = None;
+                session.workspace.restore_focus = true;
+            }
+            crate::review::Action::Inspect(id) => {
+                session.branches.review = None;
+                session.seek(ui.ctx(), id, true);
+            }
+            crate::review::Action::Stay => {}
+        }
+        return;
+    }
     let mut area = ui.available_rect_before_wrap();
     let mut body = ui.new_child(
         UiBuilder::new()

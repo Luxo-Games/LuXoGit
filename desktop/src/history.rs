@@ -39,8 +39,8 @@ fn symbol(p: &Painter, center: Pos2, kind: RefKind, color: Color32) {
     }
 }
 
-fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, paired: bool) -> bool {
-    let response = ui.interact(rect, ui.id().with(&r.name), Sense::click());
+fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, paired: bool) -> Response {
+    let response = ui.interact(rect, ui.id().with(&r.name), Sense::click_and_drag());
     let p = ui.painter();
     let color = if checked { GREEN } else { TEXT };
     if response.hovered() || response.has_focus() {
@@ -72,9 +72,24 @@ fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, paired: bool) -> b
         tooltip.push_str("\nChecked out");
     }
     response
-        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_cursor(CursorIcon::Grab)
         .on_hover_text(tooltip)
-        .clicked()
+}
+
+fn edge_scroll(ui: &Ui) {
+    if let Some(pos) = ui.ctx().pointer_interact_pos() {
+        let area = ui.clip_rect();
+        if area.contains(pos) {
+            let edge = (pos.y - area.top() < 24.0) as i32 - (area.bottom() - pos.y < 24.0) as i32;
+            if edge != 0 {
+                ui.scroll_with_delta(vec2(
+                    0.0,
+                    edge as f32 * ui.input(|i| i.stable_dt.min(0.05)) * 220.0,
+                ));
+                ui.ctx().request_repaint();
+            }
+        }
+    }
 }
 
 fn paired(session: &Session, local: &Ref) -> bool {
@@ -94,6 +109,9 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
     ui.add_space(4.0);
     ui.separator();
     ScrollArea::vertical().id_salt("refs").show(ui, |ui| {
+        if session.branches.dragging() {
+            edge_scroll(ui);
+        }
         for (kind, title) in [
             (RefKind::Local, "Local branches"),
             (RefKind::Remote, "Remotes"),
@@ -119,13 +137,15 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
                     let first = ((clip.top() - block.top()) / PITCH).floor() as usize;
                     let last = ((clip.bottom() - block.top()) / PITCH).ceil() as usize;
                     for i in first..last.min(count) {
-                        let r = &refs[start + i];
+                        let r = &session.repo.refs[start + i];
                         let rect = Rect::from_min_size(
                             block.min + vec2(0.0, i as f32 * PITCH),
                             vec2(block.width(), PITCH - 1.0),
                         );
                         let current = Some(&r.name) == session.repo.branch.as_ref();
-                        if reference(ui, rect, r, current, paired(session, r)) {
+                        let response = reference(ui, rect, r, current, paired(session, r));
+                        session.branches.reference(ui, &session.repo, r, &response);
+                        if response.clicked() {
                             jump = Some(r.tip.clone());
                         }
                     }
@@ -145,7 +165,7 @@ fn labels(
     session: &Session,
     entry: &Entry,
     head: bool,
-) {
+) -> Option<(Rect, usize)> {
     let tips = session
         .tips
         .get(&entry.commit.id)
@@ -153,7 +173,7 @@ fn labels(
         .unwrap_or_default();
     let detached = head && session.repo.branch.is_none();
     if tips.is_empty() && !detached {
-        return;
+        return None;
     }
     let y = rect.center().y;
     let mut x = first_lane - 17.0;
@@ -222,6 +242,11 @@ fn labels(
     );
     if badge > 0.0 {
         checkmark(p, pill.right_center() - vec2(12.0, 0.0));
+    }
+    if detached {
+        None
+    } else {
+        Some((pill, tips[0]))
     }
 }
 
@@ -299,6 +324,9 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                 height,
                 session.entries.len(),
                 |ui, range| {
+                    if session.branches.dragging() {
+                        edge_scroll(ui);
+                    }
                     next = range.end + 30 >= session.entries.len();
                     let origin = pos2(
                         columns.first_lane,
@@ -332,7 +360,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                         } else if response.hovered() || response.has_focus() {
                             p.rect_filled(rect, 0, TOOLBAR);
                         }
-                        labels(
+                        let pill = labels(
                             columns.first_lane,
                             settings.view.lane,
                             p,
@@ -341,6 +369,25 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                             entry,
                             head,
                         );
+                        let mut on_label = false;
+                        if let Some((pill, i)) = pill {
+                            let r = &session.repo.refs[i];
+                            let hit = ui
+                                .interact(pill, response.id.with(&r.name), Sense::click_and_drag())
+                                .on_hover_cursor(CursorIcon::Grab)
+                                .on_hover_text(format!(
+                                    "{}\nDrag to compare or preview a merge · Shift+F10",
+                                    r.name
+                                ));
+                            session.branches.reference(ui, &session.repo, r, &hit);
+                            on_label = hit.contains_pointer();
+                            if hit.clicked() {
+                                selected = Some(index);
+                            }
+                        }
+                        if !on_label {
+                            session.branches.row_target(ui, &response, &entry.commit.id);
+                        }
                         columns.paint(p, rect, entry, &settings.view.columns, now);
                         if let Some(wait) = entry
                             .timestamp
@@ -375,7 +422,10 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                                 }
                             }
                         };
-                        if response.has_focus() && !response.hovered() && !session.showing_details()
+                        if response.has_focus()
+                            && !response.hovered()
+                            && !session.showing_details()
+                            && !session.branches.busy()
                         {
                             Tooltip::for_widget(&response).show(tip);
                         }

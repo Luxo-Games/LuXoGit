@@ -12,6 +12,7 @@ use std::{
 };
 
 use crate::{
+    branches::Branches,
     inspector::Inspector,
     workspace::{Dock, View, Workspace},
 };
@@ -124,6 +125,7 @@ impl Reader {
 }
 
 pub struct Session {
+    pub branches: Branches,
     pub repo: Arc<Repository>,
     pub entries: Entries,
     pub tips: HashMap<String, Vec<usize>>,
@@ -157,6 +159,7 @@ impl Session {
             tips.entry(r.tip.clone()).or_default().push(i);
         }
         let mut session = Self {
+            branches: Branches::default(),
             repo: Arc::new(repo),
             tips,
             entries: Entries::default(),

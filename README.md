@@ -1,6 +1,6 @@
 # LuXoGit
 
-LuXoGit is a read-only desktop viewer for local Git checkouts. Open a repository to follow branches through a commit graph, then select a commit and file to see its patch. This build implements the first demo in the [delivery plan](LuXoGit%20Design/Product/Delivery%20plan.md).
+LuXoGit is a read-only desktop viewer for local Git checkouts. Follow branches through a commit graph, compare their changes and preview a merge. See the [delivery plan](LuXoGit%20Design/Product/Delivery%20plan.md) for the next steps.
 
 ## Run on Windows
 
@@ -18,7 +18,17 @@ On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the
 - Choose a parent to compare a merge against it. Select a changed file to see the patch. Switch between **Tree** and **List** without losing the comparison.
 - Use **F5** to refresh after changing the checkout elsewhere.
 
-This preview displays committed history. It reads local branches, remote-tracking refs, tags and HEAD without fetching. Checkout, staging, merges and other write operations are unavailable. Patch previews have a 512 KiB limit. Use trusted local checkouts for this prototype.
+LuXoGit reads local branches, remote-tracking refs, tags and HEAD without fetching. Checkout, staging, executing merges and other write operations are unavailable. Patch previews have a 512 KiB limit. Use trusted local checkouts for this prototype.
+
+## Compare branches and preview a merge
+
+- Drag a branch label in the graph or sidebar onto another local branch. You can also drop it on the checked-out branch in the toolbar. Right-click a label, press **Shift+F10** with it focused, or choose **Branches** to pick both refs. **Esc** cancels a drag, dismisses the menu or returns from a review to history.
+- Dragging `feature/share` onto `main` makes `feature/share` the source and `main` the target. **Compare branches** shows the patch from the target tip to the source tip. **Swap sides** reverses the comparison. **Commits** lists the commits unique to each side. Select one to inspect it in history.
+- Choose **Merge feature/share into main…** to see how `main` would change. **Incoming files** compares the common ancestor with `feature/share`. **Target changes** compares it with `main`. These views require a single verified merge base. Select a file in either view to read its patch.
+- The preview distinguishes an up-to-date branch, a fast-forward, a two-parent merge and histories without a verified common ancestor. **Conflicts** lists paths Git predicts would conflict. A missing forecast is reported separately. Local edits and in-progress operations appear as warnings. **Recheck** reruns the review. If a tip moved, use **F5** and choose the pair again.
+- Drop on a commit row outside a label, a tag or a remote-tracking ref for comparison only. Rebase and squash merge are unavailable. No gesture switches branches or starts a merge.
+
+Conflict prediction uses Git’s `merge-tree --write-tree` with a temporary object directory. Unsupported Git versions and custom merge drivers can prevent a forecast. The [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) demonstrates why a tip diff and the incoming files can differ.
 
 ## Move the inspector
 
