@@ -101,6 +101,31 @@ fn back_restores_the_scrolled_graph_anchor() {
 }
 
 #[test]
+fn blocked_checkout_stash_offer_only_opens_a_review() {
+    let mut ui = BranchUi::new();
+    let file = ui._dir.path().join("toolbar.toml");
+    std::fs::write(&file, "keep this edit").unwrap();
+    ui.size = vec2(760., 480.);
+    ui.app.tabs[0] = Session::open(ui._dir.path().into()).unwrap();
+    ui.wait("1 file · 0 staged");
+    ui.frame(vec![]);
+    let pill = ui.pill("feature/share");
+    ui.click_at(pill);
+    ui.click_at(pill);
+    ui.wait_for_operation();
+    ui.wait("Could not check out feature/share");
+    ui.click("Stash…");
+    ui.wait("Stash changes");
+    ui.click("Cancel");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "keep this edit");
+    assert_eq!(
+        ui.app.tabs[0].repo.branch.as_deref(),
+        Some("refs/heads/main")
+    );
+    assert!(ui.app.tabs[0].repo.stashes().unwrap().is_empty());
+}
+
+#[test]
 fn follow_returns_to_the_previous_selection_without_moving_head() {
     let mut ui = BranchUi::new();
     let tab = &mut ui.app.tabs[0];

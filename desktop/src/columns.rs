@@ -50,7 +50,7 @@ fn date_reserve(p: &Painter, columns: &Columns) -> f32 {
     let relative = || {
         measure(
             p,
-            "59 minutes ago",
+            "59 min ago",
             font(Column::Date, p.ctx().content_rect().width() >= 1320.),
         )
     };
@@ -113,7 +113,24 @@ impl Grid {
     /// This is a per-frame projection. Never store temporary hiding or
     /// avatar-only collapse back into the user's column preferences.
     pub fn new(header: Rect, lanes: f32, prefs: &Columns, date_min: f32) -> Self {
-        let first_lane = header.left() + (header.width() * 0.23).round().clamp(145., 218.);
+        let w = header.width();
+        let refs = if w < 390. {
+            110.
+        } else if w < 570. {
+            130.
+        } else if w >= 840. {
+            176.
+        } else {
+            138.
+        };
+        let gap = if w < 480. {
+            4.
+        } else if w >= 840. {
+            14.
+        } else {
+            7.
+        };
+        let first_lane = header.left() + refs + gap + if w >= 840. { 19. } else { 14. };
         let start = first_lane + lanes + 10.;
         let space = header.right() - start - 8.0;
         let mut author = prefs.author;

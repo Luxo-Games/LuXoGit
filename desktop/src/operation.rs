@@ -316,7 +316,7 @@ impl Completed {
             }
             Request::Checkout(request) => {
                 if let Err(error) = self.result {
-                    fresh.warning = Some(format!(
+                    fresh.branches.checkout_blocker = Some(format!(
                         "Could not check out {}\n{}",
                         destination(&request),
                         message(error)

@@ -199,17 +199,21 @@ fn ref_rows(
     end: usize,
     remote: bool,
 ) -> Option<String> {
-    const PITCH: f32 = 37.;
-    let (_, block) = ui.allocate_space(vec2(ui.available_width(), (end - start) as f32 * PITCH));
+    let pitch = if ui.ctx().content_rect().width() >= 1320. {
+        40.
+    } else {
+        37.
+    };
+    let (_, block) = ui.allocate_space(vec2(ui.available_width(), (end - start) as f32 * pitch));
     let clip = ui.clip_rect();
-    let first = ((clip.top() - block.top()) / PITCH).floor() as usize;
-    let last = ((clip.bottom() - block.top()) / PITCH).ceil() as usize;
+    let first = ((clip.top() - block.top()) / pitch).floor() as usize;
+    let last = ((clip.bottom() - block.top()) / pitch).ceil() as usize;
     let mut jump = None;
     for i in first..last.min(end - start) {
         let r = &session.repo.refs[start + i];
         let mut rect = Rect::from_min_size(
-            block.min + vec2(0., i as f32 * PITCH),
-            vec2(block.width(), PITCH - 2.),
+            block.min + vec2(0., i as f32 * pitch),
+            vec2(block.width(), pitch - 2.),
         );
         let mut label = r.short();
         if remote {
@@ -242,7 +246,8 @@ fn ref_rows(
 
 pub fn sidebar(ui: &mut Ui, session: &mut Session) {
     let mut jump = None;
-    ui.spacing_mut().item_spacing.y = 2.;
+    let wide = ui.ctx().content_rect().width() >= 1320.;
+    ui.spacing_mut().item_spacing.y = if wide { 5. } else { 2. };
     ui.add_space(7.);
     if navigation(ui, "History", "History", !session.changes.open).clicked() {
         session.changes.open = false;
@@ -270,7 +275,7 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
                 (RefKind::Remote, "Remotes"),
                 (RefKind::Tag, "Tags"),
             ] {
-                ui.add_space(15.);
+                ui.add_space(if wide { 25. } else { 15. });
                 if !section(ui, title, kind != RefKind::Tag, false) {
                     continue;
                 }
@@ -297,7 +302,7 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
                     jump = ref_rows(ui, session, start, end, false).or(jump.take());
                 }
             }
-            ui.add_space(15.);
+            ui.add_space(if wide { 25. } else { 15. });
             if section(ui, "Stashes", false, false) {
                 session.stash.sidebar(ui, &session.repo);
             }

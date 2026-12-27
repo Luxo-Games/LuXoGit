@@ -164,7 +164,7 @@ impl Workspace {
             View::Files => return Placement::Full,
             View::Details => {}
         }
-        let beside = size.x >= 810.0 && size.y >= 470.0;
+        let beside = size.x > 940.0 && size.y >= 470.0;
         let below = size.x >= 650.0 && size.y >= 390.0;
         match self.prefs.dock {
             Dock::Beside if beside => Placement::Beside,
@@ -500,6 +500,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(workspace.placement(vec2(1280.0, 660.0)), Placement::Beside);
+        assert_eq!(workspace.placement(vec2(941.0, 580.0)), Placement::Beside);
+        assert_eq!(workspace.placement(vec2(940.0, 580.0)), Placement::Below);
         assert_eq!(workspace.placement(vec2(760.0, 580.0)), Placement::Below);
         assert_eq!(workspace.placement(vec2(760.0, 360.0)), Placement::Full);
         assert_eq!(workspace.placement(vec2(1280.0, 660.0)), Placement::Beside);

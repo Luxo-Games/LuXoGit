@@ -66,7 +66,7 @@ fn toolbar_keeps_labels_and_route_at_minimum_width() {
         if w <= 835. {
             assert!(pos("Fetch").y > pos("Layout").y + 28.);
         }
-        if w >= 1200. {
+        if w >= 960. {
             assert!((pos("Fetch").y - pos("Layout").y).abs() < 2.);
         }
     }

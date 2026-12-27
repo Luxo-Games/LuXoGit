@@ -946,7 +946,7 @@ fn checkout_refusal_leaves_edits_and_refreshes_the_original_tab() {
     assert_eq!(source, ui.pill("feature/share"));
     ui.click_at(source);
     ui.wait_for_operation();
-    let err = ui.app.error.as_deref().unwrap();
+    let err = ui.app.tabs[0].branches.checkout_blocker.as_deref().unwrap();
     assert!(
         err.contains("feature/share") && err.contains("toolbar.toml"),
         "{err}"
@@ -965,6 +965,10 @@ fn checkout_refusal_leaves_edits_and_refreshes_the_original_tab() {
     );
     assert!(ui.app.tabs[0].branches.review.is_none());
     assert!(ui.app.tabs[0].branches.worktree.is_none());
+    ui.wait("Stash…");
+    ui.click("View changes");
+    assert!(ui.app.tabs[0].changes.open);
+    assert!(ui.app.tabs[0].branches.checkout_blocker.is_none());
 }
 
 #[test]
@@ -1049,10 +1053,9 @@ fn commit_menu_keeps_selection_until_confirm_and_can_rescue_detached_head() {
     ui.size = vec2(760.0, 480.0);
     ui.frame(vec![]);
     ui.wait(&format!("Detached HEAD · {}", &share[..8]));
-    for action in ["Create branch here", "Plus"] {
-        assert!(ui.icon(action).x < ui.size.x);
-    }
-    ui.click_icon("Create branch here");
+    assert!(ui.wait("Create branch here").x < ui.size.x);
+    assert!(ui.icon("Plus").x < ui.size.x);
+    ui.click("Create branch here");
     ui.wait("Local branch name");
     ui.frame(vec![Event::Text("main".into())]);
     ui.wait("A local branch already has this name.");
@@ -1060,7 +1063,7 @@ fn commit_menu_keeps_selection_until_confirm_and_can_rescue_detached_head() {
     assert!(ui.app.operation.is_none());
     ui.key(Key::Escape, Modifiers::NONE);
     ui.frame(vec![]);
-    ui.click_icon("Create branch here");
+    ui.click("Create branch here");
     ui.wait("Local branch name");
     ui.frame(vec![Event::Text("saved/share".into())]);
     ui.click("Create and switch");
@@ -1183,8 +1186,9 @@ fn double_clicking_a_tag_requires_confirmation_and_rechecks_its_tip() {
     ui.click("Checkout commit");
     ui.wait_for_operation();
     assert!(
-        ui.app
-            .error
+        ui.app.tabs[0]
+            .branches
+            .checkout_blocker
             .as_deref()
             .unwrap()
             .contains("refs/tags/v1 moved")

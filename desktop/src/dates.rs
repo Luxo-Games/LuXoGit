@@ -57,7 +57,7 @@ impl Dates {
 
     fn unit(age: i64) -> (i64, &'static str) {
         match age {
-            0..3600 => (60, "minute"),
+            0..3600 => (60, "min"),
             3600..86400 => (3600, "hour"),
             _ => (86400, "day"),
         }
@@ -97,7 +97,7 @@ impl Dates {
         }
         let (scale, unit) = Self::unit(age);
         let n = age / scale;
-        let unit = format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+        let unit = format!("{n} {unit}{}", if n == 1 || scale == 60 { "" } else { "s" });
         if elapsed < 0 {
             format!("in {unit}")
         } else {
@@ -257,9 +257,10 @@ mod tests {
         };
         assert_eq!(dates.label(None, now), "Unknown");
         for (age, expected) in [
-            (60, "1 minute ago"),
+            (60, "1 min ago"),
+            (1800, "30 min ago"),
             (7380, "2 hours ago"),
-            (-120, "in 2 minutes"),
+            (-120, "in 2 min"),
             (604799, "6 days ago"),
             (-604800, "in 7 days"),
         ] {

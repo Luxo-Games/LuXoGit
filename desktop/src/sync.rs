@@ -15,6 +15,20 @@ use luxogit_core::{
 };
 use std::{io, sync::Arc, time::Duration};
 
+/// Measure the destination and account once, before placing the entire
+/// action strip. A long label can require another row or a push review.
+pub struct Toolbar {
+    route: Option<Destination>,
+    destination: String,
+    handle: Option<(String, f32)>,
+    inline: bool,
+    fits: bool,
+    limit: f32,
+    push_width: f32,
+    pub gap: f32,
+    pub width: f32,
+}
+
 struct Loaded {
     routes: Routes,
     counts: Option<(usize, usize)>,
@@ -267,11 +281,73 @@ impl SyncView {
         self.dialog = Some(Dialog::Route(purpose));
     }
 
-    pub fn toolbar(&mut self, ui: &mut Ui, repo: &Repository) {
+    pub fn measure_toolbar(&self, ui: &Ui) -> Toolbar {
+        let measure = |label: &str, size| {
+            ui.painter()
+                .layout_no_wrap(label.to_owned(), FontId::proportional(size), TEXT)
+                .size()
+                .x
+        };
+        let width = ui.available_width();
+        let gap = if width >= 1320. {
+            14.
+        } else if width <= 940. {
+            2.
+        } else {
+            5.
+        };
+        let inline = width > 1140.;
+        let limit = if inline { 135. } else { 116. };
+        let route = self.tracked();
+        let destination = route
+            .as_ref()
+            .map(|d| format!("{}/{}", d.remote().name, d.branch()))
+            .unwrap_or_default();
+        let measured = measure(&destination, 12.).ceil();
+        let fits = !destination.is_empty() && measured <= limit;
+        let push_width = if inline {
+            82. + measured.min(limit)
+        } else {
+            44. + measured.clamp(44., limit)
+        };
+        let handle = self.account_host().map(|_| {
+            let label = self
+                .account
+                .as_ref()
+                .map(|a| format!("@{a}"))
+                .unwrap_or_else(|| "Choose account".into());
+            let w = measure(&label, 12.).min(84.) + 24.;
+            (label, w)
+        });
+        // Four standard icon buttons plus Pop's chevron and the divider.
+        let buttons = ["Fetch", "Pull", "Stash", "Pop"]
+            .into_iter()
+            .map(|label| 44. + measure(label, 14.))
+            .sum::<f32>();
+        let width = buttons
+            + 17.
+            + 13.
+            + push_width
+            + gap * 5.
+            + handle.as_ref().map_or(0., |(_, w)| *w + gap);
+        Toolbar {
+            route,
+            destination,
+            handle,
+            inline,
+            fits,
+            limit,
+            push_width,
+            gap,
+            width: width.ceil(),
+        }
+    }
+
+    pub fn toolbar(&mut self, ui: &mut Ui, repo: &Repository, tools: Toolbar) {
         use crate::icons;
         ui.scope(|ui| {
             ui.spacing_mut().button_padding.x = 6.0;
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = tools.gap;
             let disabled = self.commit_disabled();
             let reason = disabled
                 .as_deref()
@@ -331,30 +407,21 @@ impl SyncView {
                     self.review(Purpose::Pull);
                 }
             }
-            let route = self.tracked();
+            let Toolbar {
+                route,
+                destination,
+                handle,
+                inline,
+                fits,
+                limit,
+                push_width: w,
+                ..
+            } = tools;
             let full = route
                 .as_ref()
                 .map(|d| d.label())
                 .unwrap_or_else(|| "Choose a remote branch to publish".into());
-            let destination = route
-                .as_ref()
-                .map(|d| format!("{}/{}", d.remote().name, d.branch()))
-                .unwrap_or_default();
             let font = FontId::proportional(12.);
-            let destination_width = ui
-                .painter()
-                .layout_no_wrap(destination.clone(), font.clone(), TEAL)
-                .size()
-                .x
-                .ceil();
-            let inline = ui.ctx().content_rect().width() >= 1350.;
-            let limit = if inline { 135. } else { 116. };
-            let fits = !destination.is_empty() && destination_width <= limit;
-            let w = if inline {
-                82. + destination_width.min(limit)
-            } else {
-                44. + destination_width.clamp(44., limit)
-            };
             let response = ui
                 .add_enabled_ui(disabled.is_none() && repo.head.is_some(), |ui| {
                     let (r, hit) = ui.allocate_exact_size(vec2(w, 40.), Sense::click());
@@ -413,19 +480,7 @@ impl SyncView {
                     self.review(Purpose::Push);
                 }
             }
-            if self.account_host().is_some() {
-                let handle = self
-                    .account
-                    .as_ref()
-                    .map(|a| format!("@{a}"))
-                    .unwrap_or_else(|| "Choose account".into());
-                let w = ui
-                    .painter()
-                    .layout_no_wrap(handle.clone(), FontId::proportional(12.), MUTED)
-                    .size()
-                    .x
-                    .min(84.)
-                    + 24.;
+            if let Some((handle, w)) = handle {
                 let (rect, response) = ui.allocate_exact_size(vec2(w, 34.), Sense::click());
                 icons::tool_bg(ui, &response, "Repository account");
                 text(

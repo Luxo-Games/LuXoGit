@@ -144,7 +144,15 @@ impl Inspector {
         let padding = if area.width() > 350.0 { 18.0 } else { 12.0 };
         let mut ui = pane(ui, area.shrink2(vec2(padding, 0.0)), "metadata");
         let commit = &self.commit;
-        let top = area.top() + if compact { 4.0 } else { 15.0 };
+        let wide = beside && area.width() >= 345. && area.height() >= 580.;
+        let top = area.top()
+            + if compact {
+                4.0
+            } else if wide {
+                20.
+            } else {
+                15.
+            };
         let mut row = Rect::from_min_size(
             pos2(ui.min_rect().left(), top),
             vec2(ui.available_width(), 30.0),
@@ -198,7 +206,13 @@ impl Inspector {
         });
         row = row.translate(vec2(0.0, if compact { 31.0 } else { 43.0 }));
         if !compact {
-            let size = if area.width() >= 345.0 { 20.0 } else { 17.0 };
+            let size = if wide {
+                21.
+            } else if area.width() >= 345.0 {
+                20.0
+            } else {
+                17.0
+            };
             let mut job =
                 text::LayoutJob::simple(commit.subject.clone(), bold(size), INK, row.width());
             if beside {
@@ -245,7 +259,9 @@ impl Inspector {
                         .to_string()
                 })
                 .unwrap_or_else(|_| commit.committed.clone());
-            let size = if details.0.width() < 300.0 {
+            let size = if wide {
+                13.5
+            } else if details.0.width() < 300.0 {
                 12.0
             } else {
                 13.0
@@ -405,7 +421,7 @@ impl Inspector {
                 + if compact {
                     70.0
                 } else if area.height() >= 580.0 {
-                    174.0
+                    181.0
                 } else {
                     155.0
                 };

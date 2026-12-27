@@ -238,9 +238,15 @@ impl App {
         let width = ui.available_width();
         // Keep the five everyday actions and the actual push route visible.
         // On compact windows they share a second strip as in the mockup.
-        let tools_width = if width >= 1350. { 670. } else { 606. };
+        let tools = session.sync.measure_toolbar(ui);
+        let tools_width = tools.width;
         let right_width = 184.;
-        let wrap = width <= 835. || width < tools_width + right_width + 150.;
+        let branch_min = if session.repo.branch.is_none() {
+            162.
+        } else {
+            120.
+        };
+        let wrap = width <= 835. || width < tools_width + right_width + branch_min;
         let center = if wrap {
             (width - tools_width) * 0.5
         } else {
@@ -282,7 +288,7 @@ impl App {
                 });
             let head = session.repo.head.clone();
             let detached = session.repo.branch.is_none() && head.is_some();
-            let font = FontId::proportional(14.);
+            let font = FontId::proportional(if width >= 1320. { 15. } else { 14. });
             let label_width = ui
                 .painter()
                 .layout_no_wrap(branch.clone(), font.clone(), TEXT)
@@ -353,7 +359,8 @@ impl App {
                 center + tools_width,
                 Layout::left_to_right(Align::Center),
             );
-            session.sync.toolbar(ui, &session.repo);
+            ui.spacing_mut().item_spacing.x = tools.gap;
+            session.sync.toolbar(ui, &session.repo, tools);
             let (divider, _) = ui.allocate_exact_size(vec2(13., 21.), Sense::hover());
             ui.painter().vline(
                 divider.center().x,
@@ -661,8 +668,23 @@ impl Client for App {
         if let Some(session) = self.tabs.get_mut(self.active) {
             navigation::notices(ctx, session, !working && !editing);
         }
-        if let Some(error) = &self.error {
+        let checkout = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.branches.checkout_blocker.as_ref());
+        if let Some(error) = self.error.as_ref().or(checkout) {
+            // Keep checkout recovery attached to its own tab. A warning from a
+            // different operation must never acquire a stash or retry action.
+            let blocked = self.error.is_none();
+            let can_stash = blocked
+                && self.tabs.get(self.active).is_some_and(|tab| {
+                    tab.repo.head.is_some()
+                        && !tab.changes.paused()
+                        && tab.changes.counts().is_some_and(|(count, _)| count > 0)
+                });
             let mut dismiss = false;
+            let mut show_changes = false;
+            let mut stash = false;
             TopBottomPanel::top("error")
                 .frame(
                     Frame::NONE
@@ -681,7 +703,12 @@ impl Client for App {
                             FontId::monospace(14.0),
                             AMBER,
                         );
-                        let width = (ui.available_width() - 96.0).max(100.0);
+                        let reserve = if blocked {
+                            if can_stash { 277. } else { 201. }
+                        } else {
+                            96.
+                        };
+                        let width = (ui.available_width() - reserve).max(100.0);
                         ui.vertical(|ui| {
                             ui.set_width(width);
                             let (title, body) = error.split_once('\n').unwrap_or((error, ""));
@@ -698,10 +725,36 @@ impl Client for App {
                                     });
                             }
                         });
-                        dismiss = ui.button("Dismiss").clicked();
+                        if blocked {
+                            ui.add_enabled_ui(!working && !editing, |ui| {
+                                ui.horizontal(|ui| {
+                                    show_changes = ui
+                                        .button(RichText::new("View changes").color(TEAL))
+                                        .clicked();
+                                    if can_stash {
+                                        stash = ui
+                                            .button("Stash…")
+                                            .on_hover_text("Review local changes before stashing")
+                                            .clicked();
+                                    }
+                                    dismiss = ui.button("Cancel").clicked();
+                                });
+                            });
+                        } else {
+                            dismiss = ui.button("Dismiss").clicked();
+                        }
                     });
                 });
-            if dismiss {
+            if blocked && (dismiss || stash || show_changes) {
+                let tab = &mut self.tabs[self.active];
+                tab.branches.checkout_blocker = None;
+                if show_changes {
+                    tab.branches.review = None;
+                    tab.changes.open = true;
+                } else if stash {
+                    tab.stash.load(ctx, &tab.repo, false);
+                }
+            } else if dismiss {
                 self.error = None;
             }
         }

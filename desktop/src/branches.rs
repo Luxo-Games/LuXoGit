@@ -125,6 +125,7 @@ pub struct Branches {
     pub receipt: Option<String>,
     pub after: Option<crate::navigation::After>,
     pub worktree: Option<luxogit_core::WorktreeInUse>,
+    pub checkout_blocker: Option<String>,
     commit: Option<commit::Menu>,
     drag: Option<Drag>,
     menu: Option<Menu>,
