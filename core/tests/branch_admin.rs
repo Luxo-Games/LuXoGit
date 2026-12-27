@@ -153,6 +153,7 @@ fn b5_remote_delete_refuses_competing_update_then_removes_only_that_server_name(
     let record = branch(&repo, "origin/feature/share");
     access(&repo).delete_remote(&repo, record).unwrap();
     assert!(git(&remote, &["for-each-ref", "refs/heads/feature/share"]).is_empty());
+    assert_eq!(git(&path, &["remote"]), "origin");
     let fresh = Repository::open(&path).unwrap();
     assert!(fresh.refs.iter().all(|r| r.name != record.name));
     let local = branch(&fresh, "feature/share");

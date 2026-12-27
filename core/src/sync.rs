@@ -456,6 +456,16 @@ impl Transfer {
         Ok(Self(tempfile::tempdir()?))
     }
 
+    /// A command-local remote without a fetch refspec. Reuse this transfer's
+    /// unique directory name so the alias is independent of the user's remotes.
+    pub(crate) fn untracked_push_remote(&self, cmd: &mut Command, remote: &Remote) -> String {
+        let suffix = self.0.path().file_name().unwrap().to_string_lossy();
+        let alias = format!("luxogit-{suffix}");
+        cmd.arg("-c")
+            .arg(format!("remote.{alias}.url={}", remote.endpoint()));
+        alias
+    }
+
     pub(crate) fn command(&self, root: &Path, remote: &Remote, account: Option<&str>) -> Command {
         let mut command = git(root);
         command

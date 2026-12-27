@@ -182,8 +182,9 @@ impl RemoteAccess {
         if !current.status.success() || current.stdout != format!("{}\n", tracking.tip).as_bytes() {
             return Err(super::changed(tracking));
         }
-        // Use the reviewed endpoint to avoid Git automatically deleting a
-        // different local record if another fetch ran during the transfer.
+        // Git 2.56 also updates tracking refs for pushes by URL. Keep the push
+        // separate from the conditional local deletion in remove_records.
+        let destination = guard.untracked_push_remote(&mut cmd, &self.remote);
         let out = cmd
             .args([
                 "push",
@@ -192,7 +193,7 @@ impl RemoteAccess {
                 "--recurse-submodules=no",
                 &format!("--force-with-lease={target}:{}", tracking.tip),
                 "--",
-                self.remote.endpoint(),
+                &destination,
                 &format!(":{target}"),
             ])
             .output()?;
