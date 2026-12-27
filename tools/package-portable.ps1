@@ -22,7 +22,8 @@ function Get-VerifiedDependency([string]$Url, [string]$Name, [string]$Sha256) {
     $path = Join-Path $cache.FullName $Name
     if (!(Test-Path -LiteralPath $path)) {
         $download = Join-Path $temp.FullName $Name
-        Invoke-WebRequest -Uri $Url -OutFile $download -TimeoutSec 180
+        Invoke-WebRequest -Uri $Url -OutFile $download -TimeoutSec 180 `
+            -MaximumRetryCount 3 -RetryIntervalSec 5
         if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $Sha256) {
             throw "Download checksum mismatch for $Name."
         }

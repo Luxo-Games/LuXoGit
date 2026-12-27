@@ -30,7 +30,7 @@ cargo build --release --locked -p luxogit
 Build on Ubuntu 24.04 for distribution. A newer build host may introduce newer glibc requirements. The [packaging script](../../tools/package-portable.ps1) needs PowerShell 7.4 or newer and tar. With the release binary built, run the following for a local package without creating or pushing a tag.
 
 ```sh
-sudo apt-get install xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0 libegl-mesa0 \
+sudo apt-get install xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 \
   libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 \
   libsecret-1-0 libfontconfig1 fonts-dejavu-core libice6 libsm6 libicu74 \
   xdg-desktop-portal xdg-desktop-portal-gtk

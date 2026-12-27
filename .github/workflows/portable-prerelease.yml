@@ -68,7 +68,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config \
             libwayland-dev libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev \
-            libxcb-xfixes0-dev libssl-dev libgl1-mesa-dri libglx-mesa0 libegl-mesa0 \
+            libxcb-xfixes0-dev libssl-dev libgl1-mesa-dri libglx-mesa0 libegl1 libegl-mesa0 \
             libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 xvfb xauth xdotool \
             libsecret-1-0 libfontconfig1 fonts-dejavu-core libice6 libsm6 libicu74 \
             xdg-desktop-portal xdg-desktop-portal-gtk

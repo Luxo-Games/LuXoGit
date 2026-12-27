@@ -27,7 +27,7 @@ Use the **LuXoGit-v…-linux-x86_64.tar.gz** archive and its **.sha256** file. Y
 Run these commands in the download directory, replacing the example version with the one in your filename. Extract into a fresh directory to keep previous samples intact.
 
 ```sh
-build=LuXoGit-v0.1.0-alpha.4-linux-x86_64
+build=LuXoGit-v0.1.0-alpha.5-linux-x86_64
 sha256sum -c "$build.tar.gz.sha256"
 tar -xzf "$build.tar.gz"
 cd "$build"
