@@ -21,6 +21,26 @@ backend for your desktop. You do not need Rust.
 To try again or update, quit the app and unpack into a fresh directory.
 Keep your earlier sample if you want to keep its changes.
 
+If Fetch fails on an HTTPS checkout, open a terminal in that checkout.
+LuXoGit uses Git from PATH. For Git-managed credentials, compare
+
+   git ls-remote origin HEAD
+   GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git \
+     -c credential.interactive=false -c http.followRedirects=false \
+     ls-remote origin HEAD
+
+If Git needs a prompt, save the login in your desktop credential helper.
+If the server redirects, use the project's current HTTPS clone URL.
+Keep tokens out of URLs and reports. The commands above may print
+private server details.
+
+For self-hosted GitLab, go to Settings > Accounts > + Add account.
+Choose Self-hosted GitLab, enter the instance URL and username, then
+choose Sign in with token. Use a personal access token with read_user
+and read_repository for Fetch. Enter it only in Git Credential Manager.
+Select the account under More > Repository account. This sign-in needs
+curl, Git Credential Manager and an unlocked Secret Service keyring.
+
 Include the build ID from CHANGELOG.txt, distribution, desktop, session
 type (X11 or Wayland), Git version, steps, expected result and actual
 result in reports. Leave out credentials and private repository details.

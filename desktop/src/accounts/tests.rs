@@ -63,6 +63,25 @@ fn linked_accounts_fit_and_unlink_requires_confirmation() {
 }
 
 #[test]
+fn self_hosted_gitlab_offers_token_sign_in_and_limits_browser_to_root_instances() {
+    for (host, browser) in [
+        ("https://git.team.example", true),
+        ("https://git.team.example/work", false),
+    ] {
+        let mut ui = preferences();
+        ui.app.settings.view.accounts = serde_json::from_value(serde_json::json!({
+            "hosts": { (host): ["mila"] }, "checkouts": {}, "projects": {}
+        }))
+        .unwrap();
+        ui.app.manage_accounts(false);
+        press(&mut ui, "Sign in…");
+        ui.wait("Sign in with token…");
+        assert_eq!(ui.labels.iter().any(|(t, _)| t == "Browser…"), browser);
+        press(&mut ui, "Cancel");
+    }
+}
+
+#[test]
 fn switching_hosts_and_adding_accounts_resumes_the_clone_on_the_right_login() {
     let mut ui = preferences();
     ui.app.start_clone();

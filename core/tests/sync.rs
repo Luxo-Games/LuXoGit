@@ -256,7 +256,13 @@ fn pull_does_not_integrate_deleted_upstream_or_mismatched_ref() {
             .is_err()
     );
     git(&remote, &["update-ref", "-d", "refs/heads/trunk"]);
-    assert!(routes.fetch_as(&repo, "origin", None, upstream).is_err());
+    let error = routes
+        .fetch_as(&repo, "origin", None, upstream)
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "Could not fetch origin. Check whether the upstream branch still exists."
+    );
     let route = routes.destination(&repo, "origin", "trunk", None).unwrap();
     assert!(route.push(&repo).is_err());
     assert_eq!(git(&local, &["rev-parse", "HEAD"]), repo.head.unwrap());

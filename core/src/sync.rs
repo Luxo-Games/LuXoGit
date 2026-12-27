@@ -397,6 +397,8 @@ impl Routes {
             credential.configure(&mut command, remote.endpoint(), identity.login());
         }
         let out = command
+            // Match Git's own errors consistently on localized desktops.
+            .env("LC_ALL", "C")
             .args([
                 "fetch",
                 "--atomic",
@@ -411,9 +413,8 @@ impl Routes {
             ])
             .output()?;
         if !out.status.success() {
-            return Err(Error::other(format!(
-                "Could not fetch {name}. Check the remote address, branch, access and connection."
-            )));
+            let hint = fetch_hint(&out.stderr, connection.is_some());
+            return Err(Error::other(format!("Could not fetch {name}. {hint}")));
         }
         repo.check_head()
     }
@@ -425,6 +426,51 @@ impl Routes {
             .iter()
             .find(|r| r.name == format!("refs/remotes/{name}/{branch}"))?;
         crate::tracking::counts(&self.root, self.head.as_ref()?, &remote.tip)
+    }
+}
+
+// Git errors can include private URLs, helper output and text supplied by the
+// server. Use only fixed hints, never the diagnostic itself or a remote banner.
+fn fetch_hint(stderr: &[u8], connected: bool) -> &'static str {
+    let output = String::from_utf8_lossy(stderr);
+    let reason = output
+        .lines()
+        .rev()
+        .find_map(|line| line.strip_prefix("fatal: "))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let status = reason
+        .rsplit_once("the requested url returned error: ")
+        .map(|(_, code)| code);
+    if reason.starts_with("couldn't find remote ref ") {
+        "Check whether the upstream branch still exists."
+    } else if matches!(status, Some("301" | "302" | "303" | "307" | "308")) {
+        "Redirect blocked. Use the project's current HTTPS clone URL."
+    } else if reason.contains("ssl certificate")
+        || reason.contains("certificate verification failed")
+        || reason.contains("certificate verify failed")
+    {
+        "TLS certificate check failed. Verify the hostname and trusted CA."
+    } else if reason.contains("could not resolve host") || reason.contains("failed to connect to") {
+        "Cannot reach the server. Check the hostname, network and VPN."
+    } else if status == Some("403") {
+        "Access denied (403). Check project permissions and token access."
+    } else if status == Some("404")
+        || (reason.starts_with("repository '") && reason.ends_with("not found"))
+    {
+        "Repository unavailable. Check the clone URL and project access."
+    } else if status == Some("401")
+        || reason.starts_with("authentication failed")
+        || reason.starts_with("unable to get password from user")
+        || reason.ends_with("terminal prompts disabled")
+    {
+        if connected {
+            "Check the linked account's repository access in Settings → Accounts."
+        } else {
+            "HTTPS login required. Sign in under Settings → Accounts or use a Git credential helper."
+        }
+    } else {
+        "Check the remote address, branch, access and connection."
     }
 }
 
@@ -756,5 +802,51 @@ impl Destination {
             }
         }
         Ok(format!("{outcome} · {label}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fetch_hint;
+
+    #[test]
+    fn https_login_hints_distinguish_git_credentials_from_connected_accounts() {
+        for error in [
+            "fatal: unable to get password from user",
+            "fatal: could not read Username for 'https://private.invalid': terminal prompts disabled",
+            "fatal: Authentication failed for 'https://private.invalid/team/repo.git/'",
+            "fatal: unable to access 'https://private.invalid/': The requested URL returned error: 401",
+        ] {
+            let hint = fetch_hint(error.as_bytes(), false);
+            assert!(hint.contains("Git credential helper"), "{hint}");
+            let linked = fetch_hint(error.as_bytes(), true);
+            assert!(linked.contains("linked account"), "{linked}");
+        }
+    }
+
+    #[test]
+    fn fetch_hints_keep_urls_and_server_text_private() {
+        for (detail, expected) in [
+            ("The requested URL returned error: 302", "Redirect"),
+            ("The requested URL returned error: 403", "Access denied"),
+            ("SSL certificate problem: self-signed certificate", "TLS"),
+            (
+                "server certificate verification failed. CAfile: private",
+                "TLS",
+            ),
+            ("Could not resolve host: private.invalid", "Cannot reach"),
+            ("The requested URL returned error: 503", "Check the remote"),
+        ] {
+            let error = format!(
+                "remote: fatal: Authentication failed for private\nfatal: unable to access 'https://private.invalid/': {detail}\r\n"
+            );
+            let hint = fetch_hint(error.as_bytes(), false);
+            assert!(hint.starts_with(expected), "{hint}");
+            assert!(!hint.contains("private"));
+        }
+        let missing = b"fatal: repository 'https://private.invalid/repo.git/' not found";
+        assert!(fetch_hint(missing, false).starts_with("Repository unavailable"));
+        let banner = b"remote: fatal: Authentication failed for private\n\xff";
+        assert_eq!(fetch_hint(banner, false), fetch_hint(b"", false));
     }
 }

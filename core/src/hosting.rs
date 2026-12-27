@@ -12,6 +12,7 @@ use std::{
 };
 
 const GITHUB: &str = "https://github.com";
+const GITLAB: &str = "https://gitlab.com";
 const LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -26,7 +27,13 @@ pub(crate) struct Credential {
     password: String,
 }
 
-/// A successful browser exchange. Dropping this value cancels the link
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SignInMethod {
+    Default,
+    GitLabBrowser,
+}
+
+/// A successful credential exchange. Dropping this value cancels the link
 /// without replacing the OS credential of a previously connected account.
 pub struct SignIn {
     account: Connection,
@@ -44,7 +51,7 @@ impl SignIn {
             &account.login,
             &account.namespace(),
             "store",
-            false,
+            None,
             Some(&credential.password),
         )?;
         // Some credential stores can accept the request but fail to persist
@@ -167,7 +174,7 @@ fn manager(
     user: &str,
     namespace: &str,
     operation: &str,
-    interactive: bool,
+    prompt: Option<SignInMethod>,
     password: Option<&str>,
 ) -> Result<Vec<u8>> {
     // Use a clean working directory so project-local config cannot influence
@@ -175,6 +182,19 @@ fn manager(
     let isolated = tempfile::tempdir()?;
     let instance = &host["https://".len()..];
     let (authority, prefix) = instance.split_once('/').unwrap_or((instance, ""));
+    let interactive = prompt.is_some();
+    // GitLab.com's OAuth client is not registered on a private installation.
+    // Only offer browser auth there when the user explicitly chose it.
+    let gitlab_modes = match prompt {
+        Some(SignInMethod::GitLabBrowser) if !prefix.is_empty() || host == GITHUB => {
+            return Err(Error::other(
+                "Browser sign-in requires a GitLab instance at the host root.",
+            ));
+        }
+        Some(SignInMethod::GitLabBrowser) => "browser",
+        _ if host == GITLAB => "browser,pat",
+        _ => "pat",
+    };
     let mut input = format!("protocol=https\nhost={authority}\nusername={user}\n");
     if !prefix.is_empty() {
         input.push_str(&format!("path={prefix}\n"));
@@ -199,14 +219,7 @@ fn manager(
         .env("GIT_TERMINAL_PROMPT", if interactive { "1" } else { "0" })
         .env("GCM_PROVIDER", provider)
         .env("GCM_GITHUB_AUTHMODES", "browser")
-        .env(
-            "GCM_GITLAB_AUTHMODES",
-            if prefix.is_empty() {
-                "browser,pat"
-            } else {
-                "pat"
-            },
-        )
+        .env("GCM_GITLAB_AUTHMODES", gitlab_modes)
         .env_remove("GCM_TRACE_SECRETS")
         .args(["credential-manager", operation]);
     #[cfg(windows)]
@@ -381,6 +394,15 @@ impl Connection {
     }
 
     pub fn sign_in(host: &str, login: &str, previous: Option<u64>) -> Result<SignIn> {
+        Self::sign_in_with(host, login, previous, SignInMethod::Default)
+    }
+
+    pub fn sign_in_with(
+        host: &str,
+        login: &str,
+        previous: Option<u64>,
+        method: SignInMethod,
+    ) -> Result<SignIn> {
         let mut account = Self::from_profile(host, login, 1)?;
         // A fresh exchange cannot accidentally reuse the active Git CLI user.
         let temp = tempfile::tempdir()?;
@@ -388,7 +410,8 @@ impl Connection {
             "luxogit-signin-{}",
             temp.path().file_name().unwrap().to_string_lossy()
         );
-        let credential = Credential::parse(&manager(host, login, &key, "get", true, None)?)?;
+        let credential =
+            Credential::parse(&manager(host, login, &key, "get", Some(method), None)?)?;
         account.id = identity(
             &credential.json(&account.api("user"))?,
             host == GITHUB,
@@ -413,7 +436,7 @@ impl Connection {
             &self.login,
             &self.namespace(),
             "get",
-            false,
+            None,
             None,
         )?)
     }
@@ -617,7 +640,14 @@ mod tests {
                     .to_owned()
             };
             let provider = env("GCM_PROVIDER");
-            assert_eq!(format!("{provider} {}", args.last().unwrap()), target);
+            let mut request = format!("{provider} {}", args.last().unwrap());
+            if provider == "gitlab" {
+                request.push(' ');
+                request.push_str(&env("GCM_GITLAB_AUTHMODES"));
+            } else if provider == "github" {
+                assert_eq!(env("GCM_GITHUB_AUTHMODES"), "browser");
+            }
+            assert_eq!(request, target);
             let fresh = provider != "generic";
             assert_eq!(env("GCM_NAMESPACE").starts_with("luxogit-signin-"), fresh);
             assert_eq!(env("GCM_INTERACTIVE"), if fresh { "1" } else { "0" });
@@ -827,13 +857,34 @@ mod tests {
     }
 
     #[test]
+    fn self_hosted_gitlab_uses_a_token_unless_browser_sign_in_is_requested() {
+        let host = "https://team.example:8443";
+        let profile = r#"{"username":"sam","id":9}200"#;
+        let user = ("https://team.example:8443/api/v4/user", profile);
+        expect(&[("gitlab get pat", SECRET), user, ("generic store", ""), GET]);
+        let account = Connection::sign_in(host, "sam", None)
+            .and_then(SignIn::save)
+            .unwrap();
+        assert_eq!(account.id(), 9);
+        expect(&[("gitlab get browser", SECRET), user]);
+        Connection::sign_in_with(host, "sam", Some(9), SignInMethod::GitLabBrowser).unwrap();
+        expect(&[
+            ("gitlab get browser,pat", SECRET),
+            ("https://gitlab.com/api/v4/user", profile),
+        ]);
+        Connection::sign_in(GITLAB, "sam", None).unwrap();
+        expect(&[]);
+    }
+
+    #[test]
     fn self_hosted_gitlab_preserves_the_prefix_and_nested_namespace() {
         let host = "https://team.example/work";
         let user = (
             "https://team.example/work/api/v4/user",
             r#"{"username":"sam","id":9}200"#,
         );
-        expect(&[("gitlab get", SECRET), user, ("generic store", ""), GET]);
+        assert!(Connection::sign_in_with(host, "sam", None, SignInMethod::GitLabBrowser).is_err());
+        expect(&[("gitlab get pat", SECRET), user, ("generic store", ""), GET]);
         let account = Connection::sign_in(host, "sam", None)
             .and_then(SignIn::save)
             .unwrap();

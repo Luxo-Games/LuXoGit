@@ -1,6 +1,6 @@
 //! The profile stores public names, account IDs and project paths only.
 //! A default for new clones never selects a push account.
-use luxogit_core::hosting::Connection;
+use luxogit_core::hosting::{Connection, SignInMethod};
 mod browser;
 pub(super) mod sheet;
 use crate::{App, theme::*};
@@ -398,27 +398,41 @@ impl Add {
             .and_then(|h| store.identity(h, name))
             .map(|c| c.id());
         let can_sign = host.is_some() && valid(name);
-        ui.horizontal(|ui| {
+        let self_hosted = host
+            .as_deref()
+            .map_or(self.provider == 2, |h| provider(h) == 2);
+        let browser = self_hosted
+            && host
+                .as_deref()
+                .is_some_and(|h| !h["https://".len()..].contains('/'));
+        let mut method = None;
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     can_sign,
                     Button::new(
-                        RichText::new(if previous.is_some() {
-                            "Reconnect…"
-                        } else {
-                            "Sign in…"
+                        RichText::new(match (self_hosted, previous.is_some()) {
+                            (true, false) => "Sign in with token…",
+                            (true, true) => "Reconnect with token…",
+                            (false, true) => "Reconnect…",
+                            (false, false) => "Sign in…",
                         })
                         .color(TEAL),
                     ),
                 )
                 .clicked()
-                && let Some(host) = host.clone()
             {
-                let login = name.to_owned();
-                self.error.clear();
-                self.signing_in = Some(crate::Job::spawn(ui.ctx(), move || {
-                    Connection::sign_in(&host, &login, previous)
-                }));
+                method = Some(SignInMethod::Default);
+            }
+            if browser
+                && ui
+                    .add_enabled(can_sign, Button::new("Browser…"))
+                    .on_hover_text(
+                        "Requires Git Credential Manager OAuth setup on this GitLab instance.",
+                    )
+                    .clicked()
+            {
+                method = Some(SignInMethod::GitLabBrowser);
             }
             ui.label(
                 RichText::new("via Git Credential Manager")
@@ -426,10 +440,17 @@ impl Add {
                     .size(12.),
             );
         });
-        if self.provider == 2 {
+        if let (Some(method), Some(host)) = (method, host.clone()) {
+            let login = name.to_owned();
+            self.error.clear();
+            self.signing_in = Some(crate::Job::spawn(ui.ctx(), move || {
+                Connection::sign_in_with(&host, &login, previous, method)
+            }));
+        }
+        if self_hosted {
             sheet::note(
                 ui,
-                "Use an instance with browser sign-in configured, or choose a token in Credential Manager with profile, API and repository access.",
+                "Enter a personal access token in Git Credential Manager. Use read_user for sign-in and read_repository for Fetch. Push needs write_repository.",
             );
         }
         sheet::note(
