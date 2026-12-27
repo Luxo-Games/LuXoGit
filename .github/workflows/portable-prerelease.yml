@@ -16,10 +16,10 @@ env:
 
 jobs:
   build:
-    # One recovery push from the original tag's commit. Always build that commit.
+    # Retry the original tagged commit with Git-heavy tests running serially.
     if: >-
       github.event.deleted == false &&
-      (github.ref_type == 'tag' || github.event.before == '849421862234cfc6fa177591843aea682cdf5b63')
+      (github.ref_type == 'tag' || github.event.before == '2e97d8e03495e63e1309548e4378582af3bcf0e9')
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,7 +30,7 @@ jobs:
 
       - name: Test the workspace
         # The desktop tests launch many Git processes and have UI timeouts.
-        run: cargo test --workspace --locked -- --test-threads=2
+        run: cargo test --workspace --locked -- --test-threads=1
 
       - name: Build Windows x64 with the C runtime linked statically
         env:
