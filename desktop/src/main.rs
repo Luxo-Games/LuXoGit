@@ -18,6 +18,7 @@ mod profile;
 mod review;
 mod session;
 mod settings;
+mod tabs;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -79,6 +80,7 @@ fn main() -> DesktopResult {
         let app = App {
             logo,
             tabs: vec![],
+            closed: Default::default(),
             active: 0,
             opening,
             operation: None,
@@ -110,6 +112,7 @@ fn main() -> DesktopResult {
 struct App {
     logo: TextureHandle,
     tabs: Vec<Session>,
+    closed: std::collections::HashMap<PathBuf, Session>,
     active: usize,
     opening: Option<Job<Session>>,
     operation: Option<operation::Operation>,
@@ -148,7 +151,11 @@ impl App {
                         self.tabs[index] = session;
                         self.active = index;
                     } else {
-                        if let Some(prefs) = self.settings.view.workspaces.get(&session.repo.root) {
+                        if let Some(mut old) = self.closed.remove(&session.repo.root) {
+                            session.restore(ctx, &mut old);
+                        } else if let Some(prefs) =
+                            self.settings.view.workspaces.get(&session.repo.root)
+                        {
                             session.workspace.prefs = prefs.clone();
                         }
                         self.active = self.tabs.len();
@@ -162,89 +169,6 @@ impl App {
             if session.warning.is_some() {
                 self.error = session.warning.take();
             }
-        }
-    }
-
-    fn tab_bar(&mut self, ui: &mut Ui) {
-        let mut close = None;
-        let mut pick = false;
-        ui.horizontal(|ui| {
-            ui.set_height(38.0);
-            ui.add_space(3.0);
-            ui.image((self.logo.id(), vec2(38.0, 38.0)));
-            ScrollArea::horizontal()
-                .id_salt("tabs")
-                .min_scrolled_height(38.0)
-                .max_height(38.0)
-                .show(ui, |ui| {
-                    ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        for (i, session) in self.tabs.iter().enumerate() {
-                            let path = &session.repo.root;
-                            let name = path
-                                .file_name()
-                                .unwrap_or(path.as_os_str())
-                                .to_string_lossy();
-                            let (rect, response) =
-                                ui.allocate_exact_size(vec2(165.0, 38.0), Sense::click());
-                            let p = ui.painter();
-                            if i == self.active {
-                                p.rect_filled(rect, 0, TOOLBAR);
-                                p.hline(rect.x_range(), rect.top() + 1.0, (2.0, TEAL));
-                            } else if response.hovered() {
-                                p.rect_filled(rect, 0, PANEL);
-                            }
-                            text(
-                                p,
-                                rect.left() + 14.0,
-                                rect.center().y,
-                                119.0,
-                                &name,
-                                FontId::proportional(15.0),
-                                TEXT,
-                            );
-                            p.text(
-                                rect.right_center() - vec2(16.0, 0.0),
-                                Align2::CENTER_CENTER,
-                                "×",
-                                FontId::proportional(18.0),
-                                MUTED,
-                            );
-                            let response = response
-                                .on_hover_cursor(CursorIcon::PointingHand)
-                                .on_hover_text(path.display().to_string());
-                            if response.middle_clicked()
-                                || (response.clicked()
-                                    && response
-                                        .interact_pointer_pos()
-                                        .is_some_and(|p| p.x > rect.right() - 30.0))
-                            {
-                                close = Some(i);
-                            } else if response.clicked() {
-                                self.active = i;
-                                self.error = None;
-                            }
-                        }
-                        pick = ui
-                            .add(
-                                Button::new(RichText::new("+").size(21.0))
-                                    .frame(false)
-                                    .min_size(vec2(38.0, 38.0)),
-                            )
-                            .on_hover_text("Open repository   Ctrl+O")
-                            .clicked();
-                    });
-                });
-        });
-        if let Some(index) = close {
-            self.tabs.remove(index);
-            if self.active > index || self.active == self.tabs.len() {
-                self.active = self.active.saturating_sub(1);
-            }
-            self.error = None;
-        }
-        if pick {
-            self.pick(ui.ctx());
         }
     }
 
@@ -378,6 +302,14 @@ impl App {
             self.open(ctx, path);
             return;
         }
+        if ctx.memory(|m| m.focused()).is_some_and(|id| {
+            self.tabs
+                .iter()
+                .any(|tab| id == Id::new("worktree tab").with(&tab.repo.root))
+        }) {
+            return;
+        }
+        let session = &mut self.tabs[self.active];
         if session.entries.is_empty() {
             return;
         }

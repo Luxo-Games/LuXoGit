@@ -202,6 +202,35 @@ struct BranchUi {
     _dir: tempfile::TempDir,
 }
 
+#[test]
+fn keyboard_tabs_follow_worktrees_and_resume_after_closing() {
+    let mut ui = BranchUi::new();
+    let other = tempfile::tempdir().unwrap();
+    fixture(other.path());
+    let mut session = Session::open(other.path().into()).unwrap();
+    session.select(&ui.ctx, 3, false);
+    let path = session.repo.root.clone();
+    ui.app.tabs.push(session);
+    let label = path.file_name().unwrap().to_string_lossy();
+    let point = ui.wait(&label);
+    ui.pointer(point, true);
+    ui.pointer(point, false);
+    assert_eq!(ui.app.active, 1);
+    ui.key(Key::ArrowLeft, Modifiers::SHIFT);
+    assert_eq!(ui.app.active, 0);
+    assert_eq!(ui.app.tabs[0].repo.root, path);
+    ui.key(Key::ArrowRight, Modifiers::NONE);
+    assert_eq!(ui.app.active, 1);
+    ui.key(Key::Home, Modifiers::NONE);
+    assert_eq!(ui.app.active, 0);
+    ui.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(ui.app.tabs.len(), 1);
+    assert!(ui.app.closed.contains_key(&path));
+    ui.app.open(&ui.ctx, path.clone());
+    ui.wait(&label);
+    assert_eq!(ui.app.tabs[ui.app.active].selected, Some(3));
+}
+
 impl BranchUi {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
@@ -229,6 +258,7 @@ impl BranchUi {
             ),
             tabs: vec![Session::open(dir.path().into()).unwrap()],
             active: 0,
+            closed: Default::default(),
             opening: None,
             operation: None,
             error: None,

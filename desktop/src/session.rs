@@ -28,7 +28,10 @@ impl<T: Send + 'static> Job<T> {
         Self::start(Some(ctx.clone()), read)
     }
 
-    fn start(ctx: Option<Context>, read: impl FnOnce() -> io::Result<T> + Send + 'static) -> Self {
+    pub(crate) fn start(
+        ctx: Option<Context>,
+        read: impl FnOnce() -> io::Result<T> + Send + 'static,
+    ) -> Self {
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
             if sender.send(read()).is_ok()
@@ -321,6 +324,22 @@ impl Session {
                     self.warning = Some(e.to_string());
                 }
             }
+        }
+    }
+
+    // Closing a tab must release its Git history process. Keep only the page
+    // containing the selected row for restore, and the per-worktree drafts.
+    pub fn suspend(&mut self) {
+        self.reader = None;
+        self.loading = None;
+        self.seeking = None;
+        let index = self.selected.unwrap_or(self.top as usize);
+        let page = index / PAGE_SIZE;
+        if page < self.entries.0.len() {
+            let entries = self.entries.0.swap_remove(page);
+            self.entries.0 = vec![entries];
+            self.selected = self.selected.map(|i| i % PAGE_SIZE);
+            self.top -= (page * PAGE_SIZE) as f32;
         }
     }
 
