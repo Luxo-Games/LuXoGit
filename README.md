@@ -18,6 +18,10 @@ From the workspace root, run `cargo run --locked` to resume your last session. O
 
 On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the Windows software renderer (WARP) if hardware initialization fails. To use the previous OpenGL renderer for a launch, set `$env:LUXOGIT_RENDERER = 'glow'` in that PowerShell session before running LuXoGit. Other platforms continue to use OpenGL.
 
+## Linux build status
+
+The Linux desktop build is unverified. The [Linux build checklist](LuXoGit%20Design/Engineering/Linux%20build.md) covers Git compatibility, build commands, X11 and Wayland testing, and packaging the first x86-64 pre-release.
+
 ## Open or clone a checkout
 
 - Choose **+ → Open repository**, press **Ctrl+O** or drop a folder. Each worktree has one tab. Drag a tab to reorder it. With a tab focused, use **Left/Right** to switch, **Shift+Left/Right** to reorder and **Delete** to close. Use **Ctrl+Tab** and **Ctrl+Shift+Tab** to cycle between tabs while editing. Save or discard file and conflict edits before closing a tab.

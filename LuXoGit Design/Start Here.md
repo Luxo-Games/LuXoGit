@@ -29,7 +29,7 @@ Click the amber **Working Changes** row to open the [[Commit panel]] alongside t
 
 **Product**　[[Product brief]] · [[Desktop feature roadmap|Desktop features and verification]] · [[Branch management|Branch cleanup]] · [[Visual identity]] · [[Decision log]]
 
-**Engineering**　[[Desktop parity|Desktop and mockup comparison]] · [[Delivery plan#Start implementation|Start implementation]] · [[Rust architecture]] · [[Delivery plan]] · [[Acceptance scenarios]] · [[Git glossary]]
+**Engineering**　[[Desktop parity|Desktop and mockup comparison]] · [[Delivery plan#Start implementation|Start implementation]] · [[Rust architecture]] · [[Delivery plan]] · [[Linux build|Linux build checklist]] · [[Acceptance scenarios]] · [[Git glossary]]
 
 **Graph performance**　[[Rust architecture#Windows graph performance|Implementation findings]] · [[Working set and frame pacing#Findings|Latest G4 results]] · [[Working set and frame pacing#Repeat on Windows|Repeat the tests]]
 
