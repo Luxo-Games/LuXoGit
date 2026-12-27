@@ -37,7 +37,8 @@ Enable Stash, Apply and Pop with conflict handling. Add the [[Rebase preview|rep
 | Candidate | What it enables | Decision needed first |
 | --- | --- | --- |
 | Staging, partial hunks, regular commits and new branch creation | Finish day-to-day local work in LuXoGit | How to handle unsaved and partially staged work |
-| Clone and hosting integrations | Start from a remote repository | Which providers and authentication paths to support |
+| Clone by URL | Start from an HTTPS or SSH address without linking an account | How to select credentials and recover an interrupted clone |
+| [[Hosting accounts]] | Browse GitHub, GitLab.com and self-hosted GitLab projects | How to register the app on private instances and handle expired access |
 | Structural conflict tools | Resolve renames, deletions and binary choices inside the client | How to preserve both content and path intent |
 | Cherry-pick, squash merge and revert | Copy a patch, combine work or undo a published merge | Explicit source and parent selection plus operation-specific recovery |
 

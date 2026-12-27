@@ -41,11 +41,17 @@ Keep the checked-out branch, selected commit, history position, Tree or List cho
 Choose **+** beside the repository tabs. Both actions are also available when you close the last tab.
 
 - **Open repository…** uses a Git folder you already have. Select the folder and choose **Open**. If the same worktree is already open, **Switch to tab** takes you there with its draft intact.
-- **Clone repository…** starts with a remote URL. Choose the destination, check the full local path and select **Clone & open**. A successful clone opens in its own tab. If the folder already exists, open it or choose another name.
+- **Clone repository…** opens on **URL**. Paste an HTTPS or SSH address, or browse projects through [[Hosting accounts|GitHub, GitLab.com or self-hosted GitLab]]. Check the suggested folder name and full destination, then select **Clone & open**. A successful clone opens in its own tab. If the folder already exists, open it or choose another name.
 
 ![[Clone repository.png]]
 
-In the [offline mockup](../Prototype/LuXoGit.html), choose the HTTPS or SSH example for Beacon and try the folder name `Beacon-2`. The new tab starts on `main`, tracking `origin/main`. Close it and use **+ → Open repository…** to reopen `C:/Projects/Beacon-2`. All folders, remote addresses and Git actions are simulated. Reloading clears the sample clones.
+Try any of these addresses in the [offline mockup](../Prototype/LuXoGit.html). You can clone by URL without linking a hosting account. Leave passwords and tokens out of the address.
+
+- `https://git.example/studio/Beacon.git`
+- `git@git.example:studio/Beacon.git`
+- `ssh://git@git.example:2222/studio/Beacon.git`
+
+The folder name follows the repository name until you edit it. Try `Beacon-2`. The sample tab starts on `main`, tracking `origin/main`. Hover over **origin** under Remotes to check the address. Close the tab and use **+ → Open repository…** to reopen `C:/Projects/Beacon-2`. Reloading clears all sample clones and account links.
 
 For the desktop client, use a native folder picker for local worktrees and allow a pasted remote URL and a chosen parent directory for cloning. Show the resolved destination, progress and cancellation. Keep the current tab open on errors. Real cloning and authentication remain future work in the [[Delivery plan]].
 

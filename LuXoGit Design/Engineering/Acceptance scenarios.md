@@ -112,6 +112,8 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | R7 | Partially stage a file. Open it from Unstaged and save an edit. Open it from Staged, then choose Edit working copy. | The staged snapshot is byte-for-byte unchanged. Only the working copy includes the new edit. The commit message and selection survive. |
 | R8 | Use + to open a sample folder, then open the same folder again. Close all tabs and reopen it from the chooser. | The existing tab receives focus. The reopened tab restores its session without duplicating it. |
 | R9 | Try cloning Beacon into Folio’s folder. Choose a free folder, clone, then close and reopen the new tab. | A collision preserves the existing checkout. The sample clone opens on main tracking origin/main. The original tab retains its draft. No network or disk operation occurs in the mockup. |
+| R10 | Paste HTTPS, `ssh://` with a port and `git@host:group/repo.git` addresses. Override the suggested folder and edit the URL. Try a URL containing a password. | The last path component supplies the default folder without `.git`. A manual name persists. Invalid input cannot create a tab. A valid URL becomes the sample origin without an account link. |
+| R11 | Link GitHub, GitLab.com and a self-hosted instance in the demo. Select a nested project, change the instance port or path, then return, clone and unlink. | Only the matching connection shows projects. The clone uses the selected namespace and instance. Unlinking leaves other connections, existing tabs, push destinations and URL cloning intact. |
 
 ## Evidence to retain
 

@@ -44,6 +44,7 @@ tags:
 | D31 | Show the remote and branch directly on Push. | One click pushes to a clear, configured [[Top toolbar#Push destination]]. Ask first if the destination is missing, ambiguous or clipped. Preserve normal rejection handling. |
 | D32 | Put Working Changes above the checked-out commit. | Open the [[Commit panel#Working Changes]] on the right. Keep the graph visible until the user selects a file, including while staging whole files and writing the message. |
 | D33 | Offer Commit and Commit & Push on a split button. | Default to local commits. Show the full destination in the [[Commit panel]] before publishing. Retain the local commit if the push fails. |
+| D34 | Support cloning directly from a URL. | Accept HTTPS and SSH in [[Workspace layouts#Open or clone a repository]]. Keep the address field available independently of [[Hosting accounts]]. |
 
 ## Proposed defaults
 

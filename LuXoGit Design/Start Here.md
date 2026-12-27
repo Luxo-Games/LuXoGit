@@ -21,7 +21,9 @@ Click the amber **Working Changes** row to open the [[Commit panel]] alongside t
 
 **History**　[[History and files]] · [[Graph columns]] · [[Branch indicators]] · [[File list]]
 
-**Actions**　[[Workspace layouts#Open or clone a repository|Open or clone]] · [[Top toolbar]] · [[Checkout]] · [[Drag and drop]] · [[Commit panel]] · [[Commit panel#Commit or Commit & Push|Commit & Push]]
+**Repositories**　[[Workspace layouts#Open or clone a repository|Open or clone]] · [[Hosting accounts|GitHub and GitLab accounts]]
+
+**Actions**　[[Top toolbar]] · [[Checkout]] · [[Drag and drop]] · [[Commit panel]] · [[Commit panel#Commit or Commit & Push|Commit & Push]]
 
 **Integration**　[[Merge preview]] · [[Rebase preview]] · [[Conflict editor]] · [[Recovery and interruption]]
 

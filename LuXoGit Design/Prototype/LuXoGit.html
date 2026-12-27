@@ -603,6 +603,15 @@
 #luxo-spacing .repo-form select{width:100%;text-overflow:ellipsis}
 #luxo-spacing .repo-form output{display:block;color:var(--teal);font-size:13px;overflow-wrap:anywhere}
 #luxo-spacing .repo-form p{font-size:12px;color:var(--soft)}
+#luxo-spacing .clone-sources{display:grid;grid-template-columns:auto auto auto auto;gap:3px;background:var(--surface);border-radius:7px;padding:3px;margin:12px 0}
+#luxo-spacing .clone-sources button{font-size:12px;padding:7px 3px;color:var(--text)}
+#luxo-spacing .clone-sources [aria-pressed=true]{background:#244440;color:#80ebd1;font-weight:600}
+#luxo-spacing .clone-account{flex-wrap:wrap;margin:12px 0}
+#luxo-spacing .clone-account button{color:var(--teal);background:#28343a;padding:6px 9px}
+#luxo-spacing .repo-form .clone-origin{font:12px/1.4 Consolas,monospace;overflow-wrap:anywhere;color:var(--soft)}
+@container (max-width:435px){
+  #luxo-spacing .clone-sources{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
 #luxo-spacing .sheet pre{overflow-wrap:anywhere;white-space:pre-wrap;font-size:13px;line-height:1.5;padding:10px;margin:8px 0;background:#171b22;border-radius:5px}
 #luxo-spacing .sheet input:not([type=checkbox]),#luxo-spacing .sheet textarea{width:100%}
 #luxo-spacing .sheet textarea{font:13px/1.5 Consolas,monospace;resize:vertical}
@@ -1673,28 +1682,104 @@
     };
     folder.onchange();
   }
+  // Account links and sample clones live only until the preview reloads.
+  const linkedHosts=new Set();
+  let lastInstance="https://git.team.example";
+  const cloneSources={
+    url:{label:"URL"},
+    github:{label:"GitHub",base:"https://github.com",projects:["studio/Beacon","alex/Notes"]},
+    gitlab:{label:"GitLab.com",base:"https://gitlab.com",projects:["studio/AtlasTools","studio/Quartz"]},
+    self:{label:"Self-hosted GitLab",projects:["engineering/tools/Compass","team/Forge"]}
+  };
+  function parseRemote(value,instance=false){
+    const raw=value.trim();
+    if(/[\s\\?#<>"']/.test(raw))return null;
+    const address=instance?raw:raw.replace(/^([\w.-]+@[^/:]+):(.+)$/,"ssh://$1/$2");
+    if(!/^(https|ssh):\/\/[^/]/i.test(address))return null;
+    try{
+      const url=new URL(address);
+      if(!url.hostname||url.password||url.protocol==="https:"&&url.username)return null;
+      if(instance)return url.protocol==="https:"?url.href.replace(/\/+$/,""):null;
+      const path=url.pathname.replace(/\/+$/,"");
+      const name=decodeURIComponent(path.split("/").pop()).replace(/\.git$/i,"");
+      return name?{url:raw,name}:null;
+    }catch{return null}
+  }
   function cloneSample(){
-    dialog("Clone repository",'<div class="repo-form"><label>Repository URL<select id="clone-source">'+
-      '<option>https://git.example/studio/Beacon.git</option><option>git@git.example:studio/Beacon.git</option></select></label>'+
-      '<label>Local folder name<input id="clone-name" autocomplete="off" maxlength="48" value="Beacon"></label>'+
-      '<output aria-live="polite"></output><p>Sample remote only. This preview creates a tab in memory and writes no files.</p></div>',
-      [cancel,["Clone & open",()=>{
-        const name=get("#clone-name").value.trim();
-        if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)||name.endsWith(".")){
-          error("Enter a sample folder name such as Beacon or Beacon-2.");return;
-        }
-        if(Object.keys(repositories).some(n=>n.toLowerCase()===name.toLowerCase())){
-          error("That folder already exists. Open the repository or choose another folder name.");return;
-        }
-        repositories[name]={url:get("#clone-source").value,base:0x83a91bf,topic:"feature/signals",item:"signals",
-          title:"Display incoming signals",module:"receiver",setting:"timeout",unit:"events"};
-        closeDialog();switchRepo(name);toast("Simulated clone · "+projectPath(name));
-      }]],"Remote repository · Simulation");
-    const folder=get("#clone-name");
-    folder.oninput=()=>{
+    const choices=Object.entries(cloneSources).map(([key,s])=>
+      '<button type="button" class="cursor-interaction" data-source="'+key+'">'+s.label+'</button>').join("");
+    dialog("Clone repository",'<div class="repo-form">'+
+      '<div class="clone-sources" role="group" aria-label="Clone source">'+choices+'</div>'+
+      '<label id="direct-source">Repository URL · HTTPS or SSH<input id="clone-source" autocomplete="off" spellcheck="false" value="https://git.example/studio/Beacon.git" placeholder="git@host:group/project.git"></label>'+
+      '<div id="host-source" hidden><label id="instance-base">GitLab instance URL<input id="clone-host" autocomplete="off" spellcheck="false" placeholder="https://git.team.example"></label>'+
+      '<div class="flex clone-account"><span aria-live="polite"></span><button type="button" class="cursor-interaction"></button></div>'+
+      '<div id="project-picker"><label>Repository<select id="clone-project"></select></label><div class="clone-origin"></div></div></div>'+
+      '<div id="clone-target"><label>Local folder name<input id="clone-name" autocomplete="off" maxlength="96"></label>'+
+      '<output aria-live="polite"></output></div><p>Offline preview. No sign-in or files created. Omit credentials.</p></div>',
+      [cancel,["Clone & open",clone]],"Remote repository · Simulation");
+    const direct=get("#clone-source"),host=get("#clone-host"),project=get("#clone-project"),folder=get("#clone-name");
+    const link=get(".clone-account button"),submit=get(".sheet .primary");
+    let source="url",custom=false;
+    host.value=lastInstance;
+    const base=()=>source==="self"?parseRemote(host.value,true):cloneSources[source].base;
+    const account=()=>source+"@"+base();
+    function selected(){
+      if(source==="url")return parseRemote(direct.value);
+      if(!linkedHosts.has(account())||!project.value)return null;
+      return parseRemote(base()+"/"+project.value+".git");
+    }
+    function destination(){
       error("");get(".repo-form output").textContent=projectPath(folder.value.trim());
+    }
+    function refresh(){
+      const urlMode=source==="url",linked=linkedHosts.has(account()),remote=selected();
+      get("#direct-source").hidden=!urlMode;
+      get("#host-source").hidden=urlMode;
+      get("#instance-base").hidden=source!=="self";
+      get(".clone-account span").textContent=linked?"Linked as @alex":"Browse sample repositories";
+      link.textContent=linked?"Unlink":"Link demo account";
+      get("#project-picker").hidden=!linked;
+      get(".clone-origin").textContent=linked?remote?.url||"":"";
+      submit.disabled=!urlMode&&!linked;
+      get("#clone-target").hidden=submit.disabled;
+      if(!custom)folder.value=(remote?.name||"").replace(/[^a-zA-Z0-9._-]/g,"-").slice(0,96);
+      destination();positionDialog();
+    }
+    function choose(key){
+      source=key;
+      for(const button of all(".clone-sources button"))button.setAttribute("aria-pressed",button.dataset.source===source);
+      project.replaceChildren(...(cloneSources[source].projects||[]).map(name=>new Option(name,name)));
+      refresh();
+      if(source==="url"){direct.focus();direct.select()}
+      else if(source==="self"){host.focus();host.select()}
+    }
+    for(const button of all(".clone-sources button"))button.onclick=()=>choose(button.dataset.source);
+    link.onclick=()=>{
+      const address=base();
+      if(!address){error("Enter the HTTPS address of your GitLab instance without credentials.");host.focus();return}
+      if(linkedHosts.has(account()))linkedHosts.delete(account());
+      else{
+        linkedHosts.add(account());
+        if(source==="self")lastInstance=address;
+      }
+      refresh();
     };
-    folder.oninput();
+    direct.oninput=host.oninput=project.onchange=refresh;
+    folder.oninput=()=>{custom=!!folder.value;destination()};
+    choose("url");
+    function clone(){
+      const remote=selected(),name=folder.value.trim();
+      if(!remote){error("Enter an HTTPS or SSH repository URL without passwords, query strings or fragments.");return}
+      if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)||name.endsWith(".")){
+        error("Enter a sample folder name such as Beacon or Beacon-2.");return;
+      }
+      if(Object.keys(repositories).some(n=>n.toLowerCase()===name.toLowerCase())){
+        error("That folder already exists. Open the repository or choose another folder name.");return;
+      }
+      repositories[name]={url:remote.url,base:0x83a91bf,topic:"feature/signals",item:"signals",
+        title:"Display incoming signals",module:"receiver",setting:"timeout",unit:"events"};
+      closeDialog();switchRepo(name);toast("Simulated clone · "+projectPath(name));
+    }
   }
   function reorderTab(name,slot,keyboard=false){
     const from=tabs.indexOf(name);
@@ -1882,7 +1967,7 @@
     const count=changeSet().files.length;
     rail.innerHTML=btn("history",icon("History")+"History",review.hidden?"current":"")+btn("changes",icon("Changes")+"Changes"+(count?" · "+count:""),review.hidden?"":"current")+
       group("local","Local branches")+(sections.local?entries().filter(local).map(branch).join(""):"")+
-      group("remotes","Remotes")+(sections.remotes?btn("remote",owner+"origin <span class='space'>"+(sections.origin?"⌄":"›")+"</span>","item")+(sections.origin?entries().filter(remote).map(branch).join(""):""):"")+
+      group("remotes","Remotes")+(sections.remotes?btn("remote",owner+"origin <span class='space'>"+(sections.origin?"⌄":"›")+"</span>","item",repositories[repoName]?.url?"origin · "+repositories[repoName].url:"")+(sections.origin?entries().filter(remote).map(branch).join(""):""):"")+
       group("tags","Tags")+(sections.tags?Array.from(tags).map(branch).join(""):"")+
       group("stashes","Stashes")+(sections.stashes?(stashes.map((a,i)=>btn("stashpick:"+i,icon("Stash")+'<span class="truncate">'+esc(a.msg)+'</span>',"item")).join("")||btn("pop","No saved stashes")):"")+
       btn("layout",icon("Tools")+"Settings","settingslink");
@@ -2775,11 +2860,13 @@
     sheet.innerHTML=`<div class="badge">${esc(kicker)}</div><div class="flex"><h2 id="modalName">${esc(title)}</h2>${btn("dismiss","×","dismiss","Close")}</div>
       ${content}<div class="error" role="alert"></div>
       <div class="bottom btnrow">${actions.map(([label,fn,cl],i)=>btn("dialog:"+i,esc(label),cl??(i===actions.length-1?"primary":""))).join("")}</div>`;
-    sheet.scrollTop=0;
+    sheet.scrollTop=0;positionDialog();
+    (sheet.querySelector("input,select,textarea")||sheet.querySelector(".bottom button")||sheet.querySelector(".dismiss")).focus({preventScroll:true});
+  }
+  function positionDialog(){
     const top=panel.getBoundingClientRect().top;
     sheet.style.maxHeight=(Math.min(panel.clientHeight,window.innerHeight)-40)+"px";
     sheet.style.top=Math.max(10,Math.min(panel.clientHeight-sheet.offsetHeight-10,Math.max(0,-top)+Math.min(75,(Math.min(panel.clientHeight,window.innerHeight)-sheet.offsetHeight)/2)))+"px";
-    (sheet.querySelector("input,select,textarea")||sheet.querySelector(".bottom button")||sheet.querySelector(".dismiss")).focus({preventScroll:true});
   }
   const cancel=["Cancel",closeDialog];
   function error(txt){get(".sheet .error").textContent=txt}
