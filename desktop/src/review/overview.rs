@@ -61,6 +61,20 @@ pub(super) fn actions(ui: &mut Ui, pair: &Pair, data: &Review, scope: Scope, act
         ),
     };
     let mut notice = forecast(&plan.forecast);
+    if let Some(worktree) = &plan.target_worktree {
+        let detail = format!("Review only  ·  {}", worktree.path().display());
+        if footer(
+            ui,
+            heading,
+            &detail,
+            notice.as_ref().map(|(s, c)| (s.as_str(), *c)),
+            Some(&format!("Review in {target}’s worktree")),
+            action,
+        ) {
+            *action = Action::ReviewInWorktree(worktree.clone());
+        }
+        return;
+    }
     let button = match plan.step {
         Some(MergeStep::Checkout) => {
             detail = format!("Only switch to {target}. Review again before merging.");

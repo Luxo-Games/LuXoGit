@@ -16,7 +16,9 @@ In the desktop client, the named **Merge** action also confirms a verified clean
 
 Use **Merge feature/share into main** as the title. Pin the source, destination and both short IDs. Spell out that `feature/share` stays where it is. Show the unique commits on each side and a small drawing of the expected history. Use a dashed line for the proposed result.
 
-If the destination is inactive, offer **Checkout main** and rebuild the preview after the explicit switch. Starting the merge requires its own confirmation. If the destination is already checked out, go straight to review.
+If another worktree has the destination checked out, show its path and offer **Review in main’s worktree**. Open or focus that tab and move the preview there. Verify the worktree and branch again, keep both reviewed commit IDs and check for local changes in the destination. Leave the source checkout and its edits in place. If the worktree has switched branches or disappeared, keep the original preview open.
+
+If the destination is free, offer **Checkout main** and rebuild the preview after the explicit switch. Both paths require a separate confirmation to start the merge. An up-to-date destination needs no switch.
 
 The **Incoming files** menu starts with the three paths from the common ancestor `8157287` to `afef898`. Let the user switch to **Current changes** to see Print on `main`. Keep a predicted conflict count separate from the file count. A side-by-side comparison of the tips alone cannot tell the user what the merge will produce.
 

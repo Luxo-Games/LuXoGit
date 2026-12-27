@@ -99,6 +99,7 @@ These checks cover the proposed [[Branch management]] menu. Start with a disposa
 | M10 | Toggle individual lines from both panes. Edit an included line and an unchanged line below. Toggle a different line. Undo, redo and save. | Source files stay aligned and unchanged. Selected lines appear once, the changed text survives and undo covers both kinds of edit. The saved file matches the draft, including blank lines. |
 | M11 | Try an invalid save, then save the combined Folio toolbar. Stage it in the [[Commit panel]], clear the summary, restore it and finish. | A failed save keeps the draft open. Success closes the editor and selects the unstaged file. Both Rust files are staged. Only the final action moves the target, with both parents and the reviewed message. |
 | M12 | Stage the saved file, edit the message, visit History and return to Changes. Reopen via **Edit result**. First discard a new edit, then reopen, change and save again. | Original inputs and line choices survive reopening. Discard preserves the saved version and staging. A changed save requires staging again. The message and other staged paths survive. |
+| M13 | Merge into `main` while a linked worktree holds it. Choose **Review in main’s worktree**. Repeat with the target tab open, with local edits and after moving a tip. | One target tab shows the same merge for confirmation. The source checkout stays intact. Target edits block the merge. A moved tip requires a fresh review. |
 
 ## Staging
 

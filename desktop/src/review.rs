@@ -33,6 +33,7 @@ pub enum Action {
     Close,
     Inspect(String),
     LocalChanges,
+    ReviewInWorktree(luxogit_core::WorktreeInUse),
     Request(Request),
 }
 
@@ -52,6 +53,13 @@ pub struct ReviewView {
 }
 
 impl ReviewView {
+    pub fn recheck_in(&mut self, ctx: &Context, repo: &Arc<Repository>) {
+        // Keep the selected comparison and pinned tips. The target's own
+        // index, working files and merge checks decide what can run there.
+        self.files = None;
+        self.data = Self::load(ctx, repo, &self.pair, self.mode, self.limit);
+    }
+
     pub fn interrupted(pair: Pair, error: std::io::Error) -> Self {
         Self {
             pair,

@@ -323,7 +323,11 @@ pub fn pane(ui: &mut Ui, rect: Rect, name: &str) -> Ui {
     child
 }
 
-pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
+pub fn show(
+    ui: &mut Ui,
+    session: &mut Session,
+    settings: &mut Settings,
+) -> Option<luxogit_core::WorktreeInUse> {
     if let Some(editor) = &mut session.changes.editor {
         match editor.show(ui) {
             crate::resolve::Action::Stay => {}
@@ -333,7 +337,7 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                 session.changes.saved(ui.ctx(), &session.repo, path);
             }
         }
-        return;
+        return None;
     }
     if let Some(review) = &mut session.branches.review {
         let action = review.show(ui, &session.repo, &mut session.workspace.prefs);
@@ -351,10 +355,11 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                 session.branches.review = None;
                 session.follow(ui.ctx(), id);
             }
+            crate::review::Action::ReviewInWorktree(target) => return Some(target),
             crate::review::Action::Request(request) => session.branches.request = Some(request),
             crate::review::Action::Stay => {}
         }
-        return;
+        return None;
     }
     let mut area = ui.available_rect_before_wrap();
     let mut body = ui.new_child(
@@ -405,7 +410,7 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
     let prefs = &mut session.workspace.prefs;
     if session.changes.open {
         crate::changes::show(ui, area, session, settings);
-        return;
+        return None;
     }
     let (graph, inspector) = match placement {
         Placement::Hidden => (Some(area), None),
@@ -466,6 +471,7 @@ pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
         history::graph(&mut pane(ui, rect, "graph"), session, settings);
     }
     session.workspace.finish_focus(ui.ctx(), settings.editing());
+    None
 }
 
 #[cfg(test)]

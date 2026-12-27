@@ -294,9 +294,6 @@ impl App {
         // Keep the suspended session until the fresh read succeeds. A cancelled
         // or failed open must not lose the saved draft.
         self.open(ctx, path);
-        if let Some(opening) = &mut self.opening {
-            opening.focus_existing = true;
-        }
     }
 
     /// The + popup and the empty workspace share the same newest-first list.
@@ -448,7 +445,11 @@ impl App {
             let target = self.tabs[self.active].branches.worktree.take().unwrap();
             if accept {
                 self.error = None;
-                self.opening = Some(crate::Opening::worktree(ctx, target));
+                self.opening = Some(crate::Opening::worktree(
+                    ctx,
+                    target,
+                    crate::OpenMode::Focus,
+                ));
             }
         }
     }

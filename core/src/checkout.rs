@@ -9,8 +9,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// A local branch that Git refused to switch to because another checkout
-/// owns it. Keep the path as data instead of parsing a localized diagnostic.
+/// A local branch held by another checkout. Keep the path as data instead
+/// of parsing a localized diagnostic from a failed switch.
 #[derive(Clone, Debug)]
 pub struct WorktreeInUse {
     branch: String,
@@ -19,7 +19,7 @@ pub struct WorktreeInUse {
 }
 
 impl WorktreeInUse {
-    fn find(root: &Path, branch: &Ref) -> Option<Self> {
+    pub(crate) fn find(root: &Path, branch: &Ref) -> Option<Self> {
         // Query just the requested ref. NUL delimiters preserve whitespace,
         // quotes and newlines in the worktree path.
         let record = run(git(root).args([

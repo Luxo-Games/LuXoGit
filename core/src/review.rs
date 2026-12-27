@@ -1,7 +1,7 @@
 //! Branch reviews always use pinned objects. A forecast never updates a ref,
 //! the index, the working tree or the repository's object database.
 use crate::{
-    MergeStep, Ref, RefKind, Repository,
+    MergeStep, Ref, RefKind, Repository, WorktreeInUse,
     git::{diagnostic, git, lookup, run},
     inspect::path,
 };
@@ -95,6 +95,9 @@ pub struct MergePlan {
     pub forecast: Forecast,
     pub blockers: Vec<String>,
     pub step: Option<MergeStep>,
+    /// An inactive destination can already have its own checkout. Only a
+    /// fresh review in that worktree can offer a write step.
+    pub target_worktree: Option<WorktreeInUse>,
 }
 
 #[derive(Debug)]
@@ -190,19 +193,30 @@ impl Repository {
                     .unwrap_or_else(|e| Forecast::Unavailable(e.to_string()));
                 (MergeKind::TwoParents, forecast)
             };
-            let (blockers, step) = if kind == MergeKind::FastForward
-                || (kind == MergeKind::TwoParents && !matches!(forecast, Forecast::Unavailable(_)))
-            {
-                self.forward_plan(source, dest, kind == MergeKind::TwoParents)
+            let actionable = kind == MergeKind::FastForward
+                || (kind == MergeKind::TwoParents && !matches!(forecast, Forecast::Unavailable(_)));
+            let inactive = self.branch.as_ref() != Some(&dest.name);
+            let target_worktree = if actionable && inactive {
+                WorktreeInUse::find(&self.root, dest)
             } else {
-                blockers(&self.root, dest).map(|reasons| (reasons, None))
-            }
-            .unwrap_or_else(|e| (vec![format!("Could not check the worktree. {e}")], None));
+                None
+            };
+            let (blockers, step) =
+                if target_worktree.is_some() || (inactive && kind == MergeKind::UpToDate) {
+                    // Changes in the source checkout don't block a review elsewhere.
+                    Ok((vec![], None))
+                } else if actionable {
+                    self.forward_plan(source, dest, kind == MergeKind::TwoParents)
+                } else {
+                    blockers(&self.root, dest).map(|reasons| (reasons, None))
+                }
+                .unwrap_or_else(|e| (vec![format!("Could not check the worktree. {e}")], None));
             Some(MergePlan {
                 kind,
                 forecast,
                 blockers,
                 step,
+                target_worktree,
             })
         } else {
             None

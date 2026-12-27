@@ -185,11 +185,15 @@ impl Completed {
                 .get_ref()
                 .and_then(|e| e.downcast_ref::<WorktreeInUse>())
         {
-            // A refused switch leaves any preview in the requesting tab.
-            // Opening the other worktree must never resume its operation.
             fresh.restore(ctx, tab);
-            fresh.branches.review = tab.branches.review.take();
-            fresh.branches.worktree = Some(worktree.clone());
+            if let Request::Merge(pair, MergeStep::Checkout) = self.request {
+                // The target was claimed after the preview loaded. Offer the
+                // same review handoff as if it had been occupied all along.
+                fresh.branches.review = Some(ReviewView::new(ctx, &fresh.repo, pair, Mode::Merge));
+            } else {
+                fresh.branches.review = tab.branches.review.take();
+                fresh.branches.worktree = Some(worktree.clone());
+            }
             *tab = self.session;
             return;
         }

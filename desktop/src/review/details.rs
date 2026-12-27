@@ -45,6 +45,13 @@ pub(super) fn button(ui: &mut Ui, pair: &Pair, mode: Mode, data: &Read<Content>)
                         Read::Ready(Ok(Content::Standard(review))) => {
                             if let Some(plan) = &review.plan {
                                 checks(ui, &plan.forecast, &plan.blockers);
+                                if let Some(target) = &plan.target_worktree {
+                                    row(
+                                        ui,
+                                        format!("Target worktree   {}", target.path().display()),
+                                        INK,
+                                    );
+                                }
                                 match plan.kind {
                                     luxogit_core::MergeKind::NoSharedBase => {
                                         warning(ui, "No verified shared history")

@@ -126,23 +126,30 @@ fn main() -> DesktopResult {
     Ok(())
 }
 
+#[derive(PartialEq, Eq)]
+enum OpenMode {
+    Focus,
+    Refresh,
+    MergePreview(PathBuf),
+}
+
 struct Opening {
     job: Job<Session>,
-    focus_existing: bool,
+    mode: OpenMode,
 }
 
 impl Opening {
     fn read(ctx: Option<Context>, path: PathBuf) -> Self {
         Self {
             job: Job::start(ctx, move || Session::open(path)),
-            focus_existing: true,
+            mode: OpenMode::Focus,
         }
     }
 
-    fn worktree(ctx: &Context, target: luxogit_core::WorktreeInUse) -> Self {
+    fn worktree(ctx: &Context, target: luxogit_core::WorktreeInUse, mode: OpenMode) -> Self {
         Self {
             job: Job::spawn(ctx, move || Session::from_repo(target.open()?)),
-            focus_existing: true,
+            mode,
         }
     }
 }
@@ -170,7 +177,7 @@ impl App {
     fn refresh(&mut self, ctx: &Context, path: PathBuf) {
         self.open(ctx, path);
         if let Some(opening) = &mut self.opening {
-            opening.focus_existing = false;
+            opening.mode = OpenMode::Refresh;
         }
     }
 
@@ -186,19 +193,33 @@ impl App {
     fn poll(&mut self, ctx: &Context) {
         self.finish_operation(ctx);
         if let Some(result) = self.opening.as_ref().and_then(|opening| opening.job.poll()) {
-            let focus_existing = self.opening.take().unwrap().focus_existing;
+            let mode = self.opening.take().unwrap().mode;
             match result {
                 Err(e) => self.error = Some(e.to_string()),
                 Ok(mut session) => {
+                    if let OpenMode::MergePreview(origin) = &mode {
+                        // Transfer only after a successful, revalidated open. On
+                        // cancellation or failure the original preview stays put.
+                        let Some(source) = self.tabs.iter_mut().find(|t| &t.repo.root == origin)
+                        else {
+                            return;
+                        };
+                        let Some(mut review) = source.branches.review.take() else {
+                            return;
+                        };
+                        source.workspace.restore_focus = true;
+                        review.recheck_in(ctx, &session.repo);
+                        session.branches.review = Some(review);
+                    }
                     if let Some(index) = self
                         .tabs
                         .iter()
                         .position(|s| s.repo.root == session.repo.root)
                     {
                         let existing = &mut self.tabs[index];
-                        // Following an in-use branch should preserve an open
-                        // tab's preview, drafts and focus. F5 still reloads it.
-                        if !focus_existing
+                        // Ordinary opens focus an unchanged tab. Refresh and
+                        // merge reviews need the newly read repository state.
+                        if mode != OpenMode::Focus
                             || existing.repo.branch != session.repo.branch
                             || existing.repo.head != session.repo.head
                         {
@@ -626,7 +647,11 @@ impl Client for App {
                 .and_then(|url| self.settings.view.accounts.connection(url, user.as_deref()));
             session.sync.set_account(user, required, connection);
         }
-        let working = self.operation.is_some();
+        let working = self.operation.is_some()
+            || self
+                .opening
+                .as_ref()
+                .is_some_and(|o| matches!(o.mode, OpenMode::MergePreview(_)));
         let editing = self.tabs.get(self.active).is_some_and(|s| {
             s.changes.exporting() || s.changes.editor.is_some() || s.viewer.is_some()
         });
@@ -848,7 +873,7 @@ impl Client for App {
                     });
                 });
         }
-        CentralPanel::default()
+        let review_target = CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
             .show(ctx, |ui| {
                 if working || session.viewer.is_some() {
@@ -857,8 +882,19 @@ impl Client for App {
                     }
                     ui.disable();
                 }
-                workspace::show(ui, session, &mut self.settings);
-            });
+                workspace::show(ui, session, &mut self.settings)
+            })
+            .inner;
+        if let Some(target) = review_target {
+            if self.opening.is_none() {
+                self.error = None;
+                let mode = OpenMode::MergePreview(session.repo.root.clone());
+                self.opening = Some(Opening::worktree(ctx, target, mode));
+            } else {
+                self.error =
+                    Some("Wait for the repository to finish loading before continuing.".into());
+            }
+        }
         session
             .branches
             .overlay(ctx, &session.repo, self.settings.view.always_preview_merges);

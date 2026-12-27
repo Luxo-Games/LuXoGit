@@ -325,6 +325,36 @@ fn fast_forward_ignored_directories_only_block_real_collisions() {
 }
 
 #[test]
+fn merge_review_uses_the_targets_worktree_only_when_there_are_incoming_commits() {
+    let dir = forward_fixture();
+    let p = dir.path();
+    git(p, &["switch", "feature/share"]);
+    git(p, &["worktree", "add", "linked copy", "main"]);
+    let repo = Repository::open(p).unwrap();
+    let plan = preview_forward(&repo);
+    let target = plan.target_worktree.unwrap();
+    assert_eq!(target.branch(), "main");
+    assert!(plan.step.is_none());
+    assert!(plan.blockers.is_empty());
+    let linked = target.open().unwrap();
+    assert_eq!(preview_forward(&linked).step, Some(MergeStep::FastForward));
+    let reverse = linked
+        .review(
+            &named(&linked, "main"),
+            &named(&linked, "feature/share"),
+            true,
+            10,
+        )
+        .unwrap()
+        .plan
+        .unwrap();
+    assert_eq!(reverse.kind, MergeKind::UpToDate);
+    assert!(reverse.target_worktree.is_none());
+    assert!(reverse.step.is_none());
+    assert!(reverse.blockers.is_empty());
+}
+
+#[test]
 fn fast_forward_checkout_is_separate_and_rejects_stale_pairs() {
     let dir = forward_fixture();
     let p = dir.path();

@@ -143,21 +143,127 @@ fn occupied_worktree_offer_rechecks_the_branch_on_acceptance() {
     );
 }
 
-#[test]
-fn occupied_worktree_from_merge_preview_only_opens_the_target() {
+const REVIEW_MAIN: &str = "Review in main’s worktree";
+
+fn linked_preview() -> (BranchUi, tempfile::TempDir) {
     let mut ui = BranchUi::forward(false);
-    let _linked = linked(&ui, "main");
+    ui.wait("Checkout main");
+    let target = linked(&ui, "main");
+    ui.click("Recheck");
+    ui.wait(REVIEW_MAIN);
+    (ui, target)
+}
+
+#[test]
+fn linked_merge_preview_moves_to_the_target_and_waits_for_confirmation() {
+    let (mut ui, target) = linked_preview();
     let before = ui.commit_id("Start");
-    ui.click("Checkout main");
-    ui.wait_for_operation();
-    ui.click("Open in new tab");
-    ui.wait_for_branch("main");
+    let after = ui.commit_id("Share");
+    let file = target.path().join("toolbar.toml");
+    let source = ui._dir.path().join("toolbar.toml");
+    std::fs::write(&source, "Share draft").unwrap();
+    ui.click("Recheck");
+    ui.click(REVIEW_MAIN);
+    ui.wait("Fast-forward main");
     assert_eq!(ui.app.active, 1);
+    assert_eq!(ui.app.tabs.len(), 2);
+    assert!(ui.app.tabs[0].branches.review.is_none());
+    assert!(ui.app.tabs[0].branches.worktree.is_none());
+    assert!(ui.app.operation.is_none());
     assert_eq!(ui.app.tabs[1].repo.head.as_ref(), Some(&before));
-    assert!(ui.app.tabs[1].branches.review.is_none());
-    assert!(ui.app.tabs[0].branches.review.is_some());
+    assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "Start");
+    ui.click("Fast-forward main");
+    ui.wait_for_operation();
+    assert_eq!(ui.app.tabs[1].repo.head.as_ref(), Some(&after));
+    assert_eq!(std::fs::read_to_string(file).unwrap().trim(), "Share");
+    assert_eq!(std::fs::read_to_string(source).unwrap(), "Share draft");
     assert_eq!(
         ui.app.tabs[0].repo.branch.as_deref(),
         Some("refs/heads/feature/share")
     );
+}
+
+#[test]
+fn diverged_merge_opens_the_linked_targets_conflict_review_without_writing() {
+    let mut ui = BranchUi::new();
+    let target = linked(&ui, "feature/share");
+    let before = ui.commit_id("Share");
+    ui.drag(ui.pill("main"), ui.pill("feature/share"));
+    ui.click("Merge main into feature/share…");
+    ui.wait("1 predicted conflict");
+    ui.click("Review in feature/share’s worktree");
+    ui.wait("Start merge");
+    ui.wait("1 predicted conflict");
+    assert_eq!(ui.app.active, 1);
+    assert_eq!(ui.app.tabs[1].repo.head.as_ref(), Some(&before));
+    assert!(ui.app.operation.is_none());
+    assert_eq!(
+        std::fs::read_to_string(target.path().join("toolbar.toml"))
+            .unwrap()
+            .trim(),
+        "Share"
+    );
+    ui.click("Cancel");
+    assert!(ui.app.tabs[1].branches.review.is_none());
+    assert_eq!(
+        ui.app.tabs[0].repo.branch.as_deref(),
+        Some("refs/heads/main")
+    );
+}
+
+#[test]
+fn late_worktree_claim_reuses_the_tab_and_rechecks_its_edits() {
+    let mut ui = BranchUi::forward(false);
+    ui.wait("Checkout main");
+    let target = linked(&ui, "main");
+    ui.app
+        .tabs
+        .push(Session::open(target.path().into()).unwrap());
+    let file = target.path().join("toolbar.toml");
+    std::fs::write(&file, "Main draft").unwrap();
+    ui.click("Checkout main");
+    ui.wait_for_operation();
+    ui.click(REVIEW_MAIN);
+    ui.wait("Unstaged changes");
+    assert_eq!(ui.app.active, 1);
+    assert_eq!(ui.app.tabs.len(), 2);
+    assert!(ui.app.tabs[1].branches.review.is_some());
+    assert!(!ui.labels.iter().any(|(s, _)| s == "Fast-forward main"));
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "Main draft");
+}
+
+#[test]
+fn linked_merge_rejects_a_switched_worktree_and_keeps_the_original_review() {
+    let (mut ui, target) = linked_preview();
+    assert!(
+        git(target.path())
+            .args(["switch", "-qc", "other"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.click(REVIEW_MAIN);
+    ui.wait("The worktree for main changed or is unavailable. Refresh and try again.");
+    assert_eq!(ui.app.active, 0);
+    assert_eq!(ui.app.tabs.len(), 1);
+    assert!(ui.app.tabs[0].branches.review.is_some());
+    assert!(ui.app.operation.is_none());
+}
+
+#[test]
+fn linked_merge_keeps_the_pinned_tips_when_a_branch_moves() {
+    let (mut ui, _target) = linked_preview();
+    let before = ui.commit_id("Start");
+    assert!(
+        git(ui._dir.path())
+            .args(["commit", "--allow-empty", "-qm", "Late change"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.click(REVIEW_MAIN);
+    ui.wait("Refresh preview");
+    assert_eq!(ui.app.active, 1);
+    assert_eq!(ui.app.tabs[1].repo.head.as_ref(), Some(&before));
+    assert!(ui.app.operation.is_none());
 }
