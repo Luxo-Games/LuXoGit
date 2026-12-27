@@ -72,6 +72,8 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 - If another worktree already has that branch checked out, LuXoGit shows its folder. Choose **Open in new tab** or **Switch to tab** if it’s already open. **Dismiss** leaves you in the current worktree. Opening the other worktree leaves both branches and their edits in place.
 - For checkouts that need a content filter or checkout-related hook, review the configuration and switch with Git outside LuXoGit. Press **F5** to refresh afterward.
 
+**Looking for Delete branch?** The desktop client supports creating and switching branches. Deletion and renaming still require Git outside LuXoGit. See [how to check and delete a merged local branch](LuXoGit%20Design/Experience/Branch%20management.md#delete-a-local-branch-today) and the [desktop feature roadmap](LuXoGit%20Design/Product/Desktop%20feature%20roadmap.md) for other gaps.
+
 ## Check out a commit
 
 - Right-click a graph row or focus it and press **Shift+F10**. The menu follows that row even if you’re inspecting a different commit. Choose a local branch by name to switch to it, **Compare with HEAD** to review changes, or **Copy commit ID** for the full ID.

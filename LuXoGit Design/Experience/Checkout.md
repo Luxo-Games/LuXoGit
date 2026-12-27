@@ -36,6 +36,10 @@ For a clean, available local branch, double-click goes straight to checkout. If 
 
 A detached checkout clears both checkmarks and replaces the branch picker label with **Detached HEAD · afef898**. Keep **Create branch here** visible. Before leaving previously unreferenced commits, offer to name a branch so the user can return.
 
+## After a branch is merged
+
+A merge leaves the source branch in place. See [[Branch management#Delete a local branch today|how to check and delete a merged local branch]] and the [[Branch management#Proposed branch menu|proposed branch menu]] for cleanup and renaming.
+
 ## Keyboard
 
 Focus a branch and use **Shift+F10 → Checkout**. On a commit the same shortcut opens the row menu. Escape dismisses it without changing HEAD. A screen reader announces the active branch or detached ID after Git confirms the checkout.
