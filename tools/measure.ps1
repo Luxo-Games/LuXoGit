@@ -3,11 +3,18 @@ param(
     [ValidatePattern('^[a-zA-Z0-9_-]+$')][string]$Label = 'local',
     [ValidateRange(1, 10)][int]$Runs = 3,
     [switch]$IncludeGit,
+    [switch]$Wide,
+    [switch]$StartupOnly,
     [string]$Executable = 'target/g4build/release/luxogit.exe'
 )
 $ErrorActionPreference = 'Stop'
-$fixture = 'target/perf-100k'
-if (!(Test-Path -LiteralPath "$fixture/.git")) { throw 'Create the fixture with tools/large_history.py first.' }
+if ($StartupOnly) {
+    if ($Wide -or $IncludeGit) { throw 'StartupOnly runs without a repository.' }
+    $fixture = '--g4-startup'
+} else {
+    $fixture = if ($Wide) { 'target/perf-wide' } else { 'target/perf-100k' }
+    if (!(Test-Path -LiteralPath "$fixture/.git")) { throw "Create $fixture with tools/large_history.py first." }
+}
 $directory = New-Item -ItemType Directory -Force -Path "target/g4-results/$Label"
 for ($n = 1; $n -le $Runs; $n++) {
     $out = Join-Path $directory "$n.jsonl"
@@ -22,7 +29,10 @@ for ($n = 1; $n -le $Runs; $n++) {
         RedirectStandardOutput = $out
         RedirectStandardError = $err
     }
+    if ($Wide) { $options.ArgumentList += '--wide' }
+    $timeline = [Collections.Generic.List[object]]::new()
     $process = Start-Process @options
+    $start = $process.StartTime.ToUniversalTime()
     $peak = 0L
     $privatePeak = 0L
     $samples = 0
@@ -36,8 +46,12 @@ for ($n = 1; $n -le $Runs; $n++) {
         }
         $process.Refresh()
         try {
+            $elapsed = [int]([DateTime]::UtcNow - $start).TotalMilliseconds
+            $working = $process.WorkingSet64
+            $private = $process.PrivateMemorySize64
             $peak = [Math]::Max($peak, $process.PeakWorkingSet64)
-            $privatePeak = [Math]::Max($privatePeak, $process.PrivateMemorySize64)
+            $privatePeak = [Math]::Max($privatePeak, $private)
+            $bytes = $null
             # Use a separate diagnostic run for this more expensive sample.
             # On Windows the Git launcher can start another git.exe.
             if ($IncludeGit -and $samples % 3 -eq 0) {
@@ -54,18 +68,29 @@ for ($n = 1; $n -le $Runs; $n++) {
                 }
                 if ($bytes -gt 0) { $withGit++ }
                 $gitPrivate = [Math]::Max($gitPrivate, $bytes)
-                $treePrivate = [Math]::Max($treePrivate, ($bytes + $process.PrivateMemorySize64))
+                $treePrivate = [Math]::Max($treePrivate, ($bytes + $private))
             }
+            $timeline.Add([pscustomobject]@{
+                elapsed_ms = $elapsed
+                working_bytes = $working
+                private_bytes = $private
+                peak_working_bytes = $peak
+                git_private_bytes = $bytes
+            })
             $samples++
         } catch {
             if (!$process.HasExited) { throw }
         }
     }
     $process.WaitForExit()
-    if ($process.ExitCode -ne 0 -or !(Select-String -Quiet -LiteralPath $out -SimpleMatch '"sidebar_off"')) {
+    $timeline | Export-Csv -LiteralPath (Join-Path $directory "$n.csv")
+    $complete = if ($StartupOnly) { '"startup_only"' } else { '"sidebar_off"' }
+    if ($process.ExitCode -ne 0 -or !(Select-String -Quiet -LiteralPath $out -SimpleMatch $complete)) {
         Get-Content -LiteralPath $out, $err
         throw "Incomplete run $n (exit code $($process.ExitCode))"
     }
+    $root = Get-Content -LiteralPath $out | ConvertFrom-Json | Where-Object phase -eq 'root'
+    if (!$StartupOnly -and $root.lanes -ne ($Wide ? 256 : 2)) { throw "Unexpected lane count $($root.lanes)" }
     $memory = [ordered]@{
         phase = 'memory'
         peak_working_set_mib = [Math]::Round($peak / 1MB, 2)

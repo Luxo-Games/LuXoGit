@@ -133,7 +133,7 @@ fn paged_fork_merge_and_inspection_are_read_only() {
     assert_eq!(page.len(), 3);
     assert_eq!(page[2].id, root);
     let rows: Vec<_> = page.iter().map(|c| graph.push(&c.id, &c.parents)).collect();
-    assert_eq!(rows[2].joins, [1]);
+    assert_eq!(rows[2].joins.as_slice(), [1]);
     assert!(history.next_page(2).unwrap().is_empty());
     let files = repo.changes(&c, 0).unwrap();
     assert_eq!(files.len(), 1);

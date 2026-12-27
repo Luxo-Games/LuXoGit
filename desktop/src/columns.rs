@@ -64,14 +64,19 @@ fn date_reserve(p: &Painter, columns: &Columns) -> f32 {
     width.ceil() + 20.0
 }
 
-fn fit(p: &Painter, visible: &[Entry], cols: &Columns, id: Column, now: i64) -> u16 {
+fn fit<'a>(
+    p: &Painter,
+    visible: impl Iterator<Item = &'a Entry>,
+    cols: &Columns,
+    id: Column,
+    now: i64,
+) -> u16 {
     let extra = if id == Column::Author && cols.author == Author::Both {
         24.0
     } else {
         0.0
     };
     let width = visible
-        .iter()
         .map(|e| measure(p, &value(e, id, cols, now), font(id)) + extra)
         .fold(measure(p, id.title(), FontId::proportional(14.0)), f32::max);
     let bounds = id.limits();
@@ -176,12 +181,12 @@ impl Grid {
         Self::new(header, lanes, columns, date_reserve(ui.painter(), columns))
     }
 
-    pub fn header(
+    pub fn header<'a>(
         &self,
         ui: &mut Ui,
         header: Rect,
         settings: &mut Settings,
-        visible: &[Entry],
+        visible: impl Iterator<Item = &'a Entry> + Clone,
         now: i64,
     ) {
         let p = ui.painter();
@@ -310,7 +315,7 @@ impl Grid {
             let cols = &mut settings.view.columns;
             let index = cols.index(id);
             if grip.double_clicked() {
-                cols.order[index].width = fit(p, visible, cols, id, now);
+                cols.order[index].width = fit(p, visible.clone(), cols, id, now);
             } else if grip.dragged()
                 && let Some(pointer) = grip.interact_pointer_pos()
             {
@@ -335,6 +340,9 @@ impl Grid {
     pub fn paint(&self, p: &Painter, rect: Rect, entry: &Entry, cols: &Columns, now: i64) {
         let y = rect.center().y;
         for &Cell { id, rect: bounds } in &self.cells {
+            if bounds.left() > p.clip_rect().right() || bounds.right() < p.clip_rect().left() {
+                continue;
+            }
             let mut left = bounds.left() + 8.0;
             if id == Column::Author && self.author != Author::Name {
                 let radius = if rect.height() <= 20.0 { 8.0 } else { 9.0 };

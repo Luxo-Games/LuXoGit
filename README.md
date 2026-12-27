@@ -49,3 +49,5 @@ cargo test --workspace --locked
 The tests create disposable repositories, including a merge on a page boundary. They compare Git state before and after inspection. For a manual check, follow the [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) through file selection and compare both parents of the earlier merge.
 
 The [100,000-commit benchmark](LuXoGit%20Design/Engineering/Large%20history%20benchmark.md) includes the G4 test results and instructions for measuring first paint, scrolling, selection and memory on Windows.
+
+The [wide graph benchmark](LuXoGit%20Design/Engineering/Wide%20graph%20benchmark.md) repeats G4 with 256 simultaneous branches and an empty-window startup control. Use [`$luxogit-stress-test`](tools/skills/luxogit-stress-test/SKILL.md) in Codex to repeat both workloads or compare builds. To install it on another machine, copy `tools/skills/luxogit-stress-test` into your Codex skills directory.

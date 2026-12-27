@@ -7,6 +7,8 @@ tags:
 
 # Large history benchmark
 
+See [[Wide graph benchmark]] for the follow-up with 256 simultaneous branches, memory traces and the empty-window control.
+
 G4 passed on the Windows egui build. The graph displayed its first 256 commits in **920 ms**. With all 100,000 loaded, the first visible movement followed a scroll input in **16.7 ms**. Frame rate held at about 60 fps throughout both builds.
 
 ## Results
@@ -71,4 +73,4 @@ cargo build --release --locked --features g4 --target-dir target/g4build
 ./tools/measure.ps1 -Label tree -Runs 3 -IncludeGit
 ```
 
-The generator refuses to overwrite a directory. It verifies the counts and clean status of the fixture. The runner uses isolated settings, closes the benchmark window and writes one JSON Lines file and stderr log per run to `target/g4-results/<label>/`. Use a fresh label to keep earlier measurements. Pass `-Executable` to compare a saved instrumented build. Normal releases omit the workload.
+The generator refuses to overwrite a directory. It verifies the counts and clean status of the fixture. The runner uses isolated settings, closes the benchmark window and writes one JSON Lines file, CSV memory timeline and stderr log per run to `target/g4-results/<label>/`. Use a fresh label to keep earlier measurements. Pass `-Executable` to compare a saved instrumented build. Normal releases omit the workload.

@@ -9,6 +9,7 @@ const INPUTS: usize = 90;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
+    Startup,
     Open,
     First,
     Second,
@@ -33,6 +34,7 @@ pub struct Run {
     cpu: Vec<f64>,
     delay: Vec<f64>,
     previous_cpu: f64,
+    wide: bool,
 }
 
 fn ms(start: Instant) -> f64 {
@@ -50,10 +52,15 @@ impl Run {
     pub fn new(mut app: App, started: Instant) -> Self {
         app.settings = Settings::default();
         app.settings.transient = true;
+        let startup = app.opening.is_none();
+        println!(
+            "{}",
+            serde_json::json!({"phase":"setup", "elapsed_ms":ms(started)})
+        );
         Self {
             app,
             started,
-            phase: Phase::Open,
+            phase: if startup { Phase::Startup } else { Phase::Open },
             phase_start: Instant::now(),
             target: String::new(),
             last: Instant::now(),
@@ -65,12 +72,13 @@ impl Run {
             cpu: vec![],
             delay: vec![],
             previous_cpu: 0.0,
+            wide: std::env::args_os().nth(3).as_deref() == Some(std::ffi::OsStr::new("--wide")),
         }
     }
 
     fn click(ctx: &Context, input: &mut RawInput, session: &Session, row: usize) {
         let response = ctx.read_response(session.row_id(row)).expect("visible row");
-        let pos = response.rect.center();
+        let pos = response.rect.intersect(ctx.content_rect()).center();
         input.events.push(Event::PointerMoved(pos));
         for pressed in [true, false] {
             input.events.push(Event::PointerButton {
@@ -114,8 +122,17 @@ impl Run {
             self.wheel = None;
         }
         if self.delay.len() == INPUTS {
+            let left = ctx
+                .read_response(tab.row_id(tab.top as usize + 8))
+                .unwrap()
+                .rect
+                .left();
+            if self.wide && self.sweep == 2 {
+                assert!(left < -5000.0, "did not reach the outer lanes: {left}");
+            }
             let result = serde_json::json!({
                 "phase":(["loading","deep","sidebar_off"][self.sweep]),
+                "elapsed_ms":ms(self.started), "row_left":left,
                 "rows":tab.entries.len(), "end_row":tab.top,
                 "frame_ms":summary(&mut self.frames),
                 "cpu_ms":summary(&mut self.cpu),
@@ -129,7 +146,18 @@ impl Run {
                     tab.seek(ctx, self.target.clone(), false);
                     self.phase = Phase::Seek;
                 }
-                2 => self.start_sweep(50_000.0),
+                2 => {
+                    self.start_sweep(50_000.0);
+                    if self.wide {
+                        // Exercise the rightmost lanes and subject at the far end of the scrollbar.
+                        input.events.push(Event::PointerMoved(pos2(500.0, 205.0)));
+                        input.events.extend((0..1500).map(|_| Event::MouseWheel {
+                            unit: MouseWheelUnit::Point,
+                            delta: vec2(-6.0, 0.0),
+                            modifiers: Modifiers::NONE,
+                        }));
+                    }
+                }
                 _ => self.phase = Phase::Finished,
             }
             return;
@@ -160,6 +188,18 @@ impl eframe::App for Run {
         input.modifiers = Modifiers::NONE;
         assert!(self.started.elapsed().as_secs() < 150, "G4 timed out");
         assert!(self.app.error.is_none(), "{:?}", self.app.error);
+        if self.phase == Phase::Startup {
+            assert!(self.app.tabs.is_empty() && self.app.opening.is_none());
+            if self.phase_start.elapsed().as_secs() >= 1 {
+                println!(
+                    "{}",
+                    serde_json::json!({"phase":"startup_only", "elapsed_ms":ms(self.started)})
+                );
+                ctx.send_viewport_cmd(ViewportCommand::Close);
+                self.phase = Phase::Finished;
+            }
+            return;
+        }
         if self.phase == Phase::Scroll {
             self.scroll(ctx, input);
             return;
@@ -172,6 +212,10 @@ impl eframe::App for Run {
                 let first = ms(self.started);
                 assert_eq!(tab.entries.len(), 256);
                 assert_eq!(tab.repo.refs.len(), 2001);
+                assert_eq!(
+                    tab.entries[0].commit.parents.len(),
+                    if self.wide { 256 } else { 2 }
+                );
                 self.target = tab
                     .repo
                     .refs
@@ -183,7 +227,7 @@ impl eframe::App for Run {
                 println!(
                     "{}",
                     serde_json::json!({"phase":"open","first_paint_ms":first,
-                    "open_to_paint_ms":ms(self.phase_start),"scale":ctx.pixels_per_point(),
+                    "wide":self.wide, "scale":ctx.pixels_per_point(),
                     "width":ctx.content_rect().width(),"height":ctx.content_rect().height()})
                 );
                 tab.seek(ctx, self.target.clone(), true);
@@ -229,17 +273,23 @@ impl eframe::App for Run {
                 if !tab.more() {
                     assert_eq!(tab.entries.len(), 100_000);
                     assert_eq!(tab.selected, Some(99_999));
-                    assert_eq!(tab.entries.last().unwrap().commit.id, self.target);
+                    assert_eq!(tab.entries[99_999].commit.id, self.target);
+                    assert_eq!(tab.lane_count, if self.wide { 256 } else { 2 });
+                    if self.wide {
+                        assert_eq!(tab.entries[50_000].row.incoming.len(), 256);
+                        assert_eq!(tab.entries[99_999].row.joins.len(), 255);
+                    }
                     println!(
                         "{}",
                         serde_json::json!({"phase":"root","remaining_seek_ms":ms(self.phase_start),
-                        "elapsed_ms":ms(self.started),"lanes":tab.lane_count})
+                        "elapsed_ms":ms(self.started),"lanes":tab.lane_count,
+                        "entry_bytes":size_of::<crate::session::Entry>()})
                     );
                     self.start_sweep(50_000.0);
                 }
             }
             Phase::Finished => ctx.send_viewport_cmd(ViewportCommand::Close),
-            Phase::Scroll => unreachable!(),
+            Phase::Startup | Phase::Scroll => unreachable!(),
         }
     }
 

@@ -59,8 +59,37 @@ pub struct Entry {
     pub row: Row,
 }
 
+/// Keep completed pages in place. A long jump can append hundreds of
+/// pages without copying the entire history or allocating a second copy.
+#[derive(Default)]
+pub struct Entries(Vec<Box<[Entry]>>);
+
+impl Entries {
+    pub fn len(&self) -> usize {
+        self.0
+            .last()
+            .map_or(0, |last| (self.0.len() - 1) * PAGE_SIZE + last.len())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn get(&self, index: usize) -> Option<&Entry> {
+        self.0.get(index / PAGE_SIZE)?.get(index % PAGE_SIZE)
+    }
+}
+
+impl std::ops::Index<usize> for Entries {
+    type Output = Entry;
+
+    fn index(&self, index: usize) -> &Entry {
+        self.get(index).expect("commit outside loaded pages")
+    }
+}
+
 struct Page {
-    entries: Vec<Entry>,
+    chunks: Vec<Box<[Entry]>>,
     more: Option<Reader>,
 }
 
@@ -71,22 +100,24 @@ enum Jump {
 
 impl Reader {
     fn page(mut self, limit: usize) -> io::Result<Page> {
+        debug_assert!(limit.is_multiple_of(PAGE_SIZE));
         let commits = self.history.next_page(limit)?;
         let more = commits.len() == limit;
-        let entries = commits
-            .into_iter()
-            .map(|commit| {
-                let row = self.layout.push(&commit.id, &commit.parents);
-                let timestamp = chrono::DateTime::parse_from_rfc3339(&commit.committed).ok();
-                Entry {
-                    commit,
-                    timestamp,
-                    row,
-                }
-            })
+        let count = commits.len().div_ceil(PAGE_SIZE);
+        let mut entries = commits.into_iter().map(|commit| {
+            let row = self.layout.push(&commit.id, &commit.parents);
+            let timestamp = chrono::DateTime::parse_from_rfc3339(&commit.committed).ok();
+            Entry {
+                commit,
+                timestamp,
+                row,
+            }
+        });
+        let chunks = (0..count)
+            .map(|_| entries.by_ref().take(PAGE_SIZE).collect())
             .collect();
         Ok(Page {
-            entries,
+            chunks,
             more: more.then_some(self),
         })
     }
@@ -94,7 +125,7 @@ impl Reader {
 
 pub struct Session {
     pub repo: Arc<Repository>,
-    pub entries: Vec<Entry>,
+    pub entries: Entries,
     pub tips: HashMap<String, Vec<usize>>,
     pub lane_count: usize,
     pub selected: Option<usize>,
@@ -128,7 +159,7 @@ impl Session {
         let mut session = Self {
             repo: Arc::new(repo),
             tips,
-            entries: vec![],
+            entries: Entries::default(),
             selected: None,
             lane_count: 1,
             inspector: None,
@@ -146,14 +177,15 @@ impl Session {
     }
 
     fn append(&mut self, page: Page) {
-        for entry in &page.entries {
+        for entry in page.chunks.iter().flatten() {
             let row = &entry.row;
             self.lane_count = self.lane_count.max(row.lane + 1);
             if let Some(last) = row.parents.iter().max() {
                 self.lane_count = self.lane_count.max(last + 1);
             }
         }
-        self.entries.extend(page.entries);
+        debug_assert!(self.entries.len().is_multiple_of(PAGE_SIZE));
+        self.entries.0.extend(page.chunks);
         self.reader = page.more;
     }
 
@@ -246,8 +278,8 @@ impl Session {
         let Some((id, jump)) = self.seeking.take() else {
             return;
         };
-        if let Some(i) = self.entries[start..].iter().position(|e| e.commit.id == id) {
-            let index = start + i;
+        if let Some(index) = (start..self.entries.len()).find(|&i| self.entries[i].commit.id == id)
+        {
             match jump {
                 Jump::Tip { inspect } => {
                     self.scroll_to = Some(index);

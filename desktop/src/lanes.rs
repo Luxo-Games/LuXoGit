@@ -59,26 +59,44 @@ pub fn bend(curve: Curve, from: Pos2, to: Pos2, gap: f32, color: Color32, outer:
 
 /// Each pending lane spans the gap between two adjacent row centers. At
 /// either end it can leave or enter a node in a different lane.
-fn edges(row: &Row, next: Option<&Row>, mut visit: impl FnMut(usize, usize, usize, bool)) {
-    let through = row
-        .incoming
-        .iter()
-        .filter(|&&i| i != row.lane && !row.joins.contains(&i));
-    for &lane in through.chain(&row.parents) {
-        let start = if row.parents.contains(&lane) {
-            row.lane
-        } else {
-            lane
-        };
-        let target = next.filter(|r| r.joins.contains(&lane));
+fn edges(
+    row: &Row,
+    next: Option<&Row>,
+    visible: Range<usize>,
+    mut visit: impl FnMut(usize, usize, usize, bool),
+) {
+    // At a join even two offscreen endpoints can straddle the viewport.
+    // Always resolve these and the outgoing parents before clipping.
+    let joining = next.filter(|r| !r.joins.is_empty());
+    let mut emit = |start: usize, lane: usize| {
+        let target = joining.filter(|r| r.joins.binary_search(&lane).is_ok());
         let end = target.map_or(lane, |r| r.lane);
-        let outer = target.is_some_and(|r| r.joins.len() > 1 && r.joins.first() != Some(&lane));
-        visit(start, end, lane, outer);
+        if start.max(end) >= visible.start && start.min(end) < visible.end {
+            let outer = target.is_some_and(|r| r.joins.first() != Some(&lane));
+            visit(start, end, lane, outer);
+        }
+    };
+    let mut incoming = &row.incoming[..];
+    if joining.is_none() {
+        let first = incoming.partition_point(|&i| i < visible.start);
+        let last = incoming.partition_point(|&i| i < visible.end);
+        incoming = &incoming[first..last];
+    }
+    for &lane in incoming {
+        if lane != row.lane && row.joins.binary_search(&lane).is_err() {
+            emit(lane, lane);
+        }
+    }
+    for &lane in &row.parents {
+        emit(row.lane, lane);
     }
 }
 
 pub fn draw(p: &Painter, session: &Session, range: Range<usize>, origin: Pos2, view: &Profile) {
     let first = range.start;
+    let clip = p.clip_rect().expand(9.0);
+    let visible = ((clip.left() - origin.x) / view.lane).floor() as usize
+        ..((clip.right() - origin.x) / view.lane).ceil() as usize + 1;
     let pos = |i: usize, lane: usize| {
         origin
             + vec2(
@@ -90,7 +108,7 @@ pub fn draw(p: &Painter, session: &Session, range: Range<usize>, origin: Pos2, v
     for i in range.start.saturating_sub(1)..range.end {
         let row = &session.entries[i].row;
         let next = session.entries.get(i + 1).map(|entry| &entry.row);
-        edges(row, next, |from, to, lane, outer| {
+        edges(row, next, visible.clone(), |from, to, lane, outer| {
             p.add(bend(
                 view.curve,
                 pos(i, from),
@@ -104,6 +122,9 @@ pub fn draw(p: &Painter, session: &Session, range: Range<usize>, origin: Pos2, v
     for i in range {
         let entry = &session.entries[i];
         let row = &entry.row;
+        if !visible.contains(&row.lane) {
+            continue;
+        }
         let center = pos(i, row.lane);
         let head = session.repo.head.as_ref() == Some(&entry.commit.id);
         let ink = if head { GREEN } else { color(row.lane) };
@@ -163,14 +184,45 @@ mod tests {
         let o = layout.push("outer", &["base".into()]);
         let b = layout.push("base", &[]);
         let mut segments = vec![];
-        edges(&m, Some(&r), |start, end, _, outer| {
+        edges(&m, Some(&r), 0..3, |start, end, _, outer| {
             segments.push((start, end, outer))
         });
         assert_eq!(segments, [(0, 0, false), (0, 1, false), (0, 2, false)]);
         segments.clear();
-        edges(&o, Some(&b), |start, end, _, outer| {
+        edges(&o, Some(&b), 0..3, |start, end, _, outer| {
             segments.push((start, end, outer))
         });
         assert_eq!(segments, [(0, 0, false), (1, 0, false), (2, 0, true)]);
+    }
+
+    #[test]
+    fn horizontal_clipping_keeps_crossing_edges_and_skips_hidden_verticals() {
+        let mut layout = LaneLayout::default();
+        let branches = (0..256).map(|i| i.to_string()).collect::<Vec<_>>();
+        let merge = layout.push("merge", &branches);
+        let mut row = layout.push("0", &["base".into()]);
+        let mut drawn = vec![];
+        edges(&merge, Some(&row), 100..103, |from, to, _, _| {
+            drawn.push((from, to))
+        });
+        assert_eq!(drawn, (100..256).map(|i| (0, i)).collect::<Vec<_>>());
+        drawn.clear();
+        for id in &branches[1..] {
+            let next = layout.push(id, &["base".into()]);
+            edges(&row, Some(&next), 100..103, |from, to, _, _| {
+                drawn.push((from, to))
+            });
+            // The current branch draws its parent after the through lanes.
+            drawn.sort_unstable();
+            assert_eq!(drawn, [(100, 100), (101, 101), (102, 102)]);
+            drawn.clear();
+            row = next;
+        }
+        let base = layout.push("base", &[]);
+        edges(&row, Some(&base), 100..103, |from, to, _, _| {
+            drawn.push((from, to))
+        });
+        drawn.sort_unstable();
+        assert_eq!(drawn, (100..256).map(|i| (i, 0)).collect::<Vec<_>>());
     }
 }

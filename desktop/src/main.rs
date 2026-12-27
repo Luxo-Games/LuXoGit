@@ -28,9 +28,12 @@ fn main() -> eframe::Result {
     #[cfg(feature = "g4")]
     let started = std::time::Instant::now();
     // Let Git read the first page while the native window and renderer start.
-    let opening = std::env::args_os()
-        .nth(1)
-        .map(|path| Session::start(path.into()));
+    let path = std::env::args_os().nth(1);
+    #[cfg(feature = "g4")]
+    let benchmark = std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--g4"));
+    #[cfg(feature = "g4")]
+    let path = path.filter(|p| !benchmark || p != "--g4-startup");
+    let opening = path.map(|path| Session::start(path.into()));
     let icon = cup();
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
@@ -60,7 +63,7 @@ fn main() -> eframe::Result {
                 settings,
             };
             #[cfg(feature = "g4")]
-            if std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--g4")) {
+            if benchmark {
                 return Ok(Box::new(g4::Run::new(app, started)));
             }
             Ok(Box::new(app))

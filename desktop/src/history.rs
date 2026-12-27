@@ -287,7 +287,13 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
             }
             let start = (session.top as usize).min(session.entries.len());
             let end = ((session.top + visible).ceil() as usize).min(session.entries.len());
-            columns.header(ui, header, settings, &session.entries[start..end], now);
+            columns.header(
+                ui,
+                header,
+                settings,
+                (start..end).map(|i| &session.entries[i]),
+                now,
+            );
             let output = area.vertical_scroll_offset(session.top * height).show_rows(
                 ui,
                 height,

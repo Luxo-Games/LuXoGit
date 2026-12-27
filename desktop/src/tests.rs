@@ -94,6 +94,8 @@ fn branch_jump_across_merge_boundary_and_refresh() {
     let ctx = Context::default();
     let mut tab = Session::open(dir.path().into()).unwrap();
     assert_eq!(tab.entries.len(), 256);
+    let first_page = std::ptr::from_ref(&tab.entries[0]);
+    assert!(tab.entries.get(256).is_none());
     assert!(tab.inspector.is_none());
     let merge = &tab.entries[255];
     assert_eq!(merge.commit.subject, "Revision 4");
@@ -110,10 +112,14 @@ fn branch_jump_across_merge_boundary_and_refresh() {
     tab.seek(&ctx, tip.clone(), true);
     wait_for_page(&mut tab, &ctx);
     assert_eq!(tab.entries.len(), 259);
+    assert_eq!(first_page, std::ptr::from_ref(&tab.entries[0]));
+    assert_eq!(tab.entries[255].commit.subject, "Revision 4");
+    assert_eq!(tab.entries[258].commit.subject, "Revision 1");
+    assert!(tab.entries.get(259).is_none());
     let selected = tab.selected.unwrap();
     assert_eq!(tab.entries[selected].commit.id, tip);
     assert_eq!(tab.entries[selected].row.lane, 1);
-    assert_eq!(tab.entries[258].row.joins, [1]);
+    assert_eq!(tab.entries[258].row.joins.as_slice(), [1]);
     assert!(!tab.more());
     assert!(tab.inspector.is_some());
     tab.top = 235.5;
