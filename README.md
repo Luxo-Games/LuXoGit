@@ -17,8 +17,10 @@ On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the
 - Choose **+ → Open repository**, press **Ctrl+O** or drop a folder. Each worktree has one tab. Drag a tab to reorder it. With a tab focused, use **Left/Right** to switch, **Shift+Left/Right** to reorder and **Delete** to close. Use **Ctrl+Tab** and **Ctrl+Shift+Tab** to cycle between tabs while editing. Save or discard file and conflict edits before closing a tab.
 - Press **Ctrl+Shift+T** to reopen the last closed tab. **+ → Recently closed** and the welcome screen let you choose a worktree. LuXoGit remembers the selection and commit draft until you quit.
 - Choose **+ → Clone repository** and enter an HTTPS or SSH address or an absolute local path. Check the destination before starting. The parent must exist and the new folder must be free. **Settings → Cloning** sets a default parent for future clones.
-- **Settings → Accounts** records expected usernames for GitHub, GitLab.com and self-hosted GitLab instances. Choose the hosting service during cloning to add a project by its full namespace. **Load projects** uses an existing matching login in `gh` or `glab`. For an installation under a URL prefix, enter the namespace manually.
-- Choose **More → Repository account** to associate an expected login with this checkout. Git uses the computer’s configured credentials or SSH key. Check the destination before publishing. The profile does not sign you in, verify the Git credential or set the commit author. Keep passwords and tokens out of these fields.
+- Choose **Settings → Accounts → + Add account**, select GitHub, GitLab.com or self-hosted GitLab, then enter your username. **Sign in…** opens [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/environment.md). LuXoGit uses `curl` to verify your provider ID. Enter credentials only in the provider or Credential Manager window. For [self-hosted GitLab](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/gitlab.md), browser sign-in may need instance setup. Installations under a path prefix use the token option.
+- **Add account** alone records an expected username. **Load projects** uses the connected provider or, for a name-only account, a matching `gh` or `glab` login. You can also enter a namespace manually or clone a URL. Unlinking clears LuXoGit’s account selection and project cache. Credentials in the OS store and provider grants must be removed separately.
+- Choose **More → Repository account** for this checkout. LuXoGit rechecks the linked login and numeric ID with the credential used for each connected HTTPS transfer. If the project address changes, choose the account again. SSH and name-only accounts use Git’s configured access. The commit author and remote URL stay the same.
+- Choose **Load owner picture** in the repository account picker to request the remote owner’s public image. For a local image, open **…** on the remote in the sidebar or focus it and press **Shift+F10**. Choose a PNG or JPEG up to 4 MiB and 2048 × 2048 px. LuXoGit saves a thumbnail for this checkout and remote. A globe appears when no matching thumbnail is available.
 
 ## Browse history
 
@@ -47,7 +49,7 @@ Browsing reads local branches, remote-tracking refs, tags and HEAD without fetch
 - **Stash** previews staged and unstaged work. Opt in to include untracked files. On a clean checkout, open **Pop** and select a stash. **Apply** keeps it. **Pop stash** removes it after successful application. If a conflict occurs, the saved copy remains available while you resolve the files in Changes.
 - **Fetch** updates remote-tracking refs. **Pull** fetches the configured upstream and shows incoming and outgoing counts. For a hosted remote, review the connection first. Choose **Compare** to inspect both tips or **Fast-forward** to take a clean update.
 - When the histories diverge, **Merge** keeps both histories. Hold **Shift** to preview once or turn on **Settings → Merges → Always preview merges**. Conflicts and blockers open the preview automatically. **Review rebase** shows how the local commits would replay on the fetched tip. Only **Start rebase** begins rewriting them. The upstream stays fixed.
-- **Push** shows where the current branch will go. LuXoGit does not force-push. If a transfer is rejected, refresh and compare the branches before retrying.
+- **Push** shows where the current branch will go. One click sends to a known, fully visible tracked destination on a local remote or with a connected HTTPS account. A clipped destination or account, an unverified login or a new branch requires review. LuXoGit never force-pushes. If a transfer is rejected, refresh and compare the branches before retrying.
 
 ## Switch local branches
 
@@ -72,6 +74,7 @@ Browsing reads local branches, remote-tracking refs, tags and HEAD without fetch
 - Dragging `feature/share` onto `main` makes `feature/share` the source and `main` the target. **Compare branches** shows the patch from the target tip to the source tip. **Swap sides** reverses the comparison. **Commits** lists the commits unique to each side. Select one to inspect it in history.
 - Choose **Merge feature/share into main** to apply a clean fast-forward or two-parent merge immediately when `main` is checked out. Conflicts, an uncertain forecast, a blocked checkout or an inactive target open the preview. Hold **Shift** when choosing Merge for a one-time preview. Enable **Settings → Merges → Always preview merges** to review every merge.
 - In the preview, **Incoming files** compares the common ancestor with `feature/share`. **Target changes** compares it with `main`. These views require a single verified merge base. Select a file in either view to read its patch.
+- Press **F1** or choose **Details** to read the source, target, conflict forecast and any blockers. **Esc** returns to the preview.
 - The preview distinguishes an up-to-date branch, a fast-forward, a two-parent merge and histories without a verified common ancestor. **Conflicts** lists paths Git predicts would conflict. A missing forecast is reported separately. Local edits and in-progress operations appear as warnings. **Recheck** reruns the review. If a tip moved, use **F5** and choose the pair again.
 - Drop a branch on a commit row outside a label, a tag or a remote-tracking ref for comparison only. A drop by itself never moves a branch.
 
@@ -92,7 +95,8 @@ Fast-forwarding requires a clean index and worktree, including no untracked file
 - If another editor changes a conflicted file, **Reload from disk** shows the disk changes, your draft and the proposed result. **Keep editing** preserves the draft. After confirming a reload, **Undo** brings your previous draft back. **Copy draft** and **Export draft** let you keep a separate copy. Export requires a new filename.
 - Check every staged path, both parents and the message before **Finish merge**. After the merge, **Inspect commit** opens the result and **Compare changes** compares the actual old and new tips.
 - **Abort merge** lists the paths at risk. **Export work…** creates a new JSON file outside the checkout with tracked text, staging status and the edited message. It excludes untracked files. Binary or unsupported content, snapshots over 512 KiB and combined text over 16 MiB can prevent export. Keep the file private and use it for manual recovery.
-- For binary files, unsupported structural conflicts or configurations requiring custom hooks or filters, use Git outside LuXoGit and refresh.
+- When both sides add ordinary text, the editor shows the two additions without a common version. For binary files, other encodings and modify/delete conflicts, choose **Use current** or **Use incoming**. **Export version…** copies the original bytes to a new file outside the checkout. **Save deletion…** requires a second confirmation. Save first, then stage in Changes.
+- The whole-file chooser accepts ordinary non-executable files up to 8 MiB per version. For ambiguous renames, links, submodules, unsupported modes, unsafe transformations or unexpected disk changes, use **Copy details** to keep the list of unmerged paths, stages and file modes. Resolve externally and refresh.
 
 ### Squash or cherry-pick
 
@@ -118,6 +122,7 @@ LuXoGit remembers the split, pane sizes, sidebar, Tree or List preference and li
 
 ## Customize the graph
 
+- **Layout → Accessibility…** previews high contrast and 80–200% interface zoom. Use **Ctrl+Shift+H** for contrast, **Ctrl+Plus** or **Ctrl+Minus** for zoom and **Ctrl+0** to restore 100%. A small window temporarily limits zoom to keep a 760 × 480 working area.
 - Choose **Layout → Graph columns** or right-click a heading. Reorder columns, toggle optional fields, set widths in pixels and choose how to show authors. The graph stays on the left and Subject fills the remaining space. Sample authors have local portraits. Other authors use initials.
 - Drag a heading or use **Shift+Left/Right** with the heading focused. Drag a divider to resize or double-click it to fit visible values. Header gestures save on release. Narrow windows temporarily hide columns without changing the saved layout.
 - Use the **Date** heading for **Relative**, **Date and time**, **Hybrid** or **Customize**. Hybrid shows relative time for seven elapsed days by default, then switches to `dd.mm.yyyy HH:mm`. Try `yyyy-MM-dd HH:mm:ss` or `ddd, d MMM yyyy 'at' H:mm`. Dates use the committer’s timestamp in your local time zone. Hover the row for its recorded offset.
@@ -136,7 +141,7 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
-The tests create disposable repositories, including a merge on a page boundary. They exercise desktop input against local Git fixtures and check the resulting files, index, refs and commit parents. Transfer tests use disposable local remotes. For a manual check, follow the [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) through the final merge and inspect both parents.
+The tests create disposable repositories, including a merge on a page boundary. They exercise desktop input against local Git fixtures and check the resulting files, index, refs and commit parents. Transfer tests use disposable local remotes. Hosted account tests use synthetic Credential Manager and provider replies. For a manual check, follow the [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) through the final merge and inspect both parents.
 
 The [100,000-commit benchmark](LuXoGit%20Design/Engineering/Large%20history%20benchmark.md) includes the G4 test results and instructions for measuring first paint, scrolling, selection and memory on Windows.
 

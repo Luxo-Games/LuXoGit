@@ -186,9 +186,7 @@ pub(super) fn verify_clean(root: &Path, path: &Path, source: &Path, id: &str) ->
 }
 
 fn changed() -> Error {
-    Error::other(
-        "The working file differs from the original versions. Keep your changes and resolve this path externally.",
-    )
+    Error::other("The working file has changed. LuXoGit left the working copy untouched.")
 }
 
 impl Repository {

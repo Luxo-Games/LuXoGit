@@ -44,7 +44,15 @@ If you unlink a selected account, the affected repositories show **Choose accoun
 
 ![[Linked repositories.png]]
 
-## Desktop sign-in proposal
+## Current desktop workflow
+
+Select a provider and username, then choose **Sign in…**. [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/environment.md) handles the browser or token prompt. For [self-hosted GitLab](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/gitlab.md), use a configured browser flow or choose a token with profile, project and repository access. Use the token option for an instance under a path prefix or if browser access is limited to Git operations and the profile check fails. **Add account** by itself keeps a username for Git’s existing credentials.
+
+A check marks connected accounts. Connecting verifies the username with the host and binds the returned numeric ID to this instance. LuXoGit checks the stored credential against the same identity before each connected HTTPS transfer. If a connected remote changes its HTTPS address, select an account for the new address. A cancelled browser exchange cannot replace the saved login. **Load projects** requests up to 2,000 projects on demand. **Reconnect…** is available if access expires. Unlinking clears local selections and cached projects. It leaves the OS credential and provider authorization in place.
+
+**Settings → Repository → Load owner picture** requests the project owner and downloads a public thumbnail without credentials on the image request. The remote menu also accepts a local PNG or JPEG. Browsing history never downloads pictures. A change to the remote URL hides the old thumbnail.
+
+## Original proposal for dedicated provider applications
 
 Keep the account browser optional. Use the system browser to authorize access and show the host and signed-in identity when the user returns. List accessible projects with their full namespace so forks and projects with the same name are easy to tell apart.
 

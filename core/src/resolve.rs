@@ -521,9 +521,7 @@ impl Repository {
             _ => return Err(invalid()),
         };
         if ids[1].is_empty() || ids[2].is_empty() {
-            return Err(Error::other(
-                "A side deleted the file. Choose the file to keep or confirm deletion.",
-            ));
+            return Err(Error::other("One side deleted this file."));
         }
         if ids[0].is_empty() {
             choice::verify_paths(self, operation, &tip, path, &ids)?;
@@ -540,9 +538,7 @@ impl Repository {
             .args(["check-attr", "-z", "merge", "--"])
             .arg(path))?;
         if matches!(attrs.split(|b| *b == 0).nth(2), Some(b"unset" | b"binary")) {
-            return Err(Error::other(
-                "Git merges this file as binary. Choose a complete version.",
-            ));
+            return Err(Error::other("Git treats this file as binary."));
         }
         let draft = initial_draft(&disk)?;
         let progress = if operation == "Rebase" {

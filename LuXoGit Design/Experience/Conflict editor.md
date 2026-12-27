@@ -67,4 +67,10 @@ Only show **Abort merge** for an active merge. Other operations use their own [[
 | Competing renames, file versus folder, symlink or submodule | Show the involved paths and modes. Explain the issue and offer external resolution until a dedicated workflow is tested. |
 | File changed in another editor | Keep the unsaved draft, pause writes and offer a disk comparison or export. See [[Recovery and interruption]]. |
 
-The first editor milestone covers ordinary UTF-8 text with intact inputs. Other conflict types must be recognized and safely handed off before enabling writes for those cases.
+## Desktop coverage
+
+The editor opens ordinary UTF-8 text with intact inputs, including two additions without a base. If the operation has both text and binary conflicts, LuXoGit opens the first supported text file. Once the text files are saved, it offers the remaining whole-file choices.
+
+For binary files, other encodings and modify/delete, compare the named sides, size, object ID and working copy indicator. **Export version…** writes that side’s original bytes to a new file outside the checkout. **Use current** and **Use incoming** select a version. **Save result** changes the working copy. A deletion requires **Save deletion…** and **Delete file**. **Edit result** can restore the other version before staging. Staging remains a separate action in Changes.
+
+Whole-file choices require ordinary non-executable files, up to 8 MiB per version, with verified paths and modes. If LuXoGit cannot verify the operation, source versions or file on disk, use **Copy details** to take the list of unmerged paths, modes, stages and abbreviated object IDs to another tool. Resolve externally and refresh Changes.

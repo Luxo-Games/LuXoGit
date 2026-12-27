@@ -220,6 +220,16 @@ fn chooser_defers_to_external_resolution_for_an_unknown_working_copy() {
     let file = ui.app.tabs[0].repo.root.join("toolbar.toml");
     std::fs::write(&file, b"another editor").unwrap();
     ui.wait("Could not safely open this conflict");
+    assert!(
+        ui.labels
+            .iter()
+            .any(|(label, _)| label.contains("LuXoGit left the working copy untouched."))
+    );
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(label, _)| label.contains("confirm deletion"))
+    );
     ui.click("Copy details");
     let stages = ui.copied.as_deref().unwrap();
     assert!(stages.contains("toolbar.toml") && stages.contains("100644"));

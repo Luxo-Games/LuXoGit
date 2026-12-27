@@ -23,18 +23,31 @@ Reviewed 27 December 2026 on Windows. The reference is the [interactive mockup](
 
 The cited scenarios are review targets. Automated checks exercise specific cases within them. The screenshots use real Git fixtures, so commit IDs, ordering, authors and relative dates can differ from Folio’s fixed sample. A globe represents a remote without an owner image. One label and a **+N** control represent several refs at the same tip.
 
-## Differences to retain or revisit
+## Follow-up implementation
 
-- **Live hosting.** The mockup simulates account linking. Desktop project discovery uses an existing matching `gh` or `glab` login. Git still controls transport credentials. Keep a hosted push review while the login is unverified. In a separate provider integration, verify account changes, revoked access, remote-owner imagery and the actual transport identity before enabling the one-click hosted path in T8–T10 and R11–R16.
-- **Real files.** Use the external-resolution path for unsupported binary and structural conflicts. Never substitute a guessed result. Abort export is a new JSON file containing repository text for manual recovery. It excludes untracked files, checks status before and after reading, and refuses to replace an existing file. Check the copy before aborting. Status checks rely in part on file size and modification time.
-- **Sample reset.** Keep Reset sample repository in the HTML exercise. In the desktop app, compare the tips after a completed merge. Only an in-progress operation can be aborted.
-- **Further verification.** Repeat keyboard, high-contrast and enlarged-text checks on the target displays, especially G9, G13 and P5. Exercise hosted accounts only with designated test accounts and remotes. No live account or external push was used for this review.
+| Area | How to check it | Evidence |
+| --- | --- | --- |
+| Account identity and publishing | Sign in through Settings → Accounts. Choose the account for this repository. A connected HTTPS transfer checks the credential against the expected username and stable provider ID. A fully visible, known tracked destination can be pushed directly. Changing the project URL requires a fresh selection. | T8–T10, R11–R16. Tests use synthetic provider replies, real Git URL matching and disposable local remotes. They cover cancelled reconnects, reassigned usernames, rejected access, host case, path prefixes, account changes and clipped labels. |
+| Owner images | Open the remote menu with Shift+F10 or **…**. Choose a local PNG or JPEG. For a connected repository use **Load owner picture** in Repository settings. Check the sidebar and tracked branch labels. A stale or ambiguous remote shows the globe. | Tests check image limits, saved thumbnails, endpoint matching and public image requests without a credential. The rendered Folio workspace uses the mockup’s owner picture. |
+| Whole-file conflicts | Resolve two text additions, choose a binary version, export each side and confirm or cancel a deletion. Saving leaves the index alone. Stage separately and inspect the merge parents. Unsafe conflicts provide a read-only list of Git stages and modes. | M3–M7, M10–M12. Real Git fixtures include rename/delete, modify/delete, binary attributes, unknown disk edits, locked index and changed filters. The compact test clicks both export controls and compares the output bytes. |
+| Keyboard and display | Open Layout → Accessibility. Adjust zoom and contrast. Tab to a branch and use Shift+F10. In a review, F1 lists the named sides and warnings. Escape closes the list first. | G9, G13, P5. Desktop tests exercise a dense graph at 125%, keyboard interaction, focus outlines, warnings, reversible preferences and the minimum working area. |
+
+## Differences and validation still open
+
+- **Hosted services.** The current desktop sign-in flow uses [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/environment.md). See [[Hosting accounts#Current desktop workflow]]. SSH and name-only profiles still require push review. Provider login, project discovery, credential renewal, picture downloads and publication against live test accounts remain unverified. For a live check, use a throwaway private project, deny access once, reconnect, push a known branch twice and verify both server and local tips. Repeat after changing accounts and revoking access.
+- **File safety.** The chooser supports unfiltered, ordinary non-executable files up to 8 MiB per side. Ambiguous renames, links, submodules, unknown working copies and unsafe transformations require external resolution. Whole-file export writes one original version. Abort export is a separate JSON recovery copy of tracked text and the edited message. It excludes untracked files.
+- **Sample reset.** Reset sample repository belongs to the HTML exercise. Desktop compares the tips after a completed merge. Only an in-progress operation can be aborted.
+- **Display coverage.** Repeat G9 and G13 on physical displays at different Windows scales, including native grayscale and high contrast. Application-rendered frames and simulated keyboard input do not establish OS assistive technology compatibility.
 
 ## Verification record
 
+The implementation at `3de5b15` passed 244 workspace tests, including 159 desktop tests. After refining the external resolution message, all five desktop conflict entry tests and five whole-file Git tests passed again. Workspace Clippy passed with warnings denied, along with the formatting check. The new gallery uses software-rendered desktop frames from temporary repositories at 760 × 480, 1200 × 722, 1280 × 720 and 1520 × 800. The account identities are fixtures. No live sign-in or remote publication was attempted.
+
+A luminance spot check compared the brightest text or symbol pixel in each sampled area with an adjacent flat background. The active branch check and selected subject measured 16.9∶1 and 9.77∶1 in high contrast. The current and incoming headings in the compact file chooser measured 9.92∶1 and 6.65∶1. The source, target and warning in the details panel measured at least 9.72∶1. These samples cover specific labels only.
+
 The first integration passed all 217 workspace tests. After the second desktop-only pass, all 145 desktop tests passed, including the added checkout recovery case. Workspace Clippy passed with warnings denied and the formatting check passed. The desktop frames exercised Git checkout, clean merge, conflict preview, resolution, abort review and layout controls at 760 × 480, 1200 × 722 and 1560 × 722 across the review.
 
-## Windows graph check
+## Earlier Windows graph check
 
 The application code at `39dd574` passed the release G4 workload with a clean checkout. Each fixture contains 100,000 commits and 2,001 refs. Wide has one synthetic 256-parent merge and narrow has 5,000 merges across two lanes. The runner verified cancellation, newest selection, root identity, scroll movement and lane counts.
 
