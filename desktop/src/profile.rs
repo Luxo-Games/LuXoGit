@@ -193,12 +193,22 @@ impl Default for Profile {
 }
 
 pub fn path() -> Option<PathBuf> {
-    let dir = env::var_os("LOCALAPPDATA")
-        .or_else(|| env::var_os("XDG_CONFIG_HOME"))
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-    dir.is_absolute()
-        .then(|| dir.join("LuXoGit").join("graph.json"))
+    config_dir(|key| env::var_os(key).map(PathBuf::from))
+        .map(|dir| dir.join("LuXoGit").join("graph.json"))
+}
+
+fn config_dir(get: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    #[cfg(windows)]
+    if let Some(dir) = get("LOCALAPPDATA").filter(|p| p.is_absolute()) {
+        return Some(dir);
+    }
+    get("XDG_CONFIG_HOME")
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            get("HOME")
+                .filter(|p| p.is_absolute())
+                .map(|home| home.join(".config"))
+        })
 }
 
 impl Profile {
@@ -239,6 +249,23 @@ pub(super) fn save_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::dates::{Mode, Pattern};
+
+    #[cfg(unix)]
+    #[test]
+    fn xdg_config_uses_only_absolute_paths() {
+        let dir = |xdg: &str| {
+            config_dir(|key| match key {
+                "LOCALAPPDATA" => Some("/windows".into()),
+                "XDG_CONFIG_HOME" => Some(xdg.into()),
+                "HOME" => Some("/home/tester".into()),
+                _ => None,
+            })
+        };
+        assert_eq!(dir("/settings"), Some("/settings".into()));
+        for value in ["", "relative"] {
+            assert_eq!(dir(value), Some("/home/tester/.config".into()));
+        }
+    }
 
     #[test]
     fn profile_round_trip_reset_and_invalid_values() {

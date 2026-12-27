@@ -7,35 +7,55 @@ tags:
 
 # Linux build
 
-**Proposed first release** · A Linux x86-64 `.tar.gz` alongside the Windows ZIP. The Linux build and desktop checks are still pending. The [desktop manifest](../../desktop/Cargo.toml) already enables OpenGL, X11 and Wayland. [Startup](../../desktop/src/main.rs) selects Direct3D only on Windows.
+The portable Linux x86-64 build uses glibc 2.39 as its baseline. The [desktop manifest](../../desktop/Cargo.toml) enables OpenGL, X11 and Wayland. [Startup](../../desktop/src/main.rs) selects Direct3D only on Windows. The [tag workflow](../../.github/workflows/portable-prerelease.yml) targets Ubuntu 24.04 and publishes the Linux archive alongside the Windows ZIP once both jobs pass.
 
-## 1 · Build on Linux
+## Build from source
 
-- [ ] Choose the oldest Linux distribution and glibc version to support. Build there and record the distribution, architecture, glibc, Rust and Git versions with the tested commit.
-- [ ] Install stable Rust with Cargo, Git and the native build tools. On Ubuntu, start with `build-essential`, `pkg-config`, `libwayland-dev`, `libxkbcommon-dev`, `libxcb-render0-dev`, `libxcb-shape0-dev`, `libxcb-xfixes0-dev` and `libssl-dev`. Confirm the list on a clean machine against the [eframe 0.33.3 instructions](https://github.com/emilk/egui/blob/0.33.3/crates/eframe/README.md).
-- [ ] Check the Git executable on the runner and the tester’s machine. The [Git adapter](../../core/src/git.rs) passes `--no-lazy-fetch` even when opening a repository. [Git 2.45](https://github.com/git/git/blob/master/Documentation/RelNotes/2.45.0.adoc) introduced that option. [Ubuntu 24.04 packages Git 2.43](https://packages.ubuntu.com/source/noble/all/git). If the probe below fails, install a newer Git. Test the lowest supported version and document it before release.
+Install current stable Rust with Cargo and Git 2.45 or newer on PATH. The [Git adapter](../../core/src/git.rs) passes `--no-lazy-fetch` even when opening a repository. [Git 2.45](https://github.com/git/git/blob/master/Documentation/RelNotes/2.45.0.adoc) introduced that option. [Ubuntu 24.04 ships Git 2.43](https://packages.ubuntu.com/source/noble/all/git), so check the executable and upgrade Git if the first command fails.
 
-Run from the full checkout. The [build script](../../desktop/build.rs) reads the prototype HTML and cup SVG from the design vault.
+Run from the full checkout. The [build script](../../desktop/build.rs) reads the prototype HTML and cup SVG from the design vault. These package names are for Ubuntu.
 
 ```sh
 git --no-lazy-fetch --version
+sudo apt-get update
+sudo apt-get install build-essential pkg-config libwayland-dev libxkbcommon-dev \
+  libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev
 cargo test --workspace --locked -- --test-threads=1
 cargo build --release --locked -p luxogit
+./target/release/luxogit .
 ```
 
-## 2 · Check the desktop
+## Package and verify
 
-Run `./target/release/luxogit` in both X11 and Wayland sessions. For the [Folio merge](../Reference/The%20Folio%20merge.md), extract a fresh `SampleRepository` from the Windows pre-release ZIP for each run. Use a separate repository created on Linux for file permission and case checks.
+Build on Ubuntu 24.04 for distribution. A newer build host may introduce newer glibc requirements. The [packaging script](../../tools/package-portable.ps1) needs PowerShell 7.4 or newer and tar. With the release binary built, run the following for a local package without creating or pushing a tag.
+
+```sh
+sudo apt-get install xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0 libegl-mesa0 \
+  libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+pwsh -File tools/package-portable.ps1 -Tag v0.1.0-local.1
+archive=LuXoGit-v0.1.0-local.1-linux-x86_64.tar.gz
+(cd target/portable && sha256sum -c "$archive.sha256")
+xvfb-run -a sh tools/test-linux-package.sh "target/portable/$archive"
+```
+
+For an existing cross-build, pass `-Platform linux-x86_64 -Executable target/x86_64-unknown-linux-gnu/release/luxogit` to the same packager. It checks the ELF header, writes the executable with mode 0755, and checks its hash after extraction. The enclosing folder contains `README.txt`, `CHANGELOG.txt` with the Git revision, and `SampleRepository` including its hidden Git history.
+
+The [smoke test](../../tools/test-linux-package.sh) checks a fresh extraction, launches the app with an isolated settings directory and waits for a visible X11 window. It then closes the app and uses Git to verify the single toolbar conflict, resolve it and check both parents and clean status. The desktop's Folio test separately exercises the UI. The release workflow records the toolchain and revision, uploads the checked tarball and ZIP, and creates a single pre-release with both checksums. See [publishing instructions](../../README.md#publish-a-windows-and-linux-pre-release).
+
+## Validation record
+
+The first local build used Rust 1.101.0 on Windows, the `x86_64-unknown-linux-gnu` target and Zig 0.14.1 as the linker targeting glibc 2.39. Tests ran under QEMU with a Debian 13 x86-64 kernel and userspace, Git 2.47.3 and Mesa software rendering. The Ubuntu runner, physical desktops and Git 2.45 remain unverified.
+
+- The extracted app opened the sample under Xvfb and submitted a frame to Weston on Wayland without a Rust installation. On X11, closing the window and relaunching with no arguments restored the sample tab from `session.json`.
+- The Linux packager ran under PowerShell 7.7.1. The extracted sample passed `git fsck --strict` and the merge check.
+- The 196 desktop and 136 core tests passed across the Linux runs, including the three optional tests with Difftastic 0.72.0 on PATH. The external editor test needs `rustc` to compile its fixture. Run the optional tests with `cargo test --workspace --locked -- --ignored --test-threads=1`.
+- Regression tests cover executable files, partial staging, restoring a deleted script, case-distinct names, refusing a symlink substituted during editing, XDG fallback and same-size edits with timestamps matching the Git index.
+
+## Manual desktop checks
+
+Run `./luxogit` from a fresh extraction on each desktop. Record the build ID from `CHANGELOG.txt`, distribution, `getconf GNU_LIBC_VERSION`, Git version, session type and graphics driver.
 
 - [ ] Open the sample with **Ctrl+O**. Verify the [XDG file chooser](https://docs.rs/rfd/0.15.4/rfd/#xdg-desktop-portal-backend), clipboard, fonts and scaling. Run `pwd` in the built-in shell and check the worktree path.
-- [ ] Merge `feature/share` into `main`. Expect two incoming commits and one conflict in `config/toolbar.toml`. Keep Print and Share, save, stage and finish. Verify both parents and a clean working tree.
-- [ ] Edit and stage an executable script. Check that `git ls-files --stage` still reports mode `100755`. Verify that files differing only by case remain distinct and that editing a symlink cannot overwrite its target.
+- [ ] Follow the [Folio merge](../Reference/The%20Folio%20merge.md) in the app. Expect two incoming commits and one conflict in `config/toolbar.toml`. Keep Print and Share, save, stage and finish. Verify both parents and a clean working tree.
 - [ ] Restart with tabs open. Check that tabs and layout return from `session.json` and `graph.json` under `$XDG_CONFIG_HOME/LuXoGit` or `~/.config/LuXoGit`.
-- [ ] Test local operations without account tools. Separately verify hosted sign-in with `curl`, Git Credential Manager and a [Secret Service provider on the session bus](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/credstores.md). Check optional structural diffs with `difft` 0.72.0 on PATH.
-
-## 3 · Package and publish
-
-- [ ] Add a Linux build and test job alongside the Windows job in the [tag workflow](../../.github/workflows/portable-prerelease.yml). Validate the Linux archive as a CI artifact before adding it to the release.
-- [ ] Adapt the [Windows packaging script](../../tools/package-portable.ps1) to generate the same sample on Linux. Create `LuXoGit-<tag>-linux-x86_64.tar.gz` with executable `luxogit`, Linux instructions, the build ID and changelog, and `SampleRepository` including its hidden `.git` directory.
-- [ ] Extract on a clean supported desktop with Git and no Rust toolchain. Check `test -x luxogit`, `git -C SampleRepository fsck --strict`, no remotes and a clean status. Launch the extracted binary and repeat the merge.
-- [ ] Have the existing publish job attach both archives and their SHA-256 checksums to one pre-release. Document tested distributions, runtime requirements and known issues in the README. Consider AppImage, Debian or Flatpak packages after the archive passes.
+- [ ] Test local operations without account tools. Separately verify hosted sign-in with `curl`, Git Credential Manager and a [Secret Service provider on the session bus](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/credstores.md).

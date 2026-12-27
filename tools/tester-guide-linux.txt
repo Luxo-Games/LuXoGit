@@ -1,0 +1,26 @@
+LuXoGit for Linux x86-64
+
+This unsigned test build changes real files and Git history. Try the
+included disposable repository first. It has no remote.
+
+Use a desktop with glibc 2.39 or newer, OpenGL and X11 or Wayland.
+The folder chooser needs a working XDG desktop portal and a file chooser
+backend for your desktop. You do not need Rust.
+
+1. Install Git 2.45 or newer on PATH. Check it in a terminal with
+   git --no-lazy-fetch --version
+2. From the extracted folder, run ./luxogit SampleRepository
+   You can also launch ./luxogit and press Ctrl+O to open the folder.
+3. Drag feature/share onto main. Choose Merge and check the preview.
+   Expect two incoming commits and a conflict in config/toolbar.toml.
+4. Start the merge. Keep both new buttons by editing the items line to
+   items = ["Open", "Save", "Print", "Share"]
+5. Save the result, stage the file and finish the merge. Select the new
+   commit in the graph and inspect both parents.
+
+To try again or update, quit the app and unpack into a fresh directory.
+Keep your earlier sample if you want to keep its changes.
+
+Include the build ID from CHANGELOG.txt, distribution, desktop, session
+type (X11 or Wayland), Git version, steps, expected result and actual
+result in reports. Leave out credentials and private repository details.

@@ -179,7 +179,8 @@ fn untracked_mode(meta: &fs::Metadata) -> &'static str {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if meta.permissions().mode() & 0o111 != 0 {
+        // Git records the owner's execute bit, even for a partial add.
+        if meta.permissions().mode() & 0o100 != 0 {
             return "100755";
         }
     }
@@ -321,6 +322,15 @@ pub(crate) fn lock_index(root: &Path) -> Result<(PathBuf, tempfile::NamedTempFil
     Ok((real, lock))
 }
 
+// Git rechecks same-size edits whose timestamp ties the index. Giving a
+// byte-for-byte copy a newer timestamp can make those edits look clean.
+pub(crate) fn copy_index(source: &Path, mut output: &fs::File) -> Result<()> {
+    let mut input = fs::File::open(source)?;
+    let modified = input.metadata()?.modified()?;
+    std::io::copy(&mut input, &mut output)?;
+    output.set_modified(modified)
+}
+
 impl Index {
     fn new(root: &Path, guard: WriteGuard) -> Result<Self> {
         let (real, lock) = lock_index(root)?;
@@ -329,7 +339,7 @@ impl Index {
             if !fs::symlink_metadata(&real)?.is_file() {
                 return Err(stale());
             }
-            fs::copy(&real, work.path().join("index"))?;
+            copy_index(&real, &fs::File::create_new(work.path().join("index"))?)?;
         }
         Ok(Self {
             guard,
@@ -358,9 +368,8 @@ impl Index {
         Ok(())
     }
 
-    fn install(mut self) -> Result<()> {
-        let mut input = fs::File::open(self.work.path().join("index"))?;
-        std::io::copy(&mut input, self.lock.as_file_mut())?;
+    fn install(self) -> Result<()> {
+        copy_index(&self.work.path().join("index"), self.lock.as_file())?;
         self.lock.as_file().sync_all()?;
         self.lock.persist(&self.real).map_err(|e| e.error)?;
         Ok(())

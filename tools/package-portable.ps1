@@ -1,13 +1,42 @@
 #Requires -Version 7.4
-# Run from the workspace root after a Windows x64 release build.
+# Run from the workspace root after a release build.
 param(
     [Parameter(Mandatory)]
     [ValidatePattern('^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$')]
     [string]$Tag,
-    [string]$Executable = 'target/release/luxogit.exe'
+    [ValidateSet('win64', 'linux-x86_64')]
+    [string]$Platform = ($IsLinux ? 'linux-x86_64' : 'win64'),
+    [string]$Executable = ($Platform -eq 'win64' ? 'target/release/luxogit.exe' : 'target/release/luxogit')
 )
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
+$linuxBuild = $Platform -eq 'linux-x86_64'
+
+function Write-PackageText([string]$Path, [string[]]$Lines) {
+    $eol = $linuxBuild ? "`n" : "`r`n"
+    [IO.File]::WriteAllText($Path, ($Lines -join $eol) + $eol)
+}
+
+function New-LinuxArchive([string]$Source, [string]$Archive, [string]$Folder) {
+    # Set POSIX modes explicitly, including when packaging a cross-build on Windows.
+    $stream = [IO.File]::Create($Archive)
+    $gzip = [IO.Compression.GZipStream]::new($stream, [IO.Compression.CompressionLevel]::Optimal)
+    $tar = [System.Formats.Tar.TarWriter]::new($gzip)
+    try {
+        foreach ($file in Get-ChildItem -LiteralPath $Source -File -Recurse -Force) {
+            $path = [IO.Path]::GetRelativePath($Source, $file.FullName).Replace('\', '/')
+            $entry = [System.Formats.Tar.PaxTarEntry]::new(
+                [System.Formats.Tar.TarEntryType]::RegularFile, "$Folder/$path"
+            )
+            $mode = $path -ceq 'luxogit' ? '755' : '644'
+            $entry.Mode = [IO.UnixFileMode][Convert]::ToInt32($mode, 8)
+            $entry.DataStream = $file.OpenRead()
+            try { $tar.WriteEntry($entry) } finally { $entry.DataStream.Dispose() }
+        }
+    } finally {
+        $tar.Dispose()
+    }
+}
 
 function New-FolioRepository([string]$Path) {
     # Start with empty templates so no local Git hooks or templates ship.
@@ -19,45 +48,67 @@ function New-FolioRepository([string]$Path) {
     $toolbar = Join-Path $Path 'config/toolbar.toml'
     $base = @('[toolbar]', 'items = ["Open", "Save"]', 'compact = false')
     New-Item -ItemType Directory -Path "$Path/config", "$Path/src" | Out-Null
-    Set-Content -LiteralPath $toolbar -Value $base
+    Write-PackageText $toolbar $base
     git -C $Path add config
     git -C $Path commit --quiet --no-gpg-sign -m 'Add the editor toolbar'
 
     git -C $Path switch --quiet -c feature/share
-    Set-Content -LiteralPath "$Path/src/targets.rs" -Value 'pub const TARGETS: &[&str] = &["Email", "Link"];'
+    Write-PackageText "$Path/src/targets.rs" 'pub const TARGETS: &[&str] = &["Email", "Link"];'
     git -C $Path add src
     git -C $Path commit --quiet --no-gpg-sign -m 'Add share targets'
-    Set-Content -LiteralPath "$Path/src/share.rs" -Value 'pub fn share() { println!("Share document"); }'
-    Set-Content -LiteralPath $toolbar -Value ($base -replace '"Save"', '"Save", "Share"')
+    Write-PackageText "$Path/src/share.rs" 'pub fn share() { println!("Share document"); }'
+    Write-PackageText $toolbar ($base -replace '"Save"', '"Save", "Share"')
     git -C $Path add src config
     git -C $Path commit --quiet --no-gpg-sign -m 'Show Share in the toolbar'
 
     git -C $Path switch --quiet main
-    Set-Content -LiteralPath $toolbar -Value ($base -replace '"Save"', '"Save", "Print"')
+    Write-PackageText $toolbar ($base -replace '"Save"', '"Save", "Print"')
     git -C $Path commit --quiet --no-gpg-sign -am 'Add Print to the toolbar'
+    if ($linuxBuild -and $IsWindows) {
+        git -C $Path config core.filemode true
+        git -C $Path config core.ignorecase false
+        git -C $Path config core.symlinks true
+    }
 }
 
 $output = New-Item -ItemType Directory -Force -Path 'target/portable'
 $temp = [System.IO.Directory]::CreateTempSubdirectory('LuXoGit-')
 try {
     $stage = New-Item -ItemType Directory -Path "$temp/package"
-    Copy-Item -LiteralPath $Executable -Destination "$stage/LuXoGit.exe"
-    Copy-Item -LiteralPath "$PSScriptRoot/tester-guide.txt" -Destination "$stage/README.txt"
+    $binary = $linuxBuild ? 'luxogit' : 'LuXoGit.exe'
+    $guide = $linuxBuild ? 'tester-guide-linux.txt' : 'tester-guide.txt'
+    Copy-Item -LiteralPath $Executable -Destination "$stage/$binary"
+    Write-PackageText "$stage/README.txt" (Get-Content -LiteralPath "$PSScriptRoot/$guide")
     $revision = git rev-parse --short HEAD
     $changes = git log --no-merges -20 --format='- %s (%h)'
-    Set-Content -LiteralPath "$stage/CHANGELOG.txt" -Value @(
+    Write-PackageText "$stage/CHANGELOG.txt" @(
         "LuXoGit $Tag ($revision)", '', 'Recent changes', $changes
     )
     New-FolioRepository "$stage/SampleRepository"
 
-    # Compress-Archive can omit the hidden .git folder on Windows.
-    $zip = "$temp/LuXoGit-$Tag-win64.zip"
-    [System.IO.Compression.ZipFile]::CreateFromDirectory($stage.FullName, $zip)
-    [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, "$temp/check")
-    if ((Get-FileHash -LiteralPath "$temp/check/LuXoGit.exe").Hash -ne (Get-FileHash -LiteralPath $Executable).Hash) {
+    $name = "LuXoGit-$Tag-$Platform"
+    $check = "$temp/check"
+    if ($linuxBuild) {
+        $header = Get-Content -LiteralPath "$stage/$binary" -AsByteStream -TotalCount 20
+        # ELF64, little endian, executable or PIE, EM_X86_64.
+        if ([Convert]::ToHexString([byte[]]$header) -notmatch '^7F454C460201.{20}(02|03)003E00$') {
+            throw 'Expected an x86-64 Linux ELF executable.'
+        }
+        $archive = "$temp/$name.tar.gz"
+        New-LinuxArchive $stage.FullName $archive $name
+        New-Item -ItemType Directory -Path $check | Out-Null
+        tar -xzf $archive -C $check --strip-components=1
+        if ($IsLinux) { /usr/bin/test -x "$check/$binary" }
+    } else {
+        # Compress-Archive can omit the hidden .git folder on Windows.
+        $archive = "$temp/$name.zip"
+        [IO.Compression.ZipFile]::CreateFromDirectory($stage.FullName, $archive)
+        [IO.Compression.ZipFile]::ExtractToDirectory($archive, $check)
+    }
+    if ((Get-FileHash -LiteralPath "$check/$binary").Hash -ne (Get-FileHash -LiteralPath $Executable).Hash) {
         throw 'The packaged executable differs from the release build.'
     }
-    $sample = "$temp/check/SampleRepository"
+    $sample = "$check/SampleRepository"
     if (!(Test-Path -LiteralPath "$sample/.git/HEAD")) { throw 'Missing sample Git history.' }
     git -C $sample fsck --strict
     if (git -C $sample remote) { throw 'The sample must have no remotes.' }
@@ -65,7 +116,10 @@ try {
         throw 'Expected one local and two incoming sample commits.'
     }
     if (git -C $sample status --porcelain) { throw 'The packaged sample has changes.' }
-    Copy-Item -LiteralPath $zip -Destination $output.FullName -PassThru
+    $package = Copy-Item -LiteralPath $archive -Destination $output.FullName -PassThru
+    $hash = (Get-FileHash -LiteralPath $package.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-PackageText "$($package.FullName).sha256" "$hash  $($package.Name)"
+    $package
 } finally {
     if ($temp.Parent.FullName -eq [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetTempPath()) -and
         $temp.Name.StartsWith('LuXoGit-') -and !$temp.LinkTarget) {

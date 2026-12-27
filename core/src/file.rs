@@ -19,6 +19,7 @@ pub struct Snapshot {
     text: String,
     editable: bool,
     exists: bool,
+    executable: bool,
     crlf: bool,
     root: PathBuf,
     head: Option<String>,
@@ -98,7 +99,12 @@ pub(crate) fn checked(root: &Path, path: &Path, create: bool) -> Result<Option<f
     Err(invalid())
 }
 
-fn entry(bytes: &[u8], file: &Path) -> Result<Option<String>> {
+struct Blob {
+    id: String,
+    executable: bool,
+}
+
+fn entry(bytes: &[u8], file: &Path) -> Result<Option<Blob>> {
     let Some(record) = bytes.strip_suffix(&[0]) else {
         return if bytes.is_empty() {
             Ok(None)
@@ -123,14 +129,15 @@ fn entry(bytes: &[u8], file: &Path) -> Result<Option<String>> {
         return Err(invalid());
     }
     match fields.as_slice() {
-        ["100644" | "100755", "blob", id] | ["100644" | "100755", id, "0"] => {
-            Ok(Some((*id).into()))
-        }
+        ["100644" | "100755", "blob", id] | ["100644" | "100755", id, "0"] => Ok(Some(Blob {
+            id: (*id).into(),
+            executable: fields[0] == "100755",
+        })),
         _ => Err(invalid()),
     }
 }
 
-fn index(repo: &Repository, file: &Path) -> Result<Option<String>> {
+fn index(repo: &Repository, file: &Path) -> Result<Option<Blob>> {
     let bytes = run(git(&repo.root)
         .args(["ls-files", "-z", "--stage", "--"])
         .arg(file))?;
@@ -138,18 +145,21 @@ fn index(repo: &Repository, file: &Path) -> Result<Option<String>> {
 }
 
 impl Repository {
-    pub(crate) fn commit_text(&self, id: &str, file: &Path) -> Result<String> {
+    fn commit_blob(&self, id: &str, file: &Path) -> Result<Blob> {
         if !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(invalid());
         }
         let bytes = run(git(&self.root).args(["ls-tree", "-z", id, "--"]).arg(file))?;
-        let id = entry(&bytes, file)?
-            .ok_or_else(|| Error::other("This path is absent from the selected commit."))?;
-        self.blob_text(&id)
+        entry(&bytes, file)?
+            .ok_or_else(|| Error::other("This path is absent from the selected commit."))
+    }
+
+    pub(crate) fn commit_text(&self, id: &str, file: &Path) -> Result<String> {
+        self.blob_text(&self.commit_blob(id, file)?.id)
     }
 
     pub fn commit_file(&self, id: &str, file: &Path) -> Result<Snapshot> {
-        self.snapshot(file, self.commit_text(id, file)?)
+        self.snapshot(file, self.commit_blob(id, file)?)
     }
 
     pub fn change_file(
@@ -173,9 +183,9 @@ impl Repository {
         }
         match side {
             ChangeSide::Staged => {
-                let id = index(self, file)?
+                let blob = index(self, file)?
                     .ok_or_else(|| Error::other("This path is deleted in the index."))?;
-                let snapshot = self.snapshot(file, self.blob_text(&id)?)?;
+                let snapshot = self.snapshot(file, blob)?;
                 if &self.working_changes()? != seen {
                     return Err(changed());
                 }
@@ -198,11 +208,12 @@ impl Repository {
         text(run(git(&self.root).args(["cat-file", "blob", id]))?)
     }
 
-    fn snapshot(&self, file: &Path, contents: String) -> Result<Snapshot> {
+    fn snapshot(&self, file: &Path, blob: Blob) -> Result<Snapshot> {
         Ok(Snapshot {
             path: file.into(),
-            text: contents,
+            text: self.blob_text(&blob.id)?,
             editable: false,
+            executable: blob.executable,
             exists: checked(&self.root, file, false)?.is_some(),
             crlf: false,
             root: self.root.clone(),
@@ -213,7 +224,7 @@ impl Repository {
 
     pub(crate) fn work_file(&self, file: &Path, seed: Option<&str>) -> Result<Snapshot> {
         self.check_head()?;
-        index(self, file)?;
+        let indexed = index(self, file)?;
         let meta = checked(&self.root, file, false)?;
         let mut contents = match &meta {
             Some(m) if m.len() > LIMIT => return Err(large()),
@@ -237,6 +248,7 @@ impl Repository {
             text: contents,
             editable: true,
             exists: meta.is_some(),
+            executable: indexed.is_some_and(|blob| blob.executable),
             crlf,
             root: self.root.clone(),
             head: self.head.clone(),
@@ -271,7 +283,11 @@ impl Snapshot {
 
     pub fn edit(&self, repo: &Repository) -> Result<Self> {
         self.verify(repo)?;
-        repo.work_file(&self.path, (!self.exists).then_some(&self.text))
+        let mut work = repo.work_file(&self.path, (!self.exists).then_some(&self.text))?;
+        if !work.exists {
+            work.executable = self.executable;
+        }
+        Ok(work)
     }
 
     pub fn save(&self, repo: &Repository, draft: &str) -> Result<Self> {
@@ -299,6 +315,14 @@ impl Snapshot {
                 return Err(Error::other("This file is read-only."));
             }
             temp.as_file().set_permissions(meta.permissions())?;
+        } else if self.executable {
+            // Restore owner execution without widening the tempfile's read access.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                temp.as_file()
+                    .set_permissions(fs::Permissions::from_mode(0o700))?;
+            }
         }
         temp.as_file().sync_all()?;
         let current = repo.work_file(&self.path, Some(&self.text))?;

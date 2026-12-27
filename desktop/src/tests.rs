@@ -1002,7 +1002,8 @@ fn checkout_refusal_leaves_edits_and_refreshes_the_original_tab() {
         .iter()
         .find(|(t, _)| t.contains("toolbar.toml"))
         .unwrap();
-    assert!(reason.1.y > title.y && reason.1.y < ui.sidebar_label("main").y);
+    // At 760 px the sidebar collapses. Compare with the graph's branch label.
+    assert!(reason.1.y > title.y && reason.1.y < ui.pill("main").y);
     assert_eq!(std::fs::read_to_string(file).unwrap(), "keep this edit");
     assert_eq!(
         ui.app.tabs[0].repo.branch.as_deref(),

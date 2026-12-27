@@ -102,6 +102,66 @@ fn creation_never_overwrites_a_file_that_appeared_or_a_switched_branch() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn editing_and_restoring_a_script_preserves_execution_and_case() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = fixture();
+    let p = dir.path();
+    let file = Path::new("run");
+    git(p, &["config", "core.filemode", "true"]);
+    fs::write(p.join(file), "#!/bin/sh\n").unwrap();
+    fs::set_permissions(p.join(file), fs::Permissions::from_mode(0o750)).unwrap();
+    fs::write(p.join("Run"), "separate\n").unwrap();
+    git(p, &["add", "run", "Run"]);
+    git(p, &["commit", "-m", "Script"]);
+    let repo = Repository::open(p).unwrap();
+    let history = || {
+        repo.commit_file(repo.head.as_deref().unwrap(), file)
+            .unwrap()
+    };
+    let script = "#!/bin/sh\necho hello\n";
+    history().edit(&repo).unwrap().save(&repo, script).unwrap();
+    assert_eq!(
+        fs::metadata(p.join(file)).unwrap().permissions().mode() & 0o777,
+        0o750
+    );
+    repo.stage_file(&repo.working_changes().unwrap(), file, Unstaged)
+        .unwrap();
+    assert!(git(p, &["ls-files", "--stage", "run"]).starts_with("100755"));
+    assert_eq!(git(p, &["show", ":Run"]), "separate");
+    assert_eq!(fs::read(p.join("Run")).unwrap(), b"separate\n");
+
+    fs::remove_file(p.join(file)).unwrap();
+    let draft = history().edit(&repo).unwrap();
+    draft.save(&repo, draft.text()).unwrap();
+    assert_ne!(
+        fs::metadata(p.join(file)).unwrap().permissions().mode() & 0o100,
+        0
+    );
+    assert_eq!(git(p, &["diff", "HEAD", "--", "run"]), "");
+}
+
+#[test]
+#[cfg(unix)]
+fn replacing_a_draft_with_a_symlink_cannot_overwrite_its_target() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "Share\n");
+    let file = Path::new("toolbar");
+    let draft = repo
+        .commit_file(repo.head.as_deref().unwrap(), file)
+        .unwrap()
+        .edit(&repo)
+        .unwrap();
+    fs::rename(p.join(file), p.join("original")).unwrap();
+    std::os::unix::fs::symlink("original", p.join(file)).unwrap();
+    assert!(draft.save(&repo, "Wrong\n").is_err());
+    assert!(p.join(file).is_symlink());
+    assert_eq!(fs::read(p.join("original")).unwrap(), b"Share\n");
+}
+
+#[test]
 fn refuse_unreviewed_paths_and_binary_content() {
     let dir = fixture();
     let p = dir.path();

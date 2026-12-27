@@ -63,6 +63,38 @@ fn staging_groups_preserves_work_and_refuses_a_late_addition() {
     assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "b\n");
 }
 
+#[test]
+fn private_index_keeps_same_size_edits_with_a_matching_timestamp() {
+    use std::time::{Duration, SystemTime};
+
+    let dir = fixture();
+    let p = dir.path();
+    git(p, &["config", "core.trustctime", "false"]);
+    git(p, &["config", "core.checkStat", "minimal"]);
+    let stamp = |name| {
+        fs::File::options()
+            .write(true)
+            .open(p.join(name))
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+            .unwrap();
+    };
+    fs::write(p.join("toolbar"), "a\n").unwrap();
+    stamp("toolbar");
+    git(p, &["add", "toolbar"]);
+    git(p, &["commit", "-m", "Root"]);
+    fs::write(p.join("toolbar"), "b\n").unwrap();
+    stamp("toolbar");
+    stamp(".git/index");
+    // Stage another path first so Git rewrites the private index.
+    fs::write(p.join("another"), "first\n").unwrap();
+    let repo = Repository::open(p).unwrap();
+    let changes = repo.working_changes().unwrap();
+    assert_eq!(changes.files.len(), 2);
+    repo.stage_group(&changes, Unstaged).unwrap();
+    assert_eq!(git(p, &["show", ":toolbar"]), "b");
+}
+
 fn diff(repo: &Repository, side: ChangeSide) -> WorkingDiff {
     repo.working_diff(&repo.working_changes().unwrap(), Path::new("toolbar"), side)
         .unwrap()
@@ -140,6 +172,24 @@ fn replacement_halves_and_hunks_round_trip() {
     );
     assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), after);
     assert_eq!(git(p, &["status", "--short"]), " M toolbar");
+}
+
+#[test]
+#[cfg(unix)]
+fn partial_add_matches_git_executable_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for (mode, expected) in [(0o645, "100644"), (0o700, "100755")] {
+        let dir = fixture();
+        let p = dir.path();
+        git(p, &["config", "core.filemode", "true"]);
+        let repo = Repository::open(p).unwrap();
+        fs::write(p.join("toolbar"), "one\ntwo\n").unwrap();
+        fs::set_permissions(p.join("toolbar"), fs::Permissions::from_mode(mode)).unwrap();
+        apply(&repo, Unstaged, "+two");
+        assert_eq!(git(p, &["show", ":toolbar"]), "two");
+        assert!(git(p, &["ls-files", "--stage", "toolbar"]).starts_with(expected));
+    }
 }
 
 #[test]

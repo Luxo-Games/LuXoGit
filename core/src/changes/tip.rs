@@ -343,9 +343,9 @@ impl Repository {
         let tree = if staged {
             let temp = tempfile::tempdir()?;
             let index = temp.path().join("index");
-            fs::copy(
-                git_path(root, &["--path-format=absolute", "--git-path", "index"])?,
-                &index,
+            copy_index(
+                &git_path(root, &["--path-format=absolute", "--git-path", "index"])?,
+                &fs::File::create_new(&index)?,
             )?;
             let objects = git_path(root, &["--path-format=absolute", "--git-path", "objects"])?;
             string(run(guard

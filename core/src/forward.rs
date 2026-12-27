@@ -206,7 +206,7 @@ impl Repository {
         let index = temp.path().join("index");
         let real = git_path(root, &["--path-format=absolute", "--git-path", "index"])?;
         if real.try_exists()? {
-            std::fs::copy(real, &index)?;
+            crate::changes::copy_index(&real, &std::fs::File::create_new(&index)?)?;
         }
         let scratch = || {
             let mut command = guard.command(root);

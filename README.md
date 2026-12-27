@@ -18,9 +18,24 @@ From the workspace root, run `cargo run --locked` to resume your last session. O
 
 On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the Windows software renderer (WARP) if hardware initialization fails. To use the previous OpenGL renderer for a launch, set `$env:LUXOGIT_RENDERER = 'glow'` in that PowerShell session before running LuXoGit. Other platforms continue to use OpenGL.
 
-## Linux build status
+## Try a Linux build
 
-The Linux desktop build is unverified. The [Linux build checklist](LuXoGit%20Design/Engineering/Linux%20build.md) covers Git compatibility, build commands, X11 and Wayland testing, and packaging the first x86-64 pre-release.
+Use the **LuXoGit-v…-linux-x86_64.tar.gz** archive and its **.sha256** file. You need an x86-64 desktop with glibc 2.39 or newer, OpenGL on X11 or Wayland, and Git 2.45 or newer on PATH. The folder picker uses the XDG desktop portal and your desktop's file chooser backend. Rust is only needed to build from source.
+
+Run these commands in the download directory, replacing the example version with the one in your filename. Extract into a fresh directory to keep previous samples intact.
+
+```sh
+git --no-lazy-fetch --version
+build=LuXoGit-v0.1.0-alpha.3-linux-x86_64
+sha256sum -c "$build.tar.gz.sha256"
+tar -xzf "$build.tar.gz"
+cd "$build"
+./luxogit SampleRepository
+```
+
+If Git rejects the option, upgrade Git before opening a checkout. This unsigned build changes real files and history. Follow `README.txt` to try the included merge first. The sample has no remote. LuXoGit stores settings and tabs in `$XDG_CONFIG_HOME/LuXoGit` or `~/.config/LuXoGit`.
+
+The extracted binary launched on Debian 13 with Git 2.47.3 under virtual X11 and Wayland displays using Mesa software rendering. Hardware acceleration, interactive portal dialogs and hosted sign-in still need desktop testing. See the [Linux build and validation notes](LuXoGit%20Design/Engineering/Linux%20build.md) for native build commands and remaining checks.
 
 ## Open or clone a checkout
 
@@ -207,7 +222,7 @@ cargo test --workspace --locked
 
 The tests create disposable repositories, including a merge on a page boundary. They exercise desktop input against local Git fixtures and check the resulting files, index, refs and commit parents. Transfer tests use disposable local remotes. Hosted account tests use synthetic Credential Manager and provider replies. For a manual check, follow the [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) through the final merge and inspect both parents.
 
-### Publish a Windows pre-release
+### Publish a Windows and Linux pre-release
 
 From the commit to distribute, push a new `vMAJOR.MINOR.PATCH` tag with an optional suffix such as `-alpha.1`. The tagged commit must contain the [release workflow](.github/workflows/portable-prerelease.yml). Even a tag like `v1.0.0` publishes a **pre-release** and leaves the latest stable release unchanged.
 
@@ -216,9 +231,9 @@ git tag -a v0.1.0-alpha.1 -m "LuXoGit v0.1.0-alpha.1"
 git push origin refs/tags/v0.1.0-alpha.1
 ```
 
-GitHub Actions runs the workspace tests, builds the Windows x64 executable and checks the extracted sample repository. A separate job uses the built-in GitHub token to publish the ZIP, SHA-256 checksum and release notes in this repository. Use a fresh tag for each build. Branch pushes and tag deletions do not publish anything.
+GitHub Actions runs the workspace tests and checks both extracted packages. The Linux job also launches the desktop under Xvfb and completes the sample merge using Git. After both jobs succeed, a separate job publishes the Windows ZIP, Linux tarball, both SHA-256 checksums and release notes together. Use a fresh tag for each build. Branch pushes and tag deletions do not publish anything.
 
-To try the package locally without publishing, run `cargo build --release --locked` and then `./tools/package-portable.ps1 -Tag v0.1.0-alpha.1` from the workspace root with PowerShell 7.4 or newer. Look in `target/portable` for the ZIP.
+To package locally, run `cargo build --release --locked` and then `pwsh -File tools/package-portable.ps1 -Tag v0.1.0-local.1` from the workspace root with PowerShell 7.4 or newer. Look in `target/portable` for the host platform's archive and checksum. This command creates no Git tag.
 
 ### Performance checks
 
