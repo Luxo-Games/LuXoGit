@@ -46,6 +46,7 @@ Browsing reads local branches, remote-tracking refs, tags and HEAD without fetch
 - **Double-click a local branch label** in the graph or sidebar to switch the working tree to that branch. You can also focus the label, press **Shift+F10** and choose **Checkout** followed by the branch name. After Git confirms the switch, the toolbar, sidebar, graph and status bar show the checked-out branch.
 - A single click inspects the tip. Starting a drag cancels a pending double-click. Drops only offer previews. Double-click a remote-tracking ref to choose an existing tracking branch or create a local one.
 - LuXoGit uses `git switch` without forcing, stashing or updating submodules. Git can carry unrelated edits across a switch. Overlapping changes, ignored files that would be overwritten, active operations, moved tips and branches held by other worktrees can block checkout.
+- If another worktree already has that branch checked out, LuXoGit shows its folder. Choose **Open in new tab** or **Switch to tab** if it’s already open. **Dismiss** leaves you in the current worktree. Opening the other worktree leaves both branches and their edits in place.
 - For checkouts that need a content filter or checkout-related hook, review the configuration and switch with Git outside LuXoGit. Press **F5** to refresh afterward.
 
 ## Check out a commit

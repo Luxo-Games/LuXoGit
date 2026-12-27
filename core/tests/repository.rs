@@ -1,6 +1,6 @@
 use luxogit_core::{
     Checkout, Diff, Forecast, MergeKind, MergeStep, RebaseKind, RefKind, Repository, Revision,
-    StepStatus, graph::Layout,
+    StepStatus, WorktreeInUse, graph::Layout,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -905,7 +905,30 @@ fn checkout_rejects_moved_targets_and_respects_linked_worktree_ownership() {
     git(p, &["worktree", "add", "linked copy", "side"]);
     let err = switch(&Repository::open(p).unwrap(), "side").unwrap_err();
     assert!(err.to_string().contains("linked copy"), "{err}");
+    let target = err
+        .get_ref()
+        .unwrap()
+        .downcast_ref::<WorktreeInUse>()
+        .unwrap();
+    assert_eq!(target.branch(), "side");
+    let linked = target.open().unwrap();
+    assert_eq!(linked.root, target.path());
+    assert_eq!(linked.branch.as_deref(), Some("refs/heads/side"));
     assert_eq!(git(p, &["branch", "--show-current"]), "main");
+
+    // The main checkout can be the destination too. Replacing the linked
+    // folder with a separate repo on the same branch must invalidate the offer.
+    let other = switch(&linked, "main").unwrap_err();
+    let main = other
+        .get_ref()
+        .unwrap()
+        .downcast_ref::<WorktreeInUse>()
+        .unwrap();
+    assert_eq!(main.open().unwrap().root, repo.root);
+    git(p, &["worktree", "remove", "linked copy"]);
+    assert!(target.open().is_err());
+    git(p, &["init", "-b", "side", "linked copy"]);
+    assert!(target.open().is_err());
 }
 
 #[test]

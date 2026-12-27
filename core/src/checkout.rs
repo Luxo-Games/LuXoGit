@@ -6,8 +6,90 @@ use crate::{
 };
 use std::{
     io::{Error, Result, Seek, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
+
+/// A local branch that Git refused to switch to because another checkout
+/// owns it. Keep the path as data instead of parsing a localized diagnostic.
+#[derive(Clone, Debug)]
+pub struct WorktreeInUse {
+    branch: String,
+    path: PathBuf,
+    common_dir: PathBuf,
+}
+
+impl WorktreeInUse {
+    fn find(root: &Path, branch: &Ref) -> Option<Self> {
+        // Query just the requested ref. NUL delimiters preserve whitespace,
+        // quotes and newlines in the worktree path.
+        let record = run(git(root).args([
+            "for-each-ref",
+            "--format=%(refname)%00%(worktreepath)%00",
+            "--",
+            &branch.name,
+        ]))
+        .ok()?;
+        let path = crate::inspect::path(
+            record
+                .strip_prefix(branch.name.as_bytes())?
+                .strip_prefix(b"\0")?
+                .strip_suffix(b"\0\n")?,
+        )
+        .ok()?;
+        if path == root || !path.is_absolute() || !path.is_dir() {
+            return None;
+        }
+        let common_dir = git_path(root, &["--path-format=absolute", "--git-common-dir"]).ok()?;
+        Some(Self {
+            branch: branch.name.clone(),
+            path,
+            common_dir,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn branch(&self) -> &str {
+        self.branch
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&self.branch)
+    }
+
+    /// The folder may have been removed, repurposed or switched to another
+    /// branch while the user was deciding whether to open it.
+    pub fn open(&self) -> Result<Repository> {
+        let changed = || {
+            Error::other(format!(
+                "The worktree for {} changed or is unavailable. Refresh and try again.",
+                self.branch()
+            ))
+        };
+        let repo = Repository::open(&self.path).map_err(|_| changed())?;
+        if repo.root != self.path
+            || repo.branch.as_ref() != Some(&self.branch)
+            || git_path(&repo.root, &["--path-format=absolute", "--git-common-dir"])?
+                != self.common_dir
+        {
+            return Err(changed());
+        }
+        Ok(repo)
+    }
+}
+
+impl std::fmt::Display for WorktreeInUse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} is already checked out in {}",
+            self.branch(),
+            self.path.display()
+        )
+    }
+}
+
+impl std::error::Error for WorktreeInUse {}
 
 #[derive(Clone, Debug)]
 pub enum Checkout {
@@ -232,7 +314,14 @@ impl Repository {
             Checkout::Detached(_) => command.args(["--detach", "--", &commit]),
             Checkout::Create { name, .. } => command.args([track, "--create", name, "--", &start]),
         };
-        run(&mut command)?;
+        if let Err(error) = run(&mut command) {
+            if let Checkout::Branch(branch) = request
+                && let Some(worktree) = WorktreeInUse::find(root, branch)
+            {
+                return Err(Error::other(worktree));
+            }
+            return Err(error);
+        }
         if let Checkout::Create { name, at } = request {
             self.verify_created(name, at)?;
         }

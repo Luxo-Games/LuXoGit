@@ -117,6 +117,7 @@ pub struct Branches {
     click: Option<LabelClick>,
     pub request: Option<Request>,
     pub receipt: Option<String>,
+    pub worktree: Option<luxogit_core::WorktreeInUse>,
     commit: Option<commit::Menu>,
     drag: Option<Drag>,
     menu: Option<Menu>,

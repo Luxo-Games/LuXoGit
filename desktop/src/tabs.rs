@@ -19,6 +19,62 @@ fn moved_index(active: usize, from: usize, to: usize) -> usize {
 }
 
 impl App {
+    pub(super) fn worktree_offer(&mut self, ctx: &Context) {
+        let Some(target) = self
+            .tabs
+            .get(self.active)
+            .and_then(|s| s.branches.worktree.as_ref())
+        else {
+            return;
+        };
+        let open = self.tabs.iter().any(|tab| tab.repo.root == target.path());
+        let action = if open {
+            "Switch to tab"
+        } else {
+            "Open in new tab"
+        };
+        let mut accept = false;
+        let mut dismiss = false;
+        TopBottomPanel::top("worktree in use")
+            .frame(
+                Frame::NONE
+                    .fill(TOOLBAR)
+                    .inner_margin(Margin::symmetric(14, 8)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        dismiss = ui.button("Dismiss").clicked();
+                        accept = ui
+                            .add_enabled_ui(
+                                self.opening.is_none() && self.operation.is_none(),
+                                |ui| primary(ui, action),
+                            )
+                            .inner
+                            .clicked();
+                        ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                            let title = format!(
+                                "{} is already checked out in another worktree",
+                                target.branch()
+                            );
+                            ui.add(Label::new(RichText::new(&title).strong()).truncate())
+                                .on_hover_text(title);
+                            let path = target.path().display().to_string();
+                            ui.add(Label::new(RichText::new(&path).color(MUTED)).truncate())
+                                .on_hover_text(path);
+                        });
+                    });
+                });
+            });
+        if accept || dismiss {
+            let target = self.tabs[self.active].branches.worktree.take().unwrap();
+            if accept {
+                self.error = None;
+                self.opening = Some(crate::Opening::worktree(ctx, target));
+            }
+        }
+    }
+
     pub(super) fn tab_bar(&mut self, ui: &mut Ui) {
         let mut close = None;
         let mut switch = None;

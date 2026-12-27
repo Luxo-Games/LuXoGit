@@ -8,7 +8,7 @@ use crate::{
 use eframe::egui::Context;
 use luxogit_core::{
     Checkout, MergeStep, RebaseAction, ReplayState, Repository, Revision, Transplant,
-    WorkingChanges,
+    WorkingChanges, WorktreeInUse,
 };
 use std::{
     io::{self, Error},
@@ -165,6 +165,19 @@ fn refreshed(repo: &Repository, pair: &Pair) -> io::Result<Pair> {
 impl Completed {
     fn apply(mut self, ctx: &Context, tab: &mut Session) {
         let fresh = &mut self.session;
+        if let Err(error) = &self.result
+            && let Some(worktree) = error
+                .get_ref()
+                .and_then(|e| e.downcast_ref::<WorktreeInUse>())
+        {
+            // A refused switch leaves any preview in the requesting tab.
+            // Opening the other worktree must never resume its operation.
+            fresh.restore(ctx, tab);
+            fresh.branches.review = tab.branches.review.take();
+            fresh.branches.worktree = Some(worktree.clone());
+            *tab = self.session;
+            return;
+        }
         let repo = &fresh.repo;
         let mut review = None;
         let mut select_head = false;

@@ -15,7 +15,7 @@ pub use replay::{RebaseAction, ReplayState};
 pub use resolve::Resolution;
 
 pub use changes::*;
-pub use checkout::Checkout;
+pub use checkout::{Checkout, WorktreeInUse};
 pub use forward::{MergeStep, merge_message};
 pub use git::{Commit, History, Ref, RefKind, Repository};
 pub use inspect::{Change, Diff};

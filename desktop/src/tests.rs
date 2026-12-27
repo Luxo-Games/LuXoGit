@@ -864,6 +864,7 @@ fn checkout_refusal_leaves_edits_and_refreshes_the_original_tab() {
         Some("refs/heads/main")
     );
     assert!(ui.app.tabs[0].branches.review.is_none());
+    assert!(ui.app.tabs[0].branches.worktree.is_none());
 }
 
 #[test]
@@ -1212,3 +1213,4 @@ fn forward_preview_cancels_without_moving_the_target() {
 mod tracking;
 mod viewer;
 mod workflows;
+mod worktrees;

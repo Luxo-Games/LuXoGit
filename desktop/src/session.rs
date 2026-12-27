@@ -179,12 +179,11 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn start(path: PathBuf) -> Job<Self> {
-        Job::start(None, move || Self::open(path))
+    pub fn open(path: PathBuf) -> io::Result<Self> {
+        Self::from_repo(Repository::open(&path)?)
     }
 
-    pub fn open(path: PathBuf) -> io::Result<Self> {
-        let repo = Repository::open(&path)?;
+    pub fn from_repo(repo: Repository) -> io::Result<Self> {
         let reader = Reader {
             history: repo.history()?,
             layout: Layout::with_head(repo.head.clone()),

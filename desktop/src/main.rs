@@ -71,7 +71,7 @@ fn main() -> DesktopResult {
     let benchmark = std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--g4"));
     #[cfg(feature = "g4")]
     let path = path.filter(|p| !benchmark || p != "--g4-startup");
-    let opening = path.map(|path| Session::start(path.into()));
+    let opening = path.map(|path| Opening::read(None, path.into()));
     let icon = cup();
     let viewport = ViewportBuilder::default()
         .with_title("LuXoGit")
@@ -120,6 +120,27 @@ fn main() -> DesktopResult {
     Ok(())
 }
 
+struct Opening {
+    job: Job<Session>,
+    focus_existing: bool,
+}
+
+impl Opening {
+    fn read(ctx: Option<Context>, path: PathBuf) -> Self {
+        Self {
+            job: Job::start(ctx, move || Session::open(path)),
+            focus_existing: false,
+        }
+    }
+
+    fn worktree(ctx: &Context, target: luxogit_core::WorktreeInUse) -> Self {
+        Self {
+            job: Job::spawn(ctx, move || Session::from_repo(target.open()?)),
+            focus_existing: true,
+        }
+    }
+}
+
 struct App {
     accounts: accounts::Picker,
     clone: clone::CloneView,
@@ -127,7 +148,7 @@ struct App {
     tabs: Vec<Session>,
     closed: std::collections::HashMap<PathBuf, Session>,
     active: usize,
-    opening: Option<Job<Session>>,
+    opening: Option<Opening>,
     operation: Option<operation::Operation>,
     error: Option<String>,
     settings: Settings,
@@ -136,7 +157,7 @@ struct App {
 impl App {
     fn open(&mut self, ctx: &Context, path: PathBuf) {
         self.error = None;
-        self.opening = Some(Job::spawn(ctx, move || Session::open(path)));
+        self.opening = Some(Opening::read(Some(ctx.clone()), path));
     }
 
     fn pick(&mut self, ctx: &Context) {
@@ -150,8 +171,8 @@ impl App {
 
     fn poll(&mut self, ctx: &Context) {
         self.finish_operation(ctx);
-        if let Some(result) = self.opening.as_ref().and_then(Job::poll) {
-            self.opening = None;
+        if let Some(result) = self.opening.as_ref().and_then(|opening| opening.job.poll()) {
+            let focus_existing = self.opening.take().unwrap().focus_existing;
             match result {
                 Err(e) => self.error = Some(e.to_string()),
                 Ok(mut session) => {
@@ -160,8 +181,16 @@ impl App {
                         .iter()
                         .position(|s| s.repo.root == session.repo.root)
                     {
-                        session.restore(ctx, &mut self.tabs[index]);
-                        self.tabs[index] = session;
+                        let existing = &mut self.tabs[index];
+                        // Following an in-use branch should preserve an open
+                        // tab's preview, drafts and focus. F5 still reloads it.
+                        if !focus_existing
+                            || existing.repo.branch != session.repo.branch
+                            || existing.repo.head != session.repo.head
+                        {
+                            session.restore(ctx, existing);
+                            *existing = session;
+                        }
                         self.active = index;
                     } else {
                         if let Some(mut old) = self.closed.remove(&session.repo.root) {
@@ -547,6 +576,7 @@ impl Client for App {
                     ui.add_enabled_ui(!working && !editing, |ui| self.toolbar(ui));
                 });
         }
+        self.worktree_offer(ctx);
         if let Some(session) = self.tabs.get_mut(self.active)
             && let Some(receipt) = &session.branches.receipt
         {
