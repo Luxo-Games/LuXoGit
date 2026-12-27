@@ -42,6 +42,8 @@ Try [the clean merge in Folio](../Prototype/LuXoGit.html#clean). Choose **Start 
 - **Merge…** names a source and destination. The named action follows D38 in [[Decision log]]. Hold Shift to open the [[Merge preview]] for a clean merge.
 - **Rebase…** names the branch to replay and the new base. Show the affected commits in [[Rebase preview]].
 - **Compare…** opens two revisions. **Refresh** rereads the local repository. Fetch contacts the remote.
+- **Repository tools…** groups repository settings, advanced Git operations and integrations. Under **Automatic fetch**, choose a remote and an interval from 1 to 1440 minutes. The schedule belongs to this worktree and runs while its tab is open. Pause it in the same view. If the destination changes, review the new address before enabling it again.
+- **Terminal** opens this worktree’s command line. Hide the panel to keep its session, or choose **End session** to stop the shell. Press **F5** after making Git changes there.
 
 ## Pop a specific stash
 
@@ -52,6 +54,8 @@ This example adds two illustrative stashes to Folio. **Pop onto main** names the
 1. Choose an entry by message and original branch. Inspect the affected paths and pin its object ID. A new stash from the terminal can change the numbering.
 2. **Apply** restores changes while retaining the entry. **Pop stash** removes the entry only after a successful application. If the stash list changed, refresh and ask for a new selection.
 3. On conflict, show **Current files** and **Stashed changes** in the [[Conflict editor]]. Keep the stash visible. After resolution, offer a separate **Drop saved copy…** action. Retrying Pop could apply the same edits twice.
+
+To remove an entry without restoring it, choose **Delete stash…** and confirm the displayed ID. If a newer stash arrives, LuXoGit locates the reviewed object at its new position. A missing or ambiguous ID stops deletion.
 
 ## Small windows and feedback
 

@@ -27,7 +27,7 @@ Click the amber **Working Changes** row to open the [[Commit panel]] alongside t
 
 **Integration**　[[Merge preview]] · [[Rebase preview]] · [[Conflict editor]] · [[Recovery and interruption]]
 
-**Product**　[[Product brief]] · [[Desktop feature roadmap|Available and proposed features]] · [[Branch management|Branch cleanup]] · [[Visual identity]] · [[Decision log]]
+**Product**　[[Product brief]] · [[Desktop feature roadmap|Desktop features and verification]] · [[Branch management|Branch cleanup]] · [[Visual identity]] · [[Decision log]]
 
 **Engineering**　[[Desktop parity|Desktop and mockup comparison]] · [[Delivery plan#Start implementation|Start implementation]] · [[Rust architecture]] · [[Delivery plan]] · [[Acceptance scenarios]] · [[Git glossary]]
 

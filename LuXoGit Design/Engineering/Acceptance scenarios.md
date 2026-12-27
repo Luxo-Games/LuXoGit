@@ -70,7 +70,7 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 
 ## Branch management
 
-These checks cover the proposed [[Branch management]] menu. Start with a disposable copy of [[The Folio merge]], a second local branch at the same tip as `feature/share` and a disposable remote named `origin`. Use separate copies for independent write scenarios. The other [[Desktop feature roadmap|roadmap items]] each include a check alongside the proposal.
+These checks cover the [[Branch management]] menu. Start with a disposable copy of [[The Folio merge]], a second local branch at the same tip as `feature/share` and a disposable remote named `origin`. Use separate copies for independent write scenarios. The other [[Desktop feature roadmap|roadmap items]] each include a check alongside the action.
 
 | ID | Set up and act | Pass condition |
 | --- | --- | --- |

@@ -38,7 +38,7 @@ A detached checkout clears both checkmarks and replaces the branch picker label 
 
 ## After a branch is merged
 
-A merge leaves the source branch in place. See [[Branch management#Delete a local branch today|how to check and delete a merged local branch]] and the [[Branch management#Proposed branch menu|proposed branch menu]] for cleanup and renaming.
+A merge leaves the source branch in place. See [[Branch management#Delete a local branch today|how to check and delete a merged local branch]] and the [[Branch management#Branch menu|branch menu]] for cleanup and renaming.
 
 ## Keyboard
 

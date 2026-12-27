@@ -15,6 +15,7 @@ On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the
 ## Open or clone a checkout
 
 - Choose **+ → Open repository**, press **Ctrl+O** or drop a folder. Each worktree has one tab. Drag a tab to reorder it. With a tab focused, use **Left/Right** to switch, **Shift+Left/Right** to reorder and **Delete** to close. Use **Ctrl+Tab** and **Ctrl+Shift+Tab** to cycle between tabs while editing. Save or discard file and conflict edits before closing a tab.
+- Choose **Create repository** on the welcome screen or under **+**. Pick an existing folder outside any checkout and name the initial branch. Existing files stay unstaged.
 - Press **Ctrl+Shift+T** to reopen the last closed tab. **+ → Recently closed** and the welcome screen let you choose a worktree. LuXoGit remembers the five most recently closed tabs across restarts. Commit drafts stay in memory until you quit.
 - Choose **+ → Clone repository** and enter an HTTPS or SSH address or an absolute local path. Check the destination before starting. The parent must exist and the new folder must be free. **Settings → Cloning** sets a default parent for future clones.
 - Choose **Settings → Accounts → + Add account**, select GitHub, GitLab.com or self-hosted GitLab, then enter your username. **Sign in…** opens [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/environment.md). LuXoGit uses `curl` to verify your provider ID. Enter credentials only in the provider or Credential Manager window. For [self-hosted GitLab](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/gitlab.md), browser sign-in may need instance setup. Installations under a path prefix use the token option.
@@ -40,6 +41,8 @@ On Windows, `%LOCALAPPDATA%\LuXoGit\session.json` holds the local paths and view
 - Click the description below a commit subject to read or copy it. Filter a rename by either path. For a binary file, the patch pane shows its type and size when available.
 - Hover or focus a tracked branch for local ahead and behind counts. A recorded fetch time comes from the remote branch’s reflog. A fetch that moved no tips may leave no record.
 - Use **F5** to refresh after changing the checkout elsewhere.
+- Open **Browse** in the inspector to explore every tracked path at the selected revision. **File history** follows Git’s rename detection. **Blame** links lines to the commit that last changed them. **Patch** uses the first parent. **Back** returns to the previous path and revision. Supported PNG and JPEG comparisons share zoom and show both dimensions.
+- In **Find → Filters**, combine inclusive UTC commit dates, a literal path and case-sensitive text added or removed in a patch. **Find → Reflog** lists this worktree’s HEAD movements. Create a recovery branch at a surviving commit without switching branches.
 
 Browsing reads local branches, remote-tracking refs, tags and HEAD without fetching. Patch previews and the whole-file viewer have a 512 KiB limit.
 
@@ -64,10 +67,11 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 ## Stash and sync
 
 - Expand **Stashes** in the sidebar to review a specific entry. If a newer stash appears, the review follows your selection by object ID. If that ID disappears or becomes ambiguous, refresh and choose again.
+- **Delete stash…** removes the reviewed entry after confirmation. The working files and index stay untouched. A stash retained after a conflict still uses **Drop saved copy…**.
 - **Stash** previews staged and unstaged work. Opt in to include untracked files. On a clean checkout, open **Pop** and select a stash. **Apply** keeps it. **Pop stash** removes it after successful application. If a conflict occurs, the saved copy remains available while you resolve the files in Changes.
 - **Fetch** updates remote-tracking refs. **Pull** fetches the configured upstream and shows incoming and outgoing counts. For a hosted remote, review the connection first. Choose **Compare** to inspect both tips or **Fast-forward** to take a clean update.
 - When the histories diverge, **Merge** keeps both histories. Hold **Shift** to preview once or turn on **Settings → Merges → Always preview merges**. Conflicts and blockers open the preview automatically. **Review rebase** shows how the local commits would replay on the fetched tip. Only **Start rebase** begins rewriting them. The upstream stays fixed.
-- **Push** shows where the current branch will go. One click sends to a known, fully visible tracked destination on a local remote or with a connected HTTPS account. A clipped destination or account, an unverified login or a new branch requires review. LuXoGit never force-pushes. If a transfer is rejected, refresh and compare the branches before retrying.
+- **Push** shows where the current branch will go. One click sends to a known, fully visible tracked destination on a local remote or with a connected HTTPS account. A clipped destination or account, an unverified login or a new branch requires review. Ordinary Push never retries with force. If a transfer is rejected, refresh and compare the branches before retrying.
 
 ## Switch local branches
 
@@ -80,7 +84,35 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 - If another worktree already has that branch checked out, LuXoGit shows its folder. Choose **Open in new tab** or **Switch to tab** if it’s already open. **Dismiss** leaves you in the current worktree. Opening the other worktree leaves both branches and their edits in place.
 - For checkouts that need a content filter or checkout-related hook, review the configuration and switch with Git outside LuXoGit. Press **F5** to refresh afterward.
 
-**Looking for Delete branch?** The desktop client supports creating and switching branches. Deletion and renaming still require Git outside LuXoGit. See [how to check and delete a merged local branch](LuXoGit%20Design/Experience/Branch%20management.md#delete-a-local-branch-today) and the [desktop feature roadmap](LuXoGit%20Design/Product/Desktop%20feature%20roadmap.md) for other gaps.
+### Manage branches
+
+Right-click a label in the graph or sidebar, or focus it and press **Shift+F10**. Choose **Rename branch**, **Set upstream**, **Unset upstream** or **Push branch** for that specific name. A rename keeps its tip and leaves the server name alone. Tracking and publishing are separate actions.
+
+**Delete local branch** checks reachability against your chosen integration target and honors Git’s normal deletion rules. **Bulk branch cleanup** excludes checked-out and unmerged branches and reports each result. A remote-tracking label offers **Delete remote branch** with a server-tip check and **Prune stale branches** for obsolete local records on that remote. See [Branch management](LuXoGit%20Design/Experience/Branch%20management.md).
+
+## Discard changes and correct commits
+
+- In **Changes**, select an unstaged file and open **File**. Review a whole-file discard, or choose **Discard hunks or lines** and select a hunk or changed line. The staged version stays intact. Deleting an untracked file requires a separate confirmation. The file menu also offers ignore rules. **Stop tracking** stages the removal and keeps the file on disk.
+- Under **Changes → Actions**, amend the latest message with or without staged work, undo a clean unpublished single-parent tip, or revert it. Undo restores the previous message to the composer and leaves the patch staged. Amend refuses signed or specially encoded commits.
+- Right-click a graph commit to **Revert** it in a new commit or **Reset** the current branch. Choose a mainline parent for a merge revert. **Soft** preserves staged and working changes. **Mixed** replaces the index too. **Hard** also updates files and can destroy local edits. Read the affected paths and obstructions before confirming. Publication warnings use local remote-tracking refs.
+
+## Repository tools
+
+Open **More → Repository tools…** in the current tab. The review shows the worktree and inputs. A changed checkout or destination may require a new review.
+
+| Section | Workflows |
+| --- | --- |
+| **Repository** | Add, rename, redirect or remove remotes. Create lightweight or annotated tags, push one tag, or delete a tag locally or remotely. Inspect author settings and their sources. Set or clear local overrides. Opt into automatic fetch for a named destination while the checkout is open. Pause it here. |
+| **Repository** | Create a linked worktree on a free local branch. Close its tab before requesting removal. Local edits and ignored files block removal. Export a staged or committed patch, optionally limited to one file. Preview and check a patch before applying it to working files. **Commit signing** uses your configured Git signing format and a selected key. Verify a signature by revision. |
+| **Advanced** | **Force push with lease** lists commits displaced by the current tip. An intervening fetch cannot change the approved server ID. **Bisect** checks out candidates for manual testing. Mark each good, bad or skipped, then finish to return to the original checkout. **Git Flow** previews feature and release branches with editable names and prefixes. Finish keeps the source branch. Completed steps remain if a later step stops. |
+| **Advanced** | **Interactive rebase** accepts up to 256 linear commits. Load the rows, reorder them and change the leading verbs. **Edit** and **reword** pause for **Amend stopped commit**. **Cherry-pick sequence** accepts 2–256 non-merge IDs in order. Resolve conflicts in Changes, save and stage, then return to the same tool for **Continue** or **Abort**. |
+| **Integrations** | Inspect Git LFS pointers and the standard object cache, review tracking a pattern or fetch objects. Inspect and update individual HTTPS or SSH submodules. These tools use their own Git credentials. Choose trusted external programs that wait until closed. Diff receives two temporary copies. Merge receives base, current, incoming and result paths. Review the result before saving and stage it separately. |
+| **Integrations** | Save a named custom action with an absolute executable and one argument per line. Use `{file}`, `{ref}` and `{commit}` for the displayed selection. Arguments are stored in the local profile, so leave credentials out. Review the expanded command before running it. |
+| **Integrations** | Select a verified HTTPS account to open a GitHub pull request or GitLab merge request between published branches in one project. Enter its number to load the diff and submit a comment. **Branch protection** reads existing rules. With appropriate permission you can change administrator enforcement on GitHub or force-push restrictions on GitLab. |
+
+**More → Terminal** opens a line-oriented shell for the active worktree. Each tab keeps its own shell while hidden. **End session** or closing the tab stops it. Use **F5** after external Git changes. Full-screen terminal programs and interactive credential prompts require a separate terminal.
+
+See the [desktop roadmap and verification notes](LuXoGit%20Design/Product/Desktop%20feature%20roadmap.md) for scope and remaining checks.
 
 ## Check out a commit
 

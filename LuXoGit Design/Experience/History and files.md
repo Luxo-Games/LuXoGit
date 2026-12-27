@@ -30,6 +30,14 @@ Use **Layout → [[Workspace layouts#Commit row height|Commit row height]]** to 
 
 Use cup green for the checked-out line, rim blue for the incoming line and leaf lime for another lane. Follow the [[Visual identity|cup palette]] across the preview and conflict editor. Pair each color with text, a symbol or a line style. Keep a separate focus outline. When motion is reduced, update the graph in place without animated transitions.
 
+## Explore a revision in the desktop app
+
+Select a commit and choose **Browse** in the inspector. **Snapshot** includes unchanged paths. Open **File history** to follow a path across detected renames, then choose a revision. **Blame** links lines to their last modifying commits. **Patch** uses the first parent. Choose **Back** to return to the previous file and revision without switching the checkout.
+
+Supported PNG and JPEG pairs share a zoom control. Each image must fit within 12 MiB, 4096 pixels per side and 8,388,608 pixels in total. Some graphics devices have a lower limit. Other binary files and images beyond the preview limits keep their metadata view.
+
+Open **Find → Filters** to combine UTC dates, a path and case-sensitive text in added or removed lines. **Find → Reflog** lists local HEAD movements for this worktree. Check the original ID before creating a recovery branch. The current checkout stays put.
+
 ## File viewer
 
 Single-click a file for its diff. **Double-click the filename** or press **Enter** to read the entire file over the graph. This works in Tree, List and expanded files. The sidebar and inspector stay available. Close with **×** or **Escape** to reveal the same commit and scroll position.

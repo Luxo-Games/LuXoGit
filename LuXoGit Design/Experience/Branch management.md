@@ -1,7 +1,7 @@
 ---
 tags:
   - luxogit/experience
-  - proposal
+  - desktop
 ---
 [[Start Here]]  /  [[Desktop feature roadmap]]  /  [[Checkout]]  /  [[Acceptance scenarios#Branch management|Branch checks]]
 
@@ -11,7 +11,9 @@ After [[The Folio merge]], `main` contains both toolbar buttons and `feature/sha
 
 ## Delete a local branch today
 
-The desktop client at `d58028f` has no **Delete branch** action. For the Folio example, switch to `main` in LuXoGit. Open a terminal in the same checkout and check which local tips are reachable from `main`.
+Switch to `main`. Right-click `feature/share` in the graph or sidebar and choose **Delete local branch…**. Check the target and the tip. Use **Compare** for commits outside the target or confirm deletion if the branch is merged and available. The result lets you copy the old commit ID.
+
+To cross-check the Folio example in a terminal, list local tips reachable from `main`.
 
 ```sh
 git branch --merged main
@@ -28,9 +30,9 @@ Press **F5** in LuXoGit to refresh. The remote branch stays in place. If Git ref
 > [!important] Which branch contains the work?
 > [Git’s normal delete check](https://git-scm.com/docs/git-branch) uses the branch’s configured upstream when present and otherwise uses HEAD. A feature branch can be fully pushed to its own upstream while still missing from `main`. Check the intended target separately. A squash merge can also include the changes without making the original commits reachable from `main`.
 
-## Proposed branch menu
+## Branch menu
 
-Right-click a **branch label** in the graph or sidebar, or focus it and press **Shift+F10**. Keep the menu bound to the named branch even when several labels share a commit. Right-clicking the commit row still opens [[Checkout|commit actions]]. The following layout is a proposal for a local branch.
+Right-click a **branch label** in the graph or sidebar, or focus it and press **Shift+F10**. The menu follows that name even when several labels share a commit. Right-clicking the commit row opens [[Checkout|commit actions]].
 
 | Group | Actions |
 | --- | --- |
@@ -38,13 +40,13 @@ Right-click a **branch label** in the graph or sidebar, or focus it and press **
 | Integrate | Compare with… · Merge into current branch · Rebase onto… · Squash merge into current branch |
 | Publish | Push branch… · Set upstream… · Unset upstream |
 | Organize | Rename branch… · Copy branch name · Copy short ID |
-| Remove | Delete local branch… |
+| Remove | Bulk branch cleanup… · Delete local branch… |
 
 Use the actual ref names in directional actions. **Push branch…** names the selected local source and destination even if a different branch is checked out. The toolbar’s [[Top toolbar#Push destination|Push]] keeps its existing scope. **Copy branch name** copies the full short name, including `feature/`. Show why an action is unavailable. Keep destructive actions out of [[Drag and drop]].
 
 ## Three different ways to clean up
 
-| Proposed action | What changes | What stays |
+| Action | What changes | What stays |
 | --- | --- | --- |
 | **Delete local branch…** on `feature/share` | Remove the local branch name after review. | The checked-out branch, working files, index and server branch. |
 | **Delete remote branch…** on `origin/feature/share` | Ask the named remote to delete its `feature/share` branch. Refresh the local record after confirmation from the server. | Local branches, including any branch that tracked it. Show the missing upstream. |
@@ -69,4 +71,6 @@ For pruning, show a preview limited to one remote’s branch namespace. Treat a 
 - **Set upstream…** shows the local name and the exact branch to follow. **Unset upstream** clears that association. Refresh counts and the Pull destination. Neither action publishes commits.
 - **Bulk branch cleanup…** starts with a target and a list of merged local branches. Exclude the target and branches in use. Review the selected names, recheck each before removal and report skipped or failed branches individually.
 
-Use [[Acceptance scenarios#Branch management|B1–B8]] to check the proposal. See the [[Git glossary#Branches and remotes|glossary]] for the distinction between a branch on a server and its local record.
+The deletion review shows up to 50 outside commits and offers **Compare**. A push from this menu preserves tracking. Use **Set upstream…** to change it separately.
+
+Use [[Acceptance scenarios#Branch management|B1–B8]] to check the workflow. See the [[Git glossary#Branches and remotes|glossary]] for the distinction between a branch on a server and its local record.

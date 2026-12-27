@@ -8,7 +8,7 @@ tags:
 
 Build one complete local merge workflow before expanding the command set. Each milestone ends with a demonstration in a disposable repository. These are proposed milestones, with no release dates or completed implementation implied.
 
-For the current desktop inventory and the next seven proposed milestones, see [[Desktop feature roadmap]]. Start with [[Branch management]] for branch deletion, renaming and tracking.
+For the current desktop inventory and checks across seven milestones, see [[Desktop feature roadmap]]. Start with [[Branch management]] for branch deletion, renaming and tracking.
 
 ## Start implementation
 
@@ -48,6 +48,6 @@ Enable Stash, Apply and Pop with conflict handling. Add the [[Rebase preview|rep
 
 The desktop build at `d58028f` now supports partial staging, local commits, branch creation, cloning by URL, [[Hosting accounts]], single-commit cherry-pick and squash merge. [[Desktop parity]] describes remaining checks for live accounts and complex file conflicts.
 
-[[Desktop feature roadmap]] separates these workflows from proposals such as reverting a published merge. Each proposal includes a check for a disposable repository. For the first milestone, use [[Acceptance scenarios#Branch management|B1–B8]] to test the branch menu in both the sidebar and the graph.
+[[Desktop feature roadmap]] tracks the follow-up workflows, including reverting a published merge. Each action includes a check for a disposable repository. For the first milestone, use [[Acceptance scenarios#Branch management|B1–B8]] to test the branch menu in both the sidebar and the graph.
 
 Keep unsupported menu choices visibly disabled with an explanation. Keep forced updates and destructive resets outside drag gestures.

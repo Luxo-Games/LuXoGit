@@ -7,9 +7,9 @@ tags:
 
 # Desktop feature roadmap
 
-**Looking for Delete branch?** LuXoGit can create and switch branches, but the desktop client has no delete or rename action yet. [[Branch management]] covers the terminal workaround and the proposed menu in the graph and sidebar.
+**Looking for Delete branch?** Right-click a branch label in the graph or sidebar, or focus it and press **Shift+F10**. Select **Delete local branch** to review the branch and its integration target. [[Branch management]] explains remote deletion and cleanup.
 
-This inventory covers the Rust desktop client at `d58028f`. The 38 proposals cover missing actions and gaps in existing workflows. The seven milestones suggest an order for discussion. They carry no release dates or commitments. The HTML mockup uses sample data.
+The Rust desktop client now has entry points for the 38 actions identified at `d58028f`. The seven groups below double as a checklist for trying them in a disposable repository. See [[#Evidence and updates]] for verification scope and remaining limitations. The HTML mockup uses sample data.
 
 ## What works today
 
@@ -19,16 +19,16 @@ This inventory covers the Rust desktop client at `d58028f`. The 38 proposals cov
 | Follow history | Search subjects, authors, refs and commit IDs. Inspect a commit against either parent, filter changed files, open a text snapshot and customize the [[Graph columns]], curves and spacing. |
 | Switch and compare | Create a branch at a commit, check out a local branch, track a remote branch or inspect a tag in detached HEAD. Compare branch tips and commits unique to each side. See [[Checkout]] and [[Drag and drop]]. |
 | Record changes | Edit files, stage or unstage files, hunks and lines, then commit or use Commit & Push. See [[Commit panel]]. |
-| Combine work | Drag branches to compare, merge, squash merge or rebase. Preview conflicts, resolve text side by side, choose whole files for supported conflicts and resume a paused operation. Cherry-pick one commit at a time. See [[Merge preview]], [[Rebase preview]] and [[Conflict editor]]. |
-| Set work aside and sync | Save, apply and pop stashes. Fetch manually, pull by fast-forward, merge or rebase, and push the checked-out branch. See [[Top toolbar]]. |
+| Combine work | Drag branches to compare, merge, squash merge or rebase. Preview conflicts and resolve text side by side. Pick one commit from the graph or run a sequence from **More → Repository tools… → Advanced**. See [[Merge preview]], [[Rebase preview]] and [[Conflict editor]]. |
+| Set work aside and sync | Save, apply, pop or drop stashes. Fetch manually or on a schedule, pull by fast-forward, merge or rebase, and push a selected branch. See [[Top toolbar]]. |
 
 ## How to read the milestones
 
-**Essential** covers 14 everyday actions. **Important** covers 13 ways to inspect, recover or share work. **Advanced** covers 11 specialized workflows. The order groups related changes so each milestone can be tried in a disposable repository. Each row gives a proposed action and an observable check.
+**Essential** covers 14 everyday actions. **Important** covers 13 ways to inspect, recover or share work. **Advanced** covers 11 specialized workflows. Each row gives an action and an observable check.
 
 ## 1 · Branch management
 
-Start with the [[Branch management|branch context menu]]. Today a new tracking branch or a first push can establish an upstream. Fetch leaves stale remote-tracking branches in place.
+Start with the [[Branch management|branch context menu]]. Choose a local label to edit its upstream or a remote-tracking label to preview pruning. Ordinary fetch leaves stale remote-tracking branches in place.
 
 | Action | Priority | Try it and check the result |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ Start with the [[Branch management|branch context menu]]. Today a new tracking b
 
 ## 2 · Working changes
 
-The [[Commit panel]] can unstage changes while keeping the edits on disk. Discarding an editor draft also leaves the last saved file on disk.
+In the [[Commit panel]], open an unstaged file and choose **File**. Discard changes the working copy. Unstage changes the index and keeps the edits on disk.
 
 | Action | Priority | Try it and check the result |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ Compare Git’s [reset modes](https://git-scm.com/docs/git-reset) and [revert se
 
 ## 4 · Repository management
 
-Open and Clone already work. Existing tags can be inspected and checked out. **Drop saved copy** appears only for a stash retained after a conflict.
+Use **+ → Create repository…** to initialize a folder and the stash list to delete a saved entry. Open **More → Repository tools… → Repository** for remotes, tags, author settings and automatic fetch.
 
 | Action | Priority | Try it and check the result |
 | --- | --- | --- |
@@ -75,7 +75,7 @@ Open and Clone already work. Existing tags can be inspected and checked out. **D
 
 ## 5 · History exploration
 
-Today the inspector lists paths changed by the selected commit. Binary previews report metadata. The proposed views answer questions across commits or across a whole snapshot.
+Use **Browse** in the inspector to explore older versions. Open **Find** for filters and the local reflog. See [[History and files]] for the path back to your starting point.
 
 | Action | Priority | Try it and check the result |
 | --- | --- | --- |
@@ -88,7 +88,7 @@ Today the inspector lists paths changed by the selected commit. Binary previews 
 
 ## 6 · Advanced workflows
 
-A linear rebase already supports Continue, Skip and Abort. Squash merge combines a branch into one commit. Worktree tabs can open a checkout that already exists.
+In **More → Repository tools…**, use **Repository** for worktrees, patches and signatures. **Advanced** contains interactive rebase, cherry-pick sequences, force push with lease, bisect and Git Flow.
 
 | Action | Priority | Try it and check the result |
 | --- | --- | --- |
@@ -101,11 +101,11 @@ A linear rebase already supports Continue, Skip and Abort. Squash merge combines
 | Multiple-commit cherry-pick | Advanced | Preview an ordered selection. Stop on a conflict in the second patch, then continue or abort the sequence. Show which commits were already applied. |
 | Git Flow | Advanced | Configure branch names and prefixes, then preview starting and finishing a feature or release. List branches, merges and tags before moving any ref. |
 
-The proposed publishing action uses an [explicit lease](https://git-scm.com/docs/git-push) pinned to the reviewed remote commit. A later fetch must never silently change that expectation.
+Force push uses an [explicit lease](https://git-scm.com/docs/git-push) pinned to the reviewed remote commit. A later fetch cannot change that expectation.
 
 ## 7 · Integrations
 
-The existing [[Hosting accounts|account picker]] connects projects to a hosting identity. These proposals extend the work a user can do with that identity or with locally installed tools.
+Use **More → Terminal** for the worktree shell. Other integrations are under **More → Repository tools… → Integrations**. Choose a verified HTTPS identity in the [[Hosting accounts|account picker]] before opening requests or changing protection rules.
 
 | Action | Priority | Try it and check the result |
 | --- | --- | --- |
@@ -119,6 +119,16 @@ The existing [[Hosting accounts|account picker]] connects projects to a hosting 
 
 ## Evidence and updates
 
-Use [[Acceptance scenarios#Evidence to retain|the existing evidence checklist]] before marking an action available. Record the tested revision, move the verified behavior into the relevant workflow note and keep any unresolved portion here.
+Automated checks for `06ef0f8` ran on Windows with Git for Windows 2.51.2 and Rust 1.101.0. The [desktop usage guide](../../README.md#repository-tools) describes the controls. Use the [[Acceptance scenarios#Evidence to retain|evidence checklist]] for additional manual runs.
 
-The comparison draws on [GitKraken branch actions](https://help.gitkraken.com/gitkraken-desktop/branching-and-merging/), [working changes](https://help.gitkraken.com/gitkraken-desktop/staging/), [stash management](https://help.gitkraken.com/gitkraken-desktop/stashing/), [GitHub Desktop commit recovery](https://docs.github.com/en/desktop/managing-commits/undoing-a-commit-in-github-desktop) and [Fork’s feature overview](https://git-fork.com/). The priorities and checks are proposals for LuXoGit.
+| Area | Verification and scope |
+| --- | --- |
+| Branches, working files and recovery | Disposable repositories cover occupied worktrees, an advancing server, stale selections, partial staging and conflicts. The deletion review lists up to 50 outside commits and offers Compare. Partial discard uses the 512 KiB text preview. Undo and amendment warnings rely on local remote-tracking refs. |
+| Repository and history | Git fixtures and desktop input tests cover creating a populated repository, tag confirmation, a scheduled fetch against a local bare remote, renamed files, blame and reflog recovery. Image comparison supports bounded PNG and JPEG previews. |
+| Advanced operations | Tests exercise a rejected lease after a competing push and fetch, SSH signing with a temporary key, interrupted sequences, ignored files during bisect and Git Flow releases. Interactive rebase supports up to 256 linear commits. Multi-pick accepts 2–256 non-merge commits. Git Flow keeps source branches and can stop after a partially completed finish. |
+| Local integrations | Tests use a local LFS cache, an existing submodule with local objects, a test editor and independent line-oriented shells. Remote LFS downloads, fresh hosted submodule clones and specific GUI editors need manual checks. Full-screen terminal programs require a separate terminal. |
+| Hosting | Tests use simulated GitHub and GitLab responses. Check live permissions and server-specific rules in a disposable project before relying on them. Reviews post comments. Protection edits cover administrator enforcement on GitHub and force-push access on GitLab. See [[Hosting accounts#Review published work]]. |
+
+Three optional structural-diff tests require Difftastic 0.72.0 and were skipped on this machine.
+
+The original comparison drew on [GitKraken branch actions](https://help.gitkraken.com/gitkraken-desktop/branching-and-merging/), [working changes](https://help.gitkraken.com/gitkraken-desktop/staging/), [stash management](https://help.gitkraken.com/gitkraken-desktop/stashing/), [GitHub Desktop commit recovery](https://docs.github.com/en/desktop/managing-commits/undoing-a-commit-in-github-desktop) and [Fork’s feature overview](https://git-fork.com/).

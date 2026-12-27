@@ -18,6 +18,14 @@ Select `toolbar.rs` to replace the graph with its diff. Choose **← Graph** or 
 
 Double-click an **Unstaged** file to edit the full working copy in the [[History and files#File viewer|file viewer]]. Double-click **Staged** to inspect the exact contents prepared for the commit.
 
+## Correct a file or commit in the desktop app
+
+Select an unstaged path and open **File**. To keep the staged version, review **Discard hunks or lines** against the index. Discarding saved edits changes the file immediately after confirmation. Deleting an untracked file has its own warning. Review the proposed rule before adding it to `.gitignore`. For an already tracked path, **Stop tracking** stages its removal while leaving the file on disk.
+
+Open **Changes → Actions** to amend the tip or undo a clean, unpublished single-parent commit. Undo returns the patch to Staged and the message to the composer. Publication checks use the remote-tracking refs available locally. Fetch first if a branch may have been published elsewhere.
+
+Right-click a graph commit to revert it in a new commit or reset the current branch. Choose which parent to keep when reverting a merge. Soft reset preserves the index and files. Mixed also resets the index. Hard can destroy saved edits, so check the affected paths and obstructions before confirming.
+
 ## Commit or Commit & Push
 
 The arrow beside **Commit** lets you choose an action for this draft. Choosing an item changes the button. Click the main part of the button to run it. You can inspect the options before typing a summary. The action requires a summary and at least one staged change.

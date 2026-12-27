@@ -52,6 +52,12 @@ A check marks connected accounts. Connecting verifies the username with the host
 
 **Settings → Repository → Load owner picture** requests the project owner and downloads a public thumbnail without credentials on the image request. The remote menu also accepts a local PNG or JPEG. Browsing history never downloads pictures. A change to the remote URL hides the old thumbnail.
 
+## Review published work
+
+Open **More → Repository tools… → Integrations** with a verified HTTPS account. Select **Pull / merge requests** and choose the project remote. To create a request, specify two published branches in the same project and review the title and direction. To inspect an existing request, enter its project number, load the diff and check the source commit. Review comments use [GitHub pull request reviews](https://docs.github.com/en/rest/pulls/reviews) or [GitLab merge request notes](https://docs.gitlab.com/api/notes/). The confirmation includes the reviewed commit and text.
+
+Use **Branch protection** to read an existing rule. Review the required checks, restrictions and host response. Accounts with sufficient project permissions can change [GitHub administrator enforcement](https://docs.github.com/en/rest/branches/branch-protection) or [GitLab force-push access](https://docs.gitlab.com/api/protected_branches/). LuXoGit requests the rule again after saving. If the result is uncertain, read the rule again before retrying.
+
 ## Original proposal for dedicated provider applications
 
 Keep the account browser optional. Use the system browser to authorize access and show the host and signed-in identity when the user returns. List accessible projects with their full namespace so forks and projects with the same name are easy to tell apart.
