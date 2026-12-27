@@ -438,3 +438,33 @@ fn same_branch_is_a_no_op_and_toolbar_drop_revalidates_both_tips() {
     );
     assert_eq!(ui.app.tabs[0].selected, None);
 }
+
+#[test]
+fn drag_feedback_tracks_the_drop_and_stays_clear_of_dense_rows() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(760.0, 480.0);
+    ui.app.settings.view.row = 20.0;
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    let source = ui.pill("feature/share");
+    let target = ui.pill("main");
+    ui.pointer(source, true);
+    ui.frame(vec![Event::PointerMoved(target)]);
+    let hint = ui.wait("Release for branch actions");
+    assert!(hint.y < target.y.min(source.y) - 10.0);
+
+    // The pointer is close to the right edge, on the subject row.
+    let row = pos2(ui.size.x - 26.0, source.y + 20.0);
+    ui.frame(vec![Event::PointerMoved(row)]);
+    let hint = ui.wait("Release to compare");
+    assert!(hint.x < row.x && hint.y > row.y + 10.0);
+
+    let outside = pos2(ui.size.x - 5.0, ui.size.y - 5.0);
+    ui.frame(vec![Event::PointerMoved(outside)]);
+    let hint = ui.wait("Drop on a branch or commit");
+    assert!(hint.x < outside.x && hint.y < outside.y);
+    ui.pointer(outside, false);
+    assert!(!ui.app.tabs[0].branches.busy());
+    assert!(ui.app.tabs[0].branches.review.is_none());
+    assert_eq!(ui.app.tabs[0].selected, None);
+}

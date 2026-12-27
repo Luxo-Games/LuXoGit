@@ -1,4 +1,6 @@
 //! Per-worktree branch interactions. A drop can only open a menu or comparison.
+mod visuals;
+
 use crate::{inspector::Read, review::ReviewView, session::Job, theme::*};
 use eframe::egui::*;
 use luxogit_core::{Ref, RefKind, Repository, Revision};
@@ -64,13 +66,14 @@ impl Pair {
 struct Drag {
     source: Revision,
     origin: Id,
-    target: Option<Revision>,
+    from: Option<Rect>,
+    target: Option<(Revision, Rect)>,
 }
 
 struct Menu {
     pair: Pair,
     origin: Option<Id>,
-    at: Option<Pos2>,
+    at: Option<Rect>,
     checked: Read<()>,
     focus_action: Option<bool>,
 }
@@ -121,7 +124,7 @@ impl Branches {
         repo: &Arc<Repository>,
         pair: Pair,
         origin: Option<Id>,
-        at: Option<Pos2>,
+        at: Option<Rect>,
     ) {
         self.menu = Some(Menu {
             checked: pair.validate(ctx, repo),
@@ -141,8 +144,10 @@ impl Branches {
             self.drag = Some(Drag {
                 source: Revision::Named(r.clone()),
                 origin: response.id,
+                from: None,
                 target: None,
             });
+            ctx.request_repaint();
         }
         if response.secondary_clicked()
             || (response.has_focus() && ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::F10)))
@@ -150,18 +155,29 @@ impl Branches {
             self.picker(ctx, repo, Some(r), Some(response.id));
         }
         let is_ref = |rev: &Revision| matches!(rev, Revision::Named(other) if r.name == other.name);
-        let mut highlight = response.has_focus();
         if let Some(drag) = &mut self.drag {
-            highlight |= is_ref(&drag.source);
-            if response.contains_pointer() && !is_ref(&drag.source) {
-                drag.target = Some(Revision::Named(r.clone()));
-                highlight = true;
+            let rect = response.rect.intersect(ui.clip_rect());
+            if response.id == drag.origin && rect.is_positive() {
+                drag.from = Some(rect);
+                visuals::highlight(ui.painter(), response.rect, BLUE, false);
+            } else if response.contains_pointer() && !is_ref(&drag.source) {
+                drag.target = Some((Revision::Named(r.clone()), rect));
+                visuals::highlight(ui.painter(), response.rect, TEAL, true);
             }
-        }
-        if let Some(menu) = &self.menu {
-            highlight |= is_ref(&menu.pair.source) || is_ref(&menu.pair.target);
-        }
-        if highlight {
+        } else if let Some(menu) = &self.menu {
+            let source = is_ref(&menu.pair.source);
+            if source || is_ref(&menu.pair.target) {
+                let color = if source { BLUE } else { TEAL };
+                if menu.origin == Some(response.id)
+                    || menu.at.is_some_and(|r| r.intersects(response.rect))
+                {
+                    visuals::highlight(ui.painter(), response.rect, color, !source);
+                } else {
+                    ui.painter()
+                        .rect_filled(response.rect, 4, color.gamma_multiply(0.10));
+                }
+            }
+        } else if response.has_focus() {
             ui.painter()
                 .rect_stroke(response.rect, 4, (1.5, TEAL), StrokeKind::Inside);
         }
@@ -171,15 +187,24 @@ impl Branches {
         if let Some(drag) = &mut self.drag
             && response.contains_pointer()
         {
-            drag.target = Some(Revision::Commit(id.into()));
-            ui.painter()
-                .rect_stroke(response.rect, 2, (1.0, BLUE), StrokeKind::Inside);
+            let rect = response.rect.intersect(ui.clip_rect());
+            drag.target = Some((Revision::Commit(id.into()), rect));
+            let p = ui.painter();
+            p.rect_filled(rect, 3, TEAL.gamma_multiply(0.09));
+            p.rect_stroke(
+                rect,
+                3,
+                (1.0, TEAL.gamma_multiply(0.64)),
+                StrokeKind::Inside,
+            );
+            p.vline(rect.left() + 2.0, rect.y_range(), (3.0, TEAL));
         }
     }
 
     fn finish_drag(&mut self, ctx: &Context, repo: &Arc<Repository>) {
         let Some(drag) = &mut self.drag else { return };
         let target = drag.target.take();
+        let from = drag.from.take();
         if ctx.input_mut(|i| !i.focused || i.consume_key(Modifiers::NONE, Key::Escape)) {
             ctx.memory_mut(|m| m.request_focus(drag.origin));
             ctx.stop_dragging();
@@ -190,14 +215,14 @@ impl Branches {
         if !ctx.input(|i| i.pointer.primary_down()) {
             let drag = self.drag.take().unwrap();
             if ctx.input(|i| i.pointer.primary_released())
-                && let Some(target) = target
+                && let Some((target, rect)) = target
             {
                 let pair = Pair {
                     source: drag.source,
                     target,
                 };
                 if pair.mergeable() {
-                    self.open(ctx, repo, pair, Some(drag.origin), pointer);
+                    self.open(ctx, repo, pair, Some(drag.origin), Some(rect));
                 } else {
                     self.review = Some(ReviewView::new(ctx, repo, pair, false));
                 }
@@ -211,20 +236,7 @@ impl Branches {
             CursorIcon::NoDrop
         });
         if let Some(pos) = pointer {
-            let label = match target {
-                Some(to) => format!("{}  →  {}", name(&drag.source), name(&to)),
-                None => format!("Branch · {}", name(&drag.source)),
-            };
-            Area::new(Id::new("branch drag"))
-                .order(Order::Tooltip)
-                .interactable(false)
-                .fixed_pos(pos + vec2(14.0, 14.0))
-                .show(ctx, |ui| {
-                    Frame::popup(ui.style()).show(ui, |ui| {
-                        ui.set_max_width(360.0);
-                        ui.colored_label(TEAL, label);
-                    });
-                });
+            visuals::drag_badge(ctx, pos, &drag.source, from, target.as_ref());
         }
     }
 
@@ -238,8 +250,11 @@ impl Branches {
         self.finish_drag(ctx, repo);
         let Some(menu) = &mut self.menu else { return };
         let id = Id::new(("Branch actions", &repo.root));
-        let mut modal = Modal::new(id);
-        if let Some(pos) = menu.at {
+        let mut modal = Modal::new(id)
+            .backdrop_color(Color32::from_black_alpha(54))
+            .frame(visuals::menu_frame());
+        if let Some(rect) = menu.at {
+            let pos = visuals::place(ctx.content_rect(), rect, vec2(432.0, 268.0));
             modal = modal.area(
                 Area::new(id)
                     .kind(UiKind::Modal)
@@ -261,12 +276,24 @@ impl Branches {
     }
 }
 
-fn picker(ui: &mut Ui, repo: &Repository, label: &str, rev: &mut Revision) -> bool {
+fn picker(ui: &mut Ui, repo: &Repository, label: &str, rev: &mut Revision, color: Color32) -> bool {
     let mut changed = false;
-    ui.horizontal(|ui| {
-        ui.add_sized([55.0, 25.0], Label::new(label));
+    ui.allocate_ui_with_layout(vec2(184.0, 56.0), Layout::top_down(Align::Min), |ui| {
+        ui.set_width(184.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(label).size(13.0).color(color));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(&rev.id()[..8])
+                        .monospace()
+                        .size(12.0)
+                        .color(MUTED),
+                )
+                .on_hover_text(rev.id());
+            });
+        });
         ComboBox::from_id_salt(label)
-            .width(260.0)
+            .width(184.0)
             .truncate()
             .selected_text(name(rev))
             .show_ui(ui, |ui| {
@@ -283,26 +310,45 @@ fn picker(ui: &mut Ui, repo: &Repository, label: &str, rev: &mut Revision) -> bo
                         changed = true;
                     }
                 }
-            });
-        ui.monospace(&rev.id()[..8]).on_hover_text(rev.id());
+            })
+            .response
+            .on_hover_text(name(rev));
     });
     changed
 }
 
 impl Menu {
     fn show(&mut self, ui: &mut Ui, repo: &Arc<Repository>) -> Option<bool> {
-        ui.set_width(425.0);
+        ui.set_width(410.0);
+        ui.set_min_height(242.0);
+        ui.spacing_mut().item_spacing.y = 4.0;
         ui.horizontal(|ui| {
-            ui.heading("Branch actions");
+            ui.add_space(2.0);
+            ui.label(RichText::new("Branch actions").strong().size(17.0));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button("Cancel").clicked() {
+                if ui
+                    .add(Button::new(RichText::new("×").size(19.0)).frame(false))
+                    .on_hover_text("Cancel   Esc")
+                    .clicked()
+                {
                     ui.close();
                 }
+                ui.label(RichText::new("Preview only").color(MUTED).size(13.0));
             });
         });
-        ui.separator();
-        let mut changed = picker(ui, repo, "Source", &mut self.pair.source);
-        changed |= picker(ui, repo, "Target", &mut self.pair.target);
+        let changed = ui
+            .horizontal(|ui| {
+                let source = picker(ui, repo, "Source", &mut self.pair.source, BLUE);
+                let (gap, _) = ui.allocate_exact_size(vec2(26.0, 56.0), Sense::hover());
+                ui.painter().arrow(
+                    gap.center() + vec2(-8.0, 10.0),
+                    vec2(16.0, 0.0),
+                    (1.6, MUTED),
+                );
+                let target = picker(ui, repo, "Target", &mut self.pair.target, TEAL);
+                source || target
+            })
+            .inner;
         if changed {
             self.checked = self.pair.validate(ui.ctx(), repo);
         }
@@ -311,7 +357,12 @@ impl Menu {
             ui.colored_label(AMBER, "Choose two different refs.");
             return None;
         }
-        self.checked.show(ui)?;
+        if self.checked.show(ui).is_none() {
+            if matches!(self.checked, Read::Loading(_)) {
+                ui.colored_label(MUTED, "Checking branch tips…");
+            }
+            return None;
+        }
         let mergeable = self.pair.mergeable();
         let mut chosen = None;
         let mut focus = self.focus_action.take();
@@ -327,42 +378,59 @@ impl Menu {
                 "Compare branches".into()
             };
             let enabled = !merge || mergeable;
-            let response = ui.add_enabled(
-                enabled,
-                Button::new(label)
-                    .wrap()
-                    .min_size(vec2(ui.available_width(), 32.0)),
-            );
+            let response = visuals::action(ui, &label, merge, enabled);
             if cycle && merge {
+                // We handle the arrows here. A second spatial move at the end
+                // of the frame would skip Compare and focus Cancel.
+                ui.memory_mut(|m| m.move_focus(FocusDirection::None));
                 focus = Some(mergeable && !response.has_focus());
             }
             if focus == Some(merge) && enabled {
                 response.request_focus();
+                ui.ctx().request_repaint();
             }
-            if response.has_focus() {
-                ui.memory_mut(|m| {
-                    m.set_focus_lock_filter(
-                        response.id,
-                        EventFilter {
-                            vertical_arrows: true,
-                            ..Default::default()
-                        },
-                    )
-                });
-            }
-            if response.clicked() {
+            if enabled && response.clicked() {
                 chosen = Some(merge);
             }
         }
-        if !mergeable {
-            ui.colored_label(AMBER, "Merge preview requires a local target.");
-        }
+        ui.separator();
         ui.horizontal(|ui| {
+            ui.add_space(2.0);
             for title in ["Rebase", "Squash merge"] {
-                ui.add_enabled(false, Button::new(title))
-                    .on_disabled_hover_text("Unavailable in this read-only build.");
+                let (rect, _) = ui.allocate_exact_size(vec2(12.0, 20.0), Sense::hover());
+                let c = rect.center();
+                let p = ui.painter();
+                let stroke = Stroke::new(1.2_f32, MUTED);
+                p.circle_stroke(c - vec2(0.0, 2.0), 3.0, stroke);
+                p.rect(
+                    Rect::from_center_size(c + vec2(0.0, 3.0), vec2(10.0, 7.0)),
+                    1,
+                    TOOLBAR,
+                    stroke,
+                    StrokeKind::Inside,
+                );
+                ui.add_enabled(
+                    false,
+                    Button::new(RichText::new(title).size(13.0)).frame(false),
+                )
+                .on_disabled_hover_text("Unavailable in this read-only build.");
+                ui.add_space(6.0);
             }
-            ui.colored_label(MUTED, "Preview only");
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add(Button::new(RichText::new("Cancel").size(13.0).color(MUTED)).frame(false))
+                    .clicked()
+                {
+                    ui.close();
+                }
+                ui.label(
+                    RichText::new("Esc")
+                        .monospace()
+                        .size(12.0)
+                        .color(TEXT)
+                        .background_color(LINE),
+                );
+            });
         });
         chosen
     }
