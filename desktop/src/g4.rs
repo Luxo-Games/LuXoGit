@@ -34,6 +34,8 @@ pub struct Run {
     cpu: Vec<f64>,
     delay: Vec<f64>,
     previous_cpu: f64,
+    present_ms: Option<f64>,
+    slow: Vec<serde_json::Value>,
     wide: bool,
 }
 
@@ -72,6 +74,8 @@ impl Run {
             cpu: vec![],
             delay: vec![],
             previous_cpu: 0.0,
+            present_ms: None,
+            slow: vec![],
             wide: std::env::args_os().nth(3).as_deref() == Some(std::ffi::OsStr::new("--wide")),
         }
     }
@@ -98,6 +102,7 @@ impl Run {
         self.frames.clear();
         self.cpu.clear();
         self.delay.clear();
+        self.slow.clear();
         self.phase = Phase::Scroll;
         self.last = Instant::now();
     }
@@ -108,11 +113,21 @@ impl Run {
         // Two frames per input. Time the first completed frame in which
         // the tracked row actually moved, independent of scroll state.
         if let Some((start, _, _)) = self.wheel {
-            self.frames.push(ms(self.last));
+            let frame = now.duration_since(self.last).as_secs_f64() * 1000.0;
+            self.frames.push(frame);
             self.cpu.push(self.previous_cpu);
+            // Include near misses on either side of two 60 Hz refreshes.
+            // Defer all output until the sweep ends.
+            if frame > 25.0 {
+                self.slow.push(serde_json::json!({
+                    "frame": self.frames.len(), "interval_ms": frame,
+                    "cpu_ms": self.previous_cpu, "present_ms": self.present_ms,
+                }));
+            }
             let shifted = self.shift;
             if shifted > 95.0 && self.delay.len() < self.frames.len().div_ceil(2) {
-                self.delay.push(ms(start));
+                self.delay
+                    .push(now.duration_since(start).as_secs_f64() * 1000.0);
             }
             if self.frames.len() % 2 == 1 {
                 self.last = now;
@@ -137,6 +152,7 @@ impl Run {
                 "frame_ms":summary(&mut self.frames),
                 "cpu_ms":summary(&mut self.cpu),
                 "wheel_ms":summary(&mut self.delay),
+                "slow_frames":self.slow,
             });
             println!("{result}");
             self.sweep += 1;
@@ -180,6 +196,14 @@ impl Run {
 }
 
 impl crate::Client for Run {
+    #[cfg(windows)]
+    fn presented(&mut self, cpu: f32, present: std::time::Duration) {
+        // The input hook runs before update. Associate Direct3D timings
+        // with the frame that just finished, not the preceding update.
+        self.previous_cpu = cpu as f64 * 1000.0;
+        self.present_ms = Some(present.as_secs_f64() * 1000.0);
+    }
+
     fn raw_input_hook(&mut self, ctx: &Context, input: &mut RawInput) {
         // Called once per native redraw, after the previous presentation.
         // Exclude physical input so another window cannot perturb the script.

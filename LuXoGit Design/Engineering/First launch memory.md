@@ -7,6 +7,8 @@ tags:
 
 # First launch memory
 
+See [[Working set and frame pacing]] for the follow-up on the remaining working-set increase and the five slow frames.
+
 The first empty window used **112.08 MiB** of private memory on OpenGL and **58.64 MiB** on Direct3D 11. The extra 54 MiB came from compiling and linking egui's OpenGL shaders. Windows now uses precompiled Direct3D 11 shaders through `egui-directx11`. The graph, inspector, Git reader and egui widgets are shared across renderers.
 
 ## Locating the allocation

@@ -7,6 +7,8 @@ from statistics import median
 
 RESULTS = Path(__file__).resolve().parents[1] / "target" / "g4-results"
 MIB = 1024 * 1024
+SWEEPS = ("loading", "deep", "sidebar_off")
+FRAMES = 180
 
 
 def read_run(log):
@@ -38,15 +40,17 @@ def read_run(log):
     metrics["First graph paint (ms)"] = opened["first_paint_ms"]
     metrics["Latest files (ms)"] = phases["latest"]["files_ms"]
     metrics["Remaining seek (ms)"] = phases["root"]["remaining_seek_ms"]
-    for phase in ("loading", "deep", "sidebar_off"):
+    for phase in SWEEPS:
         row = phases[phase]
-        if row["wheel_ms"]["n"] != 90 or row["frame_ms"]["n"] != 180:
+        if row["wheel_ms"]["n"] != 90 or row["frame_ms"]["n"] != FRAMES:
             raise ValueError(f"{log}: incomplete {phase} sweep")
         name = "far right" if phase == "sidebar_off" and lanes > 2 else phase
         metrics[name + " CPU median (ms)"] = row["cpu_ms"]["median"]
         metrics[name + " input p95 (ms)"] = row["wheel_ms"]["p95"]
         metrics[name + " frame p95 (ms)"] = row["frame_ms"]["p95"]
+        metrics[name + " frame max (ms)"] = row["frame_ms"]["max"]
         metrics[name + " frames >33.33 ms"] = row["frame_ms"]["over_33"]
+    metrics["Total frames >33.33 ms"] = sum(phases[s]["frame_ms"]["over_33"] for s in SWEEPS)
     return workload, metrics
 
 
@@ -59,11 +63,18 @@ def summarize(label):
     if any(w != workload for w, _ in runs):
         raise ValueError(f"{label} mixes different test conditions")
     print(f"\n{label} ({len(files)} runs, {workload})")
-    if workload.startswith("empty window") and len(runs) > 1:
-        first, *repeats = [m["Peak app private (MiB)"] for _, m in runs]
-        warm = median(repeats)
-        print(f"Private peak (MiB)  first {first:.2f}  repeats {warm:.2f} median  "
-              f"difference {first - warm:+.2f}")
+    if workload.startswith("empty window"):
+        if len(runs) > 1:
+            for kind in ("working set", "private"):
+                key = f"Peak app {kind} (MiB)"
+                first, *repeats = [m[key] for _, m in runs]
+                warm = median(repeats)
+                print(f"{key}  first {first:.2f}  repeats {warm:.2f} median  "
+                      f"difference {first - warm:+.2f}")
+    else:
+        counts = [m["Total frames >33.33 ms"] for _, m in runs]
+        print(f"Frames >33.33 ms  {sum(counts)} of {len(runs) * len(SWEEPS) * FRAMES}  "
+              f"per run {counts}")
     print(f"{'Metric':32} {'Median':>10} {'Min':>10} {'Max':>10}")
     for key in runs[0][1]:
         values = [metrics[key] for _, metrics in runs]

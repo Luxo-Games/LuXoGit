@@ -178,7 +178,12 @@ impl Desktop {
         self.graphics.draw(size, &ctx, paint)?;
         self.window.pre_present_notify();
         self.previous_cpu = started.elapsed().as_secs_f32();
+        #[cfg(feature = "g4")]
+        let presenting = Instant::now();
         self.graphics.present()?;
+        #[cfg(feature = "g4")]
+        self.client
+            .presented(self.previous_cpu, presenting.elapsed());
         if self.first_frame {
             self.first_frame = false;
             self.window.set_visible(true);

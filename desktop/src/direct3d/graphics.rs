@@ -22,6 +22,7 @@ pub(super) struct Graphics {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
     swap: IDXGISwapChain,
+    pace_on_output: bool,
     view: Option<ID3D11RenderTargetView>,
     size: PhysicalSize<u32>,
 }
@@ -88,6 +89,7 @@ impl Graphics {
             device,
             context,
             swap,
+            pace_on_output: driver == D3D_DRIVER_TYPE_HARDWARE,
             view: None,
             size: window.inner_size(),
         })
@@ -129,9 +131,23 @@ impl Graphics {
         })
     }
 
-    pub fn present(&self) -> Result<()> {
+    pub fn present(&mut self) -> Result<()> {
         // SAFETY: present on the same thread that owns the window.
-        unsafe { self.swap.Present(1, DXGI_PRESENT(0)).ok() }
+        unsafe {
+            // Pace one submission per refresh without making the flip queue
+            // hold each frame for a full interval. Follow the window between
+            // monitors and keep tearing disabled.
+            if self.pace_on_output
+                && let Ok(output) = self.swap.GetContainingOutput()
+            {
+                self.swap.Present(0, DXGI_PRESENT(0)).ok()?;
+                self.pace_on_output = output.WaitForVBlank().is_ok();
+                Ok(())
+            } else {
+                // WARP, unavailable displays and failed waits use DXGI sync.
+                self.swap.Present(1, DXGI_PRESENT(0)).ok()
+            }
+        }
     }
 }
 

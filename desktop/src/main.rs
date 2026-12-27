@@ -31,6 +31,8 @@ type DesktopResult = Result<(), Box<dyn std::error::Error>>;
 // Keep the app and the benchmark on the same input and paint path.
 trait Client {
     fn raw_input_hook(&mut self, _ctx: &Context, _input: &mut RawInput) {}
+    #[cfg(all(windows, feature = "g4"))]
+    fn presented(&mut self, _cpu: f32, _present: std::time::Duration) {}
     fn update(&mut self, ctx: &Context, previous_cpu_seconds: f32);
 }
 

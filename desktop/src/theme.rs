@@ -54,24 +54,11 @@ pub fn setup(ctx: &Context) {
 }
 
 pub fn cup() -> IconData {
-    let source = include_bytes!("../../LuXoGit Design/Figures/LuXoGit cup.svg");
-    let tree = resvg::usvg::Tree::from_data(source, &Default::default()).unwrap();
-    let mut image = resvg::tiny_skia::Pixmap::new(128, 128).unwrap();
-    let scale = 128.0 / tree.size().width();
-    let transform = resvg::tiny_skia::Transform::from_scale(scale, scale).post_translate(0.0, 4.0);
-    resvg::render(&tree, transform, &mut image.as_mut());
-    let rgba = image
-        .pixels()
-        .iter()
-        .flat_map(|p| {
-            let c = p.demultiply();
-            [c.red(), c.green(), c.blue(), c.alpha()]
-        })
-        .collect();
+    let rgba: &[u8; 128 * 128 * 4] = include_bytes!(concat!(env!("OUT_DIR"), "/cup.rgba"));
     IconData {
         width: 128,
         height: 128,
-        rgba,
+        rgba: rgba.to_vec(),
     }
 }
 
