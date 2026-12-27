@@ -21,6 +21,14 @@ tags:
 - **Hunk** — A group of nearby changed lines shown together in a diff.
 - **Conflict** — A difference Git needs help reconciling, such as competing edits or a deletion on only one side of an edited file.
 
+## Branches and remotes
+
+- **Remote** — A named connection to another repository, such as `origin`.
+- **Remote branch** — A branch in that other repository, such as `feature/share` on `origin`.
+- **Remote-tracking branch** — A local record such as `origin/feature/share` that reflects the last known remote tip and can become stale.
+- **Upstream** — The branch a local branch is configured to follow for operations such as Pull and ahead/behind comparisons.
+- **Prune** — In the proposed [[Branch management]] menu, remove local tracking records for branches confirmed absent on the selected remote.
+
 ## Everyday actions
 
 - **Checkout** — Switch the working files and HEAD to a branch or an exact commit. An exact commit leaves HEAD detached.
