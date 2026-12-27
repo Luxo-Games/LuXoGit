@@ -8,6 +8,8 @@ pub mod graph;
 mod inspect;
 mod replay;
 mod resolve;
+mod transplant;
+pub use transplant::{Transplant, TransplantPlan};
 mod review;
 pub use replay::{RebaseAction, ReplayState};
 pub use resolve::Resolution;

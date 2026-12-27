@@ -243,7 +243,7 @@ pub(super) fn drag_badge(
 
 pub(super) fn action(ui: &mut Ui, title: &str, choice: Choice, enabled: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(
-        vec2(ui.available_width(), 50.0),
+        vec2(ui.available_width(), 45.0),
         if enabled {
             Sense::click()
         } else {
@@ -285,6 +285,22 @@ pub(super) fn action(ui: &mut Ui, title: &str, choice: Choice, enabled: bool) ->
                 "Preview the history and check for conflicts"
             } else {
                 "Select a local target to preview a merge"
+            }
+        }
+        Choice::Preview(Mode::Squash) => {
+            branch_icon(p, icon, color, true);
+            if enabled {
+                "Review the combined changes as a single commit"
+            } else {
+                "Choose two local branches to squash"
+            }
+        }
+        Choice::Preview(Mode::CherryPick) => {
+            arrows(p, icon, false, color);
+            if enabled {
+                "Preview one commit on this branch"
+            } else {
+                "Choose a local branch to receive the commit"
             }
         }
         Choice::Preview(Mode::Rebase) => {

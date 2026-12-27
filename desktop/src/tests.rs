@@ -875,7 +875,9 @@ fn keyboard_checkout_switches_the_focused_branch() {
     ui.ctx.memory_mut(|m| m.request_focus(id));
     ui.key(Key::F10, Modifiers::SHIFT);
     ui.wait("Checkout feature/share");
-    for _ in 0..3 {
+    ui.wait("Squash merge feature/share into main…");
+    // All four previews precede the explicit checkout action.
+    for _ in 0..4 {
         ui.key(Key::ArrowDown, Modifiers::NONE);
     }
     ui.key(Key::Enter, Modifiers::NONE);
@@ -1205,4 +1207,6 @@ fn forward_preview_cancels_without_moving_the_target() {
         Some(before)
     );
 }
+mod tracking;
 mod viewer;
+mod workflows;

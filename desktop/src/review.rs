@@ -1,5 +1,7 @@
 mod overview;
 mod rebase;
+#[path = "transplant.rs"]
+mod transplant;
 
 use crate::{
     branches::{
@@ -35,6 +37,7 @@ pub enum Action {
 enum Content {
     Standard(Review),
     Rebase(RebasePlan),
+    Transplant(luxogit_core::Transplant, Box<luxogit_core::TransplantPlan>),
 }
 
 pub struct ReviewView {
@@ -81,6 +84,14 @@ impl ReviewView {
         mode: Mode,
         limit: usize,
     ) -> Read<Content> {
+        if matches!(mode, Mode::CherryPick | Mode::Squash) {
+            let op = if mode == Mode::Squash {
+                luxogit_core::Transplant::Squash
+            } else {
+                luxogit_core::Transplant::CherryPick(None)
+            };
+            return transplant::load(ctx, repo, pair, op);
+        }
         let pair = pair.clone();
         let repo = repo.clone();
         Read::Loading(Job::spawn(ctx, move || {
@@ -136,7 +147,9 @@ impl ReviewView {
                         .on_hover_text("Check these tips and worktree again")
                         .clicked();
                 }
-                swap = ui.button("Swap sides").clicked();
+                if self.mode != Mode::CherryPick {
+                    swap = ui.button("Swap sides").clicked();
+                }
                 let wide = area.width() >= 900.0;
                 let shortcut = if self.mode == Mode::Compare {
                     Mode::Merge
@@ -148,7 +161,10 @@ impl ReviewView {
                     (Mode::Merge, "Merge preview", TEAL),
                     (Mode::Compare, "Compare", BLUE),
                 ] {
-                    if mode == self.mode || (!wide && mode != shortcut) {
+                    if mode == self.mode
+                        || (!wide && mode != shortcut)
+                        || (self.mode == Mode::CherryPick && mode != Mode::Compare)
+                    {
                         continue;
                     }
                     if ui
@@ -215,6 +231,15 @@ impl ReviewView {
                 return action;
             }
             Some(Content::Standard(data)) => data,
+            Some(Content::Transplant(op, plan)) => {
+                if let Some(next) = transplant::overview(ui, pair, *op, plan, &mut action) {
+                    self.files = None;
+                    self.data = transplant::load(ui.ctx(), repo, pair, next);
+                } else {
+                    transplant::comparison(ui, repo, prefs, &mut self.files, plan);
+                }
+                return action;
+            }
             Some(Content::Rebase(plan)) => {
                 if rebase::show(ui, pair, plan, &mut action) {
                     self.limit = self.limit.saturating_add(32);

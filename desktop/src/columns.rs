@@ -186,6 +186,7 @@ impl Grid {
         ui: &mut Ui,
         header: Rect,
         settings: &mut Settings,
+        find: &mut crate::find::Find,
         visible: impl Iterator<Item = &'a Entry> + Clone,
         now: i64,
     ) {
@@ -193,20 +194,10 @@ impl Grid {
         p.rect_filled(header, 0, PANEL);
         p.hline(header.x_range(), header.bottom(), (1.0, LINE));
         let y = header.center().y;
-        p.text(
-            pos2(header.left() + 16.0, y),
-            Align2::LEFT_CENTER,
-            "All branches",
-            FontId::proportional(14.0),
-            MUTED,
+        let mut open = find.scope_button(
+            ui,
+            Rect::from_min_max(header.min, self.cells[0].rect.left_bottom()),
         );
-        let mut open = ui
-            .interact(
-                Rect::from_min_max(header.min, self.cells[0].rect.left_bottom()),
-                ui.id().with("graph_heading"),
-                Sense::click(),
-            )
-            .secondary_clicked();
         let subject = self
             .cells
             .iter()

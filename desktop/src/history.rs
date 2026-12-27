@@ -72,6 +72,8 @@ fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, paired: bool) -> R
         tooltip.push_str("\nChecked out");
     } else if r.kind == RefKind::Local {
         tooltip.push_str("\nDouble-click to check out · Shift+F10 for actions");
+    } else if r.kind == RefKind::Remote {
+        tooltip.push_str("\nDouble-click to track this remote branch");
     } else if r.kind == RefKind::Tag {
         tooltip.push_str("\nDouble-click for checkout options");
     }
@@ -401,6 +403,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                 ui,
                 header,
                 settings,
+                &mut session.find,
                 (start..end).map(|i| &session.entries[i]),
                 now,
             );
@@ -421,7 +424,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                         let entry = &session.entries[index];
                         let head = session.repo.head.as_ref() == Some(&entry.commit.id);
                         let (_, rect) = ui.allocate_space(vec2(width, height));
-                        let response = ui.interact(rect, session.row_id(index), Sense::click());
+                        let response = ui.interact(rect, session.row_id(index), Sense::click_and_drag());
                         if session.workspace.focus_graph && session.selected == Some(index) {
                             response.request_focus();
                             session.workspace.focus_graph = false;
@@ -465,6 +468,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                                     r.name, match r.kind {
                                         RefKind::Local if !style.checked => "\nDouble-click to check out",
                                         RefKind::Tag => "\nDouble-click for checkout options",
+                                        RefKind::Remote=>"\nDouble-click for tracking options",
                                         _ => "",
                                     }
                                 ));

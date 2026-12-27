@@ -25,6 +25,7 @@ type FileKey = (PathBuf, ChangeSide);
 type Snapshot = (Arc<WorkingChanges>, Vec<PathBuf>, Option<ReplayState>);
 
 pub enum Write {
+    Group(Arc<WorkingChanges>, ChangeSide),
     File(Arc<WorkingChanges>, FileKey),
     Partial(Arc<WorkingDiff>, StageSelection),
     Commit {
@@ -41,7 +42,7 @@ pub enum Write {
 impl Write {
     pub fn label(&self) -> String {
         match self {
-            Self::Abort(_) => "Aborting merge…",
+            Self::Abort(_) => "Aborting operation…",
             Self::File(_, (_, side)) => {
                 if *side == Staged {
                     "Unstaging file…"
@@ -49,7 +50,7 @@ impl Write {
                     "Staging file…"
                 }
             }
-            Self::Partial(..) => "Updating index…",
+            Self::Group(..) | Self::Partial(..) => "Updating index…",
             Self::Commit { route: Some(_), .. } => "Committing and pushing…",
             Self::Commit { .. } => "Committing…",
         }
@@ -63,8 +64,13 @@ impl Write {
                         "The files or index changed. Review Changes again before aborting.",
                     ));
                 }
-                repo.abort_merge(&snapshot.merge_parents[1])
+                if snapshot.transplant.is_some() {
+                    repo.abort_transplant(snapshot)
+                } else {
+                    repo.abort_merge(&snapshot.merge_parents[1])
+                }
             }
+            Self::Group(changes, side) => repo.stage_group(changes, *side),
             Self::File(changes, (path, side)) => repo.stage_file(changes, path, *side),
             Self::Partial(diff, selection) => repo.stage_selection(diff, *selection),
             Self::Commit {
@@ -121,7 +127,7 @@ impl Write {
                 session.changes.reset_draft();
                 session.changes.open = false;
                 session.changes.clear_file();
-                session.branches.receipt = Some("Merge aborted".into());
+                session.branches.receipt = Some("Operation aborted".into());
             }
             _ => {
                 if let Err(e) = result {
@@ -147,6 +153,7 @@ pub struct Changes {
     summary: String,
     description: String,
     parents: Vec<String>,
+    source: Option<String>,
     confirm_abort: bool,
     replay: Option<ReplayState>,
     confirm_replay: Option<RebaseAction>,
@@ -168,6 +175,7 @@ impl Changes {
         self.error = None;
     }
     fn reset_draft(&mut self) {
+        self.source = None;
         self.parents.clear();
         self.summary.clear();
         self.description.clear();
@@ -213,6 +221,7 @@ impl Changes {
                 None
             };
             let saved = if replay.is_some()
+                || status.transplant.is_some()
                 || !status.merge_parents.is_empty()
                 || status.files.iter().any(|f| f.unmerged)
             {
@@ -233,8 +242,11 @@ impl Changes {
                 Err(e) => self.error = Some(e.to_string()),
                 Ok((status, saved, replay)) => {
                     self.replay = replay;
-                    if self.parents != status.merge_parents {
+                    if self.parents != status.merge_parents
+                        || self.source != status.transplant_source
+                    {
                         self.reset_draft();
+                        self.source = status.transplant_source.clone();
                         self.parents = status.merge_parents.clone();
                         let mut lines = status.merge_message.lines();
                         self.summary = lines.next().unwrap_or_default().into();
@@ -358,10 +370,21 @@ fn group(ui: &mut Ui, session: &mut Session, snapshot: &Arc<WorkingChanges>, sid
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.set_min_height(52.0);
-            ui.colored_label(
-                if side == Staged { GREEN } else { MUTED },
-                format!("{title}   {}", files.len()),
-            );
+            ui.horizontal(|ui| {
+                ui.colored_label(
+                    if side == Staged { GREEN } else { MUTED },
+                    format!("{title}   {}", files.len()),
+                );
+                if !files.is_empty() && filter.is_empty() {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui.small_button(format!("{} all", verb(side))).clicked() {
+                            session.branches.request = Some(Request::Changes(Box::new(
+                                Write::Group(snapshot.clone(), side),
+                            )));
+                        }
+                    });
+                }
+            });
             if files.is_empty() {
                 ui.small(format!(
                     "Drop files here to {}",
@@ -491,7 +514,12 @@ fn panel(ui: &mut Ui, session: &mut Session) {
         }
         return;
     };
-    let merging = status.merge_parents.len() >= 2;
+    let merging = status.merge_parents.len() >= 2 || status.transplant.is_some();
+    let action = match status.transplant {
+        Some(luxogit_core::Transplant::Squash) => "squash merge",
+        Some(luxogit_core::Transplant::CherryPick(_)) => "cherry-pick",
+        None => "merge",
+    };
     ScrollArea::vertical()
         .id_salt("changes")
         .auto_shrink(false)
@@ -500,6 +528,9 @@ fn panel(ui: &mut Ui, session: &mut Session) {
                 ui.colored_label(AMBER, status.operations.join(" · "));
             }
             if merging {
+                if let Some(id)=&status.transplant_source {
+                    ui.label(format!("Source   {}",&id[..8]));
+                }else{
                 ui.label(format!(
                     "Parents   {}",
                     status
@@ -509,13 +540,14 @@ fn panel(ui: &mut Ui, session: &mut Session) {
                         .collect::<Vec<_>>()
                         .join("  +  ")
                 ));
-                if ui.small_button("Abort merge…").clicked() {
+                }
+                if ui.small_button(format!("Abort {action}…")).clicked() {
                     session.changes.confirm_abort = true;
                 }
                 if session.changes.confirm_abort {
                     ui.colored_label(
                         CORAL,
-                        "Abort this merge and discard all resolution work, including saved files?",
+                        format!("Abort this {action} and discard all resolution work, including saved files?"),
                     );
                     ui.horizontal(|ui| {
                         if ui.button("Keep working").clicked() {
@@ -603,7 +635,11 @@ fn panel(ui: &mut Ui, session: &mut Session) {
             let mut submit = false;
             ui.horizontal(|ui| {
                 let label = if merging {
-                    "Finish merge".into()
+                    match status.transplant{
+                        Some(luxogit_core::Transplant::Squash)=>"Create squash commit",
+                        Some(luxogit_core::Transplant::CherryPick(_))=>"Continue cherry-pick",
+                        None=>"Finish merge"
+                    }.into()
                 } else {
                     session.sync.commit_label()
                 };

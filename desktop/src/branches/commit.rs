@@ -22,11 +22,14 @@ pub(super) struct Menu {
     page: Page,
     fresh: bool,
     name: String,
+    checkout: bool,
 }
 
 enum Action {
     Open(Page),
     Switch(Checkout),
+    CreateOnly,
+    CherryPick(Ref),
     Compare(String),
     Copy,
 }
@@ -63,7 +66,7 @@ impl Branches {
         self.click = None;
         self.commit = Some(Menu::new(
             Revision::Commit(id.into()),
-            "Current detached HEAD".into(),
+            format!("Starting commit {}", &id[..8]),
             origin,
             Page::Create,
         ));
@@ -92,7 +95,7 @@ impl Branches {
             let pos = visuals::place(
                 ctx.content_rect(),
                 Rect::from_min_size(anchor, Vec2::ZERO),
-                vec2(372.0, 344.0),
+                vec2(372.0, 379.0),
             );
             modal = modal.area(
                 Area::new(id)
@@ -117,6 +120,19 @@ impl Branches {
                 }
                 Some(Action::Switch(request)) => {
                     self.request = Some(super::Request::Checkout(request))
+                }
+                Some(Action::CreateOnly) => {
+                    self.request = Some(super::Request::CreateBranch {
+                        name: menu.name,
+                        at: menu.at,
+                    });
+                }
+                Some(Action::CherryPick(target)) => {
+                    let pair = Pair {
+                        source: menu.at,
+                        target: Revision::Named(target),
+                    };
+                    self.review = Some(ReviewView::new(ctx, repo, pair, Mode::CherryPick));
                 }
                 Some(Action::Compare(head)) => {
                     let pair = Pair {
@@ -150,7 +166,20 @@ impl Menu {
             page,
             fresh: true,
             name: String::new(),
+            checkout: true,
         }
+    }
+
+    pub(super) fn remote(remote: Ref, origin: Id) -> Self {
+        let title = format!("Track {}", remote.short());
+        let suggested = remote
+            .short()
+            .split_once('/')
+            .map_or("", |(_, name)| name)
+            .to_owned();
+        let mut menu = Self::new(Revision::Named(remote), title, origin, Page::Create);
+        menu.name = suggested;
+        menu
     }
 
     pub(super) fn tag(tag: Ref, origin: Id) -> Self {
@@ -168,6 +197,9 @@ impl Menu {
         let (title, color) = match self.page {
             Page::Actions => ("Commit actions", BLUE),
             Page::Confirm => ("Check out this snapshot?", AMBER),
+            Page::Create if matches!(&self.at, Revision::Named(r) if r.kind == RefKind::Remote) => {
+                ("Remote branch", BLUE)
+            }
             Page::Create => ("New branch", TEAL),
         };
         ui.horizontal(|ui| {
@@ -233,6 +265,22 @@ impl Menu {
             choice = Some(Action::Open(Page::Create));
         }
         ui.separator();
+        let current = repo.refs.iter().find(|r| {
+            r.kind == RefKind::Local
+                && Some(&r.name) == repo.branch.as_ref()
+                && r.tip != self.at.id()
+        });
+        let hint = current.map_or_else(
+            || "Choose a different commit and check out a local branch.".to_owned(),
+            |r| format!("Review cherry-pick onto {}", r.short()),
+        );
+        if item(ui, "Cherry-pick…", Icon::Commit, current.is_some())
+            .on_hover_text(hint)
+            .clicked()
+            && let Some(branch) = current
+        {
+            choice = Some(Action::CherryPick(branch.clone()));
+        }
         if let Some(head) = &repo.head
             && item(ui, "Compare with HEAD", Icon::Compare, self.at.id() != head)
                 .on_hover_text(format!("Compare with {}", &head[..8]))
@@ -274,6 +322,32 @@ impl Menu {
     }
 
     fn create(&mut self, ui: &mut Ui, repo: &Repository) -> Option<Action> {
+        if let Revision::Named(remote) = &self.at
+            && remote.kind == RefKind::Remote
+        {
+            let tracking = repo
+                .refs
+                .iter()
+                .filter(|r| r.kind == RefKind::Local && r.upstream.as_ref() == Some(&remote.name))
+                .collect::<Vec<_>>();
+            if !tracking.is_empty() {
+                ui.label("Already tracking this branch");
+                let mut checkout = None;
+                ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
+                    for local in tracking {
+                        if repo.branch.as_ref() == Some(&local.name) {
+                            ui.colored_label(TEAL, format!("On {}", local.short()));
+                        } else if ui.button(format!("Checkout {}", local.short())).clicked() {
+                            checkout = Some(Action::Switch(Checkout::Branch(local.clone())));
+                        }
+                    }
+                });
+                if checkout.is_some() {
+                    return checkout;
+                }
+                ui.separator();
+            }
+        }
         let label = ui.label("Local branch name");
         let input = ui
             .add(
@@ -285,6 +359,7 @@ impl Menu {
         if self.fresh {
             input.request_focus();
         }
+        ui.checkbox(&mut self.checkout, "Checkout after creation");
         let valid = repo.check_new_branch(&self.name);
         if !self.name.is_empty()
             && let Err(error) = &valid
@@ -293,7 +368,11 @@ impl Menu {
         } else {
             ui.colored_label(
                 MUTED,
-                "The new branch will start at this commit and become active.",
+                if self.checkout {
+                    "Switch to the new branch at this commit."
+                } else {
+                    "Keep the current checkout and working files."
+                },
             );
         }
         ui.add_space(6.0);
@@ -303,10 +382,22 @@ impl Menu {
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let submit = ui
-                    .add_enabled_ui(valid.is_ok(), |ui| primary(ui, "Create and switch"))
+                    .add_enabled_ui(valid.is_ok(), |ui| {
+                        primary(
+                            ui,
+                            if self.checkout {
+                                "Create and switch"
+                            } else {
+                                "Create branch"
+                            },
+                        )
+                    })
                     .inner;
                 let enter = input.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                 (valid.is_ok() && (submit.clicked() || enter)).then(|| {
+                    if !self.checkout {
+                        return Action::CreateOnly;
+                    }
                     Action::Switch(Checkout::Create {
                         name: self.name.clone(),
                         at: self.at.clone(),

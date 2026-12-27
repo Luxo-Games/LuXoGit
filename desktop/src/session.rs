@@ -127,7 +127,15 @@ impl Reader {
     }
 }
 
+struct ScopeLoad {
+    page: Job<Page>,
+    branch: Option<String>,
+    jump: Option<(String, Jump)>,
+}
+
 pub struct Session {
+    pub find: crate::find::Find,
+    scope_load: Option<ScopeLoad>,
     pub changes: crate::changes::Changes,
     pub viewer: Option<crate::viewer::Viewer>,
     pub sync: crate::sync::SyncView,
@@ -167,6 +175,8 @@ impl Session {
         }
         let repo = Arc::new(repo);
         let mut session = Self {
+            find: Default::default(),
+            scope_load: None,
             changes: Default::default(),
             viewer: None,
             sync: crate::sync::SyncView::new(&repo),
@@ -223,6 +233,7 @@ impl Session {
     }
 
     pub fn select(&mut self, ctx: &Context, index: usize, inspect: bool) {
+        self.scope_load = None;
         self.changes.open = false;
         self.seeking = None;
         if self.selected != Some(index) {
@@ -265,7 +276,61 @@ impl Session {
         eframe::egui::Id::new(("commit", &self.repo.root, &self.entries[index].commit.id))
     }
 
+    /// Swap in the new reader only when its first page is ready. Keep the
+    /// existing graph usable during the read and on cancellation or failure.
+    fn request_scope(
+        &mut self,
+        ctx: &Context,
+        branch: Option<String>,
+        jump: Option<(String, Jump)>,
+    ) {
+        self.seeking = None;
+        let repo = self.repo.clone();
+        let name = branch.clone();
+        let page = Job::spawn(ctx, move || {
+            let history = repo.history_for(name.as_deref())?;
+            let reserved = match name {
+                Some(name) => repo
+                    .refs
+                    .iter()
+                    .find(|r| r.name == name)
+                    .map(|r| r.tip.clone()),
+                None => repo.head.clone(),
+            };
+            Reader {
+                history,
+                layout: Layout::with_head(reserved),
+            }
+            .page(PAGE_SIZE)
+        });
+        self.scope_load = Some(ScopeLoad { page, branch, jump });
+    }
+
+    pub fn choose_scope(&mut self, ctx: &Context, branch: Option<String>) {
+        let tip = match &branch {
+            Some(name) => self
+                .repo
+                .refs
+                .iter()
+                .find(|r| &r.name == name)
+                .map(|r| r.tip.clone()),
+            None => self.repo.head.clone(),
+        };
+        if branch == self.find.scope {
+            if let Some(id) = tip {
+                self.seek(ctx, id, false);
+            }
+        } else {
+            self.request_scope(
+                ctx,
+                branch,
+                tip.map(|id| (id, Jump::Tip { inspect: false })),
+            );
+        }
+    }
+
     pub fn seek(&mut self, ctx: &Context, id: String, inspect: bool) {
+        self.scope_load = None;
         self.seeking = Some((id, Jump::Tip { inspect }));
         self.resolve_selection(ctx, 0);
     }
@@ -290,7 +355,14 @@ impl Session {
                 rows_above: index as f32 - previous.top,
             },
         ));
-        self.resolve_selection(ctx, 0);
+        if let Some(branch) = &previous.find.scope
+            && self.repo.refs.iter().any(|r| &r.name == branch)
+        {
+            let jump = self.seeking.take();
+            self.request_scope(ctx, Some(branch.clone()), jump);
+        } else {
+            self.resolve_selection(ctx, 0);
+        }
     }
 
     fn resolve_selection(&mut self, ctx: &Context, start: usize) {
@@ -316,6 +388,9 @@ impl Session {
         } else if self.more() {
             self.seeking = Some((id, jump));
             self.load_more(ctx);
+        } else if self.find.scope.is_some() && matches!(jump, Jump::Tip { .. }) {
+            // A sidebar or toolbar jump may leave the current ancestry.
+            self.request_scope(ctx, None, Some((id, jump)));
         } else {
             self.inspector = None;
             self.workspace.view = View::History;
@@ -325,6 +400,35 @@ impl Session {
 
     pub fn poll(&mut self, ctx: &Context) {
         self.changes.poll(ctx, &self.repo);
+        if let Some(result) = self.scope_load.as_ref().and_then(|load| load.page.poll()) {
+            let load = self.scope_load.take().unwrap();
+            match result {
+                Ok(page) => {
+                    self.loading = None;
+                    // Releasing a large walk or waiting for Git to exit can
+                    // otherwise stall the first frame of the new graph.
+                    let old = std::mem::take(&mut self.entries);
+                    let reader = self.reader.take();
+                    if reader.is_some() || old.len() > PAGE_SIZE * 8 {
+                        thread::spawn(move || drop((old, reader)));
+                    }
+                    self.lane_count = 1;
+                    self.top = 0.0;
+                    self.scroll_to = Some(0);
+                    self.selected = None;
+                    if !matches!(load.jump, Some((_, Jump::Restore { .. }))) {
+                        self.inspector = None;
+                        self.workspace.view = View::History;
+                    }
+                    self.find.scope = load.branch;
+                    self.find.close();
+                    self.append(page);
+                    self.seeking = load.jump;
+                    self.resolve_selection(ctx, 0);
+                }
+                Err(error) => self.warning = Some(error.to_string()),
+            }
+        }
         if let Some(result) = self.loading.as_ref().and_then(Job::poll) {
             self.loading = None;
             match result {
@@ -344,6 +448,8 @@ impl Session {
     // Closing a tab must release its Git history process. Keep only the page
     // containing the selected row for restore, and the per-worktree drafts.
     pub fn suspend(&mut self) {
+        self.find.close();
+        self.scope_load = None;
         self.reader = None;
         self.loading = None;
         self.seeking = None;
@@ -358,15 +464,16 @@ impl Session {
     }
 
     pub fn loading(&self) -> bool {
-        self.loading.is_some()
+        self.loading.is_some() || self.scope_load.is_some()
     }
 
     pub fn seeking(&self) -> bool {
-        matches!(self.seeking, Some((_, Jump::Tip { .. })))
+        self.scope_load.is_some() || matches!(self.seeking, Some((_, Jump::Tip { .. })))
     }
 
     pub fn cancel_jump(&mut self) {
         if self.seeking() {
+            self.scope_load = None;
             self.seeking = None;
         }
     }

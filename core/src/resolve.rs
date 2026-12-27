@@ -44,13 +44,21 @@ fn invalid() -> Error {
 fn identity(repo: &Repository, dir: &Path) -> Result<(String, String)> {
     let operation = if dir.join("MERGE_HEAD").try_exists()? {
         "MERGE_HEAD"
+    } else if dir.join("CHERRY_PICK_HEAD").try_exists()? {
+        "CHERRY_PICK_HEAD"
+    } else if dir.join("SQUASH_MSG").try_exists()? {
+        "SQUASH_MSG"
     } else if dir.join("rebase-merge").try_exists()? {
         "REBASE_HEAD"
     } else {
         "LUXOGIT_STASH"
     };
     let path = dir.join(operation);
-    let incoming = fs::read_to_string(&path)?.trim_end().to_owned();
+    let incoming = if operation == "SQUASH_MSG" {
+        crate::transplant::pending(repo)?.ok_or_else(invalid)?.id
+    } else {
+        fs::read_to_string(&path)?.trim_end().to_owned()
+    };
     if !oid(&incoming) {
         return Err(invalid());
     }
@@ -74,6 +82,17 @@ fn operation(repo: &Repository, dir: &Path) -> Result<Option<&'static str>> {
         }
     } else if dir.join("rebase-merge").try_exists()? && repo.replay_state()?.is_some() {
         return Ok(Some("Rebase"));
+    } else if (dir.join("CHERRY_PICK_HEAD").try_exists()? || dir.join("SQUASH_MSG").try_exists()?)
+        && let Some(pending) = crate::transplant::pending(repo)?
+    {
+        let title = if pending.op == crate::Transplant::Squash {
+            "Squash merge"
+        } else {
+            "Cherry-pick"
+        };
+        if active_operations(&repo.root)? == [format!("{title} in progress")] {
+            return Ok(Some(title));
+        }
     } else if dir.join("LUXOGIT_STASH").try_exists()?
         && active_operations(&repo.root)?.is_empty()
         && !run(git(&repo.root).args(["ls-files", "-u", "-z"]))?.is_empty()
@@ -314,7 +333,7 @@ impl Repository {
         let root = &self.root;
         let dir = git_path(root, &["--absolute-git-dir"])?;
         let operation = operation(self,&dir)?.ok_or_else(|| Error::other(
-                "Resolve this operation externally. The editor supports two-head merges, linear replays and stash conflicts."
+                "Resolve this operation externally. The editor only supports recognized Git operations."
             ))?;
         let (identity, tip) = identity(self, &dir)?;
         let index = stages(root, path)?;
@@ -363,6 +382,8 @@ impl Repository {
             },
             incoming_name: if operation == "Rebase" {
                 format!("Commit being replayed · {}", &tip[..8])
+            } else if operation == "Cherry-pick" {
+                format!("Cherry-pick {}", &tip[..8])
             } else if operation == "Stash" {
                 format!("Stash {}", &tip[..8])
             } else {

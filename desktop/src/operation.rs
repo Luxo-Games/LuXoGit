@@ -7,7 +7,8 @@ use crate::{
 };
 use eframe::egui::Context;
 use luxogit_core::{
-    Checkout, MergeStep, RebaseAction, ReplayState, Repository, Revision, WorkingChanges,
+    Checkout, MergeStep, RebaseAction, ReplayState, Repository, Revision, Transplant,
+    WorkingChanges,
 };
 use std::{
     io::{self, Error},
@@ -15,6 +16,8 @@ use std::{
 };
 
 pub enum Request {
+    CreateBranch { name: String, at: Revision },
+    Transplant(Pair, Transplant, bool),
     Rebase(Pair, RebaseAction),
     Resume(Box<ReplayState>, RebaseAction, Arc<WorkingChanges>),
     Sync(crate::sync::Command),
@@ -57,6 +60,12 @@ fn message(error: Error) -> String {
 impl Request {
     fn label(&self) -> String {
         match self {
+            Self::CreateBranch { name, .. } => format!("Creating {name}…"),
+            Self::Transplant(pair, _, true) => format!("Switching to {}…", name(&pair.target)),
+            Self::Transplant(_, Transplant::Squash, false) => "Preparing squash merge…".into(),
+            Self::Transplant(_, Transplant::CherryPick(_), false) => {
+                "Cherry-picking commit…".into()
+            }
             Self::Rebase(pair, RebaseAction::Checkout) => {
                 format!("Switching to {}…", name(&pair.source))
             }
@@ -83,6 +92,10 @@ impl Request {
 
     fn perform(mut self, repo: &Repository) -> io::Result<Completed> {
         let result = match &mut self {
+            Self::CreateBranch { name, at } => repo.create_branch(name, at),
+            Self::Transplant(pair, op, checkout) => {
+                repo.transplant(&pair.source, &pair.target, *op, *checkout)
+            }
             Self::Rebase(pair, action) => repo.start_rebase(&pair.source, &pair.target, *action),
             Self::Resume(state, action, status) => {
                 if repo
@@ -156,6 +169,37 @@ impl Completed {
         let mut review = None;
         let mut select_head = false;
         match self.request {
+            Request::CreateBranch { name, .. } => match self.result {
+                Ok(()) => {
+                    fresh.branches.receipt = Some(format!("Created {name} · Checkout unchanged"))
+                }
+                Err(e) => fresh.warning = Some(message(e)),
+            },
+            Request::Transplant(pair, op, checkout) => {
+                let mode = if op == Transplant::Squash {
+                    Mode::Squash
+                } else {
+                    Mode::CherryPick
+                };
+                if let Err(e) = self.result {
+                    fresh.warning = Some(message(e));
+                } else if checkout {
+                    select_head = true;
+                    review = Some(ReviewView::new(ctx, repo, pair, mode));
+                } else if repo.head.as_deref() == Some(pair.target.id()) {
+                    fresh.restore(ctx, tab);
+                    fresh.changes.open = true;
+                    *tab = self.session;
+                    return;
+                } else {
+                    select_head = true;
+                    fresh.branches.receipt = Some(format!(
+                        "Cherry-picked {} onto {}",
+                        &pair.source.id()[..8],
+                        name(&pair.target)
+                    ));
+                }
+            }
             Request::Rebase(pair, RebaseAction::Checkout) => match self.result {
                 Ok(()) => {
                     select_head = true;

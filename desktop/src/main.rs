@@ -11,6 +11,7 @@ mod columns;
 mod dates;
 #[cfg(windows)]
 mod direct3d;
+mod find;
 #[cfg(feature = "g4")]
 mod g4;
 mod history;
@@ -188,7 +189,7 @@ impl App {
         let session = &mut self.tabs[self.active];
         let mut pick = false;
         let mut refresh = false;
-        let compact = ui.available_width() < 1160.0;
+        let compact = ui.available_width() < 1240.0 || session.repo.branch.is_none();
         ui.horizontal(|ui| {
             ui.set_height(48.0);
             ui.add_space(8.0);
@@ -212,7 +213,8 @@ impl App {
                     ui.set_max_width(if detached {
                         224.0
                     } else {
-                        (ui.available_width() - 735.0).clamp(70.0, 330.0)
+                        (ui.available_width() - if compact { 580.0 } else { 1100.0 })
+                            .clamp(64.0, 245.0)
                     });
                     ui.add_enabled(
                         head.is_some(),
@@ -276,14 +278,59 @@ impl App {
                 pick = primary(ui, "Open repository…")
                     .on_hover_text("Ctrl+O")
                     .clicked();
-                refresh = ui
-                    .button("Refresh")
-                    .on_hover_text("Reload from disk   F5")
-                    .clicked();
+                ui.menu_button("More", |ui| {
+                    ui.set_min_width(186.0);
+                    let at = session
+                        .selected
+                        .and_then(|i| session.entries.get(i))
+                        .map(|e| &e.commit.id)
+                        .or(session.repo.head.as_ref());
+                    let create = ui.add_enabled(at.is_some(), Button::new("New branch…"));
+                    if create.clicked()
+                        && let Some(id) = at
+                    {
+                        session.branches.create_here(ui.ctx(), id, create.id);
+                        ui.close();
+                    }
+                    for (title, mode) in [
+                        ("Merge…", branches::Mode::Merge),
+                        ("Rebase…", branches::Mode::Rebase),
+                        ("Compare…", branches::Mode::Compare),
+                        ("Squash merge…", branches::Mode::Squash),
+                    ] {
+                        if ui
+                            .add_enabled(session.repo.refs.len() > 1, Button::new(title))
+                            .clicked()
+                        {
+                            session
+                                .branches
+                                .choose_action(ui.ctx(), &session.repo, mode);
+                            ui.close();
+                        }
+                    }
+                    ui.separator();
+                    if ui.button("Repository account…").clicked() {
+                        session.sync.request_account();
+                        ui.close();
+                    }
+                    if ui.button("Refresh   F5").clicked() {
+                        refresh = true;
+                        ui.close();
+                    }
+                });
                 ui.menu_button("Layout", |ui| {
                     workspace::menu(ui, session);
                     self.settings.layout_menu(ui);
                 });
+                find::button(ui, session);
+                if !compact
+                    && ui
+                        .selectable_label(session.changes.open, "Changes")
+                        .clicked()
+                {
+                    session.branches.review = None;
+                    session.changes.open = !session.changes.open;
+                }
             });
         });
         if compact {
@@ -292,6 +339,13 @@ impl App {
                 session.sync.toolbar(ui, &session.repo);
                 ui.separator();
                 session.stash.toolbar(ui, &session.repo);
+                if ui
+                    .selectable_label(session.changes.open, "Changes")
+                    .clicked()
+                {
+                    session.branches.review = None;
+                    session.changes.open = !session.changes.open;
+                }
             });
         }
         if refresh {
@@ -309,6 +363,7 @@ impl App {
         }
         if self.tabs.get(self.active).is_some_and(|s| {
             s.viewer.is_some()
+                || s.find.busy()
                 || s.branches.busy()
                 || s.stash.busy()
                 || s.sync.busy()
@@ -322,6 +377,10 @@ impl App {
         let Some(session) = self.tabs.get_mut(self.active) else {
             return;
         };
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+            session.find.open();
+            return;
+        }
         if ctx.input(|i| i.key_pressed(Key::F5)) {
             let path = session.repo.root.clone();
             self.open(ctx, path);
@@ -688,6 +747,9 @@ impl Client for App {
             && let Some(cmd) = session.stash.dialogs(ctx, &session.repo)
         {
             session.branches.request = Some(operation::Request::Stash(cmd));
+        }
+        if !working && !editing {
+            find::dialogs(ctx, session);
         }
         if session.sync.take_account_request() {
             self.manage_accounts(true);

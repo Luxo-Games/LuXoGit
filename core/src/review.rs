@@ -238,8 +238,17 @@ pub(crate) fn filter_overrides(root: &Path) -> Result<Vec<String>> {
 }
 
 pub(crate) fn forecast(root: &Path, target: &str, source: &str) -> Result<Forecast> {
+    forecast_patch(root, target, source, None).map(|(_, status)| status)
+}
+
+pub(crate) fn forecast_patch(
+    root: &Path,
+    target: &str,
+    source: &str,
+    base: Option<&str>,
+) -> Result<(String, Forecast)> {
     let preview = TreePreview::new(root)?;
-    let (tree, forecast) = preview.merge(target, source, None)?;
+    let (tree, forecast) = preview.merge(target, source, base)?;
     // The merge tree includes rename and file/directory collision paths
     // which do not necessarily exist on the incoming branch.
     let mut command = git(root);
@@ -247,7 +256,7 @@ pub(crate) fn forecast(root: &Path, target: &str, source: &str) -> Result<Foreca
         .env("GIT_OBJECT_DIRECTORY", preview.temp.path())
         .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &preview.objects);
     crate::forward::check_ignored(root, target, &tree, &mut command)?;
-    Ok(forecast)
+    Ok((tree, forecast))
 }
 
 /// Keep intermediate trees available for successive replay steps. The
@@ -330,6 +339,7 @@ pub(crate) fn active_operations(root: &Path) -> Result<Vec<String>> {
         ("rebase-merge", "Rebase"),
         ("rebase-apply", "Rebase or apply"),
         ("MERGE_HEAD", "Merge"),
+        ("SQUASH_MSG", "Squash merge"),
         ("CHERRY_PICK_HEAD", "Cherry-pick"),
         ("REVERT_HEAD", "Revert"),
         ("BISECT_LOG", "Bisect"),

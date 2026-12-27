@@ -30,6 +30,8 @@ pub struct WorkingChanges {
     pub operations: Vec<String>,
     pub merge_parents: Vec<String>,
     pub merge_message: String,
+    pub transplant: Option<crate::Transplant>,
+    pub transplant_source: Option<String>,
     unstaged_merge_file: bool,
     root: PathBuf,
     head: Option<String>,
@@ -70,7 +72,10 @@ fn stale() -> Error {
 
 impl WorkingChanges {
     pub fn commit_blocker(&self) -> Option<String> {
-        if !self.operations.is_empty() && self.operations != ["Merge in progress"] {
+        if !self.operations.is_empty()
+            && self.operations != ["Merge in progress"]
+            && self.transplant.is_none()
+        {
             return Some(format!(
                 "{}. Continue the operation in Git.",
                 self.operations.join(", ")
@@ -182,6 +187,13 @@ impl Repository {
         self.check_head()?;
         let root = &self.root;
         let operations = active_operations(root)?;
+        let pending = if operations == ["Squash merge in progress"]
+            || operations == ["Cherry-pick in progress"]
+        {
+            crate::transplant::pending(self)?
+        } else {
+            None
+        };
         let mut merge_parents = vec![];
         let mut merge_message = String::new();
         if operations.iter().any(|op| op == "Merge in progress") {
@@ -215,7 +227,16 @@ impl Repository {
             "--ignore-submodules=none",
         ]))?;
         let files = parse_status(root, &status)?;
-        let mut unstaged_merge_file = false;
+        let mut unstaged_merge_file = pending.as_ref().is_some_and(|item| {
+            files.iter().any(|f| {
+                f.unstaged.is_some_and(|code| {
+                    code != '?' || item.paths.contains(&f.path) || f.staged.is_some()
+                })
+            })
+        });
+        if let Some(item) = &pending {
+            merge_message = item.message.clone();
+        }
         if !merge_parents.is_empty() {
             // An unstaged addition from the incoming tree becomes an
             // untracked file. Don't require staging unrelated scratch files.
@@ -250,6 +271,8 @@ impl Repository {
         Ok(WorkingChanges {
             files,
             unstaged_merge_file,
+            transplant: pending.as_ref().map(|p| p.op),
+            transplant_source: pending.map(|p| p.id),
             operations,
             merge_parents,
             merge_message,
@@ -375,6 +398,29 @@ impl Repository {
         )
     }
 
+    /// Stage or unstage the entire reviewed group in a single index
+    /// transaction. An obstruction on any path leaves every entry intact.
+    pub fn stage_group(&self, changes: &WorkingChanges, side: ChangeSide) -> Result<()> {
+        self.check_head()?;
+        let index = Index::new(&self.root, self.changes_guard(&[])?)?;
+        self.check_changes(changes)?;
+        let mut count = 0;
+        for file in &changes.files {
+            if match side {
+                ChangeSide::Staged => file.staged.is_some(),
+                ChangeSide::Unstaged => file.unstaged.is_some(),
+            } {
+                self.update_file(&index, changes, file, side, None)?;
+                count += 1;
+            }
+        }
+        if count == 0 {
+            return Err(Error::other("No changes in this group."));
+        }
+        self.check_changes(changes)?;
+        index.install()
+    }
+
     fn stage(
         &self,
         changes: &WorkingChanges,
@@ -387,6 +433,21 @@ impl Repository {
         let index = Index::new(root, self.changes_guard(&[])?)?;
         self.check_changes(changes)?;
         let file = changes.file(path, side)?;
+        self.update_file(&index, changes, file, side, partial)?;
+        self.check_changes(changes)?;
+        index.install()
+    }
+
+    fn update_file(
+        &self,
+        index: &Index,
+        changes: &WorkingChanges,
+        file: &WorkingFile,
+        side: ChangeSide,
+        partial: Option<(&WorkingDiff, StageSelection)>,
+    ) -> Result<()> {
+        let path = &file.path;
+        let root = &self.root;
         if file.unmerged && !self.resolution_saved(path)? {
             return Err(Error::other(
                 "Resolve and save this conflict before staging.",
@@ -444,8 +505,7 @@ impl Repository {
                 .args(["update-index", "--add", "--remove", "--"])
                 .arg(path))?;
         }
-        self.check_changes(changes)?;
-        index.install()
+        Ok(())
     }
 
     pub fn commit_staged(
@@ -481,7 +541,7 @@ impl Repository {
         if let Some(reason) = changes.commit_blocker() {
             return Err(Error::other(reason));
         }
-        if !changes.merge_parents.is_empty() {
+        if !changes.merge_parents.is_empty() || changes.transplant.is_some() {
             for saved in self.saved_resolutions()? {
                 if !self.resolution_saved(&saved)? {
                     return Err(Error::other(format!(
@@ -504,7 +564,25 @@ impl Repository {
                 "--file=-",
             ])
             .stdin(input(message.as_bytes())?))?;
-        lookup(root, &["rev-parse", "--verify", "HEAD^{commit}"])?
-            .ok_or_else(|| Error::other("Commit completed. Refresh to inspect the new tip."))
+        let id = lookup(root, &["rev-parse", "--verify", "HEAD^{commit}"])?
+            .ok_or_else(|| Error::other("Commit completed. Refresh to inspect the new tip."))?;
+        if changes.transplant.is_some()
+            && lookup(
+                root,
+                &[
+                    "show",
+                    "-s",
+                    "--format=%P",
+                    "--no-show-signature",
+                    "--no-notes",
+                    &id,
+                ],
+            )? != self.head
+        {
+            return Err(Error::other(
+                "The commit parent changed. Review the refreshed history.",
+            ));
+        }
+        Ok(id)
     }
 }

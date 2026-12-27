@@ -149,6 +149,9 @@ impl SyncView {
         }
     }
 
+    pub fn request_account(&mut self) {
+        self.picker = true;
+    }
     pub fn take_account_request(&mut self) -> bool {
         std::mem::take(&mut self.picker)
     }

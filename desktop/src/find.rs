@@ -1,0 +1,444 @@
+//! Search and graph scope are per-worktree. Search uses its own pinned log
+//! reader, and dropping the dialog cancels it at the next page boundary.
+use crate::{Job, Session, theme::*};
+use eframe::egui::*;
+use luxogit_core::{Commit, RefKind, Repository};
+use std::{
+    sync::{Arc, mpsc},
+    time::{Duration, Instant},
+};
+
+struct Hit {
+    id: String,
+    title: String,
+    detail: String,
+}
+
+impl Hit {
+    fn commit(commit: &Commit) -> Self {
+        Self {
+            title: format!("{}   {}", &commit.id[..8], commit.subject),
+            detail: format!("{}\n{}\n{}", commit.subject, commit.author, commit.id),
+            id: commit.id.clone(),
+        }
+    }
+}
+
+struct Search {
+    pages: mpsc::Receiver<Vec<Hit>>,
+    done: Job<()>,
+}
+
+impl Search {
+    fn start(ctx: &Context, repo: Arc<Repository>, scope: Option<String>, query: String) -> Self {
+        let (sender, pages) = mpsc::channel();
+        let wake = ctx.clone();
+        let done = Job::spawn(ctx, move || {
+            repo.search_history(scope.as_deref(), &query, |page| {
+                let update = !page.is_empty();
+                let sent = sender.send(page.iter().map(Hit::commit).collect()).is_ok();
+                if update && sent {
+                    wake.request_repaint();
+                }
+                sent
+            })
+        });
+        Self { pages, done }
+    }
+}
+
+#[derive(Default)]
+struct Dialog {
+    branches: bool,
+    query: String,
+    focus: bool,
+    cursor: usize,
+    accept: bool,
+    next: Option<Instant>,
+    search: Option<Search>,
+    hits: Vec<Hit>,
+    error: Option<String>,
+}
+
+impl Dialog {
+    fn update(&mut self, ctx: &Context, session: &Session) {
+        if self.branches {
+            let query = self.query.trim().to_lowercase();
+            if "all branches".contains(&query) {
+                self.hits.push(Hit {
+                    id: String::new(),
+                    title: "All branches".into(),
+                    detail: "Show all tips, tags and HEAD".into(),
+                });
+            }
+            self.hits.extend(
+                session
+                    .repo
+                    .refs
+                    .iter()
+                    .filter(|r| {
+                        r.kind == RefKind::Local && r.short().to_lowercase().contains(&query)
+                    })
+                    .map(|r| Hit {
+                        id: r.name.clone(),
+                        title: r.short().into(),
+                        detail: format!("{}\n{}", r.name, r.tip),
+                    }),
+            );
+            let active = session.find.scope.as_deref().unwrap_or_default();
+            if let Some(selected) = self.hits.iter_mut().find(|row| row.id == active) {
+                selected.title.insert_str(0, "✓  ");
+            }
+        } else if !self.query.trim().is_empty() {
+            self.search = Some(Search::start(
+                ctx,
+                session.repo.clone(),
+                session.find.scope.clone(),
+                self.query.clone(),
+            ));
+        }
+    }
+
+    fn poll(&mut self, ctx: &Context, session: &Session) {
+        if let Some(deadline) = self.next {
+            let wait = deadline.saturating_duration_since(Instant::now());
+            if !self.accept && !wait.is_zero() {
+                ctx.request_repaint_after(wait);
+                return;
+            }
+            self.next = None;
+            self.update(ctx, session);
+        }
+        if let Some(job) = &self.search {
+            let result = job.done.poll();
+            for hits in job.pages.try_iter() {
+                self.hits.extend(hits);
+            }
+            if let Some(result) = result {
+                self.error = result.err().map(|e| e.to_string());
+                self.search = None;
+            }
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui, session: &mut Session) -> Option<String> {
+        let ctx = ui.ctx().clone();
+        ui.heading(if self.branches {
+            "History"
+        } else {
+            "Find in history"
+        });
+        if !self.branches {
+            ui.label(RichText::new(session.find.title()).color(TEAL));
+        }
+        let enter = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
+        let input = ui.add(
+            TextEdit::singleline(&mut self.query)
+                .hint_text(if self.branches {
+                    "Filter local branches"
+                } else {
+                    "Subject, branch, author or ID"
+                })
+                .desired_width(f32::INFINITY),
+        );
+        let fresh = input.changed() || self.focus;
+        if fresh {
+            input.request_focus();
+            self.focus = false;
+            self.cursor = 0;
+            self.search = None;
+            self.accept = false;
+            self.hits.clear();
+            self.error = None;
+            self.next = Some(
+                Instant::now()
+                    + if self.branches {
+                        Duration::ZERO
+                    } else {
+                        Duration::from_millis(150)
+                    },
+            );
+        }
+        self.accept |= enter;
+        self.poll(&ctx, session);
+        let initial = !self.branches && self.query.trim().is_empty();
+        let len = if initial {
+            session.entries.len()
+        } else {
+            self.hits.len()
+        };
+        let waiting = !initial && (self.search.is_some() || self.next.is_some());
+        if let Some(error) = &self.error {
+            ui.colored_label(AMBER, error);
+        } else if waiting {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(format!("Searching…  {len} matches"));
+            });
+        } else if len == 0 {
+            ui.label(if self.branches {
+                "No matching local branches"
+            } else {
+                "No matching commits"
+            });
+            self.accept = false;
+        } else if !initial && !self.branches {
+            ui.label(format!("{len} matches"));
+        }
+        let moved = ui.input_mut(|i| {
+            if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
+                1
+            } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
+                -1
+            } else {
+                0
+            }
+        });
+        self.cursor = self
+            .cursor
+            .saturating_add_signed(moved)
+            .min(len.saturating_sub(1));
+        let mut pick = None;
+        let mut more = false;
+        let mut area = ScrollArea::vertical()
+            .id_salt("find results")
+            .max_height((ctx.content_rect().height() - 230.0).clamp(60.0, 352.0))
+            .auto_shrink([false, true]);
+        if fresh {
+            area = area.vertical_scroll_offset(0.0);
+        }
+        area.show_rows(ui, 28.0, len, |ui, range| {
+            more = initial && range.end + 20 >= len;
+            if moved != 0 && !range.contains(&self.cursor) {
+                let idx = self.cursor as f32 - range.start as f32;
+                let top = ui.cursor().min + vec2(0.0, idx * (28.0 + ui.spacing().item_spacing.y));
+                ui.scroll_to_rect(
+                    Rect::from_min_size(top, vec2(1.0, 28.0)),
+                    Some(Align::Center),
+                );
+            }
+            for i in range {
+                let loaded;
+                let hit = if initial {
+                    loaded = Hit::commit(&session.entries[i].commit);
+                    &loaded
+                } else {
+                    &self.hits[i]
+                };
+                let response = ui
+                    .add_sized(
+                        [ui.available_width(), 28.0],
+                        Button::new(&hit.title)
+                            .selected(i == self.cursor)
+                            .truncate()
+                            .frame(false),
+                    )
+                    .on_hover_text(&hit.detail);
+                if response.clicked() {
+                    pick = Some(hit.id.clone());
+                }
+                if moved != 0 && i == self.cursor {
+                    response.scroll_to_me(None);
+                }
+            }
+        });
+        if more {
+            session.load_more(&ctx);
+        }
+        if self.accept && len > 0 {
+            pick = Some(if initial {
+                session.entries[self.cursor].commit.id.clone()
+            } else {
+                self.hits[self.cursor].id.clone()
+            });
+        }
+        pick
+    }
+}
+
+#[derive(Default)]
+pub struct Find {
+    pub scope: Option<String>,
+    dialog: Option<Dialog>,
+}
+
+impl Find {
+    pub fn busy(&self) -> bool {
+        self.dialog.is_some()
+    }
+
+    pub fn open(&mut self) {
+        self.dialog = Some(Dialog {
+            focus: true,
+            ..Default::default()
+        });
+    }
+
+    pub fn close(&mut self) {
+        self.dialog = None;
+    }
+
+    fn title(&self) -> &str {
+        self.scope
+            .as_deref()
+            .and_then(|b| b.strip_prefix("refs/heads/"))
+            .unwrap_or("All branches")
+    }
+
+    pub fn scope_button(&mut self, ui: &Ui, rect: Rect) -> bool {
+        let response = ui.interact(rect, ui.id().with("graph_heading"), Sense::click());
+        response.widget_info(|| {
+            WidgetInfo::labeled(
+                WidgetType::Button,
+                response.enabled(),
+                format!("History · {}", self.title()),
+            )
+        });
+        let p = ui.painter();
+        if response.hovered() || response.has_focus() {
+            p.rect_filled(rect.shrink(2.0), 3, LINE);
+        }
+        let color = if self.scope.is_some() { TEAL } else { MUTED };
+        text(
+            p,
+            rect.left() + 12.0,
+            rect.center().y,
+            rect.width() - 34.0,
+            self.title(),
+            FontId::proportional(14.0),
+            color,
+        );
+        p.text(
+            rect.right_center() - vec2(8.0, 0.0),
+            Align2::RIGHT_CENTER,
+            "▾",
+            FontId::proportional(13.0),
+            color,
+        );
+        if response.clicked() {
+            self.dialog = Some(Dialog {
+                branches: true,
+                focus: true,
+                ..Default::default()
+            });
+        }
+        response
+            .on_hover_text(format!("{} · Choose history scope", self.title()))
+            .secondary_clicked()
+    }
+}
+
+pub fn button(ui: &mut Ui, session: &mut Session) {
+    if ui
+        .button("Find")
+        .on_hover_text("Find in history   Ctrl+F")
+        .clicked()
+    {
+        session.find.open();
+    }
+}
+
+pub fn dialogs(ctx: &Context, session: &mut Session) {
+    let Some(mut dialog) = session.find.dialog.take() else {
+        return;
+    };
+    let response = Modal::new(Id::new(("find history", &session.repo.root))).show(ctx, |ui| {
+        ui.set_width((ctx.content_rect().width() - 60.0).clamp(210.0, 530.0));
+        let selection = dialog.show(ui, session);
+        ui.separator();
+        (selection, ui.button("Done").clicked())
+    });
+    let close = response.should_close() || response.inner.1;
+    if close {
+        return;
+    }
+    if let Some(id) = response.inner.0 {
+        session.branches.review = None;
+        if dialog.branches {
+            session.choose_scope(ctx, (!id.is_empty()).then_some(id));
+        } else {
+            session.seek(ctx, id, true);
+        }
+    } else {
+        session.find.dialog = Some(dialog);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn wait(tab: &mut Session, ctx: &Context) {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while tab.loading() || tab.seeking() {
+            assert!(Instant::now() < deadline);
+            tab.poll(ctx);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(tab.warning.is_none(), "{:?}", tab.warning);
+    }
+
+    #[test]
+    fn scope_navigates_without_checkout_and_restores_across_refresh() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let ctx = Context::default();
+        let mut tab = Session::open(dir.path().into()).unwrap();
+        let head = tab.repo.head.clone().unwrap();
+        tab.choose_scope(&ctx, Some("refs/heads/side".into()));
+        wait(&mut tab, &ctx);
+        assert_eq!(tab.find.title(), "side");
+        assert_eq!(tab.entries.len(), 2);
+        assert_eq!(tab.entries[0].commit.subject, "Revision 3");
+        assert_eq!(tab.selected, Some(0));
+        assert_eq!(tab.repo.head.as_ref(), Some(&head));
+        let mut refreshed = Session::open(dir.path().into()).unwrap();
+        refreshed.restore(&ctx, &mut tab);
+        wait(&mut refreshed, &ctx);
+        assert_eq!(refreshed.find.title(), "side");
+        assert_eq!(refreshed.entries.len(), 2);
+        refreshed.seek(&ctx, head.clone(), false);
+        wait(&mut refreshed, &ctx);
+        assert_eq!(refreshed.find.title(), "All branches");
+        assert_eq!(
+            refreshed.entries[refreshed.selected.unwrap()].commit.id,
+            head
+        );
+        assert_eq!(Repository::open(dir.path()).unwrap().head.unwrap(), head);
+    }
+
+    #[test]
+    fn background_match_can_jump_to_an_unloaded_row() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let ctx = Context::default();
+        let mut tab = Session::open(dir.path().into()).unwrap();
+        let mut dialog = Dialog {
+            query: tab
+                .repo
+                .history()
+                .unwrap()
+                .next_page(300)
+                .unwrap()
+                .last()
+                .unwrap()
+                .id
+                .clone(),
+            ..Default::default()
+        };
+        dialog.update(&ctx, &tab);
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while dialog.search.is_some() {
+            assert!(Instant::now() < deadline);
+            dialog.poll(&ctx, &tab);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(dialog.hits.len(), 1);
+        assert_eq!(tab.entries.len(), 256);
+        tab.seek(&ctx, dialog.hits[0].id.clone(), true);
+        wait(&mut tab, &ctx);
+        let selected = tab.selected.unwrap();
+        assert!(selected >= 256);
+        assert_eq!(tab.entries[selected].commit.subject, "Revision 1");
+        assert!(tab.showing_details());
+    }
+}

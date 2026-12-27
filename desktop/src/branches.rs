@@ -37,6 +37,8 @@ pub enum Mode {
     Merge,
     Compare,
     Rebase,
+    Squash,
+    CherryPick,
 }
 
 #[derive(Clone)]
@@ -52,6 +54,8 @@ impl Pair {
 
     pub fn supports(&self, mode: Mode) -> bool {
         match mode {
+            Mode::CherryPick => matches!(self.source, Revision::Commit(_)) && self.target.local(),
+            Mode::Squash => self.source.local() && self.target.local(),
             Mode::Compare => true,
             Mode::Merge => matches!(self.source, Revision::Named(_)) && self.target.local(),
             Mode::Rebase => self.source.local() && self.target.local(),
@@ -62,6 +66,8 @@ impl Pair {
         let a = name(&self.source);
         let b = name(&self.target);
         match mode {
+            Mode::Squash => format!("Squash merge {a} into {b}"),
+            Mode::CherryPick => format!("Cherry-pick {} onto {b}", &self.source.id()[..8]),
             Mode::Merge => format!("Merge {a} into {b}"),
             Mode::Compare => format!("Compare {b} → {a}"),
             Mode::Rebase => format!("Rebase {a} onto {b}"),
@@ -78,7 +84,7 @@ impl Pair {
 }
 
 struct Drag {
-    source: Ref,
+    source: Revision,
     style: Pill,
     origin: Id,
     from: Option<Rect>,
@@ -126,7 +132,7 @@ impl Branches {
             return false;
         }
         let previous = self.click.take();
-        if branch.kind == RefKind::Remote || checked || !hit.clicked_by(PointerButton::Primary) {
+        if checked || !hit.clicked_by(PointerButton::Primary) {
             return true;
         }
         let Some(pos) = hit.interact_pointer_pos() else {
@@ -147,7 +153,9 @@ impl Branches {
             && first.branch.name == branch.name
             && first.branch.tip == branch.tip
         {
-            if first.branch.kind == RefKind::Tag {
+            if first.branch.kind == RefKind::Remote {
+                self.commit = Some(commit::Menu::remote(first.branch, hit.id));
+            } else if first.branch.kind == RefKind::Tag {
                 self.commit = Some(commit::Menu::tag(first.branch, hit.id));
             } else {
                 self.request = Some(Request::Checkout(Checkout::Branch(first.branch)));
@@ -223,6 +231,13 @@ impl Branches {
         self.open(ctx, repo, pair, origin, None);
     }
 
+    pub fn choose_action(&mut self, ctx: &Context, repo: &Arc<Repository>, mode: Mode) {
+        self.picker(ctx, repo, None, None);
+        if let Some(menu) = &mut self.menu {
+            menu.focus_action = Some(mode);
+        }
+    }
+
     fn open(
         &mut self,
         ctx: &Context,
@@ -233,7 +248,9 @@ impl Branches {
     ) {
         self.menu = Some(Menu {
             checked: pair.validate(ctx, repo),
-            focus_action: Some(if pair.supports(Mode::Merge) {
+            focus_action: Some(if pair.supports(Mode::CherryPick) {
+                Mode::CherryPick
+            } else if pair.supports(Mode::Merge) {
                 Mode::Merge
             } else {
                 Mode::Compare
@@ -259,7 +276,7 @@ impl Branches {
         if response.drag_started_by(PointerButton::Primary) {
             self.click = None;
             self.drag = Some(Drag {
-                source: r.clone(),
+                source: Revision::Named(r.clone()),
                 style,
                 origin: response.id,
                 from: None,
@@ -278,7 +295,7 @@ impl Branches {
             if response.id == drag.origin && rect.is_positive() {
                 drag.from = Some(rect);
                 visuals::highlight(ui.painter(), response.rect, BLUE, false);
-            } else if response.contains_pointer() && r.name != drag.source.name {
+            } else if response.contains_pointer() && !is_ref(&drag.source) {
                 drag.target = Some((Revision::Named(r.clone()), rect));
                 visuals::highlight(ui.painter(), response.rect, TEAL, true);
             }
@@ -304,6 +321,28 @@ impl Branches {
     }
 
     pub fn row_target(&mut self, ui: &Ui, response: &Response, id: &str) {
+        if response.drag_started_by(PointerButton::Primary) && self.drag.is_none() {
+            self.click = None;
+            self.drag = Some(Drag {
+                source: Revision::Commit(id.into()),
+                style: Pill {
+                    kind: None,
+                    dual: false,
+                    checked: false,
+                    color: BLUE,
+                },
+                origin: response.id,
+                from: None,
+                target: None,
+            });
+        }
+        if let Some(drag) = &mut self.drag
+            && drag.origin == response.id
+        {
+            drag.from = Some(response.rect.intersect(ui.clip_rect()));
+            visuals::highlight(ui.painter(), response.rect, BLUE, false);
+            return;
+        }
         if let Some(drag) = &mut self.drag
             && response.contains_pointer()
         {
@@ -338,10 +377,10 @@ impl Branches {
                 && let Some((target, rect)) = target
             {
                 let pair = Pair {
-                    source: Revision::Named(drag.source),
+                    source: drag.source,
                     target,
                 };
-                if pair.supports(Mode::Merge) {
+                if pair.supports(Mode::Merge) || pair.supports(Mode::CherryPick) {
                     self.open(ctx, repo, pair, Some(drag.origin), Some(rect));
                 } else {
                     self.review = Some(ReviewView::new(ctx, repo, pair, Mode::Compare));
@@ -359,7 +398,10 @@ impl Branches {
             visuals::drag_badge(
                 ctx,
                 pos,
-                drag.source.short(),
+                match &drag.source {
+                    Revision::Named(r) => r.short(),
+                    Revision::Commit(id) => &id[..8],
+                },
                 drag.style,
                 from,
                 target.as_ref(),
@@ -385,7 +427,7 @@ impl Branches {
             .backdrop_color(Color32::from_black_alpha(54))
             .frame(visuals::menu_frame());
         if let Some(rect) = menu.at {
-            let pos = visuals::place(ctx.content_rect(), rect, vec2(432.0, 322.0));
+            let pos = visuals::place(ctx.content_rect(), rect, vec2(432.0, 370.0));
             modal = modal.area(
                 Area::new(id)
                     .kind(UiKind::Modal)
@@ -505,8 +547,18 @@ impl Menu {
         if same(&self.pair.source, &self.pair.target) {
             ui.colored_label(MUTED, "Choose two different refs to preview changes.");
         } else {
-            for mode in [Mode::Merge, Mode::Compare, Mode::Rebase] {
+            let modes: &[Mode] = if matches!(self.pair.source, Revision::Commit(_)) {
+                &[Mode::CherryPick, Mode::Compare]
+            } else if self.pair.source.local() {
+                &[Mode::Merge, Mode::Compare, Mode::Squash, Mode::Rebase]
+            } else {
+                &[Mode::Merge, Mode::Compare]
+            };
+            for &mode in modes {
                 let label = match mode {
+                    Mode::Compare if matches!(self.pair.source, Revision::Commit(_)) => {
+                        "Compare commits".to_owned()
+                    }
                     Mode::Compare => "Compare branches".to_owned(),
                     _ => format!("{}…", self.pair.title(mode)),
                 };
@@ -559,26 +611,6 @@ impl Menu {
         }
         ui.horizontal(|ui| {
             ui.add_space(2.0);
-            {
-                let (rect, _) = ui.allocate_exact_size(vec2(12.0, 20.0), Sense::hover());
-                let c = rect.center();
-                let p = ui.painter();
-                let stroke = Stroke::new(1.2_f32, MUTED);
-                p.circle_stroke(c - vec2(0.0, 2.0), 3.0, stroke);
-                p.rect(
-                    Rect::from_center_size(c + vec2(0.0, 3.0), vec2(10.0, 7.0)),
-                    1,
-                    TOOLBAR,
-                    stroke,
-                    StrokeKind::Inside,
-                );
-                ui.add_enabled(
-                    false,
-                    Button::new(RichText::new("Squash merge").size(13.0)).frame(false),
-                )
-                .on_disabled_hover_text("Unavailable in this build.");
-                ui.add_space(6.0);
-            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui
                     .add(Button::new(RichText::new("Cancel").size(13.0).color(MUTED)).frame(false))

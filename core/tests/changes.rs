@@ -42,6 +42,27 @@ fn start(p: &Path, content: &str) -> Repository {
     Repository::open(p).unwrap()
 }
 
+#[test]
+fn staging_groups_preserves_work_and_refuses_a_late_addition() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "a\n");
+    fs::write(p.join("toolbar"), "b\n").unwrap();
+    let previous = repo.working_changes().unwrap();
+    fs::write(p.join("new file"), "added\n").unwrap();
+    assert!(repo.stage_group(&previous, Unstaged).is_err());
+    assert_eq!(git(p, &["show", ":toolbar"]), "a");
+    let status = repo.working_changes().unwrap();
+    repo.stage_group(&status, Unstaged).unwrap();
+    assert_eq!(git(p, &["show", ":toolbar"]), "b");
+    assert_eq!(git(p, &["show", ":new file"]), "added");
+    repo.stage_group(&repo.working_changes().unwrap(), Staged)
+        .unwrap();
+    assert_eq!(git(p, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(fs::read_to_string(p.join("new file")).unwrap(), "added\n");
+    assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "b\n");
+}
+
 fn diff(repo: &Repository, side: ChangeSide) -> WorkingDiff {
     repo.working_diff(&repo.working_changes().unwrap(), Path::new("toolbar"), side)
         .unwrap()

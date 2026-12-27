@@ -189,11 +189,26 @@ impl Repository {
     /// Pin the tips observed at open time, including an otherwise unreachable
     /// detached HEAD. A single walk keeps page order stable across ref changes.
     pub fn history(&self) -> Result<History> {
+        self.history_for(None)
+    }
+
+    /// The scope is a full local branch name from this snapshot. Pin its
+    /// observed commit just like the unfiltered history walk.
+    pub fn history_for(&self, scope: Option<&str>) -> Result<History> {
         let mut tips = Vec::new();
-        let mut seen = HashSet::new();
-        for tip in self.head.iter().chain(self.refs.iter().map(|r| &r.tip)) {
-            if seen.insert(tip) {
-                writeln!(tips, "{tip}")?;
+        if let Some(name) = scope {
+            let branch = self
+                .refs
+                .iter()
+                .find(|r| r.kind == RefKind::Local && r.name == name)
+                .ok_or_else(|| Error::other("Choose a local branch from the current history."))?;
+            writeln!(tips, "{}", branch.tip)?;
+        } else {
+            let mut seen = HashSet::new();
+            for tip in self.head.iter().chain(self.refs.iter().map(|r| &r.tip)) {
+                if seen.insert(tip) {
+                    writeln!(tips, "{tip}")?;
+                }
             }
         }
         if tips.is_empty() {
@@ -230,6 +245,39 @@ impl Repository {
         };
         stream.child.stdin.take().unwrap().write_all(&tips)?;
         Ok(History(Some(stream)))
+    }
+}
+
+impl Repository {
+    /// Stream matches without materializing another graph. Report empty pages
+    /// too so a dismissed or superseded search stops even on a rare query.
+    pub fn search_history(
+        &self,
+        scope: Option<&str>,
+        text: &str,
+        mut emit: impl FnMut(Vec<Commit>) -> bool,
+    ) -> Result<()> {
+        let query = text.trim().to_lowercase();
+        let tips: HashSet<_> = self
+            .refs
+            .iter()
+            .filter(|r| r.short().to_lowercase().contains(&query))
+            .map(|r| r.tip.as_str())
+            .collect();
+        let mut history = self.history_for(scope)?;
+        loop {
+            let mut page = history.next_page(512)?;
+            let last = page.len() < 512;
+            page.retain(|row| {
+                row.id.contains(&query)
+                    || tips.contains(row.id.as_str())
+                    || row.subject.to_lowercase().contains(&query)
+                    || row.author.to_lowercase().contains(&query)
+            });
+            if !emit(page) || last {
+                return Ok(());
+            }
+        }
     }
 }
 

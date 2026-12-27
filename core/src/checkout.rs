@@ -70,6 +70,79 @@ impl Repository {
         Ok(())
     }
 
+    fn branch_start(&self, at: &Revision) -> Result<(&'static str, String)> {
+        at.verify(&self.root)?;
+        let commit = format!("{}^{{commit}}", at.id());
+        if lookup(
+            &self.root,
+            &["rev-parse", "--verify", "-q", "--end-of-options", &commit],
+        )?
+        .as_deref()
+            != Some(at.id())
+        {
+            return Err(Error::other(
+                "This commit is no longer available. Refresh the history.",
+            ));
+        }
+        // Only a reviewed remote-tracking ref can request upstream setup.
+        // A commit, local branch or tag is a pinned, non-tracking start.
+        if let Revision::Named(remote) = at
+            && remote.kind == RefKind::Remote
+        {
+            if !remote.name.starts_with("refs/remotes/")
+                || !self.refs.iter().any(|r| {
+                    r.kind == RefKind::Remote && r.name == remote.name && r.tip == remote.tip
+                })
+            {
+                return Err(Error::other(
+                    "Choose a remote branch from the current snapshot.",
+                ));
+            }
+            return Ok(("--track=direct", remote.name.clone()));
+        }
+        Ok(("--no-track", commit))
+    }
+
+    fn verify_created(&self, name: &str, at: &Revision) -> Result<()> {
+        let local = format!("refs/heads/{name}");
+        let upstream = match at {
+            Revision::Named(r) if r.kind == RefKind::Remote => &r.name,
+            _ => "",
+        };
+        let observed = run(git(&self.root).args([
+            "for-each-ref",
+            "--format=%(objectname)%00%(upstream)",
+            "--",
+            &local,
+        ]))?;
+        if observed != format!("{}\0{upstream}\n", at.id()).as_bytes() {
+            return Err(Error::other(format!(
+                "Git created {name}, but the tip or upstream differs from the preview. Check the refreshed branch."
+            )));
+        }
+        Ok(())
+    }
+
+    /// Create a branch without switching HEAD, refreshing the index, or
+    /// checking out files. Git refuses collisions, including late arrivals.
+    pub fn create_branch(&self, name: &str, at: &Revision) -> Result<()> {
+        self.check_new_branch(name)?;
+        self.check_head()?;
+        let head = self
+            .head
+            .as_deref()
+            .ok_or_else(|| Error::other("Create a first commit before branching."))?;
+        let guard = WriteGuard::new(&self.root, head, head, &[])?;
+        let (track, start) = self.branch_start(at)?;
+        self.check_head()?;
+        at.verify(&self.root)?;
+        run(guard
+            .command(&self.root)
+            .args(["branch", track, "--", name, &start]))?;
+        self.verify_created(name, at)?;
+        self.check_head()
+    }
+
     pub fn checkout(&self, request: &Checkout) -> Result<()> {
         self.checkout_checked(request, None)
     }
@@ -106,21 +179,8 @@ impl Repository {
             .head
             .as_ref()
             .ok_or_else(|| Error::other("No current commit to switch from."))?;
-        target.verify(root)?;
-        // A syntactically valid object ID could name a tree, a missing
-        // object, or an abbreviation in a repository with longer IDs.
+        let (track, start) = self.branch_start(&target)?;
         let commit = format!("{}^{{commit}}", target.id());
-        if lookup(
-            root,
-            &["rev-parse", "--verify", "-q", "--end-of-options", &commit],
-        )?
-        .as_deref()
-            != Some(target.id())
-        {
-            return Err(Error::other(
-                "This commit is no longer available. Refresh the history.",
-            ));
-        }
         if head == target.id() && self.branch == expected {
             return Ok(());
         }
@@ -170,11 +230,12 @@ impl Repository {
         match request {
             Checkout::Branch(branch) => command.args(["--", branch.short()]),
             Checkout::Detached(_) => command.args(["--detach", "--", &commit]),
-            Checkout::Create { name, .. } => {
-                command.args(["--no-track", "--create", name, "--", &commit])
-            }
+            Checkout::Create { name, .. } => command.args([track, "--create", name, "--", &start]),
         };
         run(&mut command)?;
+        if let Checkout::Create { name, at } = request {
+            self.verify_created(name, at)?;
+        }
         if lookup(root, &["symbolic-ref", "-q", "HEAD"])? != expected
             || lookup(root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])?.as_deref()
                 != Some(target.id())

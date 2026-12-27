@@ -1,0 +1,94 @@
+use super::{BranchUi, git};
+use crate::Session;
+use eframe::egui::Event;
+
+#[test]
+fn remote_double_click_can_create_then_offer_an_existing_tracking_branch() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    for args in [
+        &["remote", "add", "origin", "."][..],
+        &["update-ref", "refs/remotes/origin/shared", "feature/share"],
+    ] {
+        assert!(git(&root).args(args).status().unwrap().success());
+    }
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    let from = ui.app.tabs[0].repo.head.clone();
+    let open = |ui: &mut BranchUi| {
+        ui.wait("origin/shared");
+        let p = ui
+            .labels
+            .iter()
+            .find(|(t, p)| t == "origin/shared" && p.x < 210.0)
+            .unwrap()
+            .1;
+        ui.click_at(p);
+        ui.click_at(p);
+        ui.wait("Track origin/shared");
+    };
+    open(&mut ui);
+    assert!(ui.app.operation.is_none());
+    ui.click("Checkout after creation");
+    ui.click("Create branch");
+    ui.wait_for_operation();
+    let repo = &ui.app.tabs[0].repo;
+    assert_eq!(repo.branch.as_deref(), Some("refs/heads/main"));
+    assert_eq!(repo.head, from);
+    let branch = repo.refs.iter().find(|r| r.short() == "shared").unwrap();
+    assert_eq!(
+        branch.upstream.as_deref(),
+        Some("refs/remotes/origin/shared")
+    );
+    open(&mut ui);
+    ui.click("Checkout shared");
+    ui.wait_for_operation();
+    ui.wait("On shared");
+    assert_eq!(
+        ui.app.tabs[0].repo.head.as_deref(),
+        Some(ui.commit_id("Share").as_str())
+    );
+}
+
+#[test]
+fn new_branch_without_checkout_starts_at_the_clicked_commit() {
+    let mut ui = BranchUi::new();
+    let share = ui.commit_id("Share");
+    let before = ui.app.tabs[0].repo.head.clone();
+    let pos = ui.wait("Share");
+    ui.context(pos);
+    ui.click("New branch here…");
+    ui.wait("Local branch name");
+    ui.frame(vec![Event::Text("backup/share".into())]);
+    ui.click("Checkout after creation");
+    ui.click("Create branch");
+    ui.wait_for_operation();
+    let repo = &ui.app.tabs[0].repo;
+    assert_eq!(repo.branch.as_deref(), Some("refs/heads/main"));
+    assert_eq!(repo.head, before);
+    assert!(
+        repo.refs
+            .iter()
+            .any(|r| r.short() == "backup/share" && r.tip == share)
+    );
+}
+
+#[test]
+fn commit_cherry_pick_opens_a_review_on_the_current_branch_without_writing() {
+    let mut ui = BranchUi::new();
+    let share = ui.commit_id("Share");
+    let main = ui.commit_id("Print");
+    let position = ui.wait("Share");
+    ui.context(position);
+    ui.click("Cherry-pick…");
+    ui.wait(&format!("Source   {}", &share[..8]));
+    ui.wait(&format!("Target   main   {}", &main[..8]));
+    ui.wait("1 predicted conflict");
+    assert!(ui.app.operation.is_none());
+    assert_eq!(ui.app.tabs[0].repo.head.as_deref(), Some(main.as_str()));
+    assert_eq!(
+        std::fs::read_to_string(ui._dir.path().join("toolbar.toml"))
+            .unwrap()
+            .trim(),
+        "Print"
+    );
+}
