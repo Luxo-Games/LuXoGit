@@ -15,6 +15,25 @@ pub const AMBER: Color32 = Color32::from_rgb(244, 191, 107);
 pub const CORAL: Color32 = Color32::from_rgb(255, 139, 138);
 
 pub fn setup(ctx: &Context) {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::{
+            Input::KeyboardAndMouse::GetDoubleClickTime,
+            WindowsAndMessaging::{GetSystemMetrics, SM_CXDRAG, SM_CYDRAG},
+        };
+        let scale = ctx.pixels_per_point();
+        // These system queries take no pointers or application-owned handles.
+        let (delay, drag) = unsafe {
+            (
+                GetDoubleClickTime(),
+                GetSystemMetrics(SM_CXDRAG).min(GetSystemMetrics(SM_CYDRAG)),
+            )
+        };
+        ctx.options_mut(|o| {
+            o.input_options.max_double_click_delay = f64::from(delay) / 1000.0;
+            o.input_options.max_click_dist = (drag as f32 / scale).max(1.0);
+        });
+    }
     ctx.set_theme(Theme::Dark);
     ctx.style_mut(|s| {
         s.visuals.panel_fill = CANVAS;
@@ -82,8 +101,8 @@ pub fn checkmark(p: &Painter, center: Pos2) {
     ));
 }
 
-/// Keep the planned toolbar positions visible while the adapter is read-only.
-pub fn read_only_actions(ui: &mut Ui) {
+/// Reserve toolbar positions for operations that aren't implemented yet.
+pub fn unavailable_actions(ui: &mut Ui) {
     let compact = ui.available_width() < 630.0;
     for (name, up, tray) in [
         ("Pull", false, false),
@@ -125,7 +144,7 @@ pub fn read_only_actions(ui: &mut Ui) {
                 stroke,
             ));
         }
-        response.on_disabled_hover_text(format!("{name} is unavailable in this read-only build."));
+        response.on_disabled_hover_text(format!("{name} is unavailable in this build."));
     }
 }
 

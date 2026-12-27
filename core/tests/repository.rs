@@ -509,3 +509,157 @@ fn checking_status_skips_repository_filters() {
         "{plan:?}"
     );
 }
+
+fn switch(repo: &Repository, name: &str) -> std::io::Result<()> {
+    let Revision::Named(branch) = named(repo, name) else {
+        unreachable!()
+    };
+    repo.checkout_local(&branch)
+}
+
+#[test]
+fn checkout_attaches_by_name_even_when_tips_match_and_keeps_unrelated_edits() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "notes", "old", "Start");
+    let base = commit(p, "file", "base", "Base");
+    git(p, &["branch", "feature/share"]);
+    git(p, &["branch", "other"]);
+    git(p, &["tag", "v1"]);
+    git(p, &["update-ref", "refs/remotes/origin/main", "main"]);
+    commit(p, "file", "main", "Main");
+    fs::write(p.join("notes"), "unfinished").unwrap();
+    let repo = Repository::open(p).unwrap();
+    assert!(switch(&repo, "v1").is_err());
+    assert!(switch(&repo, "origin/main").is_err());
+    switch(&repo, "feature/share").unwrap();
+    assert_eq!(git(p, &["branch", "--show-current"]), "feature/share");
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), base);
+    assert_eq!(fs::read_to_string(p.join("file")).unwrap(), "base");
+    assert_eq!(fs::read_to_string(p.join("notes")).unwrap(), "unfinished");
+    assert!(
+        switch(&repo, "other")
+            .unwrap_err()
+            .to_string()
+            .contains("HEAD changed")
+    );
+    switch(&Repository::open(p).unwrap(), "other").unwrap();
+    assert_eq!(git(p, &["branch", "--show-current"]), "other");
+}
+
+#[test]
+fn checkout_refuses_overwrites_including_ignored_files_and_unfinished_operations() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "file", "base", "Base");
+    git(p, &["branch", "side"]);
+    git(p, &["switch", "side"]);
+    commit(p, "generated", "tracked", "Add generated");
+    commit(p, "file", "side", "Edit");
+    git(p, &["switch", "main"]);
+    let repo = Repository::open(p).unwrap();
+    fs::write(p.join(".git/MERGE_HEAD"), git(p, &["rev-parse", "side"])).unwrap();
+    assert!(
+        switch(&repo, "side")
+            .unwrap_err()
+            .to_string()
+            .contains("Merge in progress")
+    );
+    fs::remove_file(p.join(".git/MERGE_HEAD")).unwrap();
+    fs::write(p.join("generated"), "local").unwrap();
+    assert!(switch(&repo, "side").is_err());
+    fs::write(p.join(".git/info/exclude"), "/generated\n").unwrap();
+    assert!(switch(&repo, "side").is_err());
+    assert_eq!(fs::read_to_string(p.join("generated")).unwrap(), "local");
+    fs::remove_file(p.join("generated")).unwrap();
+    fs::write(p.join("file"), "my edit").unwrap();
+    assert!(switch(&repo, "side").is_err());
+    git(p, &["add", "file"]);
+    assert!(switch(&repo, "side").is_err());
+    assert_eq!(git(p, &["show", ":file"]), "my edit");
+    assert_eq!(fs::read_to_string(p.join("file")).unwrap(), "my edit");
+    assert_eq!(git(p, &["branch", "--show-current"]), "main");
+    assert!(git(p, &["stash", "list"]).is_empty());
+}
+
+#[test]
+fn checkout_rejects_moved_targets_and_respects_linked_worktree_ownership() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "file", "base", "Start");
+    git(p, &["branch", "side"]);
+    commit(p, "file", "two", "Next");
+    let repo = Repository::open(p).unwrap();
+    git(p, &["branch", "-f", "side", "main"]);
+    assert!(
+        switch(&repo, "side")
+            .unwrap_err()
+            .to_string()
+            .contains("moved")
+    );
+    git(p, &["worktree", "add", "linked copy", "side"]);
+    let err = switch(&Repository::open(p).unwrap(), "side").unwrap_err();
+    assert!(err.to_string().contains("linked copy"), "{err}");
+    assert_eq!(git(p, &["branch", "--show-current"]), "main");
+}
+
+#[test]
+fn checkout_protects_a_detached_commit_until_it_has_a_ref() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "file", "base", "Start");
+    git(p, &["switch", "--detach", "main"]);
+    let detached = commit(p, "file", "save this", "Unattached");
+    let repo = Repository::open(p).unwrap();
+    assert!(
+        switch(&repo, "main")
+            .unwrap_err()
+            .to_string()
+            .contains("detached")
+    );
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), detached);
+    assert_eq!(fs::read_to_string(p.join("file")).unwrap(), "save this");
+    git(p, &["branch", "keep"]);
+    switch(&Repository::open(p).unwrap(), "main").unwrap();
+    assert_eq!(git(p, &["branch", "--show-current"]), "main");
+    assert_eq!(git(p, &["rev-parse", "keep"]), detached);
+}
+
+#[test]
+fn checkout_does_not_run_repository_hooks_or_smudge_commands() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "file", "base", "Start");
+    git(p, &["switch", "-c", "side"]);
+    commit(p, ".gitattributes", "file filter=example\n", "Attributes");
+    commit(p, "file", "other", "Other");
+    git(p, &["switch", "main"]);
+    git(p, &["config", "core.hooksPath", "custom-hooks"]);
+    fs::create_dir(p.join("custom-hooks")).unwrap();
+    let hook = p.join("custom-hooks/post-checkout");
+    fs::write(&hook, "#!/bin/sh\necho called > hook-ran\n").unwrap();
+    let repo = Repository::open(p).unwrap();
+    assert!(
+        switch(&repo, "side")
+            .unwrap_err()
+            .to_string()
+            .contains("hook")
+    );
+    fs::remove_file(hook).unwrap();
+    git(
+        p,
+        &[
+            "config",
+            "filter.example.smudge",
+            "echo called > filter-ran && cat",
+        ],
+    );
+    assert!(
+        switch(&repo, "side")
+            .unwrap_err()
+            .to_string()
+            .contains("filter")
+    );
+    assert!(!p.join("filter-ran").exists() && !p.join("hook-ran").exists());
+    assert_eq!(git(p, &["branch", "--show-current"]), "main");
+}

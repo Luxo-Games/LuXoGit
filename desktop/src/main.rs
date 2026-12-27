@@ -4,6 +4,7 @@
 )]
 
 mod branches;
+mod checkout;
 mod columns;
 mod dates;
 #[cfg(windows)]
@@ -80,6 +81,7 @@ fn main() -> DesktopResult {
             tabs: vec![],
             active: 0,
             opening,
+            checkout: None,
             error,
             settings,
         };
@@ -110,6 +112,7 @@ struct App {
     tabs: Vec<Session>,
     active: usize,
     opening: Option<Job<Session>>,
+    checkout: Option<checkout::Switch>,
     error: Option<String>,
     settings: Settings,
 }
@@ -130,6 +133,7 @@ impl App {
     }
 
     fn poll(&mut self, ctx: &Context) {
+        self.finish_checkout(ctx);
         if let Some(result) = self.opening.as_ref().and_then(Job::poll) {
             self.opening = None;
             match result {
@@ -299,14 +303,16 @@ impl App {
             }
             let actions = ui
                 .add_enabled(session.repo.refs.len() > 1, Button::new("Branches"))
-                .on_hover_text("Compare branches or preview a merge or rebase   Shift+F10")
+                .on_hover_text(
+                    "Check out or compare branches, or preview a merge or rebase   Shift+F10",
+                )
                 .on_disabled_hover_text("Open a repository with at least two refs.");
             if actions.clicked() {
                 session
                     .branches
                     .picker(ui.ctx(), &session.repo, None, Some(actions.id));
             }
-            read_only_actions(ui);
+            unavailable_actions(ui);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(8.0);
                 pick = primary(ui, "Open repository…")
@@ -434,29 +440,74 @@ impl App {
 impl Client for App {
     fn update(&mut self, ctx: &Context, _previous_cpu_seconds: f32) {
         self.poll(ctx);
-        self.shortcuts(ctx);
-        if let Some(path) = ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
-        {
-            self.open(ctx, path);
+        let switching = self.checkout.is_some();
+        if !switching {
+            if let Some(session) = self.tabs.get_mut(self.active)
+                && let Some(id) = session.branches.single_click(ctx)
+            {
+                session.seek(ctx, id, true);
+            }
+            self.shortcuts(ctx);
+            if let Some(path) =
+                ctx.input(|i| i.raw.dropped_files.first().and_then(|f| f.path.clone()))
+            {
+                self.open(ctx, path);
+            }
         }
         if !self.tabs.is_empty() {
             TopBottomPanel::top("tabs")
                 .frame(Frame::NONE.fill(Color32::from_rgb(19, 22, 28)))
-                .show(ctx, |ui| self.tab_bar(ui));
+                .show(ctx, |ui| {
+                    ui.add_enabled_ui(!switching, |ui| self.tab_bar(ui));
+                });
         }
         if !self.tabs.is_empty() {
             TopBottomPanel::top("toolbar")
                 .frame(Frame::NONE.fill(TOOLBAR))
-                .show(ctx, |ui| self.toolbar(ui));
+                .show(ctx, |ui| {
+                    ui.add_enabled_ui(!switching, |ui| self.toolbar(ui));
+                });
         }
         if let Some(error) = &self.error {
             let mut dismiss = false;
-            TopBottomPanel::top("error").show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    dismiss = ui.button("Dismiss").clicked();
-                    ui.colored_label(AMBER, error);
+            TopBottomPanel::top("error")
+                .frame(
+                    Frame::NONE
+                        .fill(TOOLBAR)
+                        .inner_margin(Margin::symmetric(14, 9)),
+                )
+                .show(ctx, |ui| {
+                    ui.horizontal_top(|ui| {
+                        let (icon, _) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::hover());
+                        let p = ui.painter();
+                        p.circle_stroke(icon.center(), 8.0, (1.5, AMBER));
+                        p.text(
+                            icon.center(),
+                            Align2::CENTER_CENTER,
+                            "!",
+                            FontId::monospace(14.0),
+                            AMBER,
+                        );
+                        let width = (ui.available_width() - 96.0).max(100.0);
+                        ui.vertical(|ui| {
+                            ui.set_width(width);
+                            let (title, body) = error.split_once('\n').unwrap_or((error, ""));
+                            ui.add(
+                                Label::new(RichText::new(title).color(AMBER).size(16.0)).truncate(),
+                            )
+                            .on_hover_text(title);
+                            if !body.is_empty() {
+                                ScrollArea::vertical()
+                                    .max_height(90.0)
+                                    .min_scrolled_height(90.0)
+                                    .show(ui, |ui| {
+                                        ui.add(Label::new(RichText::new(body).size(14.0)).wrap());
+                                    });
+                            }
+                        });
+                        dismiss = ui.button("Dismiss").clicked();
+                    });
                 });
-            });
             if dismiss {
                 self.error = None;
             }
@@ -517,7 +568,20 @@ impl Client for App {
                         session.cancel_jump();
                     }
                     ui.separator();
-                    ui.colored_label(TEAL, "Read only");
+                    let branch = if let Some(switch) = &self.checkout {
+                        ui.spinner();
+                        format!("Switching to {}…", switch.name)
+                    } else {
+                        session.repo.branch.as_deref().map_or_else(
+                            || "Detached HEAD".to_owned(),
+                            |branch| format!("On {}", branch.trim_start_matches("refs/heads/")),
+                        )
+                    };
+                    ui.scope(|ui| {
+                        ui.set_max_width(ui.available_width().min(300.0));
+                        ui.add(Label::new(RichText::new(&branch).color(TEAL)).truncate())
+                            .on_hover_text(branch);
+                    });
                     ui.separator();
                     ui.add(
                         Label::new(
@@ -529,7 +593,12 @@ impl Client for App {
             });
         CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
-            .show(ctx, |ui| workspace::show(ui, session, &mut self.settings));
+            .show(ctx, |ui| {
+                if switching {
+                    ui.disable();
+                }
+                workspace::show(ui, session, &mut self.settings);
+            });
         session.branches.overlay(ctx, &session.repo);
         let workspaces = &mut self.settings.view.workspaces;
         let prefs = &session.workspace.prefs;
@@ -543,6 +612,9 @@ impl Client for App {
         self.settings.dialogs(ctx, session);
         if let Some(error) = self.settings.persist(ctx) {
             self.error = Some(error);
+        }
+        if let Some(branch) = session.branches.checkout.take() {
+            self.begin_checkout(ctx, branch);
         }
     }
 }

@@ -1,6 +1,6 @@
 # LuXoGit
 
-LuXoGit is a read-only desktop viewer for local Git checkouts. Follow branches through a commit graph, compare their changes and preview a merge or rebase. See the [delivery plan](LuXoGit%20Design/Product/Delivery%20plan.md) for the next steps.
+LuXoGit is a desktop client for local Git checkouts. Follow branches through a commit graph, switch local branches, compare changes and preview a merge or rebase. See the [delivery plan](LuXoGit%20Design/Product/Delivery%20plan.md) for the next steps.
 
 ## Run on Windows
 
@@ -18,7 +18,14 @@ On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the
 - Choose a parent to compare a merge against it. Select a changed file to see the patch. Switch between **Tree** and **List** without losing the comparison.
 - Use **F5** to refresh after changing the checkout elsewhere.
 
-LuXoGit reads local branches, remote-tracking refs, tags and HEAD without fetching. Checkout, staging, executing merges and other write operations are unavailable. Patch previews have a 512 KiB limit. Use trusted local checkouts for this prototype.
+LuXoGit reads local branches, remote-tracking refs, tags and HEAD without fetching. Switching local branches is the only supported repository write. Patch previews have a 512 KiB limit. Use trusted local checkouts for this prototype.
+
+## Switch local branches
+
+- **Double-click a local branch label** in the graph or sidebar to switch the working tree to that branch. You can also focus the label, press **Shift+F10** and choose **Checkout** followed by the branch name. After Git confirms the switch, the toolbar, sidebar, graph and status bar show the checked-out branch.
+- A single click inspects the tip. Starting a drag cancels a pending double-click. Drops only offer previews. Tags, remote-tracking refs and ordinary commit rows never switch branches.
+- LuXoGit uses `git switch` without forcing, creating a branch, stashing or updating submodules. Git can carry unrelated edits across a switch. Overlapping changes, ignored files that would be overwritten, active operations, moved tips and branches held by other worktrees can block checkout.
+- Before leaving an unreferenced detached commit, give it a branch in Git. For checkouts that need a content filter or checkout-related hook, review the configuration and switch with Git outside LuXoGit. Press **F5** to refresh afterward.
 
 ## Compare branches and preview a merge
 
@@ -26,7 +33,7 @@ LuXoGit reads local branches, remote-tracking refs, tags and HEAD without fetchi
 - Dragging `feature/share` onto `main` makes `feature/share` the source and `main` the target. **Compare branches** shows the patch from the target tip to the source tip. **Swap sides** reverses the comparison. **Commits** lists the commits unique to each side. Select one to inspect it in history.
 - Choose **Merge feature/share into main…** to see how `main` would change. **Incoming files** compares the common ancestor with `feature/share`. **Target changes** compares it with `main`. These views require a single verified merge base. Select a file in either view to read its patch.
 - The preview distinguishes an up-to-date branch, a fast-forward, a two-parent merge and histories without a verified common ancestor. **Conflicts** lists paths Git predicts would conflict. A missing forecast is reported separately. Local edits and in-progress operations appear as warnings. **Recheck** reruns the review. If a tip moved, use **F5** and choose the pair again.
-- Drop on a commit row outside a label, a tag or a remote-tracking ref for comparison only. Squash merge is unavailable. No gesture switches branches or starts a merge.
+- Drop on a commit row outside a label, a tag or a remote-tracking ref for comparison only. Squash merge is unavailable. Dropping a branch never checks it out or starts a merge.
 
 Conflict prediction uses Git’s `merge-tree --write-tree` with a temporary object directory. Unsupported Git versions and custom merge drivers can prevent a forecast. The [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) demonstrates why a tip diff and the incoming files can differ.
 

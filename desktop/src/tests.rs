@@ -229,6 +229,7 @@ impl BranchUi {
             tabs: vec![Session::open(dir.path().into()).unwrap()],
             active: 0,
             opening: None,
+            checkout: None,
             error: None,
             settings,
         };
@@ -574,4 +575,157 @@ fn keyboard_rebase_rechecks_moved_tips_in_a_narrow_window() {
     assert!(!ui.labels.iter().any(|(t, _)| t == "Proposed replay"));
     ui.key(Key::Escape, Modifiers::NONE);
     assert!(ui.app.tabs[0].branches.review.is_none());
+}
+
+impl BranchUi {
+    fn click_at(&mut self, pos: Pos2) {
+        self.pointer(pos, true);
+        self.pointer(pos, false);
+    }
+
+    fn wait_for_checkout(&mut self) {
+        assert!(self.app.checkout.is_some(), "No checkout started");
+        let start = Instant::now();
+        while self.app.checkout.is_some() {
+            assert!(start.elapsed() < Duration::from_secs(12));
+            self.frame(vec![]);
+            std::thread::sleep(Duration::from_millis(12));
+        }
+        self.frame(vec![]);
+    }
+
+    fn sidebar_label(&self, name: &str) -> Pos2 {
+        self.labels
+            .iter()
+            .find(|(t, p)| t == name && p.x < 200.0 && p.y > 100.0 && p.y < 300.0)
+            .unwrap()
+            .1
+    }
+}
+
+#[test]
+fn graph_and_sidebar_double_click_switch_once_and_update_the_worktree() {
+    let mut ui = BranchUi::new();
+    let source = ui.pill("feature/share");
+    ui.click_at(source);
+    ui.frame(vec![]);
+    assert_eq!(source, ui.pill("feature/share"));
+    assert!(!ui.app.tabs[0].showing_details());
+    ui.click_at(source);
+    ui.wait_for_checkout();
+    assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
+    ui.wait("On feature/share");
+    let file = ui._dir.path().join("toolbar.toml");
+    assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "Share");
+    assert_eq!(
+        ui.app.tabs[0].repo.branch.as_deref(),
+        Some("refs/heads/feature/share")
+    );
+    let target = ui.sidebar_label("main");
+    ui.click_at(target);
+    ui.click_at(target);
+    ui.wait_for_checkout();
+    assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
+    ui.wait("On main");
+    assert_eq!(std::fs::read_to_string(file).unwrap().trim(), "Print");
+    let log = git(ui._dir.path())
+        .args(["reflog", "--format=%gs", "HEAD"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8_lossy(&log.stdout);
+    // Initial setup switched into each of the branches once.
+    assert_eq!(
+        log.matches("moving from main to feature/share").count(),
+        2,
+        "{log}"
+    );
+    assert_eq!(
+        log.matches("moving from feature/share to main").count(),
+        2,
+        "{log}"
+    );
+}
+
+#[test]
+fn a_single_click_inspects_and_a_drag_or_different_click_cancels_checkout() {
+    let mut ui = BranchUi::new();
+    let (a, b) = (ui.pill("feature/share"), ui.pill("main"));
+    ui.click_at(a);
+    ui.drag(a, b);
+    ui.wait("Rebase feature/share onto main…");
+    assert!(!ui.labels.iter().any(|(s, _)| s.starts_with("Checkout ")));
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.frame(vec![]);
+    ui.click_at(a);
+    ui.click_at(b);
+    assert!(ui.app.checkout.is_none());
+    assert_eq!(
+        ui.app.tabs[0].repo.branch.as_deref(),
+        Some("refs/heads/main")
+    );
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    let source = ui.pill("feature/share");
+    ui.click_at(source);
+    ui.wait("toolbar.toml");
+    assert!(ui.app.tabs[0].showing_details());
+    assert!(ui.app.checkout.is_none());
+    assert_eq!(
+        ui.app.tabs[0].repo.branch.as_deref(),
+        Some("refs/heads/main")
+    );
+}
+
+#[test]
+fn checkout_refusal_leaves_edits_and_refreshes_the_original_tab() {
+    let mut ui = BranchUi::new();
+    let file = ui._dir.path().join("toolbar.toml");
+    std::fs::write(&file, "keep this edit").unwrap();
+    ui.size = vec2(760.0, 480.0);
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    let source = ui.pill("feature/share");
+    ui.click_at(source);
+    ui.frame(vec![]);
+    assert_eq!(source, ui.pill("feature/share"));
+    ui.click_at(source);
+    ui.wait_for_checkout();
+    let err = ui.app.error.as_deref().unwrap();
+    assert!(
+        err.contains("feature/share") && err.contains("toolbar.toml"),
+        "{err}"
+    );
+    let title = ui.wait("Could not check out feature/share");
+    let reason = ui
+        .labels
+        .iter()
+        .find(|(t, _)| t.contains("toolbar.toml"))
+        .unwrap();
+    assert!(reason.1.y > title.y && reason.1.y < ui.sidebar_label("main").y);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), "keep this edit");
+    assert_eq!(
+        ui.app.tabs[0].repo.branch.as_deref(),
+        Some("refs/heads/main")
+    );
+    assert!(ui.app.tabs[0].branches.review.is_none());
+}
+
+#[test]
+fn keyboard_checkout_switches_the_focused_branch() {
+    let mut ui = BranchUi::new();
+    let tab = &ui.app.tabs[0];
+    let row = (0..tab.entries.len())
+        .find(|&i| tab.entries[i].commit.subject == "Share")
+        .unwrap();
+    let id = tab.row_id(row).with("refs/heads/feature/share");
+    ui.ctx.memory_mut(|m| m.request_focus(id));
+    ui.key(Key::F10, Modifiers::SHIFT);
+    ui.wait("Checkout feature/share");
+    for _ in 0..3 {
+        ui.key(Key::ArrowDown, Modifiers::NONE);
+    }
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait_for_checkout();
+    ui.wait("On feature/share");
 }

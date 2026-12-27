@@ -70,6 +70,8 @@ fn reference(ui: &mut Ui, rect: Rect, r: &Ref, checked: bool, paired: bool) -> R
     }
     if checked {
         tooltip.push_str("\nChecked out");
+    } else if r.kind == RefKind::Local {
+        tooltip.push_str("\nDouble-click to check out · Shift+F10 for actions");
     }
     response
         .on_hover_cursor(CursorIcon::Grab)
@@ -154,7 +156,7 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
                         session
                             .branches
                             .reference(ui, &session.repo, r, &response, style);
-                        if response.clicked() {
+                        if session.branches.inspect_click(&response, r, current) {
                             jump = Some(r.tip.clone());
                         }
                     }
@@ -417,14 +419,14 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                                 .interact(pill, response.id.with(&r.name), Sense::click_and_drag())
                                 .on_hover_cursor(CursorIcon::Grab)
                                 .on_hover_text(format!(
-                                    "{}\nDrag to compare or preview a merge or rebase · Shift+F10",
-                                    r.name
+                                    "{}{}\nDrag to compare or preview a merge or rebase · Shift+F10",
+                                    r.name, if r.kind == RefKind::Local && !style.checked { "\nDouble-click to check out" } else { "" }
                                 ));
                             session
                                 .branches
                                 .reference(ui, &session.repo, r, &hit, style);
                             on_label = hit.contains_pointer();
-                            if hit.clicked() {
+                            if session.branches.inspect_click(&hit, r, style.checked) {
                                 selected = Some(index);
                             }
                         }
@@ -467,6 +469,9 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                         };
                         if response.has_focus()
                             && !response.hovered()
+                            // A keyboard tooltip can cover the next branch
+                            // and take its first press after Esc closes details.
+                            && !ui.ctx().pointer_hover_pos().is_some_and(|pos| ui.clip_rect().contains(pos))
                             && !session.showing_details()
                             && !session.branches.busy()
                         {
@@ -476,6 +481,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                             .on_hover_cursor(CursorIcon::PointingHand)
                             .on_hover_ui(tip)
                             .clicked()
+                            && !on_label
                         {
                             selected = Some(index);
                         }

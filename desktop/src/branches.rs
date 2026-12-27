@@ -82,6 +82,13 @@ struct Drag {
     target: Option<(Revision, Rect)>,
 }
 
+struct LabelClick {
+    id: Id,
+    branch: Ref,
+    pos: Pos2,
+    deadline: f64,
+}
+
 struct Menu {
     pair: Pair,
     origin: Option<Id>,
@@ -90,8 +97,16 @@ struct Menu {
     focus_action: Option<Mode>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Preview(Mode),
+    Checkout,
+}
+
 #[derive(Default)]
 pub struct Branches {
+    click: Option<LabelClick>,
+    pub checkout: Option<Ref>,
     drag: Option<Drag>,
     menu: Option<Menu>,
     restore_focus: Option<Id>,
@@ -99,6 +114,74 @@ pub struct Branches {
 }
 
 impl Branches {
+    /// Delay opening the inspector. On a small layout it can replace the
+    /// entire graph before the second press reaches the original label.
+    pub fn inspect_click(&mut self, hit: &Response, branch: &Ref, checked: bool) -> bool {
+        if !hit.clicked() {
+            return false;
+        }
+        let previous = self.click.take();
+        if branch.kind != RefKind::Local || checked || !hit.clicked_by(PointerButton::Primary) {
+            return true;
+        }
+        let Some(pos) = hit.interact_pointer_pos() else {
+            return true;
+        };
+        let ctx = &hit.ctx;
+        let time = ctx.input(|i| i.time);
+        let (delay, distance) = ctx.options(|o| {
+            (
+                o.input_options.max_double_click_delay,
+                o.input_options.max_click_dist,
+            )
+        });
+        if let Some(first) = previous
+            && first.id == hit.id
+            && time <= first.deadline
+            && first.pos.distance(pos) <= distance
+            && first.branch.name == branch.name
+            && first.branch.tip == branch.tip
+        {
+            self.checkout = Some(first.branch);
+        } else {
+            self.click = Some(LabelClick {
+                id: hit.id,
+                branch: branch.clone(),
+                pos,
+                deadline: time + delay,
+            });
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(delay));
+        }
+        ctx.request_repaint();
+        false
+    }
+
+    pub fn single_click(&mut self, ctx: &Context) -> Option<String> {
+        let click = self.click.as_ref()?;
+        let distance = ctx.options(|o| o.input_options.max_click_dist);
+        let (cancel, down, remaining) = ctx.input(|i| {
+            let cancel = !i.focused
+                || i.raw_scroll_delta != Vec2::ZERO
+                || i.events
+                    .iter()
+                    .any(|e| matches!(e, Event::Key { pressed: true, .. }))
+                || (i.pointer.any_pressed()
+                    && (!i.pointer.primary_pressed()
+                        || i.pointer
+                            .interact_pos()
+                            .is_none_or(|p| click.pos.distance(p) > distance)));
+            (cancel, i.pointer.any_down(), click.deadline - i.time)
+        });
+        if cancel {
+            self.click = None;
+        } else if remaining > 0.0 {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+        } else if !down {
+            return self.click.take().map(|c| c.branch.tip);
+        }
+        None
+    }
+
     pub fn busy(&self) -> bool {
         self.drag.is_some() || self.menu.is_some()
     }
@@ -114,6 +197,7 @@ impl Branches {
         source: Option<&Ref>,
         origin: Option<Id>,
     ) {
+        self.click = None;
         let Some(first) = repo.refs.first() else {
             return;
         };
@@ -164,6 +248,7 @@ impl Branches {
     ) {
         let ctx = ui.ctx();
         if response.drag_started_by(PointerButton::Primary) {
+            self.click = None;
             self.drag = Some(Drag {
                 source: r.clone(),
                 style,
@@ -201,6 +286,8 @@ impl Branches {
                         .rect_filled(response.rect, 4, color.gamma_multiply(0.10));
                 }
             }
+        } else if self.click.as_ref().is_some_and(|c| c.id == response.id) {
+            visuals::highlight(ui.painter(), response.rect, BLUE, false);
         } else if response.has_focus() {
             ui.painter()
                 .rect_stroke(response.rect, 4, (1.5, TEAL), StrokeKind::Inside);
@@ -300,8 +387,17 @@ impl Branches {
             self.restore_focus = menu.origin;
             ctx.request_repaint();
             self.menu = None;
-        } else if let Some(mode) = result.inner {
-            self.review = Some(ReviewView::new(ctx, repo, menu.pair.clone(), mode));
+        } else if let Some(choice) = result.inner {
+            match choice {
+                Choice::Preview(mode) => {
+                    self.review = Some(ReviewView::new(ctx, repo, menu.pair.clone(), mode))
+                }
+                Choice::Checkout => {
+                    if let Revision::Named(branch) = &menu.pair.source {
+                        self.checkout = Some(branch.clone());
+                    }
+                }
+            }
             self.menu = None;
         }
     }
@@ -349,7 +445,7 @@ fn picker(ui: &mut Ui, repo: &Repository, label: &str, rev: &mut Revision, color
 }
 
 impl Menu {
-    fn show(&mut self, ui: &mut Ui, repo: &Arc<Repository>) -> Option<Mode> {
+    fn show(&mut self, ui: &mut Ui, repo: &Arc<Repository>) -> Option<Choice> {
         ui.set_width(410.0);
         ui.set_min_height(296.0);
         ui.spacing_mut().item_spacing.y = 4.0;
@@ -364,7 +460,9 @@ impl Menu {
                 {
                     ui.close();
                 }
-                ui.label(RichText::new("Preview only").color(MUTED).size(13.0));
+                if self.at.is_some() {
+                    ui.label(RichText::new("Preview only").color(MUTED).size(13.0));
+                }
             });
         });
         let changed = ui
@@ -384,10 +482,6 @@ impl Menu {
             self.checked = self.pair.validate(ui.ctx(), repo);
         }
         ui.separator();
-        if same(&self.pair.source, &self.pair.target) {
-            ui.colored_label(AMBER, "Choose two different refs.");
-            return None;
-        }
         if self.checked.show(ui).is_none() {
             if matches!(self.checked, Read::Loading(_)) {
                 ui.colored_label(MUTED, "Checking branch tips…");
@@ -395,19 +489,35 @@ impl Menu {
             return None;
         }
         let mut actions = Vec::new();
-        for mode in [Mode::Merge, Mode::Compare, Mode::Rebase] {
-            let label = match mode {
-                Mode::Compare => "Compare branches".to_owned(),
-                _ => format!("{}…", self.pair.title(mode)),
-            };
-            let enabled = self.pair.supports(mode);
-            let response = visuals::action(ui, &label, mode, enabled);
-            if enabled {
-                actions.push((mode, response));
+        if same(&self.pair.source, &self.pair.target) {
+            ui.colored_label(MUTED, "Choose two different refs to preview changes.");
+        } else {
+            for mode in [Mode::Merge, Mode::Compare, Mode::Rebase] {
+                let label = match mode {
+                    Mode::Compare => "Compare branches".to_owned(),
+                    _ => format!("{}…", self.pair.title(mode)),
+                };
+                let enabled = self.pair.supports(mode);
+                let response = visuals::action(ui, &label, Choice::Preview(mode), enabled);
+                if enabled {
+                    actions.push((Choice::Preview(mode), response));
+                }
             }
         }
-        let mut focus = self.focus_action.take();
-        if !Popup::is_any_open(ui.ctx()) {
+        ui.separator();
+        // A drop is always preview-only. A deliberate label context action
+        // can switch branches even if the repository has just one local ref.
+        if self.at.is_none()
+            && let Revision::Named(branch) = &self.pair.source
+            && branch.kind == RefKind::Local
+            && repo.branch.as_ref() != Some(&branch.name)
+        {
+            let label = format!("Checkout {}", branch.short());
+            let response = visuals::action(ui, &label, Choice::Checkout, true);
+            actions.push((Choice::Checkout, response));
+        }
+        let mut focus = self.focus_action.take().map(Choice::Preview);
+        if !actions.is_empty() && !Popup::is_any_open(ui.ctx()) {
             let step = ui.input_mut(|i| {
                 if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
                     actions.len() - 1
@@ -425,16 +535,15 @@ impl Menu {
             }
         }
         let mut chosen = None;
-        for (mode, response) in actions {
-            if focus == Some(mode) {
+        for (choice, response) in actions {
+            if focus == Some(choice) {
                 response.request_focus();
                 ui.ctx().request_repaint();
             }
             if response.clicked() {
-                chosen = Some(mode);
+                chosen = Some(choice);
             }
         }
-        ui.separator();
         ui.horizontal(|ui| {
             ui.add_space(2.0);
             {
@@ -454,7 +563,7 @@ impl Menu {
                     false,
                     Button::new(RichText::new("Squash merge").size(13.0)).frame(false),
                 )
-                .on_disabled_hover_text("Unavailable in this read-only build.");
+                .on_disabled_hover_text("Unavailable in this build.");
                 ui.add_space(6.0);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

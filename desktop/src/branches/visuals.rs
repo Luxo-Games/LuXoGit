@@ -1,6 +1,6 @@
 //! Decorations for branch gestures. All coordinates come from the actual
 //! hit rectangles, including after scrolling or changing the graph density.
-use super::{Mode, name};
+use super::{Choice, Mode, name};
 use crate::theme::*;
 use eframe::egui::{epaint::CubicBezierShape, *};
 use luxogit_core::Revision;
@@ -241,7 +241,7 @@ pub(super) fn drag_badge(
     );
 }
 
-pub(super) fn action(ui: &mut Ui, title: &str, mode: Mode, enabled: bool) -> Response {
+pub(super) fn action(ui: &mut Ui, title: &str, choice: Choice, enabled: bool) -> Response {
     let (rect, response) = ui.allocate_exact_size(
         vec2(ui.available_width(), 50.0),
         if enabled {
@@ -252,12 +252,11 @@ pub(super) fn action(ui: &mut Ui, title: &str, mode: Mode, enabled: bool) -> Res
     );
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, enabled, title));
     let p = ui.painter();
-    let color = if !enabled {
-        MUTED
-    } else if mode == Mode::Merge {
-        TEAL
-    } else {
-        BLUE
+    let color = match choice {
+        _ if !enabled => MUTED,
+        Choice::Checkout => GREEN,
+        Choice::Preview(Mode::Merge) => TEAL,
+        _ => BLUE,
     };
     if enabled && (response.hovered() || response.has_focus()) {
         p.rect_filled(rect, 6, color.gamma_multiply(0.105));
@@ -271,17 +270,31 @@ pub(super) fn action(ui: &mut Ui, title: &str, mode: Mode, enabled: bool) -> Res
         }
     }
     let icon = rect.left_center() + vec2(22.0, 0.0);
-    if mode == Mode::Compare {
-        arrows(p, icon, true, color);
-    } else {
-        branch_icon(p, icon, color, mode == Mode::Merge);
-    }
-    let caption = match (mode, enabled) {
-        (Mode::Merge, true) => "Preview the history and check for conflicts",
-        (Mode::Merge, false) => "Select a local target to preview a merge",
-        (Mode::Rebase, true) => "Replay the source on the target · Preview only",
-        (Mode::Rebase, false) => "Choose two local branches to preview a rebase",
-        (Mode::Compare, _) => "Inspect commits and file differences",
+    let caption = match choice {
+        Choice::Checkout => {
+            checkmark(p, icon);
+            "Switch this worktree to the selected source branch"
+        }
+        Choice::Preview(Mode::Compare) => {
+            arrows(p, icon, true, color);
+            "Inspect commits and file differences"
+        }
+        Choice::Preview(Mode::Merge) => {
+            branch_icon(p, icon, color, true);
+            if enabled {
+                "Preview the history and check for conflicts"
+            } else {
+                "Select a local target to preview a merge"
+            }
+        }
+        Choice::Preview(Mode::Rebase) => {
+            branch_icon(p, icon, color, false);
+            if enabled {
+                "Replay the source on the target · Preview only"
+            } else {
+                "Choose two local branches to preview a rebase"
+            }
+        }
     };
     for (s, y, font, ink) in [
         (title, -9.0, 15.0, if enabled { TEXT } else { MUTED }),

@@ -31,7 +31,7 @@ impl Revision {
         matches!(self, Self::Named(r) if r.kind == RefKind::Local)
     }
 
-    fn verify(&self, root: &Path) -> Result<()> {
+    pub(crate) fn verify(&self, root: &Path) -> Result<()> {
         if !valid_id(self.id()) {
             return Err(Error::other("Expected a full commit ID."));
         }
@@ -200,14 +200,14 @@ impl Repository {
     }
 }
 
-fn git_path(root: &Path, args: &[&str]) -> Result<PathBuf> {
+pub(crate) fn git_path(root: &Path, args: &[&str]) -> Result<PathBuf> {
     let bytes = run(git(root).arg("rev-parse").args(args))?;
     path(bytes.strip_suffix(b"\n").unwrap_or(&bytes))
 }
 
 // Even a status check can invoke a clean filter on a modified file. Use
 // command-local overrides, leaving required filters free to report failure.
-fn filter_overrides(root: &Path) -> Result<Vec<String>> {
+pub(crate) fn filter_overrides(root: &Path) -> Result<Vec<String>> {
     let mut args = Vec::new();
     if let Some(keys) = lookup(
         root,
@@ -307,15 +307,8 @@ impl<'a> TreePreview<'a> {
     }
 }
 
-fn blockers(root: &Path, dest: &Ref) -> Result<Vec<String>> {
+pub(crate) fn active_operations(root: &Path) -> Result<Vec<String>> {
     let mut reasons = vec![];
-    match lookup(root, &["symbolic-ref", "-q", "HEAD"])? {
-        None => reasons.push("Detached HEAD".into()),
-        Some(name) if name != dest.name => {
-            reasons.push(format!("{} is not checked out", dest.short()))
-        }
-        _ => {}
-    }
     let dir = git_path(root, &["--absolute-git-dir"])?;
     for (marker, operation) in [
         ("rebase-merge", "Rebase"),
@@ -330,6 +323,19 @@ fn blockers(root: &Path, dest: &Ref) -> Result<Vec<String>> {
             reasons.push(format!("{operation} in progress"));
         }
     }
+    Ok(reasons)
+}
+
+fn blockers(root: &Path, dest: &Ref) -> Result<Vec<String>> {
+    let mut reasons = vec![];
+    match lookup(root, &["symbolic-ref", "-q", "HEAD"])? {
+        None => reasons.push("Detached HEAD".into()),
+        Some(name) if name != dest.name => {
+            reasons.push(format!("{} is not checked out", dest.short()))
+        }
+        _ => {}
+    }
+    reasons.extend(active_operations(root)?);
     let status = run(git(root).args(filter_overrides(root)?).args([
         "status",
         "--porcelain=v1",

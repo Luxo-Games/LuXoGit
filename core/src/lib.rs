@@ -1,5 +1,6 @@
-//! Read-only access to local Git history and toolkit-independent graph layout.
+//! Local Git history, checked branch switching and toolkit-independent graph layout.
 
+mod checkout;
 mod git;
 pub mod graph;
 mod inspect;
