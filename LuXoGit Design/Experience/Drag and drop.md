@@ -16,19 +16,19 @@ Drag `feature/share` onto `main`. Keep both names highlighted until the user pic
 
 | Context menu choice | Branch that changes | Review |
 | --- | --- | --- |
-| **Merge feature/share into main…** | `main` | [[Merge preview]] shows the incoming changes and whether Git can fast-forward. |
+| **Merge feature/share into main** | `main` | Run a verified clean merge directly. Shift, the Always preview merges setting, an inactive target or uncertainty opens [[Merge preview]]. |
 | **Rebase feature/share onto main…** | `feature/share` | [[Rebase preview]] lists the commits to replay with `main` as the new base. |
 | **Squash merge feature/share into main…** | `main` after committing | Review the combined staged patch and a single-parent commit. The source branch stays intact. |
 | **Compare branches** | Neither | Show a read-only diff with the option to swap sides. |
 
-Reversing the drag reverses the names throughout the menu. A drop never executes the first item automatically. When the branch that would change is inactive, keep the menu available. Offer **Checkout** with its branch name as a separate step, refresh the plan after switching and require confirmation to start the operation. Cancelling after checkout leaves the user on the new branch.
+Reversing the drag reverses the names throughout the menu. A drop never executes the first item automatically. When the branch that would change is inactive, keep the menu available. Offer **Checkout** with its branch name as a separate step, refresh the plan after switching and require confirmation to start the operation. Cancelling after checkout leaves the user on the new branch and offers **Return to** for the previous one.
 
 ## Picking an action precisely
 
 1. **Pick up.** Drag a local branch label in the graph or sidebar. Show a badge such as `Branch · feature/share`. Movement beyond the drag threshold cancels any pending double-click [[Checkout|checkout]].
 2. **Aim.** A branch label takes precedence over its commit row. Outline valid targets and name both refs. Keep the current branch in the header as a target when the row is offscreen. Near the upper and lower edges, scroll slowly enough to stop on one row.
 3. **Release.** Open the menu beside the pointer, within the window. Pin the full source and target IDs. If a ref moved during the gesture, cancel it and explain why. Validate those IDs again when choosing an action.
-4. **Choose or dismiss.** A choice opens the relevant preview. Escape, a click outside or losing focus dismisses the menu. Restore focus to the dragged branch and leave the repository unchanged.
+4. **Choose or dismiss.** The named merge action can complete a clean merge directly. Other actions open the corresponding review. Escape, a click outside or losing focus dismisses the menu. Restore focus to the dragged branch and leave the repository unchanged.
 
 ## Move files in Changes
 

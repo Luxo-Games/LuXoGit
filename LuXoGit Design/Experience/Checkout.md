@@ -30,7 +30,7 @@ The branch-shaped label on a graph row is the branch target. A Git tag is a sepa
 
 Use the platform double-click interval and drag threshold. Capture the ref under the first click. Defer any pane resize until the gesture resolves so the target cannot move before the second click. Crossing the drag threshold cancels the double-click action. Two clicks on different labels only change selection.
 
-For a clean, available local branch, double-click goes straight to checkout. If switching would overwrite work, or an unfinished operation blocks checkout, explain the reason. Offer **View changes**, **Stash…** when applicable and **Cancel**. If another worktree holds the branch, identify it. Never force checkout or silently stash.
+For a clean, available local branch, double-click goes straight to checkout. If switching would overwrite work, or an unfinished operation blocks checkout, explain the reason. Offer **View changes**, **Stash…** when applicable and **Cancel**. If another worktree holds the branch, show its path and offer **Open in new tab** or **Switch to tab**. Recheck that the folder still holds the requested branch. Opening it ends this checkout attempt. Never force checkout or silently stash.
 
 A detached checkout clears both checkmarks and replaces the branch picker label with **Detached HEAD · afef898**. Keep **Create branch here** visible. Before leaving previously unreferenced commits, offer to name a branch so the user can return.
 

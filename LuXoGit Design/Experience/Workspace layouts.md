@@ -13,7 +13,7 @@ Open a repository to see its branches and history. Select a commit to see what c
 
 Open [LuXoGit.html](../Prototype/LuXoGit.html) in a browser. Folio starts with three sample changes and one staged file. Click [[Commit panel#Working Changes|Working Changes]] in the graph to prepare a commit. This offline mockup simulates Git actions and never reads or changes a repository.
 
-For the merge walkthrough, [start with a clean Folio checkout](../Prototype/LuXoGit.html#history).
+For the merge walkthrough, [start with a clean Folio checkout](../Prototype/LuXoGit.html#history). To follow the full preview sequence on a real repository, enable **Settings → Merges → Always preview merges**. See [[Desktop parity]] for the differences between the walkthrough and the desktop client.
 
 1. Drag **feature/share** onto the **main** label in history or the sidebar. Choose **Merge feature/share into main…**. Dropping on the commit subject instead compares the two snapshots.
 2. Check the two incoming commits and three changed files. Choose **Start merge**. Select the incoming line and choose **Combine items** in the [[Conflict editor]]. **Save result** closes the editor and takes you to Changes.

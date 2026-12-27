@@ -8,6 +8,8 @@ tags:
 
 Drop one branch on another and choose **Merge** from the [[Drag and drop|context menu]], or choose **More → Merge…** on the [[Top toolbar]]. Both paths show which branch moves, what files may change and whether a new commit will be created.
 
+In the desktop client, the named **Merge** action also confirms a verified clean merge into the checked-out target. Hold **Shift** when choosing it to preview once, or enable **Settings → Merges → Always preview merges**. Conflicts, an uncertain forecast, a blocked checkout or another active branch still lead to review. This updates the clean example in the offline walkthrough. See D38 in [[Decision log]].
+
 ![[Merge preview.svg]]
 
 ## Read the direction first
@@ -38,6 +40,8 @@ Multiple best bases require Git’s merge calculation. Hide the single-base file
 - Recheck on confirmation. When anything material changed, replace the action with **Refresh preview** and explain why. Require a new confirmation after refresh.
 
 ## After confirmation
+
+After a successful merge or fast-forward, **Compare changes** shows the actual before and after commits. **Inspect commit** opens the new tip. If you checked out the target just to review the plan, cancelling offers **Return to** with the previous branch name. The usual checkout checks still apply.
 
 **Fast-forward main** performs the approved branch movement immediately. Show the old and new IDs. There is no later commit step.
 

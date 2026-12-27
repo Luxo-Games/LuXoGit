@@ -39,7 +39,7 @@ Try [the clean merge in Folio](../Prototype/LuXoGit.html#clean). Choose **Start 
 **Find** opens search. **Layout** controls the sidebar, inspector, [[Graph columns|graph columns]], [[Workspace layouts#Lane spacing|lane spacing]], [[Workspace layouts#Commit row height|row height]] and [[Workspace layouts#Graph curves|graph curves]]. **More** gives keyboard and pointer access to secondary actions.
 
 - **New branch…** starts at the selected commit, falling back to HEAD. Offer **Checkout after creation** separately.
-- **Merge…** names a source and destination and opens the same [[Merge preview]] as a drop.
+- **Merge…** names a source and destination. The named action follows D38 in [[Decision log]]. Hold Shift to open the [[Merge preview]] for a clean merge.
 - **Rebase…** names the branch to replay and the new base. Show the affected commits in [[Rebase preview]].
 - **Compare…** opens two revisions. **Refresh** rereads the local repository. Fetch contacts the remote.
 

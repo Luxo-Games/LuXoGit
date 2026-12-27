@@ -48,6 +48,8 @@ tags:
 | D35 | Manage multiple accounts per provider in Settings. | Group [[Hosting accounts]] by host. Offer an account picker for each clone and keep separate defaults for different GitLab instances. |
 | D36 | Let users choose the clone location. | Show the complete [[Workspace layouts#Clone location]] before cloning. Distinguish same-named checkouts by path. |
 | D37 | Choose a hosting account per repository and show it before pushing. | Put the [[Hosting accounts#Repository account]] beside Push and in Commit & Push. Recheck the selection if the account becomes unavailable. |
+| D38 | 2026-12-27 · Run a verified clean merge from the named Merge action. | The product owner clarified D27. Skip the mandatory preview for a clean fast-forward or ordinary two-parent merge into the checked-out target. Keep Shift for one preview and **Always preview merges** in Settings. Conflicts and uncertainty still open [[Merge preview]]. See M1–M3 in [[Acceptance scenarios]]. |
+| D39 | 2026-12-27 · Offer the existing checkout for a branch in use. | The product owner requested a new tab from the [[Checkout]] warning. Identify the path, recheck the branch, then open or focus its tab. Keep the original checkout intact. See T4 in [[Acceptance scenarios]]. |
 
 ## Proposed defaults
 

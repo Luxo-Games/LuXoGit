@@ -26,6 +26,9 @@ On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the
 - Click a branch or tag to find its tip. During a long jump, choose **Cancel jump**, press **Esc** or select another commit to stop the jump. The green checkmark stays on the checked-out branch. Click the branch in the toolbar to return to HEAD.
 - Click a row, or use **Up**, **Down** and **Enter** to inspect a commit. **Esc** closes the inspector.
 - Choose a parent to compare a merge against it. The inspector previews the first file. Select another path to see its patch, or expand the file list to compare addition and deletion counts. Use the **Tree** and **List** icons to switch views without losing the comparison.
+- After following a branch, search result or parent, use **← Back** or **Alt+Left** to return to the previous selection and scroll position. A missing selection keeps its ID available to copy or find.
+- Click the description below a commit subject to read or copy it. Filter a rename by either path. For a binary file, the patch pane shows its type and size when available.
+- Hover or focus a tracked branch for local ahead and behind counts. A recorded fetch time comes from the remote branch’s reflog. A fetch that moved no tips may leave no record.
 - Use **F5** to refresh after changing the checkout elsewhere.
 
 Browsing reads local branches, remote-tracking refs, tags and HEAD without fetching. Patch previews and the whole-file viewer have a 512 KiB limit.
@@ -40,6 +43,7 @@ Browsing reads local branches, remote-tracking refs, tags and HEAD without fetch
 
 ## Stash and sync
 
+- Expand **Stashes** in the sidebar to review a specific entry. If a newer stash appears, the review follows your selection by object ID. If that ID disappears or becomes ambiguous, refresh and choose again.
 - **Stash** previews staged and unstaged work. Opt in to include untracked files. On a clean checkout, open **Pop** and select a stash. **Apply** keeps it. **Pop stash** removes it after successful application. If a conflict occurs, the saved copy remains available while you resolve the files in Changes.
 - **Fetch** updates remote-tracking refs. **Pull** fetches the configured upstream and shows incoming and outgoing counts. For a hosted remote, review the connection first. Choose **Compare** to inspect both tips or **Fast-forward** to take a clean update.
 - When the histories diverge, **Merge** keeps both histories. Hold **Shift** to preview once or turn on **Settings → Merges → Always preview merges**. Conflicts and blockers open the preview automatically. **Review rebase** shows how the local commits would replay on the fetched tip. Only **Start rebase** begins rewriting them. The upstream stays fixed.
@@ -51,6 +55,7 @@ Browsing reads local branches, remote-tracking refs, tags and HEAD without fetch
 - **Double-click a local branch label** in the graph or sidebar to switch the working tree to that branch. You can also focus the label, press **Shift+F10** and choose **Checkout** followed by the branch name. After Git confirms the switch, the toolbar, sidebar and graph show the checked-out branch.
 - A single click inspects the tip. Starting a drag cancels a pending double-click. Dropping a branch opens a menu or a comparison. Expand a remote under **Remotes** and double-click its branch to choose an existing tracking branch or create a local one.
 - LuXoGit uses `git switch` without forcing, stashing or updating submodules. Git can carry unrelated edits across a switch. Overlapping changes, ignored files that would be overwritten, active operations, moved tips and branches held by other worktrees can block checkout.
+- If local edits block checkout, choose **View changes** or **Stash…**. Stashing still requires review. Retry checkout when ready.
 - If another worktree already has that branch checked out, LuXoGit shows its folder. Choose **Open in new tab** or **Switch to tab** if it’s already open. **Dismiss** leaves you in the current worktree. Opening the other worktree leaves both branches and their edits in place.
 - For checkouts that need a content filter or checkout-related hook, review the configuration and switch with Git outside LuXoGit. Press **F5** to refresh afterward.
 
@@ -75,17 +80,19 @@ Conflict prediction uses Git’s `merge-tree --write-tree` with a temporary obje
 ### Fast-forward a local branch
 
 1. To review a fast-forward first, drag the source onto the target and hold **Shift** while choosing **Merge**. If the target is an ancestor of the source, the preview shows the current and proposed commit IDs. **Already up to date** means there is nothing to apply.
-2. If a different branch is active, choose **Checkout main** (or the displayed target). LuXoGit switches to that branch and rebuilds the preview. This leaves both branch tips in place.
+2. If a different branch is active, choose **Checkout main** (or the displayed target). LuXoGit switches to that branch and rebuilds the preview. This leaves both branch tips in place. If you cancel the preview, **Return to** offers a normal checkout of your previous branch.
 3. Review the incoming files and choose **Fast-forward main** to confirm. LuXoGit uses `git merge --ff-only` with the reviewed commit ID, selects the new tip and shows the old and new IDs. The source stays in place. No merge commit is created.
 
 Fast-forwarding requires a clean index and worktree, including no untracked files. An active operation, an ignored file in the way, affected content filters, merge hooks or custom merge settings can block the action. LuXoGit checks again at confirmation and never automatically stashes or forces the update. If a branch moved, choose **Refresh preview** to reload the pair and review it again.
 
 ### Merge diverged branches
 
-- Check out the target when prompted and review the refreshed preview. **Start merge** can create a two-parent commit immediately if Git merges cleanly. If Git stops, open **Changes → Resolve**. Compare the source lines, select the lines to keep and edit the result. Undo and redo cover both kinds of edit.
+- Check out the target when prompted and review the refreshed preview. **Start merge** can create a two-parent commit immediately if Git merges cleanly. When Git pauses, LuXoGit opens the first supported unresolved text file. You can also choose **Changes → Resolve**. Use **F7** and **Shift+F7** to move between changes in the file. Compare the source lines, select the lines to keep and edit the result. Undo and redo cover both kinds of edit.
 - For Folio’s simple toolbar array, **Combine items** joins independent additions. Ambiguous changes require manual editing. **Save result** writes the working file and leaves staging to you. **Edit result** reopens it. After changing a saved result, stage it again.
 - If another editor changes a conflicted file, **Reload from disk** shows the disk changes, your draft and the proposed result. **Keep editing** preserves the draft. After confirming a reload, **Undo** brings your previous draft back. **Copy draft** and **Export draft** let you keep a separate copy. Export requires a new filename.
-- Check every staged path, both parents and the message before **Finish merge**. **Abort merge** asks before discarding resolution work. For binary files, unsupported structural conflicts or configurations requiring custom hooks or filters, use Git outside LuXoGit and refresh.
+- Check every staged path, both parents and the message before **Finish merge**. After the merge, **Inspect commit** opens the result and **Compare changes** compares the actual old and new tips.
+- **Abort merge** lists the paths at risk. **Export work…** creates a new JSON file outside the checkout with tracked text, staging status and the edited message. It excludes untracked files. Binary or unsupported content, snapshots over 512 KiB and combined text over 16 MiB can prevent export. Keep the file private and use it for manual recovery.
+- For binary files, unsupported structural conflicts or configurations requiring custom hooks or filters, use Git outside LuXoGit and refresh.
 
 ### Squash or cherry-pick
 
@@ -111,11 +118,11 @@ LuXoGit remembers the split, pane sizes, sidebar, Tree or List preference and li
 
 ## Customize the graph
 
-- Choose **Layout → Graph columns** or right-click a heading. Reorder columns, toggle optional fields, set widths in pixels and choose how to show authors. The graph stays on the left and Subject fills the remaining space. This build uses initials for avatars.
+- Choose **Layout → Graph columns** or right-click a heading. Reorder columns, toggle optional fields, set widths in pixels and choose how to show authors. The graph stays on the left and Subject fills the remaining space. Sample authors have local portraits. Other authors use initials.
 - Drag a heading or use **Shift+Left/Right** with the heading focused. Drag a divider to resize or double-click it to fit visible values. Header gestures save on release. Narrow windows temporarily hide columns without changing the saved layout.
 - Use the **Date** heading for **Relative**, **Date and time**, **Hybrid** or **Customize**. Hybrid shows relative time for seven elapsed days by default, then switches to `dd.mm.yyyy HH:mm`. Try `yyyy-MM-dd HH:mm:ss` or `ddd, d MMM yyyy 'at' H:mm`. Dates use the committer’s timestamp in your local time zone. Hover the row for its recorded offset.
 - In the editors, **Apply** keeps the preview and **Cancel** or **Esc** discards it. A pattern edited inside Graph columns stays in preview until you apply the whole panel. **Reset columns** also resets the date format.
-- Choose **Layout → Graph curves** for **Rounded 90°** or **S-shaped Bézier**. Click a style or preview with the arrow keys and press **Enter** to save. **Esc** cancels. Row height and lane spacing are independent controls under **Layout**.
+- Choose **Layout → Graph curves** for **Rounded 90°** or **S-shaped Bézier**. Click a style or preview with the arrow keys and press **Enter** to save. **Esc** cancels. Preview row height from 20–56 px and lane spacing from 14–56 px under **Layout**. Check the full row count, then choose **Apply** to keep both values. **Cancel** or **Esc** restores the original position and spacing.
 
 The desktop app shares graph settings across repositories and restarts. On Windows, `%LOCALAPPDATA%\LuXoGit\graph.json` holds both the shared graph settings and per-worktree layout preferences keyed by checkout path.
 
