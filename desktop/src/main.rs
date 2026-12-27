@@ -11,6 +11,7 @@ mod settings;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod workspace;
 
 use eframe::egui::*;
 use session::{Job, Session};
@@ -46,7 +47,6 @@ fn main() -> eframe::Result {
                 opening: None,
                 error,
                 settings,
-                sidebar: true,
             };
             if let Some(path) = std::env::args_os().nth(1) {
                 app.open(ctx, path.into());
@@ -63,7 +63,6 @@ struct App {
     opening: Option<Job<Session>>,
     error: Option<String>,
     settings: Settings,
-    sidebar: bool,
 }
 
 impl App {
@@ -96,6 +95,9 @@ impl App {
                         self.tabs[index] = session;
                         self.active = index;
                     } else {
+                        if let Some(prefs) = self.settings.view.workspaces.get(&session.repo.root) {
+                            session.workspace.prefs = prefs.clone();
+                        }
                         self.active = self.tabs.len();
                         self.tabs.push(session);
                     }
@@ -244,7 +246,7 @@ impl App {
                     .on_hover_text("Reload from disk   F5")
                     .clicked();
                 ui.menu_button("Layout", |ui| {
-                    ui.checkbox(&mut self.sidebar, "Repository sidebar");
+                    workspace::menu(ui, session);
                     self.settings.layout_menu(ui);
                 });
             });
@@ -273,13 +275,42 @@ impl App {
             self.open(ctx, path);
             return;
         }
-        if ctx.wants_keyboard_input() || session.entries.is_empty() {
+        if session.entries.is_empty() {
+            return;
+        }
+        if session.showing_details()
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape))
+        {
+            if session.workspace.view == workspace::View::Files {
+                session.workspace.view = workspace::View::Details;
+                session.workspace.restore_focus = true;
+            } else {
+                session.hide_details();
+            }
             return;
         }
         let current = session.selected.unwrap_or(0);
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            session.inspector = None;
-        } else if ctx.input(|i| i.key_pressed(Key::Enter)) {
+        let focus = ctx.memory(|m| m.focused());
+        if session.showing_details()
+            && let Some(details) = &session.inspector
+            && ctx.input(|i| i.key_pressed(Key::ArrowLeft))
+            && details.can_return(focus)
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowLeft))
+        {
+            session.workspace.focus_graph = true;
+            session.scroll_to = session.selected;
+            if session.workspace.view == workspace::View::Files {
+                session.workspace.view = workspace::View::Details;
+            }
+            return;
+        }
+        if ctx.wants_keyboard_input() && focus != Some(session.row_id(current)) {
+            return;
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight)) {
+            session.select(ctx, current, true);
+            session.inspector.as_mut().unwrap().enter();
+        } else if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
             session.select(ctx, current, true);
         } else if let Some(next) = ctx.input(|i| {
             if i.key_pressed(Key::ArrowDown) {
@@ -294,7 +325,8 @@ impl App {
         }) && next < session.entries.len()
         {
             session.scroll_to = Some(next);
-            session.select(ctx, next, session.inspector.is_some());
+            session.workspace.focus_graph = true;
+            session.select(ctx, next, session.showing_details());
         }
     }
 }
@@ -385,33 +417,18 @@ impl eframe::App for App {
                     );
                 });
             });
-        let wide = ctx.content_rect().width()
-            >= if session.inspector.is_some() {
-                1100.0
-            } else {
-                820.0
-            };
-        if wide && self.sidebar {
-            SidePanel::left("sidebar")
-                .default_width(206.0)
-                .width_range(145.0..=320.0)
-                .frame(Frame::NONE.fill(PANEL).inner_margin(10))
-                .show(ctx, |ui| history::sidebar(ui, session));
-        }
-        if let Some(details) = &mut session.inspector {
-            let close = SidePanel::right("details")
-                .default_width(380.0)
-                .width_range(300.0..=ctx.content_rect().width() * 0.5)
-                .frame(Frame::NONE.fill(PANEL).inner_margin(12))
-                .show(ctx, |ui| details.show(ui))
-                .inner;
-            if close {
-                session.inspector = None;
-            }
-        }
         CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
-            .show(ctx, |ui| history::graph(ui, session, &mut self.settings));
+            .show(ctx, |ui| workspace::show(ui, session, &mut self.settings));
+        let workspaces = &mut self.settings.view.workspaces;
+        let prefs = &session.workspace.prefs;
+        if workspaces.get(&session.repo.root) != Some(prefs) {
+            if *prefs == workspace::Preferences::default() {
+                workspaces.remove(&session.repo.root);
+            } else {
+                workspaces.insert(session.repo.root.clone(), prefs.clone());
+            }
+        }
         self.settings.dialogs(ctx, session);
         if let Some(error) = self.settings.persist(ctx) {
             self.error = Some(error);

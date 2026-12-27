@@ -1,6 +1,7 @@
-use crate::dates::Dates;
+use crate::{dates::Dates, workspace::Preferences};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     env, fs, io,
     path::{Path, PathBuf},
 };
@@ -147,6 +148,8 @@ pub struct Profile {
     pub curve: Curve,
     pub row: f32,
     pub lane: f32,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub workspaces: BTreeMap<PathBuf, Preferences>,
 }
 
 impl Default for Profile {
@@ -156,6 +159,7 @@ impl Default for Profile {
             curve: Curve::Rounded,
             row: 24.0,
             lane: 29.0,
+            workspaces: BTreeMap::new(),
         }
     }
 }

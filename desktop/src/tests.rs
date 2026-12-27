@@ -24,7 +24,7 @@ fn git(dir: &Path) -> Command {
     cmd
 }
 
-fn fixture(dir: &Path) {
+pub(super) fn fixture(dir: &Path) {
     assert!(
         git(dir)
             .args(["init", "-q", "-b", "main"])
@@ -58,6 +58,18 @@ fn fixture(dir: &Path) {
             3 => writeln!(stdin, "from :1").unwrap(),
             4 => writeln!(stdin, "from :2\nmerge :3").unwrap(),
             _ => writeln!(stdin, "from :{}", i - 1).unwrap(),
+        }
+        if i == 4 {
+            let patch: String = (0..180)
+                .map(|i| format!("toolbar entry {i:03}\n"))
+                .collect();
+            writeln!(
+                stdin,
+                "M 100644 inline config/toolbar.toml\ndata {}\n{patch}",
+                patch.len()
+            )
+            .unwrap();
+            writeln!(stdin, "M 100644 inline config/other.toml\ndata 3\nabc").unwrap();
         }
         writeln!(stdin).unwrap();
     }

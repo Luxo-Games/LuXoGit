@@ -11,7 +11,10 @@ use std::{
     thread,
 };
 
-use crate::inspector::Inspector;
+use crate::{
+    inspector::Inspector,
+    workspace::{Dock, View, Workspace},
+};
 
 const PAGE_SIZE: usize = 256;
 
@@ -91,6 +94,8 @@ pub struct Session {
     pub lane_count: usize,
     pub selected: Option<usize>,
     pub inspector: Option<Inspector>,
+    pub workspace: Workspace,
+    pub visible_rows: f32,
     pub scroll_to: Option<usize>,
     /// Fractional row at the top of the viewport, independent of pixel height.
     pub top: f32,
@@ -118,6 +123,8 @@ impl Session {
             selected: None,
             lane_count: 1,
             inspector: None,
+            workspace: Workspace::default(),
+            visible_rows: 0.0,
             reader: None,
             loading: None,
             seeking: None,
@@ -153,9 +160,44 @@ impl Session {
 
     pub fn select(&mut self, ctx: &Context, index: usize, inspect: bool) {
         self.seeking = None;
+        if self.selected != Some(index) {
+            self.inspector = None;
+        }
         self.selected = Some(index);
-        self.inspector =
-            inspect.then(|| Inspector::new(ctx, self.repo.clone(), &self.entries[index].commit));
+        if inspect {
+            self.inspector.get_or_insert_with(|| {
+                Inspector::new(ctx, self.repo.clone(), &self.entries[index].commit)
+            });
+        }
+        self.workspace.view = if inspect {
+            View::Details
+        } else {
+            View::History
+        };
+    }
+
+    pub fn showing_details(&self) -> bool {
+        self.workspace.view != View::History && self.inspector.is_some()
+    }
+
+    pub fn dock(&mut self, ctx: &Context, dock: Dock) {
+        self.workspace.prefs.dock = dock;
+        if self.inspector.is_some() {
+            self.workspace.view = View::Details;
+        } else if let Some(index) = self.selected {
+            self.select(ctx, index, true);
+        }
+        self.workspace.restore_focus = true;
+    }
+
+    pub fn hide_details(&mut self) {
+        self.workspace.view = View::History;
+        self.workspace.focus_graph = true;
+        self.scroll_to = self.selected;
+    }
+
+    pub fn row_id(&self, index: usize) -> eframe::egui::Id {
+        eframe::egui::Id::new(("commit", &self.repo.root, &self.entries[index].commit.id))
     }
 
     pub fn seek(&mut self, ctx: &Context, id: String, inspect: bool) {
@@ -164,6 +206,8 @@ impl Session {
     }
 
     pub fn restore(&mut self, ctx: &Context, previous: &mut Self) {
+        self.workspace = std::mem::take(&mut previous.workspace);
+        self.visible_rows = previous.visible_rows;
         let index = previous.selected.unwrap_or(previous.top as usize);
         let Some(entry) = previous.entries.get(index) else {
             return;
@@ -206,6 +250,7 @@ impl Session {
             self.load_more(ctx);
         } else {
             self.inspector = None;
+            self.workspace.view = View::History;
             self.warning = Some("The selected commit is no longer reachable.".into());
         }
     }

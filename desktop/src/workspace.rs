@@ -1,0 +1,375 @@
+use crate::{history, session::Session, settings::Settings, theme::*};
+use eframe::egui::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Dock {
+    Below,
+    #[default]
+    #[serde(other)]
+    Beside,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub dock: Dock,
+    sidebar: bool,
+    sidebar_width: f32,
+    beside_width: f32,
+    below_height: f32,
+    pub files_height: f32,
+    pub files_width: f32,
+    pub expanded_width: f32,
+    pub tree: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            dock: Dock::Beside,
+            sidebar: true,
+            sidebar_width: 206.0,
+            beside_width: 410.0,
+            below_height: 310.0,
+            files_height: 192.0,
+            files_width: 330.0,
+            expanded_width: 365.0,
+            tree: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum View {
+    #[default]
+    History,
+    Details,
+    Files,
+}
+
+#[derive(Default)]
+pub struct Workspace {
+    pub prefs: Preferences,
+    pub view: View,
+    pub focus_graph: bool,
+    // Preserve the last focused workspace control while Layout owns focus.
+    focused: Option<Id>,
+    pub restore_focus: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Placement {
+    Hidden,
+    Beside,
+    Below,
+    Full,
+}
+
+impl Workspace {
+    fn placement(&self, size: Vec2) -> Placement {
+        match self.view {
+            View::History => return Placement::Hidden,
+            View::Files => return Placement::Full,
+            View::Details => {}
+        }
+        let beside = size.x >= 810.0 && size.y >= 470.0;
+        let below = size.x >= 650.0 && size.y >= 390.0;
+        match self.prefs.dock {
+            Dock::Beside if beside => Placement::Beside,
+            _ if below => Placement::Below,
+            _ if beside => Placement::Beside,
+            // A temporary drawer uses the full workspace on small screens.
+            _ => Placement::Full,
+        }
+    }
+
+    fn finish_focus(&mut self, ctx: &Context, editing: bool) {
+        // The layout menu click would surrender focus again if we requested
+        // it before egui registered the target in its new rectangle.
+        if std::mem::take(&mut self.restore_focus) {
+            if let Some(id) = self.focused {
+                ctx.memory_mut(|m| m.request_focus(id));
+                ctx.request_repaint();
+            }
+        } else if !Popup::is_any_open(ctx) && !editing && !ctx.input(|i| i.pointer.any_down()) {
+            self.focused = ctx.memory(|m| m.focused());
+        }
+    }
+}
+
+pub fn menu(ui: &mut Ui, session: &mut Session) {
+    ui.label(RichText::new("Commit inspector").color(MUTED));
+    for (dock, title) in [(Dock::Beside, "Beside"), (Dock::Below, "Below")] {
+        let active = session.workspace.prefs.dock == dock;
+        if ui.selectable_label(active, title).clicked() {
+            session.dock(ui.ctx(), dock);
+            ui.close();
+        }
+    }
+    if ui
+        .add_enabled(session.showing_details(), Button::new("Hide details"))
+        .on_hover_text("Return to history   Esc")
+        .clicked()
+    {
+        session.hide_details();
+        ui.close();
+    }
+    ui.separator();
+    ui.checkbox(&mut session.workspace.prefs.sidebar, "Repository sidebar");
+    ui.separator();
+}
+
+pub enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// Reserve space for both panes. A smaller window only clamps the rendered
+/// divider, never the saved size. Only a deliberate resize updates it.
+pub fn split(
+    ui: &mut Ui,
+    name: &str,
+    rect: Rect,
+    side: Side,
+    size: &mut f32,
+    min: f32,
+    keep: f32,
+) -> (Rect, Rect) {
+    let horizontal = matches!(side, Side::Left | Side::Right);
+    let far = matches!(side, Side::Right | Side::Bottom);
+    let axis = usize::from(!horizontal);
+    let sign = if far { -1.0 } else { 1.0 };
+    let origin = if far { rect.max[axis] } else { rect.min[axis] };
+    const HALF: f32 = 5.0;
+    let max = (rect.size()[axis] - keep - HALF * 2.0).max(0.0);
+    let range = |value: f32| value.clamp(min.min(max), max);
+    let line = origin + sign * (range(*size) + HALF);
+    let mut grip = rect;
+    grip.min[axis] = line - HALF;
+    grip.max[axis] = line + HALF;
+    let id = ui.id().with(name);
+    let hit = ui
+        .interact(grip, id, Sense::click_and_drag())
+        .on_hover_cursor(if horizontal {
+            CursorIcon::ResizeHorizontal
+        } else {
+            CursorIcon::ResizeVertical
+        });
+    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Slider, true, name));
+    if hit.dragged()
+        && let Some(pointer) = hit.interact_pointer_pos()
+    {
+        *size = range((pointer[axis] - origin) * sign - HALF).round();
+    }
+    if hit.has_focus() {
+        ui.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                id,
+                EventFilter {
+                    horizontal_arrows: horizontal,
+                    vertical_arrows: !horizontal,
+                    ..Default::default()
+                },
+            )
+        });
+        let (dec, inc) = if horizontal {
+            (Key::ArrowLeft, Key::ArrowRight)
+        } else {
+            (Key::ArrowUp, Key::ArrowDown)
+        };
+        let delta = ui.input_mut(|i| {
+            i.consume_key(Modifiers::NONE, inc) as i32 - i.consume_key(Modifiers::NONE, dec) as i32
+        });
+        if delta != 0 {
+            *size = range(range(*size) + sign * delta as f32 * 8.0);
+        }
+    }
+    let line = origin + sign * (range(*size) + HALF);
+    let mut first = rect;
+    let mut second = rect;
+    first.max[axis] = line - HALF;
+    second.min[axis] = line + HALF;
+    let ink = if hit.hovered() || hit.dragged() || hit.has_focus() {
+        TEAL
+    } else {
+        LINE
+    };
+    if horizontal {
+        ui.painter().vline(line, rect.y_range(), (1.5, ink));
+    } else {
+        ui.painter().hline(rect.x_range(), line, (1.5, ink));
+    }
+    let mut center = rect.center();
+    center[axis] = line;
+    let handle = if horizontal {
+        vec2(3.0, 30.0)
+    } else {
+        vec2(30.0, 3.0)
+    };
+    ui.painter().rect_filled(
+        Rect::from_center_size(center, handle),
+        2,
+        if ink == LINE {
+            MUTED.gamma_multiply(0.45)
+        } else {
+            TEAL
+        },
+    );
+    (first, second)
+}
+
+pub fn pane(ui: &mut Ui, rect: Rect, name: &str) -> Ui {
+    let mut child = ui.new_child(UiBuilder::new().id_salt(name).max_rect(rect));
+    child.shrink_clip_rect(rect);
+    child
+}
+
+pub fn show(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
+    let mut area = ui.available_rect_before_wrap();
+    let mut body = ui.new_child(
+        UiBuilder::new()
+            .id(("workspace", &session.repo.root))
+            .max_rect(area),
+    );
+    let ui = &mut body;
+    let placement = session.workspace.placement(area.size());
+    let prefs = &mut session.workspace.prefs;
+    if prefs.sidebar && placement != Placement::Full {
+        let keep = match placement {
+            Placement::Beside => 860.0,
+            Placement::Below => 700.0,
+            _ => 630.0,
+        };
+        if area.width() >= keep + 165.0 {
+            let (left, rest) = split(
+                ui,
+                "Repository width",
+                area,
+                Side::Left,
+                &mut prefs.sidebar_width,
+                155.0,
+                keep,
+            );
+            area = rest;
+            ui.painter().rect_filled(left, 0, PANEL);
+            history::sidebar(&mut pane(ui, left.shrink(9.0), "sidebar"), session);
+        } else {
+            let rail = area.split_left_right_at_x(area.left() + 38.0).0;
+            area.min.x = rail.right();
+            ui.painter().rect_filled(rail, 0, PANEL);
+            let mut strip = pane(ui, rail.shrink(4.0), "rail");
+            strip
+                .menu_button("☰", |ui| {
+                    ui.set_width(235.0);
+                    ui.set_max_height(420.0);
+                    history::sidebar(ui, session);
+                })
+                .response
+                .on_hover_text("Repository sidebar");
+        }
+    }
+
+    let prefs = &mut session.workspace.prefs;
+    let (graph, inspector) = match placement {
+        Placement::Hidden => (Some(area), None),
+        Placement::Full => (None, Some(area)),
+        Placement::Beside => {
+            let (a, b) = split(
+                ui,
+                "Inspector width",
+                area,
+                Side::Right,
+                &mut prefs.beside_width,
+                330.0,
+                410.0,
+            );
+            (Some(a), Some(b))
+        }
+        Placement::Below => {
+            let (a, b) = split(
+                ui,
+                "Inspector height",
+                area,
+                Side::Bottom,
+                &mut prefs.below_height,
+                215.0,
+                155.0,
+            );
+            (Some(a), Some(b))
+        }
+    };
+    if let Some(rect) = inspector
+        && let Some(details) = &mut session.inspector
+    {
+        ui.painter().rect_filled(rect, 0, PANEL);
+        let mut panel = pane(ui, rect.shrink(10.0), "inspector");
+        let view = session.workspace.view;
+        let action = details.show(
+            &mut panel,
+            &mut session.workspace.prefs,
+            placement == Placement::Beside,
+            view,
+        );
+        if let Some(next) = action {
+            if next == View::History {
+                session.hide_details();
+            } else {
+                session.workspace.view = next;
+                session.workspace.restore_focus = true;
+            }
+            ui.ctx().request_repaint();
+        }
+    }
+    if let Some(rect) = graph {
+        history::graph(&mut pane(ui, rect, "graph"), session, settings);
+    }
+    session.workspace.finish_focus(ui.ctx(), settings.editing());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::profile::Profile;
+
+    #[test]
+    fn small_windows_use_a_temporary_layout() {
+        let workspace = Workspace {
+            view: View::Details,
+            ..Default::default()
+        };
+        assert_eq!(workspace.placement(vec2(1280.0, 660.0)), Placement::Beside);
+        assert_eq!(workspace.placement(vec2(760.0, 580.0)), Placement::Below);
+        assert_eq!(workspace.placement(vec2(760.0, 360.0)), Placement::Full);
+        assert_eq!(workspace.placement(vec2(1280.0, 660.0)), Placement::Beside);
+        assert_eq!(workspace.prefs, Preferences::default());
+    }
+
+    #[test]
+    fn independent_worktree_splits_round_trip_without_changing_graph_preferences() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("graph.json");
+        let mut profile = Profile::default();
+        profile.columns.move_to(1, 0);
+        let work = dir.path().join("work");
+        let review = dir.path().join("review");
+        let preferred = Preferences {
+            dock: Dock::Below,
+            beside_width: 489.0,
+            below_height: 413.0,
+            files_height: 155.0,
+            files_width: 371.0,
+            expanded_width: 487.0,
+            sidebar_width: 240.0,
+            sidebar: false,
+            tree: false,
+        };
+        profile.workspaces.insert(work, preferred);
+        profile.workspaces.insert(review, Preferences::default());
+        profile.save(&file).unwrap();
+        assert_eq!(Profile::load(&file).unwrap(), profile);
+    }
+}

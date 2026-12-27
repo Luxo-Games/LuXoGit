@@ -1,3 +1,4 @@
+use crate::workspace::{Preferences, Side, View, pane, split};
 use crate::{session::Job, theme::*};
 use eframe::egui::*;
 use luxogit_core::{Change, Commit, Repository};
@@ -34,8 +35,11 @@ pub struct Inspector {
     commit: Commit,
     parent: usize,
     files: Read<Vec<Change>>,
-    patch: Option<(usize, Read<Vec<String>>)>,
-    tree: bool,
+    patch: Option<Patch>,
+    filter: String,
+    status: Option<char>,
+    enter: bool,
+    last_size: Vec2,
 }
 
 impl Inspector {
@@ -47,7 +51,10 @@ impl Inspector {
             parent: 0,
             files,
             patch: None,
-            tree: true,
+            filter: String::new(),
+            status: None,
+            enter: false,
+            last_size: Vec2::ZERO,
         }
     }
 
@@ -60,200 +67,739 @@ impl Inspector {
         Read::Loading(Job::spawn(ctx, move || repo.changes(&commit, parent)))
     }
 
-    pub fn show(&mut self, ui: &mut Ui) -> bool {
-        let mut close = false;
+    fn id(&self) -> Id {
+        Id::new(("comparison", &self.repo.root, &self.commit.id, self.parent))
+    }
+
+    pub fn enter(&mut self) {
+        self.enter = true;
+    }
+
+    pub fn can_return(&self, focused: Option<Id>) -> bool {
+        let Some(focused) = focused else { return true };
+        let comparison = self.id();
+        if focused == comparison.with("diff") {
+            return true;
+        }
+        match &self.files {
+            Read::Ready(Ok(files)) => files
+                .iter()
+                .any(|file| path_id(comparison, file) == focused),
+            _ => false,
+        }
+    }
+
+    fn heading(&mut self, ui: &mut Ui, beside: bool, view: View) -> Option<View> {
+        let mut action = None;
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Commit").color(MUTED));
+            ui.colored_label(MUTED, "Commit");
             ui.monospace(&self.commit.id[..8])
                 .on_hover_text(&self.commit.id);
             if ui.small_button("Copy ID").clicked() {
                 ui.ctx().copy_text(self.commit.id.clone());
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                close = ui.button("×").on_hover_text("Close details  Esc").clicked();
-            });
-        });
-        ui.add(Label::new(RichText::new(&self.commit.subject).strong().size(16.0)).truncate())
-            .on_hover_text(&self.commit.subject);
-        ui.add(Label::new(&self.commit.author).truncate())
-            .on_hover_text(format!(
-                "Authored by {}  {}\nCommitted by {}  {}",
-                self.commit.author,
-                self.commit.authored,
-                self.commit.committer,
-                self.commit.committed
-            ));
-        ui.colored_label(MUTED, &self.commit.committed);
-        if self.commit.parents.is_empty() {
-            ui.colored_label(MUTED, "Root commit");
-        } else {
-            let previous = self.parent;
-            ui.horizontal_wrapped(|ui| {
-                ui.label("Parent");
-                for (i, id) in self.commit.parents.iter().enumerate() {
-                    ui.selectable_value(&mut self.parent, i, RichText::new(&id[..8]).monospace())
-                        .on_hover_text(format!("Compare with parent {}\n{id}", i + 1));
+                if ui.button("×").on_hover_text("Hide details   Esc").clicked() {
+                    action = Some(View::History);
+                }
+                if view == View::Files
+                    && ui
+                        .button("History")
+                        .on_hover_text("Restore the graph   Esc")
+                        .clicked()
+                {
+                    action = Some(View::Details);
+                }
+                if !beside {
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        subject(ui, &self.commit);
+                    });
                 }
             });
-            if previous != self.parent {
-                self.files = Self::load_files(
-                    ui.ctx(),
-                    self.repo.clone(),
-                    self.commit.clone(),
-                    self.parent,
-                );
-                self.patch = None;
+        });
+        if beside {
+            subject(ui, &self.commit);
+        }
+        let previous = self.parent;
+        let comparison = |ui: &mut Ui, parent: &mut usize| {
+            if self.commit.parents.is_empty() {
+                ui.colored_label(MUTED, "Initial files");
+            } else {
+                ui.label("Parent");
+                if self.commit.parents.len() > 2 {
+                    ComboBox::from_id_salt("parents")
+                        .selected_text(&self.commit.parents[*parent][..8])
+                        .show_ui(ui, |ui| parents(ui, &self.commit, parent));
+                } else {
+                    parents(ui, &self.commit, parent);
+                }
             }
+        };
+        let author = |ui: &mut Ui| {
+            ui.add(Label::new(&self.commit.author).truncate())
+                .on_hover_text(format!(
+                    "Authored by {}  {}\nCommitted by {}  {}",
+                    self.commit.author,
+                    self.commit.authored,
+                    self.commit.committer,
+                    self.commit.committed
+                ));
+        };
+        if beside {
+            author(ui);
+            ui.colored_label(MUTED, &self.commit.committed);
+            ui.horizontal(|ui| comparison(ui, &mut self.parent));
+        } else {
+            ui.horizontal(|ui| {
+                comparison(ui, &mut self.parent);
+                ui.separator();
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.colored_label(MUTED, &self.commit.committed);
+                    author(ui);
+                });
+            });
+        }
+        if previous != self.parent {
+            self.files = Self::load_files(
+                ui.ctx(),
+                self.repo.clone(),
+                self.commit.clone(),
+                self.parent,
+            );
+            self.patch = None;
         }
         ui.separator();
+        action
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        prefs: &mut Preferences,
+        beside: bool,
+        view: View,
+    ) -> Option<View> {
+        let mut action = self.heading(ui, beside, view);
+        let id = self.id();
         let Some(files) = self.files.show(ui) else {
-            return close;
+            return action;
         };
         if files.is_empty() {
             ui.colored_label(MUTED, "No changed files in this comparison.");
-            return close;
+            return action;
         }
-        ui.horizontal(|ui| {
-            ui.label(format!("{} changed", files.len()));
+        let area = ui.available_rect_before_wrap();
+        let (paths, diff) = if beside && self.patch.is_none() {
+            (area, None)
+        } else if beside {
+            let (top, bottom) = split(
+                ui,
+                "File list height",
+                area,
+                Side::Top,
+                &mut prefs.files_height,
+                108.0,
+                94.0,
+            );
+            (top, Some(bottom))
+        } else {
+            let width = if view == View::Files {
+                &mut prefs.expanded_width
+            } else {
+                &mut prefs.files_width
+            };
+            let (left, right) = split(ui, "File list width", area, Side::Left, width, 289.0, 305.0);
+            (left, Some(right))
+        };
+        let mut list = pane(ui, paths, "files");
+        list.spacing_mut().item_spacing = vec2(5.0, 4.0);
+        list.spacing_mut().button_padding = vec2(7.0, 4.0);
+        let selected = self.patch.as_ref().map(|p| p.index);
+        let old_tree = prefs.tree;
+        list.horizontal(|ui| {
+            let count = if files.len() == 1 {
+                "1 file".to_owned()
+            } else {
+                format!("{} files", files.len())
+            };
+            ui.label(RichText::new(count).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.selectable_value(&mut self.tree, false, "List");
-                ui.selectable_value(&mut self.tree, true, "Tree");
+                if view != View::Files && ui.button("Expand files").clicked() {
+                    action = Some(View::Files);
+                }
+                ui.selectable_value(&mut prefs.tree, false, "List");
+                ui.selectable_value(&mut prefs.tree, true, "Tree");
             });
         });
-
-        let selected = self.patch.as_ref().map(|p| p.0);
-        let mut clicked = None;
-        let max_height = ui.available_height() * if self.patch.is_some() { 0.35 } else { 1.0 };
+        let filter_changed = list
+            .horizontal(|ui| {
+                let width = (ui.available_width() - 143.0).max(90.0);
+                let input = ui.add(
+                    TextEdit::singleline(&mut self.filter)
+                        .id(id.with("filter"))
+                        .hint_text("Filter paths…")
+                        .desired_width(width),
+                );
+                let mut changed = input.changed();
+                if !self.filter.is_empty()
+                    && ui
+                        .small_button("×")
+                        .on_hover_text("Clear path filter")
+                        .clicked()
+                {
+                    self.filter.clear();
+                    changed = true;
+                }
+                let old = self.status;
+                ComboBox::from_id_salt("status")
+                    .width(96.0)
+                    .selected_text(self.status.map_or("All", status_name))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.status, None, "All");
+                        for code in ['A', 'M', 'D', 'R'] {
+                            ui.selectable_value(&mut self.status, Some(code), status_name(code));
+                        }
+                    });
+                changed || self.status != old
+            })
+            .inner;
+        let shown = matching(files, &self.filter, self.status);
+        if std::mem::take(&mut self.enter) {
+            let target = if selected.is_some_and(|index| shown.contains(&index)) {
+                id.with("diff")
+            } else if let Some(first) = shown.first() {
+                let file = &files[*first];
+                path_id(id, file)
+            } else {
+                id.with("filter")
+            };
+            ui.memory_mut(|m| m.request_focus(target));
+        }
+        if shown.len() < files.len() {
+            list.colored_label(MUTED, format!("{} of {} files", shown.len(), files.len()));
+        }
+        let mut rows = FileRows {
+            files,
+            selected,
+            clicked: None,
+            id,
+            reveal: filter_changed || old_tree != prefs.tree || self.last_size != paths.size(),
+        };
+        self.last_size = paths.size();
         ScrollArea::vertical()
-            .id_salt(("files", &self.commit.id, self.parent, self.tree))
-            .max_height(max_height)
-            .show(ui, |ui| {
+            .id_salt((id, prefs.tree))
+            .min_scrolled_height(0.0)
+            .auto_shrink(false)
+            .show(&mut list, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 2.0;
-                if self.tree {
-                    folder(ui, files, 0, 0, selected, &mut clicked);
+                if shown.is_empty() {
+                    ui.colored_label(MUTED, "No files match.");
+                    if ui.button("Clear filters").clicked() {
+                        self.filter.clear();
+                        self.status = None;
+                        self.last_size = Vec2::ZERO;
+                    }
+                } else if prefs.tree {
+                    rows.folder(ui, &shown, 0);
                 } else {
-                    for (i, file) in files.iter().enumerate() {
-                        if file_row(ui, file, selected == Some(i), false) {
-                            clicked = Some(i);
-                        }
+                    for &index in &shown {
+                        rows.row(ui, index, false);
                     }
                 }
             });
-        if let Some(index) = clicked {
+        if let Some((index, file_id)) = rows.clicked
+            && selected != Some(index)
+        {
             let repo = self.repo.clone();
             let commit = self.commit.clone();
             let file = files[index].clone();
             let parent = self.parent;
-            self.patch = Some((
+            self.patch = Some(Patch {
                 index,
-                Read::Loading(Job::spawn(ui.ctx(), move || {
+                file_id,
+                position: DiffPosition::default(),
+                data: Read::Loading(Job::spawn(ui.ctx(), move || {
                     let patch = repo.patch(&commit, parent, &file)?;
-                    Ok(patch.lines().map(str::to_owned).collect())
+                    Ok(PatchLines::new(&patch))
                 })),
-            ));
+            });
         }
-        if let Some((index, read)) = &mut self.patch {
-            ui.separator();
-            let path = files[*index].path.to_string_lossy();
-            ui.add(Label::new(RichText::new(path.as_ref()).color(TEAL)).truncate())
-                .on_hover_text(path.as_ref());
-            if let Some(lines) = read.show(ui) {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ScrollArea::both()
-                    .id_salt(("patch", &self.commit.id, self.parent, *index))
-                    .auto_shrink(false)
-                    .show_rows(ui, 18.0, lines.len(), |ui, range| {
-                        for line in &lines[range] {
-                            let color = match line.as_bytes().first() {
-                                Some(b'+') => GREEN,
-                                Some(b'-') => CORAL,
-                                Some(b'@') => BLUE,
-                                _ => TEXT,
-                            };
-                            let galley = ui.painter().layout_no_wrap(
-                                line.clone(),
-                                FontId::monospace(13.0),
-                                color,
-                            );
-                            let (rect, _) = ui.allocate_exact_size(
-                                vec2(galley.size().x.max(1.0), 18.0),
-                                Sense::hover(),
-                            );
-                            ui.painter().galley(rect.min, galley, color);
-                        }
-                    });
+        if let Some(rect) = diff {
+            let padding = if beside { Vec2::ZERO } else { vec2(5.0, 0.0) };
+            let mut diff = pane(
+                ui,
+                Rect::from_min_max(rect.min + padding, rect.max),
+                "patch",
+            );
+            diff.add_space(4.0);
+            match self.patch.as_mut() {
+                None => {
+                    diff.colored_label(MUTED, "Select a file to see its diff.");
+                }
+                Some(patch) if !shown.contains(&patch.index) => {
+                    diff.label("The selected file is hidden by the filters.");
+                    if diff.button("Clear filters").clicked() {
+                        self.filter.clear();
+                        self.status = None;
+                        self.last_size = Vec2::ZERO;
+                    }
+                }
+                Some(patch) => {
+                    patch.show(&mut diff, &files[patch.index], id.with("diff"));
+                }
             }
         }
-        close
+        action
     }
 }
 
-// Git's tree traversal lists a directory's entries together. Reuse indices
-// into the same collection in both modes so switching views retains the patch.
-fn folder(
-    ui: &mut Ui,
-    files: &[Change],
-    base: usize,
-    depth: usize,
+fn subject(ui: &mut Ui, commit: &Commit) {
+    ui.add(Label::new(RichText::new(&commit.subject).strong().size(16.0)).truncate())
+        .on_hover_text(&commit.subject);
+}
+
+fn parents(ui: &mut Ui, commit: &Commit, parent: &mut usize) {
+    for (i, id) in commit.parents.iter().enumerate() {
+        ui.selectable_value(parent, i, RichText::new(&id[..8]).monospace())
+            .on_hover_text(format!("Compare with parent {}\n{id}", i + 1));
+    }
+}
+
+fn path_id(comparison: Id, file: &Change) -> Id {
+    comparison.with((&file.path, &file.from))
+}
+
+fn status_name(status: char) -> &'static str {
+    match status {
+        'A' => "Added",
+        'D' => "Deleted",
+        'M' => "Modified",
+        'R' => "Renamed",
+        _ => "Changed",
+    }
+}
+
+fn matching(files: &[Change], filter: &str, status: Option<char>) -> Vec<usize> {
+    let query = filter.to_lowercase().replace('\\', "/");
+    files
+        .iter()
+        .enumerate()
+        .filter_map(|(i, file)| {
+            let matches = status.is_none_or(|s| s == file.status)
+                && (query.is_empty()
+                    || std::iter::once(&file.path).chain(&file.from).any(|p| {
+                        p.to_string_lossy()
+                            .to_lowercase()
+                            .replace('\\', "/")
+                            .contains(&query)
+                    }));
+            matches.then_some(i)
+        })
+        .collect()
+}
+
+// The immutable comparison owns the raw paths. Both presentations and the
+// filtered list refer to its original indices, never visible row numbers.
+struct FileRows<'a> {
+    files: &'a [Change],
     selected: Option<usize>,
-    clicked: &mut Option<usize>,
-) {
-    let mut i = 0;
-    while i < files.len() {
-        let file = &files[i];
-        let mut parts = file.path.iter().skip(depth);
-        let name = parts.next();
-        if parts.next().is_none() || depth >= 32 {
-            if file_row(ui, file, selected == Some(base + i), depth < 32) {
-                *clicked = Some(base + i);
-            }
-            i += 1;
-        } else {
-            let start = i;
-            i += 1;
-            while i < files.len() && files[i].path.iter().nth(depth) == name {
+    clicked: Option<(usize, Id)>,
+    id: Id,
+    reveal: bool,
+}
+
+impl FileRows<'_> {
+    fn folder(&mut self, ui: &mut Ui, shown: &[usize], depth: usize) {
+        let mut i = 0;
+        while i < shown.len() {
+            let file = &self.files[shown[i]];
+            let mut parts = file.path.iter().skip(depth);
+            let name = parts.next();
+            if parts.next().is_none() || depth >= 32 {
+                self.row(ui, shown[i], depth < 32);
                 i += 1;
+            } else {
+                let start = i;
+                i += 1;
+                while i < shown.len() && self.files[shown[i]].path.iter().nth(depth) == name {
+                    i += 1;
+                }
+                let folder = &shown[start..i];
+                let path = file
+                    .path
+                    .iter()
+                    .take(depth + 1)
+                    .collect::<std::path::PathBuf>();
+                let reveal = self.reveal
+                    && self
+                        .selected
+                        .is_some_and(|selected| folder.contains(&selected));
+                CollapsingHeader::new(name.unwrap().to_string_lossy())
+                    .id_salt((self.id, path))
+                    .open(reveal.then_some(true))
+                    .default_open(true)
+                    .show(ui, |ui| self.folder(ui, folder, depth + 1));
             }
-            CollapsingHeader::new(name.unwrap().to_string_lossy())
-                .id_salt((base + start, depth))
-                .default_open(true)
-                .show(ui, |ui| {
-                    folder(
-                        ui,
-                        &files[start..i],
-                        base + start,
-                        depth + 1,
-                        selected,
-                        clicked,
-                    );
-                });
+        }
+    }
+
+    fn row(&mut self, ui: &mut Ui, index: usize, tree: bool) {
+        let file = &self.files[index];
+        let name = if tree {
+            file.path.file_name().unwrap_or_default()
+        } else {
+            file.path.as_os_str()
+        };
+        let color = match file.status {
+            'A' => GREEN,
+            'D' => CORAL,
+            'M' => AMBER,
+            _ => BLUE,
+        };
+        let path = if let Some(old) = &file.from {
+            format!("{} → {}", old.display(), file.path.display())
+        } else {
+            file.path.display().to_string()
+        };
+        let selected = self.selected == Some(index);
+        let row_id = path_id(self.id, file);
+        let height = 26.0;
+        let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
+        let response = ui.interact(rect, row_id, Sense::click());
+        let p = ui.painter();
+        if selected || response.hovered() {
+            p.rect_filled(rect, 3, if selected { SELECTED } else { TOOLBAR });
+        }
+        if response.has_focus() {
+            p.rect_stroke(rect, 3, (1.0, TEAL), StrokeKind::Inside);
+        }
+        let y = rect.center().y;
+        p.text(
+            pos2(rect.left() + 10.0, y),
+            Align2::CENTER_CENTER,
+            file.status,
+            FontId::monospace(14.0),
+            color,
+        );
+        let label = if file.from.is_some() {
+            path.as_str().into()
+        } else {
+            name.to_string_lossy()
+        };
+        text(
+            p,
+            rect.left() + 23.0,
+            y,
+            rect.width() - 26.0,
+            &label,
+            FontId::proportional(14.5),
+            TEXT,
+        );
+        let detail = format!("{} · {path}", status_name(file.status));
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &detail));
+        if self.reveal && selected {
+            response.scroll_to_me(None);
+        }
+        if response.clicked() {
+            if ui.input(|i| i.key_pressed(Key::Enter)) {
+                ui.memory_mut(|m| m.request_focus(self.id.with("diff")));
+            } else {
+                response.request_focus();
+            }
+            self.clicked = Some((index, row_id));
+        }
+        response
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(detail);
+    }
+}
+
+// Preferred pixel offsets belong to this patch. A larger viewport may
+// temporarily clamp one axis. Keep the preferred position until the reader
+// actually scrolls away from the clamped edge.
+#[derive(Default)]
+struct DiffPosition(Vec2);
+
+impl DiffPosition {
+    fn visible(&self, limit: Vec2) -> Vec2 {
+        self.0.min(limit)
+    }
+
+    fn record(&mut self, actual: Vec2, limit: Vec2) {
+        for axis in 0..2 {
+            if actual[axis] < limit[axis] || self.0[axis] <= limit[axis] {
+                self.0[axis] = actual[axis];
+            }
         }
     }
 }
 
-fn file_row(ui: &mut Ui, file: &Change, selected: bool, tree: bool) -> bool {
-    let name = if tree {
-        file.path.file_name().unwrap_or_default()
-    } else {
-        file.path.as_os_str()
+struct PatchLines {
+    rows: Vec<String>,
+    columns: usize,
+}
+
+impl PatchLines {
+    fn new(patch: &str) -> Self {
+        let rows: Vec<_> = patch.lines().map(str::to_owned).collect();
+        let columns = rows
+            .iter()
+            .map(|line| line.chars().map(|ch| if ch == '\t' { 4 } else { 1 }).sum())
+            .max()
+            .unwrap_or(0);
+        Self { rows, columns }
+    }
+}
+
+struct Patch {
+    index: usize,
+    file_id: Id,
+    data: Read<PatchLines>,
+    position: DiffPosition,
+}
+
+impl Patch {
+    fn show(&mut self, ui: &mut Ui, change: &Change, id: Id) {
+        let path = change.path.to_string_lossy();
+        ui.add(Label::new(RichText::new(path.as_ref()).color(TEAL)).truncate())
+            .on_hover_text(path.as_ref());
+        let Some(lines) = self.data.show(ui) else {
+            return;
+        };
+        const HEIGHT: f32 = 18.0;
+        let font = FontId::monospace(13.0);
+        let width = ui.fonts_mut(|f| f.glyph_width(&font, 'M')) * lines.columns as f32 + 8.0;
+        let content = vec2(width, HEIGHT * lines.rows.len() as f32);
+        let area = ui.available_rect_before_wrap();
+        let limit = (content - area.size()).max(Vec2::ZERO);
+        let focus = ui.interact(area, id, Sense::focusable_noninteractive());
+        if ui.rect_contains_pointer(area) && ui.input(|i| i.pointer.primary_clicked()) {
+            focus.request_focus();
+        }
+        let mut offset = self.position.visible(limit);
+        if focus.has_focus() {
+            ui.memory_mut(|m| {
+                m.set_focus_lock_filter(
+                    id,
+                    EventFilter {
+                        vertical_arrows: true,
+                        ..Default::default()
+                    },
+                )
+            });
+            ui.input_mut(|input| {
+                for (key, step) in [
+                    (Key::ArrowUp, -HEIGHT),
+                    (Key::ArrowDown, HEIGHT),
+                    (Key::PageUp, -(area.height() / HEIGHT).floor() * HEIGHT),
+                    (Key::PageDown, (area.height() / HEIGHT).floor() * HEIGHT),
+                    (Key::Home, -limit.y),
+                    (Key::End, limit.y),
+                ] {
+                    if input.consume_key(Modifiers::NONE, key) {
+                        offset.y = (offset.y + step).clamp(0.0, limit.y);
+                    }
+                }
+            });
+        }
+        // Unwrapped rows keep a fixed line height in every placement. Set
+        // the extent for the entire patch even when its longest line is offscreen.
+        let output = ScrollArea::both()
+            .id_salt((id, self.file_id))
+            .auto_shrink(false)
+            .min_scrolled_height(0.0)
+            .scroll_offset(offset)
+            .show_viewport(ui, |ui, viewport| {
+                ui.set_min_size(content);
+                let top = ui.min_rect().min;
+                let start = (viewport.top() / HEIGHT).floor() as usize;
+                let end = ((viewport.bottom() / HEIGHT).ceil() as usize).min(lines.rows.len());
+                for (index, line) in lines.rows.iter().enumerate().take(end).skip(start) {
+                    let color = match line.as_bytes().first() {
+                        Some(b'+') => GREEN,
+                        Some(b'-') => CORAL,
+                        Some(b'@') => BLUE,
+                        _ => TEXT,
+                    };
+                    let pos = top + vec2(3.0, index as f32 * HEIGHT);
+                    ui.painter()
+                        .text(pos, Align2::LEFT_TOP, line, font.clone(), color);
+                }
+            });
+        self.position.record(
+            output.state.offset,
+            (output.content_size - output.inner_rect.size()).max(Vec2::ZERO),
+        );
+        if focus.has_focus() {
+            ui.painter()
+                .rect_stroke(output.inner_rect, 2, (1.0, TEAL), StrokeKind::Inside);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temporary_clamping_restores_each_axis_until_the_reader_scrolls() {
+        let mut position = DiffPosition::default();
+        let narrow = vec2(150.0, 1000.0);
+        let wide = vec2(0.0, 500.0);
+        assert_eq!(position.visible(narrow), Vec2::ZERO);
+        position.record(vec2(75.0, 900.0), narrow);
+        assert_eq!(position.visible(wide), vec2(0.0, 500.0));
+        position.record(position.visible(wide), wide);
+        assert_eq!(position.visible(narrow), vec2(75.0, 900.0));
+        position.record(vec2(0.0, 430.0), wide);
+        assert_eq!(position.visible(narrow), vec2(75.0, 430.0));
+    }
+
+    use crate::{
+        session::Session,
+        settings::Settings,
+        workspace::{self, Dock},
     };
-    let color = match file.status {
-        'A' => GREEN,
-        'D' => CORAL,
-        'M' => AMBER,
-        _ => BLUE,
-    };
-    let tooltip = if let Some(old) = &file.from {
-        format!("{} → {}", old.display(), file.path.display())
-    } else {
-        file.path.display().to_string()
-    };
-    ui.horizontal(|ui| {
-        ui.colored_label(color, file.status.to_string());
-        ui.add(Button::selectable(selected, name.to_string_lossy()).truncate())
-            .on_hover_text(tooltip)
-            .clicked()
-    })
-    .inner
+    use std::time::{Duration, Instant};
+
+    fn frame(ctx: &Context, tab: &mut Session, events: Vec<Event>) -> FullOutput {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 660.0))),
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                workspace::show(ui, tab, &mut Settings::default());
+            });
+        })
+    }
+
+    fn wait_for_read(ctx: &Context, tab: &mut Session) {
+        let start = Instant::now();
+        loop {
+            frame(ctx, tab, vec![]);
+            let details = tab.inspector.as_ref().unwrap();
+            if matches!(details.files, Read::Ready(_))
+                && !matches!(
+                    details.patch,
+                    Some(Patch {
+                        data: Read::Loading(_),
+                        ..
+                    })
+                )
+            {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(8));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    // Exercise the real renderer and Git reader, including a non-default
+    // merge parent, two files, a filter and an offset deep in the patch.
+    #[test]
+    fn docking_keeps_comparison_filter_focus_and_first_rendered_line() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let ctx = Context::default();
+        let mut tab = Session::open(dir.path().into()).unwrap();
+        let head = tab.repo.head.clone();
+        let merge = tab.entries[255].commit.clone();
+        tab.select(&ctx, 255, true);
+        tab.top = 250.0;
+        let details = tab.inspector.as_mut().unwrap();
+        details.parent = 1;
+        details.files = Inspector::load_files(&ctx, tab.repo.clone(), merge.clone(), 1);
+        details.filter = "toolbar".into();
+        details.status = Some('A');
+        let id = details.id();
+        wait_for_read(&ctx, &mut tab);
+        let Read::Ready(Ok(files)) = &tab.inspector.as_ref().unwrap().files else {
+            panic!()
+        };
+        assert_eq!(files.len(), 2);
+        let file = &files[1];
+        assert_eq!(file.path, std::path::Path::new("config/toolbar.toml"));
+        let file_id = path_id(id, file);
+        let pos = ctx.read_response(file_id).unwrap().rect.center();
+        for pressed in [true, false] {
+            frame(
+                &ctx,
+                &mut tab,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+            );
+        }
+        wait_for_read(&ctx, &mut tab);
+        let diff = id.with("diff");
+        let patch = tab.inspector.as_mut().unwrap().patch.as_mut().unwrap();
+        let Read::Ready(Ok(lines)) = &patch.data else {
+            panic!()
+        };
+        let row = lines
+            .rows
+            .iter()
+            .position(|line| line == "+toolbar entry 075")
+            .unwrap();
+        let offset = vec2(0.0, row as f32 * 18.0);
+        patch.position = DiffPosition(offset);
+        ctx.memory_mut(|m| m.request_focus(diff));
+        frame(&ctx, &mut tab, vec![]);
+        for (dock, tree, view) in [
+            (Dock::Below, true, View::Details),
+            (Dock::Beside, false, View::Details),
+            (Dock::Below, false, View::Details),
+            (Dock::Below, false, View::Files),
+            (Dock::Beside, true, View::Details),
+        ] {
+            ctx.memory_mut(|m| m.surrender_focus(diff));
+            tab.dock(&ctx, dock);
+            tab.workspace.view = view;
+            tab.workspace.prefs.tree = tree;
+            let output = frame(&ctx, &mut tab, vec![]);
+            let first = output.shapes.iter().find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text().starts_with("+toolbar entry ") => {
+                    Some(t.galley.text())
+                }
+                _ => None,
+            });
+            assert_eq!(first, Some("+toolbar entry 075"));
+            assert_eq!(ctx.memory(|m| m.focused()), Some(diff));
+            assert_eq!(tab.selected, Some(255));
+            let details = tab.inspector.as_ref().unwrap();
+            assert_eq!(details.commit.id, merge.id);
+            assert_eq!(details.parent, 1);
+            assert_eq!(details.filter, "toolbar");
+            assert_eq!(details.status, Some('A'));
+            let patch = details.patch.as_ref().unwrap();
+            assert_eq!(patch.file_id, file_id);
+            assert_eq!(patch.position.0, offset);
+            assert_eq!(tab.repo.head, head);
+        }
+        tab.hide_details();
+        assert!(!tab.showing_details());
+        tab.select(&ctx, 255, true);
+        assert_eq!(
+            tab.inspector
+                .as_ref()
+                .unwrap()
+                .patch
+                .as_ref()
+                .unwrap()
+                .position
+                .0,
+            offset
+        );
+        tab.select(&ctx, 254, true);
+        assert!(tab.inspector.as_ref().unwrap().patch.is_none());
+    }
 }

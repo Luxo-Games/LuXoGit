@@ -241,6 +241,13 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                 .auto_shrink(false);
             let height = settings.view.row;
             let visible = ui.available_height() / height;
+            if visible < session.visible_rows
+                && let Some(index) = session.selected
+                && (session.top..session.top + session.visible_rows).contains(&(index as f32))
+            {
+                session.scroll_to = Some(index);
+            }
+            session.visible_rows = visible;
             if let Some(i) = session.scroll_to.take() {
                 let index = i as f32;
                 if index < session.top || index + 1.0 > session.top + visible {
@@ -263,8 +270,24 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                     for index in range.clone() {
                         let entry = &session.entries[index];
                         let head = session.repo.head.as_ref() == Some(&entry.commit.id);
-                        let (rect, response) =
-                            ui.allocate_exact_size(vec2(width, height), Sense::click());
+                        let (_, rect) = ui.allocate_space(vec2(width, height));
+                        let response = ui.interact(rect, session.row_id(index), Sense::click());
+                        if session.workspace.focus_graph && session.selected == Some(index) {
+                            response.request_focus();
+                            session.workspace.focus_graph = false;
+                        }
+                        if response.has_focus() {
+                            ui.memory_mut(|m| {
+                                m.set_focus_lock_filter(
+                                    response.id,
+                                    EventFilter {
+                                        horizontal_arrows: true,
+                                        vertical_arrows: true,
+                                        ..Default::default()
+                                    },
+                                )
+                            });
+                        }
                         let p = ui.painter();
                         if session.selected == Some(index) {
                             p.rect_filled(rect, 0, SELECTED);
@@ -315,7 +338,8 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                                 }
                             }
                         };
-                        if response.has_focus() && !response.hovered() {
+                        if response.has_focus() && !response.hovered() && !session.showing_details()
+                        {
                             Tooltip::for_widget(&response).show(tip);
                         }
                         if response

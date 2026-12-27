@@ -18,6 +18,14 @@ From the workspace root, run `cargo run --locked` for the folder chooser or `car
 
 This preview displays committed history. It reads local branches, remote-tracking refs, tags and HEAD without fetching. Checkout, staging, merges and other write operations are unavailable. Patch previews have a 512 KiB limit. Use trusted local checkouts for this prototype.
 
+## Move the inspector
+
+- Choose **Layout → Beside** for a tall graph or **Layout → Below** for a wide diff. Drag the dividers to resize the graph, file list and patch. Small windows fold the sidebar and use the full workspace for details when neither split fits.
+- Filter by path or change status in **Tree** or **List**. **Expand files** gives the files and diff the whole workspace. Choose **History** or press **Esc** to return. Your commit, comparison parent, file, filters and diff position follow you between layouts.
+- **Right** enters details from the graph. Use **Enter** on a file to focus its patch, then scroll with the arrow or page keys. **Left** returns from a file or patch to the graph. **Layout → Hide details** or **Esc** closes details. Reopen the same commit to resume reading.
+
+LuXoGit remembers the split, pane sizes, sidebar and Tree or List preference separately for each worktree. The current review stays in its open tab. Reopening a repository starts in history.
+
 ## Customize the graph
 
 - Choose **Layout → Graph columns** or right-click a heading. Reorder columns, toggle optional fields, set widths in pixels and choose how to show authors. The graph stays on the left and Subject fills the remaining space. This build uses initials for avatars.
@@ -26,7 +34,7 @@ This preview displays committed history. It reads local branches, remote-trackin
 - In the editors, **Apply** keeps the preview and **Cancel** or **Esc** discards it. A pattern edited inside Graph columns stays in preview until you apply the whole panel. **Reset columns** also resets the date format.
 - Choose **Layout → Graph curves** for **Rounded 90°** or **S-shaped Bézier**. Click a style or preview with the arrow keys and press **Enter** to save. **Esc** cancels. Row height and lane spacing are independent controls under **Layout**.
 
-The desktop app shares these settings across repositories and restarts. On Windows they live in `%LOCALAPPDATA%\LuXoGit\graph.json`.
+The desktop app shares graph settings across repositories and restarts. On Windows, `%LOCALAPPDATA%\LuXoGit\graph.json` holds both the shared graph settings and per-worktree layout preferences keyed by checkout path.
 
 ## Development
 
