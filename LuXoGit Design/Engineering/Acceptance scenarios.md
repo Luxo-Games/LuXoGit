@@ -68,6 +68,21 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | T9 | Check out a branch without an upstream. Open Push, cancel, then publish to an explicit destination. Switch tabs and return. Narrow the window until the destination clips. | Cancelling leaves the remote unchanged. The chosen destination follows the correct branch and worktree. A clipped or ambiguous destination requires a full review before sending. |
 | T10 | Push with an account name too long for the toolbar. Repeat with an unverified SSH identity and with a rejected push. | Review shows the full account or explains the unknown identity alongside the host and destination. Cancelling leaves both tips unchanged. Rejection names the account and preserves the local commit. |
 
+## Branch management
+
+These checks cover the proposed [[Branch management]] menu. Start with a disposable copy of [[The Folio merge]], a second local branch at the same tip as `feature/share` and a disposable remote named `origin`. Use separate copies for independent write scenarios. The other [[Desktop feature roadmap|roadmap items]] each include a check alongside the proposal.
+
+| ID | Set up and act | Pass condition |
+| --- | --- | --- |
+| B1 | With `main` active, open the menu on `feature/share` in the graph and use Shift+F10 on the same label in the sidebar. Copy its name and cancel deletion. | Both menus identify `feature/share`, even with another branch at the same tip. The clipboard contains its name. No ref, file or index entry moves. |
+| B2 | After merging the feature into `main`, confirm **Delete local branch**. | Only the chosen local branch disappears. The other label, server branch, checked-out tip, staged changes and working files survive. The graph, sidebar and picker agree. |
+| B3 | Try deleting the current branch, then a branch checked out in a second worktree. | Both attempts are blocked. The second names the folder and offers to open or focus its tab. |
+| B4 | Publish a feature branch before merging it into `main`. Review a deletion against `main`. In a separate merged case, advance the feature tip externally during review. | The first review shows the commits outside `main` even when the upstream matches. The second refuses the stale confirmation and offers a new comparison. |
+| B5 | Review **Delete remote branch**. Push a competing update from a second clone, then confirm. Repeat on a fresh fixture with an unchanged tip. | The competing update survives. The successful attempt removes only the chosen server branch and refreshes its local tracking record. The local feature branch remains. |
+| B6 | Remove one branch on `origin` externally. Preview pruning with a same-named local branch, tag and branch on a second remote. Repeat while offline. | Only the stale record for `origin` is removed after confirmation. A failed remote lookup removes nothing. |
+| B7 | Rename the active branch, try a conflicting name, set its upstream to a different branch and then unset it. | The active name follows the successful rename. A collision preserves both tips. Counts and Pull reflect the new tracking state. No server branch moves. |
+| B8 | Review a batch containing merged, unmerged and occupied branches. Advance one eligible tip externally before confirmation. | Remove only eligible, unchanged selections. Show the outcome and reason for each skipped or failed branch. |
+
 ## Merge and recovery
 
 | ID | Set up and act | Pass condition |

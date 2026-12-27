@@ -8,6 +8,8 @@ tags:
 
 Build one complete local merge workflow before expanding the command set. Each milestone ends with a demonstration in a disposable repository. These are proposed milestones, with no release dates or completed implementation implied.
 
+For the current desktop inventory and the next seven proposed milestones, see [[Desktop feature roadmap]]. Start with [[Branch management]] for branch deletion, renaming and tracking.
+
 ## Start implementation
 
 The first task is a read-only Rust application that opens a local checkout. Use Windows as the initial test environment and installed Git behind a Rust adapter. Both choices are provisional. A release platform, hosted sign-in and a final UI toolkit can wait.
@@ -44,12 +46,8 @@ Enable Stash, Apply and Pop with conflict handling. Add the [[Rebase preview|rep
 
 ## What comes afterwards
 
-| Candidate | What it enables | Decision needed first |
-| --- | --- | --- |
-| Staging, partial hunks, regular commits and new branch creation | Finish day-to-day local work in LuXoGit | How to handle unsaved and partially staged work |
-| Clone by URL | Start from an HTTPS or SSH address without linking an account | How to select credentials and recover an interrupted clone |
-| [[Hosting accounts]] | Browse GitHub, GitLab.com and self-hosted GitLab projects | How to register the app on private instances and handle expired access |
-| Structural conflict tools | Resolve renames, deletions and binary choices inside the client | How to preserve both content and path intent |
-| Cherry-pick, squash merge and revert | Copy a patch, combine work or undo a published merge | Explicit source and parent selection plus operation-specific recovery |
+The desktop build at `d58028f` now supports partial staging, local commits, branch creation, cloning by URL, [[Hosting accounts]], single-commit cherry-pick and squash merge. [[Desktop parity]] describes remaining checks for live accounts and complex file conflicts.
+
+[[Desktop feature roadmap]] separates these workflows from proposals such as reverting a published merge. Each proposal includes a check for a disposable repository. For the first milestone, use [[Acceptance scenarios#Branch management|B1–B8]] to test the branch menu in both the sidebar and the graph.
 
 Keep unsupported menu choices visibly disabled with an explanation. Keep forced updates and destructive resets outside drag gestures.
