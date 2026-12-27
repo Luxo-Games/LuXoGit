@@ -7,6 +7,11 @@ Use a desktop with glibc 2.39 or newer, OpenGL and X11 or Wayland.
 The folder chooser needs a working XDG desktop portal and a file chooser
 backend for your desktop. You do not need Rust.
 
+The archive includes Git Credential Manager for account sign-in. Extract
+the whole folder and keep libexec beside luxogit. No GCM install or Git
+configuration changes are needed. To check the included version, run
+   ./libexec/gcm/git-credential-manager --version
+
 1. Install Git 2.45 or newer on PATH. Check it in a terminal with
    git --no-lazy-fetch --version
 2. From the extracted folder, run ./luxogit SampleRepository
@@ -39,7 +44,8 @@ Choose Self-hosted GitLab, enter the instance URL and username, then
 choose Sign in with token. Use a personal access token with read_user
 and read_repository for Fetch. Enter it only in Git Credential Manager.
 Select the account under More > Repository account. This sign-in needs
-curl, Git Credential Manager and an unlocked Secret Service keyring.
+curl, libsecret and an unlocked Secret Service keyring in the desktop
+session. If the prompt fails on Wayland, check that XWayland is available.
 
 Include the build ID from CHANGELOG.txt, distribution, desktop, session
 type (X11 or Wayland), Git version, steps, expected result and actual

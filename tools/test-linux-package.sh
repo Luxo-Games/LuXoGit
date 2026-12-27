@@ -26,6 +26,25 @@ test -z "$(git -C SampleRepository status --porcelain)"
 
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
 export XDG_CONFIG_HOME="$work/config" LIBGL_ALWAYS_SOFTWARE=1
+
+# Test the shipped GUI and its native libraries without a system GCM, a
+# keyring or a real login. Never let a credential response reach the log.
+gcm=./libexec/gcm
+test -x "$gcm/git-credential-manager"
+test -s "$gcm/LICENSE"
+test -s "$gcm/NOTICE"
+version=$("$gcm/git-credential-manager" --version)
+test "${version%%+*}" = "$(cat "$gcm/VERSION")"
+printf 'protocol=https\nhost=team.example.invalid\nusername=tester\n\n' > "$work/request"
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GCM_CREDENTIAL_STORE=none \
+    GCM_GUI_PROMPT=1 GCM_INTERACTIVE=1 GCM_PROVIDER=gitlab GCM_GITLAB_AUTHMODES=pat \
+    "$gcm/git-credential-manager" get < "$work/request" > /dev/null &
+app=$!
+timeout 30 xdotool search --sync --onlyvisible --all --pid "$app" --name '.+'
+kill "$app"
+wait "$app" || [ $? -eq 143 ]
+app=
+
 ./luxogit SampleRepository &
 app=$!
 timeout 30 xdotool search --sync --onlyvisible --all --pid "$app" --name '^LuXoGit$'

@@ -31,7 +31,8 @@ Build on Ubuntu 24.04 for distribution. A newer build host may introduce newer g
 
 ```sh
 sudo apt-get install xvfb xauth xdotool libgl1-mesa-dri libglx-mesa0 libegl-mesa0 \
-  libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2
+  libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 \
+  libsecret-1-0 libfontconfig1 fonts-dejavu-core libice6 libsm6 libicu74
 pwsh -File tools/package-portable.ps1 -Tag v0.1.0-local.1
 archive=LuXoGit-v0.1.0-local.1-linux-x86_64.tar.gz
 (cd target/portable && sha256sum -c "$archive.sha256")
@@ -39,6 +40,10 @@ xvfb-run -a sh tools/test-linux-package.sh "target/portable/$archive"
 ```
 
 For an existing cross-build, pass `-Platform linux-x86_64 -Executable target/x86_64-unknown-linux-gnu/release/luxogit` to the same packager. It checks the ELF header, writes the executable with mode 0755, and checks its hash after extraction. The enclosing folder contains `README.txt`, `CHANGELOG.txt` with the Git revision, and `SampleRepository` including its hidden Git history.
+
+The first Linux packaging run downloads the official [GCM 3.0.2 Linux x64 tarball](https://github.com/git-ecosystem/git-credential-manager/releases/tag/v3.0.2) and its [license](https://github.com/git-ecosystem/git-credential-manager/blob/v3.0.2/LICENSE). The packager checks both SHA-256 values on every run, including offline reuse from `target/package-deps`. When upgrading, update the version and hashes together and review the native libraries and notices in the archive.
+
+The Linux client resolves `libexec/gcm/git-credential-manager` relative to the running executable for account prompts and credential storage. Keep the helper, its native libraries, `LICENSE`, `NOTICE` and `VERSION` together. Builds without the bundle use `git credential-manager`. Neither path configures a global Git helper. Git operations still use Git on PATH. The Xvfb check opens a GitLab token prompt for a reserved test host with credential storage disabled, then closes it without submitting anything.
 
 The [smoke test](../../tools/test-linux-package.sh) checks a fresh extraction, launches the app with an isolated settings directory and waits for a visible X11 window. It then closes the app and uses Git to verify the single toolbar conflict, resolve it and check both parents and clean status. The desktop's Folio test separately exercises the UI. The release workflow records the toolchain and revision, uploads the checked tarball and ZIP, and creates a single pre-release with both checksums. See [publishing instructions](../../README.md#publish-a-windows-and-linux-pre-release).
 
@@ -51,6 +56,8 @@ The first local build used Rust 1.101.0 on Windows, the `x86_64-unknown-linux-gn
 - The 196 desktop and 136 core tests passed across the Linux runs, including the three optional tests with Difftastic 0.72.0 on PATH. The external editor test needs `rustc` to compile its fixture. Run the optional tests with `cargo test --workspace --locked -- --ignored --test-threads=1`.
 - Regression tests cover executable files, partial staging, restoring a deleted script, case-distinct names, refusing a symlink substituted during editing, XDG fallback and same-size edits with timestamps matching the Git index.
 
+For the bundled helper check, a Debian 13 VM ran without networking or a system GCM installation. A test program calling LuXoGit's `Connection::sign_in` from outside the package opened the bundled GitLab prompt under Xvfb. The extracted helper also stored and retrieved a dummy credential through a disposable GNOME keyring. The test stopped before submitting credentials to a provider.
+
 ## Manual desktop checks
 
 Run `./luxogit` from a fresh extraction on each desktop. Record the build ID from `CHANGELOG.txt`, distribution, `getconf GNU_LIBC_VERSION`, Git version, session type and graphics driver.
@@ -58,4 +65,4 @@ Run `./luxogit` from a fresh extraction on each desktop. Record the build ID fro
 - [ ] Open the sample with **Ctrl+O**. Verify the [XDG file chooser](https://docs.rs/rfd/0.15.4/rfd/#xdg-desktop-portal-backend), clipboard, fonts and scaling. Run `pwd` in the built-in shell and check the worktree path.
 - [ ] Follow the [Folio merge](../Reference/The%20Folio%20merge.md) in the app. Expect two incoming commits and one conflict in `config/toolbar.toml`. Keep Print and Share, save, stage and finish. Verify both parents and a clean working tree.
 - [ ] Restart with tabs open. Check that tabs and layout return from `session.json` and `graph.json` under `$XDG_CONFIG_HOME/LuXoGit` or `~/.config/LuXoGit`.
-- [ ] Test local operations without account tools. Separately verify hosted sign-in with `curl`, Git Credential Manager and a [Secret Service provider on the session bus](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/credstores.md).
+- [ ] Test local operations without account tools. Separately verify hosted sign-in with the bundled helper, `curl`, libsecret and a [Secret Service provider on the session bus](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/credstores.md). Test the prompt under X11 and Wayland with XWayland available.

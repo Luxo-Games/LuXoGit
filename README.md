@@ -35,6 +35,8 @@ cd "$build"
 
 If Git rejects the option, upgrade Git before opening a checkout. This unsigned build changes real files and history. Follow `README.txt` to try the included merge first. The sample has no remote. LuXoGit stores settings and tabs in `$XDG_CONFIG_HOME/LuXoGit` or `~/.config/LuXoGit`.
 
+Linux packages with a `libexec/gcm` directory include [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/releases/tag/v3.0.2) for LuXoGit account sign-in. Keep `libexec` beside `luxogit`. Run `./libexec/gcm/git-credential-manager --version` to check the bundled copy. LuXoGit leaves your shell and Git configuration alone. Sign-in still uses `curl`, libsecret and an unlocked [Secret Service keyring](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/credstores.md) in the desktop session.
+
 The extracted binary launched on Debian 13 with Git 2.47.3 under virtual X11 and Wayland displays using Mesa software rendering. Hardware acceleration, interactive portal dialogs and hosted sign-in still need desktop testing. See the [Linux build and validation notes](LuXoGit%20Design/Engineering/Linux%20build.md) for native build commands and remaining checks.
 
 ## Open or clone a checkout

@@ -46,8 +46,10 @@ pub struct Commit {
     pub subject: String,
 }
 
-pub(super) fn git(dir: &Path) -> Command {
-    let mut cmd = Command::new("git");
+// Git and its standalone credential helper must not inherit a checkout
+// selected by the process that launched LuXoGit.
+pub(super) fn git_process(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    let mut cmd = Command::new(program);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -63,6 +65,11 @@ pub(super) fn git(dir: &Path) -> Command {
     ] {
         cmd.env_remove(key);
     }
+    cmd
+}
+
+pub(super) fn git(dir: &Path) -> Command {
+    let mut cmd = git_process("git");
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .args([
             "--no-pager",

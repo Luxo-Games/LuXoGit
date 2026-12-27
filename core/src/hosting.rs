@@ -8,6 +8,7 @@ use serde_json::Value;
 pub(crate) mod reviews;
 use std::{
     io::{self, Error, Result},
+    path::Path,
     process::Command,
 };
 
@@ -169,6 +170,26 @@ fn pipe(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+// Resolve against the running executable, never the active repository.
+// Only account operations use this helper. Leave PATH and Git config alone.
+fn manager_command(isolated: &Path, install: Option<&Path>) -> Result<Command> {
+    if let Some(dir) = install {
+        let bundle = dir.join("libexec/gcm");
+        if bundle.try_exists()? {
+            let helper = bundle.join("git-credential-manager");
+            if !helper.is_file() {
+                return Err(Error::other(
+                    "Git Credential Manager is missing. Extract the complete LuXoGit archive.",
+                ));
+            }
+            return Ok(crate::git::git_process(helper));
+        }
+    }
+    let mut command = crate::git::git(isolated);
+    command.arg("credential-manager");
+    Ok(command)
+}
+
 fn manager(
     host: &str,
     user: &str,
@@ -210,7 +231,15 @@ fn manager(
     } else {
         "gitlab"
     };
-    let mut cmd = crate::git::git(isolated.path());
+    let executable = if cfg!(target_os = "linux") {
+        Some(std::env::current_exe()?)
+    } else {
+        None
+    };
+    let mut cmd = manager_command(
+        isolated.path(),
+        executable.as_deref().and_then(Path::parent),
+    )?;
     cmd.current_dir(isolated.path())
         .env("GIT_CEILING_DIRECTORIES", isolated.path().parent().unwrap())
         .env("GCM_NAMESPACE", namespace)
@@ -221,16 +250,24 @@ fn manager(
         .env("GCM_GITHUB_AUTHMODES", "browser")
         .env("GCM_GITLAB_AUTHMODES", gitlab_modes)
         .env_remove("GCM_TRACE_SECRETS")
-        .args(["credential-manager", operation]);
+        .arg(operation);
     #[cfg(windows)]
     cmd.env("GCM_CREDENTIAL_STORE", "wincredman");
     #[cfg(target_os = "macos")]
     cmd.env("GCM_CREDENTIAL_STORE", "keychain");
     #[cfg(target_os = "linux")]
     cmd.env("GCM_CREDENTIAL_STORE", "secretservice");
-    pipe(&mut cmd,input.as_bytes()).map_err(|_| if interactive {
-        Error::other("Sign-in was cancelled or failed. Check Git Credential Manager and the provider settings.")
-    } else {failed()})
+    pipe(&mut cmd, input.as_bytes()).map_err(|e| {
+        if cfg!(target_os = "linux")
+            && matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied)
+        {
+            Error::other("Could not start Git Credential Manager. Extract the full archive and check executable permissions.")
+        } else if interactive {
+            Error::other("Sign-in was cancelled or failed. Check Git Credential Manager and the provider settings.")
+        } else {
+            failed()
+        }
+    })
 }
 
 impl Credential {
@@ -666,6 +703,40 @@ mod tests {
         r#"{"login":"sam","id":9}200"#,
     );
     const GET: Reply = ("generic get", SECRET);
+
+    #[test]
+    fn portable_manager_uses_only_the_install_directory_and_never_changes_path() {
+        let package = tempfile::Builder::new()
+            .prefix("LuXoGit test ")
+            .tempdir()
+            .unwrap();
+        let isolated = tempfile::tempdir().unwrap();
+        let install = Some(package.path());
+        let fallback = manager_command(isolated.path(), install).unwrap();
+        assert_eq!(fallback.get_program(), "git");
+        assert_eq!(fallback.get_args().last().unwrap(), "credential-manager");
+
+        let bundle = package.path().join("libexec/gcm");
+        std::fs::create_dir_all(&bundle).unwrap();
+        assert!(manager_command(isolated.path(), install).is_err());
+        let helper = bundle.join("git-credential-manager");
+        std::fs::write(&helper, b"fixture").unwrap();
+        let bundled = manager_command(isolated.path(), install).unwrap();
+        assert_eq!(bundled.get_program(), helper.as_os_str());
+        assert_eq!(bundled.get_args().count(), 0);
+        assert!(!bundled.get_envs().any(|(key, _)| key == "PATH"));
+        assert!(
+            bundled
+                .get_envs()
+                .any(|(key, value)| key == "GIT_DIR" && value.is_none())
+        );
+        assert_eq!(
+            manager_command(isolated.path(), None)
+                .unwrap()
+                .get_program(),
+            "git"
+        );
+    }
 
     #[test]
     fn provider_reviews_and_protection_use_the_bound_project_and_reread_the_rules() {
