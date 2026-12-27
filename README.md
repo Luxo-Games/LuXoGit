@@ -6,7 +6,9 @@ The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample da
 
 ## Try a Windows pre-release
 
-Install Git for Windows with Git on PATH. On the repository’s **Releases** page, download the **LuXoGit-v…-win64.zip** asset. Extract the entire ZIP into a new folder, launch `LuXoGit.exe` and open `SampleRepository` with **Ctrl+O**. Follow `README.txt` to try a merge. The sample has no remote. Rust is only needed to build from source.
+Use Git 2.45 or newer on PATH. On the repository’s **Releases** page, download the **LuXoGit-v…-win64.zip** asset. Extract the entire ZIP into a new folder, launch `LuXoGit.exe` and open `SampleRepository` with **Ctrl+O**. Follow `README.txt` to try a merge. The sample has no remote. Rust is only needed to build from source.
+
+If the ZIP includes `setup.cmd`, double-click it to check Git. From PowerShell in the extracted folder, use `.\setup.cmd --install` to review an interactive [Git for Windows](https://git-scm.com/install/windows) install or upgrade via WinGet. Reopen the terminal after installation. Use `.\setup.cmd --accounts` to check optional sign-in. If GCM is missing, rerun the Git for Windows installer and select [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/install.md#windows).
 
 These Windows x64 test builds are unsigned. The adjacent `.zip.sha256` file contains the ZIP checksum. Include the build ID from `CHANGELOG.txt` in bug reports. To update, quit the app and extract the next ZIP into a new folder. Settings and saved tabs are shared across builds under `%LOCALAPPDATA%\LuXoGit`.
 
@@ -25,19 +27,38 @@ Use the **LuXoGit-v…-linux-x86_64.tar.gz** archive and its **.sha256** file. Y
 Run these commands in the download directory, replacing the example version with the one in your filename. Extract into a fresh directory to keep previous samples intact.
 
 ```sh
-git --no-lazy-fetch --version
 build=LuXoGit-v0.1.0-alpha.3-linux-x86_64
 sha256sum -c "$build.tar.gz.sha256"
 tar -xzf "$build.tar.gz"
 cd "$build"
-./luxogit SampleRepository
+if [ -x ./setup.sh ]; then
+    ./setup.sh
+else
+    git --no-lazy-fetch --version
+fi && ./luxogit SampleRepository
 ```
 
-If Git rejects the option, upgrade Git before opening a checkout. This unsigned build changes real files and history. Follow `README.txt` to try the included merge first. The sample has no remote. LuXoGit stores settings and tabs in `$XDG_CONFIG_HOME/LuXoGit` or `~/.config/LuXoGit`.
+From a desktop terminal, `./setup.sh` checks the CPU, glibc, Git, graphics libraries and file chooser. Use `./setup.sh --install` to review missing packages and confirm before installation. It uses `pacman -S --needed` on CachyOS and Arch, APT on Debian and Ubuntu, or DNF on Fedora. It leaves software sources and system upgrades to you. Add `--accounts` to either command for optional sign-in checks. On KDE, make sure your existing keyring provides [Secret Service](https://wiki.archlinux.org/title/KDE_Wallet) before using sign-in.
+
+If Git rejects `--no-lazy-fetch`, [upgrade Git](https://git-scm.com/install/linux) before opening a checkout. This unsigned build changes real files and history. Follow `README.txt` to try the included merge first. The sample has no remote. LuXoGit stores settings and tabs in `$XDG_CONFIG_HOME/LuXoGit` or `~/.config/LuXoGit`.
 
 Linux packages with a `libexec/gcm` directory include [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/releases/tag/v3.0.2) for LuXoGit account sign-in. Keep `libexec` beside `luxogit`. Run `./libexec/gcm/git-credential-manager --version` to check the bundled copy. LuXoGit leaves your shell and Git configuration alone. Sign-in still uses `curl`, libsecret and an unlocked [Secret Service keyring](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/credstores.md) in the desktop session.
 
 The extracted binary launched on Debian 13 with Git 2.47.3 under virtual X11 and Wayland displays using Mesa software rendering. Hardware acceleration, interactive portal dialogs and hosted sign-in still need desktop testing. See the [Linux build and validation notes](LuXoGit%20Design/Engineering/Linux%20build.md) for native build commands and remaining checks.
+
+## Use existing Git credentials
+
+Ordinary HTTPS transfers use Git on PATH and can reuse a global or system [credential helper](https://git-scm.com/docs/gitcredentials). LuXoGit disables interactive prompts during transfers and refuses repository-local helper overrides. If prompted to choose a repository account, **Add account** records an expected username and lets Git supply credentials. Explicit sign-in with GCM adds provider identity verification and account features. Linked HTTPS transfers use the verified login exclusively.
+
+To compare terminal Git with the app, run these read-only queries in the affected checkout on Linux. Keep the output private.
+
+```sh
+git ls-remote origin HEAD
+GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never git \
+  -c credential.interactive=false -c http.followRedirects=false ls-remote origin HEAD
+```
+
+If only the first works, check whether Git needs a prompt or the remote redirects. Save the login using your existing helper or update the clone URL as appropriate. If both work, try launching the app from the same terminal to check whether the desktop session has a different PATH or keyring environment.
 
 ## Open or clone a checkout
 

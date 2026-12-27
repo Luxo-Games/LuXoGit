@@ -62,7 +62,7 @@ function New-LinuxArchive([string]$Source, [string]$Archive, [string]$Folder) {
             $entry = [System.Formats.Tar.PaxTarEntry]::new(
                 [System.Formats.Tar.TarEntryType]::RegularFile, "$Folder/$path"
             )
-            $mode = $path -cin @('luxogit', 'libexec/gcm/git-credential-manager') ? '755' : '644'
+            $mode = $path -cin @('luxogit', 'setup.sh', 'libexec/gcm/git-credential-manager') ? '755' : '644'
             $entry.Mode = [IO.UnixFileMode][Convert]::ToInt32($mode, 8)
             $entry.DataStream = $file.OpenRead()
             try { $tar.WriteEntry($entry) } finally { $entry.DataStream.Dispose() }
@@ -111,7 +111,9 @@ try {
     $stage = New-Item -ItemType Directory -Path "$temp/package"
     $binary = $linuxBuild ? 'luxogit' : 'LuXoGit.exe'
     $guide = $linuxBuild ? 'tester-guide-linux.txt' : 'tester-guide.txt'
+    $setup = $linuxBuild ? 'setup.sh' : 'setup.cmd'
     Copy-Item -LiteralPath $Executable -Destination "$stage/$binary"
+    Write-PackageText "$stage/$setup" (Get-Content -LiteralPath "$PSScriptRoot/$setup")
     Write-PackageText "$stage/README.txt" (Get-Content -LiteralPath "$PSScriptRoot/$guide")
     $revision = git rev-parse --short HEAD
     $changes = git log --no-merges -20 --format='- %s (%h)'
@@ -141,6 +143,7 @@ try {
         }
         if ($IsLinux) {
             /usr/bin/test -x "$check/$binary"
+            /usr/bin/test -x "$check/$setup"
             /usr/bin/test -x "$check/libexec/gcm/git-credential-manager"
         }
     } else {
@@ -151,6 +154,9 @@ try {
     }
     if ((Get-FileHash -LiteralPath "$check/$binary").Hash -ne (Get-FileHash -LiteralPath $Executable).Hash) {
         throw 'The packaged executable differs from the release build.'
+    }
+    if ((Get-FileHash -LiteralPath "$check/$setup").Hash -ne (Get-FileHash -LiteralPath "$stage/$setup").Hash) {
+        throw 'The packaged setup script differs from the staged copy.'
     }
     $sample = "$check/SampleRepository"
     if (!(Test-Path -LiteralPath "$sample/.git/HEAD")) { throw 'Missing sample Git history.' }

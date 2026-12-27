@@ -3,7 +3,10 @@ LuXoGit for Windows x64
 This unsigned test build changes real files and Git history. Use the
 included disposable repository first. It has no remote.
 
-1. Install Git for Windows with Git on PATH. Extract the entire ZIP.
+1. Extract the entire ZIP. Double-click setup.cmd to check for Git
+   2.45 or newer on PATH. If needed, run .\setup.cmd --install from
+   this folder in PowerShell to review the WinGet command. Open a new
+   terminal after installation and run .\setup.cmd --check again.
 2. Run LuXoGit.exe and press Ctrl+O to open SampleRepository.
 3. Drag feature/share onto main. Choose Merge and check the preview.
    Expect two incoming commits and a conflict in config/toolbar.toml.
@@ -14,6 +17,17 @@ included disposable repository first. It has no remote.
 
 Extract the ZIP into a fresh folder to try again. To update LuXoGit,
 close the app and extract the next build into a new folder.
+
+Fetch can use Git's saved credentials without a separate sign-in.
+If asked for a repository account, Add account records an expected
+username. Git must be able to supply a login without prompting.
+
+For optional verified account sign-in, run .\setup.cmd --accounts.
+It checks Git Credential Manager and curl.exe. If needed, rerun the
+Git for Windows installer with Git Credential Manager selected.
+For self-hosted GitLab choose Sign in with token in Settings > Accounts
+unless your organization has configured browser sign-in for that server.
+Keep tokens out of remote URLs and reports.
 
 When reporting a problem, include the build from CHANGELOG.txt, your
 Windows and Git versions, steps, expected result and actual result.

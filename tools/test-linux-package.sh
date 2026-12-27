@@ -17,9 +17,10 @@ trap cleanup EXIT
 tar -xzf "$archive" -C "$work"
 cd "$work/$(basename "$archive" .tar.gz)"
 test -x ./luxogit
+test -x ./setup.sh
 test -s README.txt
 test -s CHANGELOG.txt
-git --no-lazy-fetch --version
+./setup.sh --check
 git -C SampleRepository fsck --strict
 test -z "$(git -C SampleRepository remote)"
 test -z "$(git -C SampleRepository status --porcelain)"

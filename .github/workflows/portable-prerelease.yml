@@ -32,6 +32,9 @@ jobs:
           RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --locked --release --target x86_64-pc-windows-msvc
 
+      - name: Check Windows prerequisites
+        run: ./tools/setup.cmd --check
+
       - name: Package the portable ZIP
         run: >-
           ./tools/package-portable.ps1 -Tag $env:GITHUB_REF_NAME
@@ -67,7 +70,8 @@ jobs:
             libwayland-dev libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev \
             libxcb-xfixes0-dev libssl-dev libgl1-mesa-dri libglx-mesa0 libegl-mesa0 \
             libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 xvfb xauth xdotool \
-            libsecret-1-0 libfontconfig1 fonts-dejavu-core libice6 libsm6 libicu74
+            libsecret-1-0 libfontconfig1 fonts-dejavu-core libice6 libsm6 libicu74 \
+            xdg-desktop-portal xdg-desktop-portal-gtk
 
       - name: Test the workspace and build Linux x86-64
         run: |
@@ -111,4 +115,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" "$linux" "$linux.sha256" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
             --title "LuXoGit $GITHUB_REF_NAME" --generate-notes \
-            --notes "On Windows x64, install Git for Windows, extract **$zip** and open LuXoGit.exe. On Linux x86-64, use Git 2.45+, glibc 2.39+ and an OpenGL desktop. Extract **$linux** and run ./luxogit inside the extracted folder. Linux includes Git Credential Manager for sign-in. Keep libexec beside luxogit and have curl, libsecret and a desktop keyring available. These unsigned test builds change real files and Git history. Try the included SampleRepository first."
+            --notes "Extract the whole archive. On Windows x64, check prerequisites with setup.cmd and open LuXoGit.exe. On Linux x86-64, use glibc 2.39+ and an OpenGL desktop. Run ./setup.sh and then ./luxogit. Both builds use Git 2.45+ on PATH. Pass --install to review missing packages or --accounts to check optional sign-in. Linux includes Git Credential Manager for that sign-in. These unsigned test builds change real files and Git history. Try the included SampleRepository first."
