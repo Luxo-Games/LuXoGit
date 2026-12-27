@@ -11,6 +11,8 @@ mod columns;
 mod dates;
 #[cfg(windows)]
 mod direct3d;
+mod draft;
+mod exit;
 mod find;
 #[cfg(feature = "g4")]
 mod g4;
@@ -94,6 +96,7 @@ fn main() -> DesktopResult {
             logo,
             tabs: vec![],
             closed: Default::default(),
+            exit: Default::default(),
             active: 0,
             opening,
             operation: None,
@@ -149,6 +152,7 @@ struct App {
     logo: TextureHandle,
     tabs: Vec<Session>,
     closed: Vec<Session>,
+    exit: exit::State,
     active: usize,
     opening: Option<Opening>,
     operation: Option<operation::Operation>,
@@ -571,6 +575,9 @@ impl App {
 
 impl Client for App {
     fn update(&mut self, ctx: &Context, _previous_cpu_seconds: f32) {
+        if self.handle_quit(ctx) {
+            return;
+        }
         self.poll(ctx);
         self.show_clone(ctx);
         self.account_dialog(ctx);

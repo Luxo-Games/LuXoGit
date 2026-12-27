@@ -24,6 +24,10 @@ pub struct CloneView {
 }
 
 impl CloneView {
+    pub fn transferring(&self) -> bool {
+        self.running.is_some()
+    }
+
     pub fn busy(&self) -> bool {
         self.draft.is_some()
     }

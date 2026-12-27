@@ -3,7 +3,9 @@
 mod graphics;
 
 use crate::{Client, DesktopResult};
-use eframe::egui::{Context, ViewportBuilder, ViewportCommand, ViewportId};
+use eframe::egui::{
+    Context, RawInput, ViewportBuilder, ViewportCommand, ViewportEvent, ViewportId,
+};
 use egui_winit::winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -89,7 +91,15 @@ impl<F: FnOnce(&Context, &str) -> Box<dyn Client>> ApplicationHandler<Instant> f
             return;
         };
         match event {
-            WindowEvent::CloseRequested => events.exit(),
+            WindowEvent::CloseRequested => {
+                // Keep the request in winit's input queue. A zero-sized redraw
+                // returns before take_egui_input, so it survives minimization.
+                queue_close(desktop.input.egui_input_mut());
+                if desktop.window.is_minimized() == Some(true) {
+                    desktop.window.set_minimized(false);
+                }
+                desktop.window.request_redraw();
+            }
             WindowEvent::RedrawRequested => {
                 self.repaint = None;
                 if let Err(err) = desktop.redraw(events) {
@@ -108,6 +118,19 @@ impl<F: FnOnce(&Context, &str) -> Box<dyn Client>> ApplicationHandler<Instant> f
             }
         }
     }
+}
+
+fn queue_close(input: &mut RawInput) {
+    let root = input.viewports.entry(ViewportId::ROOT).or_default();
+    if !root.close_requested() {
+        root.events.push(ViewportEvent::Close);
+    }
+}
+
+fn should_exit(requested: bool, commands: &[ViewportCommand]) -> bool {
+    // Explicit Close is also used by G4 without a native window event.
+    (requested || commands.contains(&ViewportCommand::Close))
+        && !commands.contains(&ViewportCommand::CancelClose)
 }
 
 struct Desktop {
@@ -158,12 +181,13 @@ impl Desktop {
         let mut raw = self.input.take_egui_input(&self.window);
         let info = raw.viewports.entry(ViewportId::ROOT).or_default();
         egui_winit::update_viewport_info(info, &ctx, &self.window, self.first_frame);
+        let close_requested = info.close_requested();
         self.client.raw_input_hook(&ctx, &mut raw);
         let output = ctx.run(raw, |ctx| self.client.update(ctx, self.previous_cpu));
         let (paint, platform, mut viewports) = egui_directx11::split_output(output);
         self.input.handle_platform_output(&self.window, platform);
         if let Some(viewport) = viewports.remove(&ViewportId::ROOT) {
-            if viewport.commands.contains(&ViewportCommand::Close) {
+            if should_exit(close_requested, &viewport.commands) {
                 events.exit();
                 return Ok(());
             }
@@ -189,5 +213,39 @@ impl Desktop {
             self.window.set_visible(true);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_close_waits_for_a_frame_and_can_be_cancelled() {
+        let mut input = RawInput::default();
+        queue_close(&mut input);
+        queue_close(&mut input);
+        // As when minimized, no input is taken until a frame is drawable.
+        assert_eq!(input.viewport().events, [ViewportEvent::Close]);
+        let frame = input.take();
+        assert!(!input.viewport().close_requested());
+        let requested = frame.viewport().close_requested();
+        let out = Context::default().run(frame, |ctx| {
+            assert!(ctx.input(|i| i.viewport().close_requested()));
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        });
+        assert!(!should_exit(
+            requested,
+            &out.viewport_output[&ViewportId::ROOT].commands
+        ));
+        assert!(should_exit(requested, &[]));
+    }
+
+    #[test]
+    fn explicit_close_still_terminates_without_a_native_request() {
+        use ViewportCommand::{CancelClose, Close};
+        assert!(!should_exit(false, &[]));
+        assert!(should_exit(false, &[Close]));
+        assert!(!should_exit(true, &[Close, CancelClose]));
     }
 }

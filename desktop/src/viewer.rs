@@ -1,6 +1,7 @@
 //! Each tab owns its full-file reader, editable copy, and pending disk I/O.
 mod color;
 mod pane;
+mod recovery;
 use crate::accounts::sheet;
 use crate::{Job, Session, theme::*};
 use eframe::egui::*;
@@ -32,6 +33,7 @@ pub struct Viewer {
     document: Option<Snapshot>,
     draft: String,
     warning: Option<String>,
+    recovery: recovery::Recovery,
     load: Option<Job<Snapshot>>,
     save: Option<Job<Snapshot>>,
     close_after_save: bool,
@@ -50,6 +52,7 @@ impl Viewer {
             document: None,
             draft: String::new(),
             warning: None,
+            recovery: Default::default(),
             load: Some(load),
             save: None,
             close_after_save: false,
@@ -82,6 +85,10 @@ impl Viewer {
         )
     }
 
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
     pub fn dirty(&self) -> bool {
         self.document
             .as_ref()
@@ -89,19 +96,20 @@ impl Viewer {
     }
 
     pub fn saving(&self) -> bool {
-        self.save.is_some()
+        self.save.is_some() || self.recovery.busy().is_some()
     }
 
     fn write(&mut self, ctx: &Context, close: bool) {
         let Some(document) = self.document.clone() else {
             return;
         };
-        if !self.dirty() || self.saving() {
+        if !self.dirty() || self.saving() || self.recovery.reviewing() {
             return;
         }
         let repo = self.repo.clone();
         let draft = self.draft.clone();
         self.close_after_save = close;
+        self.recovery.clear_notice();
         self.warning = None;
         self.confirm = false;
         self.save = Some(Job::spawn(ctx, move || document.save(&repo, &draft)));
@@ -138,19 +146,25 @@ impl Viewer {
                         return true;
                     }
                 }
-                Err(error) => self.warning = Some(error.to_string()),
+                Err(error) => {
+                    self.close_after_save = false;
+                    self.warning = Some(format!("Save failed. Your draft is still open. {error}"));
+                }
             }
         }
+        self.recovery.poll(&mut self.warning);
         false
     }
 
-    fn window(&mut self, ctx: &Context) -> bool {
+    fn window(&mut self, ctx: &Context, session: &mut Session) -> bool {
         let id = Id::new(("file-viewer", &self.repo.root));
         let bounds = ctx
             .data(|d| d.get_temp::<Rect>(Id::new(("viewer bounds", &self.repo.root))))
             .unwrap_or_else(|| ctx.content_rect());
-        let escape =
-            !self.confirm && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let escape = !self.confirm
+            && !self.recovery.reviewing()
+            && !Popup::is_any_open(ctx)
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         let close = Area::new(id)
             .order(Order::Middle)
             .movable(false)
@@ -162,9 +176,18 @@ impl Viewer {
             .show(ctx, |ui| {
                 ui.set_clip_rect(bounds);
                 ui.set_min_size(bounds.size());
+                if self.recovery.reviewing() || self.confirm {
+                    ui.disable();
+                }
                 self.contents(ui, bounds)
             })
             .inner;
+        if self.recovery.reviewing() {
+            if self.review_reload(ctx, id) {
+                session.changes.refresh(ctx, &session.repo);
+            }
+            return false;
+        }
         if self.confirm {
             let mut discard = false;
             let dismissed = sheet::show(
@@ -230,7 +253,7 @@ pub fn show(ctx: &Context, session: &mut Session) {
     let Some(mut view) = session.viewer.take() else {
         return;
     };
-    if !view.poll(ctx, session) && !view.window(ctx) {
+    if !view.poll(ctx, session) && !view.window(ctx, session) {
         session.viewer = Some(view);
     }
 }

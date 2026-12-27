@@ -1,0 +1,226 @@
+//! Native close requests and in-app quit decisions share a guard on both renderers.
+use crate::{App, Session, accounts::sheet, tabs, theme::*};
+use eframe::egui::*;
+
+#[derive(Default, PartialEq)]
+pub(super) enum State {
+    #[default]
+    Idle,
+    Review,
+    Approved,
+}
+
+#[derive(Clone, Copy)]
+enum Target {
+    Open(usize),
+    Closed(usize),
+    Paused,
+}
+
+struct Draft {
+    target: Target,
+    title: String,
+    path: String,
+    detail: String,
+    message: Option<String>,
+}
+
+impl App {
+    fn drafts(&self) -> Vec<Draft> {
+        let mut rows = vec![];
+        let mut collect = |session: &Session, target| {
+            let root = &session.repo.root;
+            let mut add = |target, detail, message| {
+                rows.push(Draft {
+                    target,
+                    title: tabs::worktree_title(root, self.tabs.iter().chain(&self.closed)),
+                    path: root.display().to_string(),
+                    detail,
+                    message,
+                });
+            };
+            if let Some(editor) = &session.changes.editor
+                && editor.dirty()
+            {
+                add(
+                    target,
+                    format!("Conflict resolution · {}", editor.path().display()),
+                    None,
+                );
+            }
+            if let Some(viewer) = &session.viewer
+                && viewer.dirty()
+            {
+                add(
+                    target,
+                    format!("File edits · {}", viewer.path().display()),
+                    None,
+                );
+            }
+            if let Some(message) = session.changes.message_draft() {
+                let subject = message.lines().next().unwrap_or_default();
+                add(target, format!("Commit message · {subject}"), Some(message));
+            }
+            if let Some(message) = session.changes.paused_draft() {
+                let subject = message.lines().next().unwrap_or_default();
+                add(
+                    Target::Paused,
+                    format!("Paused commit message · {subject}"),
+                    Some(message),
+                );
+            }
+        };
+        for (index, session) in self.tabs.iter().enumerate() {
+            collect(session, Target::Open(index));
+        }
+        for (index, session) in self.closed.iter().enumerate().rev() {
+            collect(session, Target::Closed(index));
+        }
+        rows
+    }
+
+    fn review_draft(&mut self, ctx: &Context, row: &Draft) {
+        let session = match row.target {
+            Target::Open(index) => {
+                self.active = index;
+                &mut self.tabs[index]
+            }
+            Target::Closed(index) => &mut self.closed[index],
+            Target::Paused => return,
+        };
+        if row.message.is_some() {
+            session.branches.review = None;
+            session.changes.review_message();
+        }
+        if let Target::Closed(index) = row.target {
+            self.reopen(ctx, index);
+        }
+    }
+
+    /// Intercept the request before workspace shortcuts, modal Esc handlers,
+    /// or the welcome screen can consume input intended for the quit sheet.
+    pub(super) fn handle_quit(&mut self, ctx: &Context) -> bool {
+        let requested = ctx.input(|i| i.viewport().close_requested());
+        if self.exit == State::Approved {
+            return true;
+        }
+        if !requested && self.exit == State::Idle {
+            return false;
+        }
+        if self.operation.is_some()
+            || self.clone.transferring()
+            || self.tabs.iter().any(|session| {
+                session.changes.editor.as_ref().is_some_and(|e| e.saving())
+                    || session.viewer.as_ref().is_some_and(|v| v.saving())
+            })
+        {
+            // Continue polling the job. A later close must check its result.
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.error = Some(
+                "An operation is still running.\nWait for it to finish before quitting LuXoGit."
+                    .into(),
+            );
+            return false;
+        }
+
+        let drafts = self.drafts();
+        if drafts.is_empty() {
+            return true;
+        }
+        self.exit = State::Review;
+        CentralPanel::default()
+            .frame(Frame::NONE.fill(CANVAS))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.add_space(8.);
+                    ui.image((self.logo.id(), vec2(32., 32.)));
+                    ui.label(RichText::new("LuXoGit").font(bold(17.)).color(TEXT));
+                });
+            });
+        let mut keep = false;
+        let mut review = None;
+        let mut discard = false;
+        let title = match drafts.len() {
+            1 => "Review 1 unsaved draft".to_owned(),
+            count => format!("Review {count} unsaved drafts"),
+        };
+        keep |= sheet::show(ctx, "quit", "BEFORE YOU QUIT", &title, |ui| {
+            sheet::note(
+                ui,
+                "These drafts are kept in memory. Quitting will discard them.",
+            );
+            ui.add_space(3.);
+            for (index, row) in drafts.iter().enumerate() {
+                ui.push_id(index, |ui| {
+                    if draft_row(ui, row) {
+                        review = Some(row);
+                    }
+                });
+            }
+            ui.add_space(5.);
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                keep |= primary(ui, "Keep working").clicked();
+                discard = ui
+                    .button(RichText::new("Discard and quit").color(CORAL))
+                    .clicked();
+            });
+        });
+        if discard {
+            self.exit = State::Approved;
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        } else {
+            if requested {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            }
+            if keep || review.is_some() {
+                self.exit = State::Idle;
+                if let Some(row) = review {
+                    self.review_draft(ctx, row);
+                }
+                ctx.request_repaint();
+            }
+        }
+        true
+    }
+}
+
+fn draft_row(ui: &mut Ui, row: &Draft) -> bool {
+    let mut review = false;
+    Frame::NONE
+        .fill(PANEL)
+        .inner_margin(10)
+        .corner_radius(6)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if !matches!(row.target, Target::Paused) {
+                        let closed = matches!(row.target, Target::Closed(_));
+                        review =
+                            sheet::action(ui, if closed { "Reopen" } else { "Review" }).clicked();
+                    }
+                    if let Some(message) = &row.message
+                        && ui
+                            .button("Copy")
+                            .on_hover_text("Copy commit message")
+                            .clicked()
+                    {
+                        ui.ctx().copy_text(message.clone());
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(
+                            Label::new(RichText::new(&row.title).font(bold(14.)).color(INK))
+                                .truncate(),
+                        )
+                        .on_hover_text(&row.path);
+                    });
+                });
+            });
+            ui.add(Label::new(RichText::new(&row.detail).color(TEXT)).truncate())
+                .on_hover_text(&row.detail);
+            ui.add(Label::new(RichText::new(&row.path).size(12.).color(MUTED)).truncate())
+                .on_hover_text(&row.path);
+        });
+    review
+}

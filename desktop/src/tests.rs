@@ -316,6 +316,7 @@ impl BranchUi {
             tabs: vec![Session::open(dir.path().into()).unwrap()],
             active: 0,
             closed: Default::default(),
+            exit: Default::default(),
             opening: None,
             operation: None,
             error: None,
@@ -1322,8 +1323,10 @@ fn forward_preview_cancels_without_moving_the_target() {
 }
 #[path = "accounts/tests.rs"]
 mod account_forms;
+mod exit;
 mod integration;
 mod pull;
+mod staging_keys;
 #[path = "tabs/tests.rs"]
 mod tab_navigation;
 mod tracking;

@@ -289,16 +289,27 @@ fn fields(ui: &mut Ui, session: &mut Session, compact: bool, local: bool) -> boo
     let (summary, mut description) =
         area.split_top_bottom_at_y(area.top() + if compact { 31. } else { 37. });
     description.min.y += gap;
+    let focus_description = session.changes.message.last_description;
     for (r, caption, value, multi) in [
-        (summary, "Summary", &mut session.changes.summary, false),
+        (
+            summary,
+            "Summary",
+            &mut session.changes.message.summary,
+            false,
+        ),
         (
             description,
             "Description (optional)",
-            &mut session.changes.description,
+            &mut session.changes.message.description,
             true,
         ),
     ] {
-        let id = ui.id().with(caption);
+        let id = ui.id().with((
+            caption,
+            &session.repo.root,
+            &session.changes.parents,
+            &session.changes.source,
+        ));
         let focused = ui.memory(|m| m.has_focus(id));
         if local && focused && ui.is_enabled() && !Popup::is_any_open(ui.ctx()) {
             submit |= ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Enter));
@@ -332,16 +343,24 @@ fn fields(ui: &mut Ui, session: &mut Session, compact: bool, local: bool) -> boo
             .text_color(INK)
             .font(FontId::proportional(13.))
             .hint_text(RichText::new(caption).size(13.).color(MUTED));
-        if multi {
+        let response = if multi {
             ScrollArea::vertical()
                 .id_salt(id)
                 .min_scrolled_height(0.)
                 .auto_shrink(false)
-                .show(&mut field, |ui| {
-                    ui.add(edit);
-                });
+                .show(&mut field, |ui| ui.add(edit))
+                .inner
         } else {
-            field.add(edit);
+            field.add(edit)
+        };
+        if response.changed() {
+            session.changes.message.edited = true;
+            session.changes.message.last_description = multi;
+        }
+        if session.changes.message.refocus && response.enabled() && multi == focus_description {
+            session.changes.message.refocus = false;
+            response.request_focus();
+            response.scroll_to_me(None);
         }
     }
     submit
@@ -402,6 +421,7 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
         .or_else(|| {
             session
                 .changes
+                .message
                 .summary
                 .trim()
                 .is_empty()
@@ -457,8 +477,8 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
         };
         session.branches.request = Some(Request::Changes(Box::new(Write::Commit {
             snapshot: status,
-            summary: session.changes.summary.clone(),
-            description: session.changes.description.clone(),
+            summary: session.changes.message.summary.clone(),
+            description: session.changes.message.description.clone(),
             route,
             created: None,
             receipt: None,

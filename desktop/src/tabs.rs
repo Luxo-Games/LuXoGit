@@ -184,7 +184,7 @@ fn menu(hit: &Response) -> Popup<'_> {
 }
 
 /// Show only the shortest parent suffix that distinguishes identical names.
-fn worktree_title<'a>(root: &Path, peers: impl Iterator<Item = &'a Session>) -> String {
+pub(super) fn worktree_title<'a>(root: &Path, peers: impl Iterator<Item = &'a Session>) -> String {
     let name = root
         .file_name()
         .unwrap_or(root.as_os_str())
@@ -285,7 +285,7 @@ impl App {
         }
     }
 
-    fn reopen(&mut self, ctx: &Context, index: usize) {
+    pub(super) fn reopen(&mut self, ctx: &Context, index: usize) {
         if self.opening.is_some() || self.operation.is_some() {
             return;
         }

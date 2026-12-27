@@ -28,6 +28,14 @@ fn history_viewer_switches_to_the_current_copy_and_preserves_a_tab_draft() {
     ui.wait("Unsaved edits");
     ui.click(&second.file_name().unwrap().to_string_lossy());
     assert_eq!(ui.app.active, 1);
+    assert!(ui.close_cancelled());
+    ui.wait("File edits · toolbar.toml");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(ui.app.active, 1);
+    assert!(ui.close_cancelled());
+    ui.click("Review");
+    assert_eq!(ui.app.active, 0);
+    ui.click(&second.file_name().unwrap().to_string_lossy());
     ui.click(&first.file_name().unwrap().to_string_lossy());
     assert_eq!(ui.app.active, 0);
     ui.wait("Unsaved edits");
@@ -82,6 +90,27 @@ fn changes_viewer_keeps_the_staged_snapshot_and_commit_message() {
     ui.key(Key::End, Modifiers::COMMAND);
     ui.frame(vec![Event::Text("Preview".into())]);
     ui.wait("Unsaved edits");
+    assert!(ui.close_cancelled());
+    ui.wait("Review 2 unsaved drafts");
+    ui.click("Keep working");
+
+    // A second editor wins the disk write. Keep both versions recoverable
+    // through the actual viewer controls, including keyboard Undo.
+    fs::write(&toolbar, "External write\n").unwrap();
+    ui.key(Key::S, Modifiers::COMMAND);
+    ui.click("Copy draft");
+    let copy = ui.copied.take().unwrap();
+    assert!(copy.contains("Preview"));
+    ui.click("Reload from disk");
+    ui.wait("Disk changes");
+    ui.click("Your draft");
+    ui.click("Keep editing");
+    ui.click("Reload from disk");
+    ui.click("Discard draft and reload");
+    ui.wait("External write\n");
+    ui.key(Key::Z, Modifiers::COMMAND);
+    ui.wait(&copy.replace("\r\n", "\n"));
+    assert_eq!(fs::read_to_string(&toolbar).unwrap(), "External write\n");
     ui.key(Key::Escape, Modifiers::NONE);
     ui.click("Save and close");
     let started = std::time::Instant::now();

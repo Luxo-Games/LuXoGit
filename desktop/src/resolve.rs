@@ -79,7 +79,7 @@ struct Comparison {
 
 // A bounded longest-common-subsequence alignment gives repeated lines stable
 // positions, without matching everything with identical spelling at once.
-fn alignment(a: &[&str], b: &[&str]) -> Result<Vec<(usize, usize)>> {
+pub(crate) fn alignment(a: &[&str], b: &[&str]) -> Result<Vec<(usize, usize)>> {
     let n = b.len() + 1;
     let size = (a.len() + 1).saturating_mul(n);
     if size > 6_000_000 || a.len().max(b.len()) > 10_000 {
@@ -431,6 +431,10 @@ impl Editor {
             confirm: false,
             base: false,
         }
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.path
     }
 
     pub fn dirty(&self) -> bool {

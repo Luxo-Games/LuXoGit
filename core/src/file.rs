@@ -30,7 +30,7 @@ fn invalid() -> Error {
 }
 
 fn changed() -> Error {
-    Error::other("The file or checkout changed. Copy your draft and reopen the file to compare.")
+    Error::other("The file or checkout changed since it was loaded.")
 }
 
 fn large() -> Error {

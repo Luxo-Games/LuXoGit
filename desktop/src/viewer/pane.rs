@@ -17,12 +17,35 @@ impl Viewer {
         let close = self.title(ui, header, compact);
         let mut body = rect.with_min_y(header.bottom()).with_max_y(footer.top());
         if let Some(message) = &self.warning {
-            let warning = body.with_max_y(body.top() + (body.height() * 0.4).max(38.));
-            let mut notice = pane(ui, warning.shrink(7.), "viewer warning");
-            let shown = ScrollArea::vertical().show(&mut notice, |ui| {
-                ui.add(Label::new(RichText::new(message).color(AMBER).size(13.)).wrap());
-            });
-            body.min.y = shown.inner_rect.bottom() + 7.;
+            let recover = self.document.as_ref().is_some_and(Snapshot::editable);
+            let actions = if recover { 36. } else { 0. };
+            let measured = ui
+                .painter()
+                .layout(
+                    message.clone(),
+                    FontId::proportional(13.),
+                    AMBER,
+                    (body.width() - 28.).max(40.),
+                )
+                .size()
+                .y;
+            let height = (measured + 12.).min((body.height() * 0.45 - actions).max(34.));
+            let (banner, rest) = body.split_top_bottom_at_y(body.top() + height + actions);
+            let (warning, buttons) = banner.split_top_bottom_at_y(banner.top() + height);
+            ui.painter()
+                .rect_filled(banner, 0, Color32::from_rgb(44, 37, 32));
+            ui.painter()
+                .rect_filled(banner.with_max_x(banner.left() + 2.), 0, AMBER);
+            let mut notice = pane(ui, warning.shrink2(vec2(12., 5.)), "viewer warning");
+            ScrollArea::vertical()
+                .min_scrolled_height(0.)
+                .show(&mut notice, |ui| {
+                    ui.add(Label::new(RichText::new(message).color(AMBER).size(13.)).wrap());
+                });
+            if recover {
+                self.recovery_actions(ui, buttons);
+            }
+            body = rest;
         }
         if self.load.is_some() {
             let mut loading = pane(ui, body, "reading file");
@@ -92,7 +115,8 @@ impl Viewer {
                         )
                         .on_hover_text("Save working copy · Ctrl+S")
                         .clicked()
-                        || (!self.confirm
+                        || (ui.is_enabled()
+                            && !self.confirm
                             && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)));
                 } else {
                     let label = if doc.exists() {
@@ -201,7 +225,7 @@ impl Viewer {
                     .desired_width((inner.width() - f32::from(pad) * 2.).max(60.))
                     .min_size(inner.size())
                     .show(ui);
-                if self.focus && !self.confirm {
+                if self.focus && !self.confirm && ui.is_enabled() {
                     out.response.request_focus();
                     self.focus = false;
                 }
@@ -213,6 +237,7 @@ impl Viewer {
                 let cursor = out.galley.layout_from_cursor(primary);
                 if out.response.changed() {
                     self.saved = false;
+                    self.recovery.clear_notice();
                     self.changed = changed_lines(doc.text(), &self.draft);
                 }
                 (
@@ -275,7 +300,13 @@ impl Viewer {
             "md" => "Markdown",
             _ => "Text",
         };
-        let (state, color) = if self.saving() {
+        let (state, color) = if let Some(message) = self
+            .recovery
+            .busy()
+            .or_else(|| self.recovery.notice(ui.ctx()))
+        {
+            (message, TEAL)
+        } else if self.saving() {
             ("Saving…", TEAL)
         } else if self.dirty() {
             ("Unsaved edits", AMBER)

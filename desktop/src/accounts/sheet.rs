@@ -4,6 +4,17 @@ use crate::{icons, theme::*};
 use eframe::egui::*;
 use std::path::Path;
 
+pub(crate) fn modal(ctx: &Context, id: Id) -> Modal {
+    let frame = Frame::popup(&ctx.style())
+        .fill(TOOLBAR)
+        .inner_margin(19)
+        .stroke((1.0, Color32::from_rgb(63, 73, 87)))
+        .corner_radius(9);
+    Modal::new(id)
+        .frame(frame)
+        .backdrop_color(Color32::from_rgba_unmultiplied(8, 14, 24, 122))
+}
+
 pub fn show(
     ctx: &Context,
     key: &str,
@@ -13,59 +24,50 @@ pub fn show(
 ) -> bool {
     let area = ctx.content_rect().size();
     let width = (area.x - 64.0).clamp(200.0, 452.0);
-    let frame = Frame::popup(&ctx.style())
-        .fill(TOOLBAR)
-        .inner_margin(19)
-        .stroke((1.0, Color32::from_rgb(63, 73, 87)))
-        .corner_radius(9);
-    let response = Modal::new(Id::new(key))
-        .frame(frame)
-        .backdrop_color(Color32::from_rgba_unmultiplied(8, 14, 24, 122))
-        .show(ctx, |ui| {
-            ui.set_width(width);
-            // Area reuses its previous content height. Let the scroll region
-            // grow again when changing pages or showing more linked accounts.
-            ui.set_max_height((area.y - 64.0).max(162.0));
-            let style = ui.style_mut();
-            style.wrap_mode = Some(TextWrapMode::Wrap);
-            style.spacing.item_spacing = vec2(8.0, 6.0);
-            style.spacing.button_padding = vec2(10.0, 6.0);
-            style.spacing.interact_size.y = 26.0;
-            style
-                .text_styles
-                .insert(TextStyle::Body, FontId::proportional(13.0));
-            style
-                .text_styles
-                .insert(TextStyle::Button, FontId::proportional(13.0));
-            style.visuals.extreme_bg_color = CANVAS;
-            style.visuals.widgets.inactive.bg_stroke =
-                Stroke::new(1.0_f32, Color32::from_rgb(67, 78, 93));
-            style.visuals.widgets.inactive.corner_radius = 5.into();
-            ui.label(RichText::new(kicker).font(bold(12.0)).color(TEAL));
-            let closed = ui
-                .horizontal(|ui| {
-                    ui.set_height(27.0);
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let close = icons::button(ui, "Close", "Close", false).clicked();
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.add(
-                                Label::new(RichText::new(title).font(bold(17.0)).color(INK))
-                                    .truncate(),
-                            );
-                        });
-                        close
-                    })
-                    .inner
+    let response = modal(ctx, Id::new(key)).show(ctx, |ui| {
+        ui.set_width(width);
+        // Area reuses its previous content height. Let the scroll region
+        // grow again when changing pages or showing more linked accounts.
+        ui.set_max_height((area.y - 64.0).max(162.0));
+        let style = ui.style_mut();
+        style.wrap_mode = Some(TextWrapMode::Wrap);
+        style.spacing.item_spacing = vec2(8.0, 6.0);
+        style.spacing.button_padding = vec2(10.0, 6.0);
+        style.spacing.interact_size.y = 26.0;
+        style
+            .text_styles
+            .insert(TextStyle::Body, FontId::proportional(13.0));
+        style
+            .text_styles
+            .insert(TextStyle::Button, FontId::proportional(13.0));
+        style.visuals.extreme_bg_color = CANVAS;
+        style.visuals.widgets.inactive.bg_stroke =
+            Stroke::new(1.0_f32, Color32::from_rgb(67, 78, 93));
+        style.visuals.widgets.inactive.corner_radius = 5.into();
+        ui.label(RichText::new(kicker).font(bold(12.0)).color(TEAL));
+        let closed = ui
+            .horizontal(|ui| {
+                ui.set_height(27.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let close = icons::button(ui, "Close", "Close", false).clicked();
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(
+                            Label::new(RichText::new(title).font(bold(17.0)).color(INK)).truncate(),
+                        );
+                    });
+                    close
                 })
-                .inner;
-            ui.add_space(3.0);
-            ScrollArea::vertical()
-                .id_salt(key)
-                .max_height((area.y - 145.0).max(95.0))
-                .auto_shrink([false, true])
-                .show(ui, body);
-            closed
-        });
+                .inner
+            })
+            .inner;
+        ui.add_space(3.0);
+        ScrollArea::vertical()
+            .id_salt(key)
+            .max_height((area.y - 145.0).max(95.0))
+            .auto_shrink([false, true])
+            .show(ui, body);
+        closed
+    });
     response.inner || response.should_close()
 }
 

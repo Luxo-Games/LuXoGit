@@ -143,6 +143,27 @@ impl Write {
 }
 
 #[derive(Default)]
+struct CommitMessage {
+    summary: String,
+    description: String,
+    edited: bool,
+    last_description: bool,
+    refocus: bool,
+}
+
+impl CommitMessage {
+    // Prefilled messages do not require a quit prompt.
+    fn draft(&self) -> Option<String> {
+        (self.edited && !(self.summary.trim().is_empty() && self.description.trim().is_empty()))
+            .then(|| {
+                format!("{}\n\n{}", self.summary, self.description)
+                    .trim()
+                    .to_owned()
+            })
+    }
+}
+
+#[derive(Default)]
 pub struct Changes {
     pub open: bool,
     pub editor: Option<resolve::Editor>,
@@ -158,8 +179,8 @@ pub struct Changes {
     diff: Option<Arc<WorkingDiff>>,
     diff_job: Option<Job<WorkingDiff>>,
     diff_error: Option<String>,
-    summary: String,
-    description: String,
+    message: CommitMessage,
+    paused_message: CommitMessage,
     parents: Vec<String>,
     source: Option<String>,
     confirm_abort: bool,
@@ -195,12 +216,46 @@ impl Changes {
         self.diff_job = None;
         self.error = None;
     }
+    pub fn review_message(&mut self) {
+        self.open = true;
+        self.message.refocus = true;
+    }
+    pub fn message_draft(&self) -> Option<String> {
+        self.message.draft()
+    }
+    pub fn paused_draft(&self) -> Option<String> {
+        self.paused_message.draft()
+    }
     fn reset_draft(&mut self) {
         self.source = None;
         self.parents.clear();
-        self.summary.clear();
-        self.description.clear();
+        self.message = std::mem::take(&mut self.paused_message);
     }
+
+    fn sync_message(&mut self, status: &WorkingChanges) {
+        if self.parents == status.merge_parents && self.source == status.transplant_source {
+            return;
+        }
+        if status.merge_parents.is_empty() && status.transplant_source.is_none() {
+            self.reset_draft();
+            return;
+        }
+
+        // Preserve the ordinary draft across a paused operation, even if its
+        // generated message changes more than once before finishing.
+        if self.parents.is_empty() && self.source.is_none() {
+            self.paused_message = std::mem::take(&mut self.message);
+        }
+        self.source = status.transplant_source.clone();
+        self.parents = status.merge_parents.clone();
+        let mut lines = status.merge_message.lines();
+        self.message = CommitMessage {
+            summary: lines.next().unwrap_or_default().into(),
+            description: lines.collect::<Vec<_>>().join("\n").trim().into(),
+            ..Default::default()
+        };
+    }
+
     fn clear_file(&mut self) {
         self.layout.clear();
         self.focus_file = None;
@@ -267,16 +322,7 @@ impl Changes {
                 Err(e) => self.error = Some(e.to_string()),
                 Ok((status, saved, replay)) => {
                     self.replay = replay;
-                    if self.parents != status.merge_parents
-                        || self.source != status.transplant_source
-                    {
-                        self.reset_draft();
-                        self.source = status.transplant_source.clone();
-                        self.parents = status.merge_parents.clone();
-                        let mut lines = status.merge_message.lines();
-                        self.summary = lines.next().unwrap_or_default().into();
-                        self.description = lines.collect::<Vec<_>>().join("\n").trim().into();
-                    }
+                    self.sync_message(&status);
                     self.staged_count = status
                         .files
                         .iter()

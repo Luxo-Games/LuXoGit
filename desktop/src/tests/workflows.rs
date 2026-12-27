@@ -192,6 +192,11 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
 
     ui.size = vec2(1400.0, 1000.0);
     ui.app.tabs[0] = Session::open(path.into()).unwrap();
+    ui.app.tabs[0].changes.open = true;
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Separate follow-up".into())]);
+    ui.wait("Separate follow-up");
+    ui.app.tabs[0].changes.open = false;
     ui.frame(vec![]);
     ui.frame(vec![]);
     ui.drag(ui.pill("feature/share"), ui.pill("main"));
@@ -209,6 +214,10 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     ui.key(Key::Z, Modifiers::COMMAND);
     ui.key(Key::Y, Modifiers::COMMAND);
     let combined = toolbar(r#""Open", "Save", "Print", "Share""#);
+    assert!(ui.close_cancelled());
+    ui.wait("Review 2 unsaved drafts");
+    ui.wait("Paused commit message · Separate follow-up");
+    ui.click("Review");
     ui.click("Copy draft");
     let original = ui.copied.take().unwrap();
     assert_eq!(original.replace("\r\n", "\n"), combined);
@@ -260,6 +269,9 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     );
     assert_eq!(run(&["rev-parse", "feature/share"]), share);
     assert_eq!(run(&["show", "HEAD:config/toolbar.toml"]), combined.trim());
+    assert!(!run(&["show", "-s", "--format=%B", "HEAD"]).contains("Separate follow-up"));
+    ui.app.tabs[0].changes.open = true;
+    ui.wait("Separate follow-up");
     assert!(run(&["status", "--porcelain"]).is_empty());
 }
 
