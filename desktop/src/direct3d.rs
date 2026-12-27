@@ -160,6 +160,7 @@ impl Desktop {
             window.theme(),
             Some(8192),
         );
+        crate::folders::install(&ctx, rfd::FileDialog::new().set_parent(&window));
         let client = create(&ctx, graphics.backend);
         Ok(Self {
             graphics,

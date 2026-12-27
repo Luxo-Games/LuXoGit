@@ -122,18 +122,25 @@ impl Terminal {
         if !self.open {
             return;
         }
-        let h = (ui.available_height() - 34.).max(40.);
-        ScrollArea::both()
-            .stick_to_bottom(true)
-            .auto_shrink([false, false])
-            .max_height(h)
-            .show(ui, |ui| {
-                ui.add(
-                    Label::new(RichText::new(&self.output).monospace().size(12.))
-                        .extend()
-                        .selectable(true),
-                );
+        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
+            self.command_row(ui);
+            ui.vertical(|ui| {
+                ScrollArea::both()
+                    .stick_to_bottom(true)
+                    .auto_shrink([false, false])
+                    .min_scrolled_height(0.)
+                    .show(ui, |ui| {
+                        ui.add(
+                            Label::new(RichText::new(&self.output).monospace().size(12.))
+                                .extend()
+                                .selectable(true),
+                        );
+                    });
             });
+        });
+    }
+
+    fn command_row(&mut self, ui: &mut Ui) {
         if let Some(writer) = &self.writer {
             let edit = ui.add(
                 TextEdit::singleline(&mut self.input)
@@ -175,6 +182,8 @@ impl Workbench {
                 .min_height(108.)
                 .max_height(ctx.content_rect().height() * 0.55)
                 .show(ctx, |ui| {
+                    // egui remembers the content height, even on the frame we hide it.
+                    ui.set_min_height(ui.available_height());
                     ui.add_enabled_ui(!disabled, |ui| term.show(ui, &session.repo.root));
                 });
         }

@@ -141,7 +141,7 @@ impl Form {
         );
         field(ui, "Folder", &mut self.path);
         if ui.small_button("Choose folder…").clicked()
-            && let Some(path) = rfd::FileDialog::new().pick_folder()
+            && let Some(path) = crate::folders::pick(ui.ctx(), "Choose repository folder", None)
         {
             self.path = path.display().to_string();
         }
@@ -391,7 +391,7 @@ impl Form {
                 } else {
                     field(ui, "Linked worktree folder", &mut self.path);
                     if ui.button("Choose worktree…").clicked()
-                        && let Some(p) = rfd::FileDialog::new().pick_folder()
+                        && let Some(p) = crate::folders::pick(ui.ctx(), "Choose worktree", None)
                     {
                         self.path = p.display().to_string();
                     }

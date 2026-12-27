@@ -15,6 +15,7 @@ mod direct3d;
 mod draft;
 mod exit;
 mod find;
+mod folders;
 #[cfg(feature = "g4")]
 mod g4;
 mod history;
@@ -132,7 +133,10 @@ fn main() -> DesktopResult {
     eframe::run_native(
         "LuXoGit",
         options,
-        Box::new(move |cc| Ok(Box::new(Glow(create(&cc.egui_ctx, "glow"))))),
+        Box::new(move |cc| {
+            folders::install(&cc.egui_ctx, rfd::FileDialog::new().set_parent(cc));
+            Ok(Box::new(Glow(create(&cc.egui_ctx, "glow"))))
+        }),
     )?;
     Ok(())
 }
@@ -195,10 +199,7 @@ impl App {
     }
 
     fn pick(&mut self, ctx: &Context) {
-        if let Some(path) = rfd::FileDialog::new()
-            .set_title("Open repository")
-            .pick_folder()
-        {
+        if let Some(path) = folders::pick(ctx, "Open repository", None) {
             self.open(ctx, path);
         }
     }

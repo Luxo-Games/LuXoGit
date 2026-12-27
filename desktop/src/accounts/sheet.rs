@@ -183,15 +183,12 @@ pub fn parent(ui: &mut Ui, path: &mut String) -> bool {
                     .desired_width((ui.available_width() - 47.0).max(65.0)),
             )
             .changed();
-        if icons::button(ui, "Folder", "Browse for parent folder…", false).clicked() {
-            let mut dialog = rfd::FileDialog::new().set_title("Choose parent folder");
-            if Path::new(path).is_absolute() {
-                dialog = dialog.set_directory(&*path);
-            }
-            if let Some(selected) = dialog.pick_folder() {
-                *path = selected.display().to_string();
-                return true;
-            }
+        if icons::button(ui, "Folder", "Browse for parent folder…", false).clicked()
+            && let Some(selected) =
+                crate::folders::pick(ui.ctx(), "Choose parent folder", Some(Path::new(path)))
+        {
+            *path = selected.display().to_string();
+            return true;
         }
         changed
     })

@@ -17,6 +17,36 @@ fn enter(ui: &mut BranchUi, label: &str, value: &str) {
 }
 
 #[test]
+fn terminal_keeps_dragged_height_across_repaints_and_reopening() {
+    let mut ui = BranchUi::new();
+    let id = Id::new("terminal").with(&ui.app.tabs[0].repo.root);
+    let panel = |ui: &BranchUi| {
+        containers::panel::PanelState::load(&ui.ctx, id)
+            .unwrap()
+            .rect
+    };
+    ui.click_icon("More");
+    press(&mut ui, "Terminal");
+    ui.wait("Hide");
+    for height in [310., 108.] {
+        let rect = panel(&ui);
+        let target = rect.center_bottom() - vec2(0., height);
+        ui.pointer(rect.center_top(), true);
+        ui.frame(vec![Event::PointerMoved(target)]);
+        ui.pointer(target, false);
+        for _ in 0..10 {
+            ui.frame(vec![]);
+        }
+        assert_eq!(panel(&ui).height(), height);
+        ui.click("Hide");
+        ui.click_icon("More");
+        press(&mut ui, "Terminal");
+        ui.wait("Hide");
+        assert_eq!(panel(&ui).height(), height);
+    }
+}
+
+#[test]
 fn repository_tools_preview_cancel_confirm_and_inspect() {
     let mut ui = BranchUi::new();
     ui.click_icon("More");
