@@ -357,7 +357,11 @@ pub(super) fn actions(ui: &mut Ui, r: Rect, doc: &mut Document, selected: usize)
     p.hline(r.x_range(), r.top() + 0.5, (1., BORDER));
     p.hline(r.x_range(), r.bottom() - 0.5, (1., LINE));
     let mut right = r.shrink2(vec2(if tight { 8. } else { 17. }, 0.));
-    let (mut undo, mut redo) = ui.input_mut(history_keys);
+    let (mut undo, mut redo) = if ui.is_enabled() {
+        ui.input_mut(history_keys)
+    } else {
+        (false, false)
+    };
     let mut combine = false;
     for (title, action, enabled) in [
         ("Redo", &mut redo, !doc.redo.is_empty()),
@@ -427,8 +431,8 @@ pub(super) fn actions(ui: &mut Ui, r: Rect, doc: &mut Document, selected: usize)
     }
 }
 
-pub(super) fn footer(ui: &mut Ui, r: Rect, doc: &Document) -> (bool, bool) {
-    let p = ui.painter();
+pub(super) fn footer(ui: &mut Ui, r: Rect, doc: &Document, notice: Option<&str>) -> Command {
+    let p = ui.painter().clone();
     p.rect_filled(r, 0, TOOLBAR);
     p.hline(r.x_range(), r.top() + 0.5, (1., LINE));
     let inner = r.shrink2(vec2(12., 0.));
@@ -444,19 +448,47 @@ pub(super) fn footer(ui: &mut Ui, r: Rect, doc: &Document) -> (bool, bool) {
             blocker.unwrap_or("Write the working copy. Review and stage separately in Changes."),
         )
         .clicked();
-    let copy = Rect::from_center_size(save.left_center() - vec2(25., 0.), vec2(30., 29.));
+    let mut command = Command::None;
+    let options = [
+        ("Reload from disk", 122., Command::Reload),
+        ("Export draft", 96., Command::Export),
+        ("Copy draft", 86., Command::Copy),
+    ];
+    let mut right = save.left() - 10.;
+    if r.width() >= 700. {
+        for (caption, width, action) in options {
+            let rect =
+                Rect::from_center_size(pos2(right - width / 2., r.center().y), vec2(width, 34.));
+            if control(ui, rect, caption, true, false).clicked() {
+                command = action;
+            }
+            right = rect.left() - 7.;
+        }
+    } else {
+        let button = Rect::from_center_size(pos2(right - 33., r.center().y), vec2(66., 34.));
+        let menu = control(ui, button, "Draft ▾", true, false);
+        Popup::menu(&menu).align(RectAlign::TOP_END).show(|ui| {
+            for (caption, _, action) in options.into_iter().rev() {
+                if ui.button(caption).clicked() {
+                    command = action;
+                    ui.close();
+                }
+            }
+        });
+        right = button.left() - 8.;
+    }
     let cy = r.center().y;
-    let status = blocker.unwrap_or(if doc.saved() {
+    let status = blocker.or(notice).unwrap_or(if doc.saved() {
         "Saved result"
     } else {
         "Unsaved draft"
     });
     let space = Rect::from_min_max(
         pos2(back.right() + 12., r.top()),
-        pos2((copy.left() - 8.).max(back.right() + 12.), r.bottom()),
+        pos2(right.max(back.right() + 12.), r.bottom()),
     );
     text(
-        p,
+        &p,
         space.left(),
         cy,
         space.width(),
@@ -466,16 +498,12 @@ pub(super) fn footer(ui: &mut Ui, r: Rect, doc: &Document) -> (bool, bool) {
     );
     ui.interact(space, ui.id().with("status"), Sense::hover())
         .on_hover_text(status);
-    if icons::button(
-        &mut pane(ui, copy, "copy draft"),
-        "Copy",
-        "Copy draft",
-        false,
-    )
-    .clicked()
-    {
-        ui.ctx().copy_text(doc.result());
+    submit |= ui.is_enabled() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
+    if close {
+        Command::Back
+    } else if enabled && submit {
+        Command::Save
+    } else {
+        command
     }
-    submit |= ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S));
-    (close, enabled && submit)
 }

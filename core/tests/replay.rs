@@ -66,6 +66,69 @@ fn fixture(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision
     (dir, repo, a, b)
 }
 
+fn track_main(p: &Path) -> (Repository, Revision, Revision) {
+    git(p, &["remote", "add", "origin", "."]);
+    git(p, &["update-ref", "refs/remotes/origin/trunk", "main"]);
+    git(p, &["switch", "feature/share"]);
+    git(p, &["branch", "--set-upstream-to=origin/trunk"]);
+    let repo = Repository::open(p).unwrap();
+    let get = |name| Revision::Named(repo.refs.iter().find(|r| r.name == name).unwrap().clone());
+    let pair = (
+        get("refs/heads/feature/share"),
+        get("refs/remotes/origin/trunk"),
+    );
+    (repo, pair.0, pair.1)
+}
+
+#[test]
+fn pull_rebase_rejects_retargeting_and_never_rewrites_the_upstream() {
+    let (dir, _, _, _) = fixture(false);
+    let p = dir.path();
+    let (repo, local, upstream) = track_main(p);
+    assert!(!upstream.can_rebase_onto(&local));
+    assert!(repo.start_rebase(&upstream, &local, Start).is_err());
+    let plan = repo.rebase_preview(&local, &upstream, 10).unwrap();
+    assert_eq!(plan.total, 2);
+    git(p, &["branch", "--unset-upstream"]);
+    assert!(repo.start_rebase(&local, &upstream, Start).is_err());
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), local.id());
+    git(p, &["branch", "--set-upstream-to=origin/trunk"]);
+    git(p, &["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+    assert!(repo.start_rebase(&local, &upstream, Start).is_err());
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), local.id());
+    git(
+        p,
+        &["update-ref", "refs/remotes/origin/trunk", upstream.id()],
+    );
+    repo.start_rebase(&local, &upstream, Start).unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD~2"]), upstream.id());
+    assert_eq!(
+        git(p, &["rev-parse", "refs/remotes/origin/trunk"]),
+        upstream.id()
+    );
+    assert_eq!(git(p, &["branch", "--show-current"]), "feature/share");
+}
+
+#[test]
+fn stopped_pull_rebase_survives_reopen_and_allows_abort_after_upstream_moves() {
+    let (dir, _, _, _) = fixture(true);
+    let p = dir.path();
+    let (repo, local, upstream) = track_main(p);
+    repo.start_rebase(&local, &upstream, Start).unwrap();
+    let paused = Repository::open(p).unwrap();
+    let state = paused.replay_state().unwrap().unwrap();
+    assert_eq!(state.onto, upstream.id());
+    git(p, &["update-ref", "refs/remotes/origin/trunk", local.id()]);
+    assert!(paused.resume_rebase(&state, Skip).is_err());
+    paused.resume_rebase(&state, Abort).unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), local.id());
+    assert_eq!(
+        git(p, &["rev-parse", "refs/remotes/origin/trunk"]),
+        local.id()
+    );
+    assert!(git(p, &["status", "--porcelain"]).is_empty());
+}
+
 #[test]
 fn branch_switch_is_separate_and_clean_replay_changes_only_source() {
     let (dir, repo, source, target) = fixture(false);

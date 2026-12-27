@@ -259,12 +259,18 @@ fn path_line(
     };
     let action = if unresolved { "Resolve" } else { verb(side) };
     let (_, r) = ui.allocate_space(vec2(ui.available_width(), 32.));
-    if !selected && !ui.is_rect_visible(r.expand(32.)) {
+    let restore_focus = ui.is_enabled() && changes.focus_file.as_ref() == Some(&key);
+    if !restore_focus && !selected && !ui.is_rect_visible(r.expand(32.)) {
         return;
     }
     let button = file_button(ui, r, action);
     let path_area = Rect::from_min_max(r.min, pos2(button.left() - 4., r.bottom()));
     let hit = ui.interact(path_area, ui.id().with("file"), Sense::click_and_drag());
+    if restore_focus {
+        changes.focus_file = None;
+        hit.request_focus();
+        hit.scroll_to_me(None);
+    }
     let dragging = hit.dragged() && !unresolved;
     let p = ui.painter();
     if selected || hit.hovered() {
@@ -314,8 +320,13 @@ fn path_line(
             AMBER,
         );
     }
+    let shortcut = if unresolved {
+        String::new()
+    } else {
+        format!("\nSpace to {}", verb(side).to_lowercase())
+    };
     let tip = format!(
-        "{} · {side:?}{}{}\nDouble-click or press Enter to open",
+        "{} · {side:?}{}{}\nDouble-click or press Enter to open{shortcut}",
         path.display(),
         if state == '?' { " · Untracked" } else { "" },
         if partial { " · Partially staged" } else { "" }
@@ -327,7 +338,38 @@ fn path_line(
     if hit.gained_focus() || (selected && changes.reveal_file) {
         hit.scroll_to_me(None);
     }
-    if file_double_click(&hit) || (hit.has_focus() && ui.input(|k| k.key_pressed(Key::Enter))) {
+    let move_key = if hit.has_focus() && hit.enabled() && !unresolved {
+        ui.input_mut(|input| {
+            let fresh = input.events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Key {
+                        key: Key::Space,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                )
+            });
+            input
+                .consume_key(Modifiers::NONE, Key::Space)
+                .then_some(fresh)
+        })
+    } else {
+        None
+    };
+    if let Some(fresh) = move_key {
+        // A held Space must not move the same file back after refresh.
+        if fresh {
+            changes.focus_file = Some(key.clone());
+            session.branches.request = Some(Request::Changes(Box::new(Write::File(
+                status.clone(),
+                key.clone(),
+            ))));
+        }
+    } else if file_double_click(&hit)
+        || (hit.has_focus() && ui.input(|k| k.key_pressed(Key::Enter)))
+    {
         if file.unmerged || saved {
             changes.editor = Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
         } else {
@@ -340,6 +382,7 @@ fn path_line(
             ));
         }
     } else if hit.clicked() {
+        hit.request_focus();
         changes.select(ui.ctx(), &session.repo, key.clone());
     }
     hit.on_hover_cursor(if unresolved {
@@ -536,8 +579,8 @@ fn group(
             for file in files {
                 let parent = file.path.parent().unwrap_or(Path::new(""));
                 let nested = tree && !parent.as_os_str().is_empty();
-                if nested && previous != Some(parent) {
-                    folded = folder(ui, &mut session.changes, parent, side);
+                if previous != Some(parent) {
+                    folded = nested && folder(ui, &mut session.changes, parent, side);
                 }
                 previous = Some(parent);
                 if !folded {
@@ -705,6 +748,27 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refreshed_selection_follows_only_the_last_change_for_the_same_path() {
+        let path = PathBuf::from("src/toolbar.rs");
+        let mut file = WorkingFile::default();
+        file.path = path.clone();
+        file.staged = Some('M');
+        file.unstaged = Some('M');
+        let selected = |file: &WorkingFile, side| {
+            after_refresh(std::slice::from_ref(file), (path.clone(), side)).map(|(_, s)| s)
+        };
+        assert_eq!(selected(&file, Unstaged), Some(Unstaged));
+        assert_eq!(selected(&file, Staged), Some(Staged));
+        file.unstaged = None;
+        assert_eq!(selected(&file, Unstaged), Some(Staged));
+        file.staged = None;
+        file.unstaged = Some('?');
+        assert_eq!(selected(&file, Staged), Some(Unstaged));
+        file.path = "other/toolbar.rs".into();
+        assert_eq!(selected(&file, Staged), None);
+    }
 
     #[test]
     fn file_actions_fit_one_line_in_compact_rows() {

@@ -5,10 +5,21 @@ impl App {
     pub(super) fn welcome(&mut self, ui: &mut Ui) {
         let area = ui.available_rect_before_wrap();
         let center = area.center();
-        let short = area.height() < 370.;
+        // Keep both actions and settings above the fold if an error banner
+        // reduces the space left for recent worktrees.
+        let count = (1..=self.closed.len().min(3))
+            .rev()
+            .find(|&n| 248. + 12. + tabs::recent_height(n) <= area.height())
+            .unwrap_or_default();
+        let history = if count == 0 {
+            0.
+        } else {
+            tabs::recent_height(count) + 12.
+        };
+        let short = area.height() - history < 370.;
         let (mark, brand) = if short {
             (58., 78.)
-        } else if area.height() > 610. {
+        } else if area.height() - history > 610. {
             (100., 184.)
         } else {
             (78., 150.)
@@ -16,7 +27,7 @@ impl App {
         let width = (area.width() - 48.).clamp(480., 596.);
         let gap = 16.;
         let size = vec2((width - gap) / 2., if short { 104. } else { 122. });
-        let height = brand + size.y + 66.;
+        let height = brand + size.y + history + 66.;
         let top = (area.top() + ((area.height() - height) * 0.46).max(0.)).round();
 
         let p = ui.painter();
@@ -53,7 +64,14 @@ impl App {
             self.start_clone();
         }
 
-        let divider = pos2(center.x, open.bottom() + 38.);
+        if count > 0 {
+            let recent = Rect::from_min_size(
+                open.left_bottom() + vec2(0., 12.),
+                vec2(width, tabs::recent_height(count)),
+            );
+            self.recent_tabs(ui, recent, count);
+        }
+        let divider = pos2(center.x, open.bottom() + history + 38.);
         ui.painter()
             .vline(divider.x, divider.y - 7. ..=divider.y + 7., (1., LINE));
         if settings_link(ui, divider - vec2(88., 0.), "Remote", "Hosting accounts…").clicked() {

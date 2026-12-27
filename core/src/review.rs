@@ -31,6 +31,15 @@ impl Revision {
         matches!(self, Self::Named(r) if r.kind == RefKind::Local)
     }
 
+    /// A remote may supply the read-only base of a pull, never the branch
+    /// being rewritten. Do not infer the upstream from a matching short name.
+    pub fn can_rebase_onto(&self, target: &Self) -> bool {
+        matches!((self, target), (Self::Named(branch), Self::Named(base))
+            if branch.kind == RefKind::Local && branch.name != base.name
+            && (base.kind == RefKind::Local
+                || (base.kind == RefKind::Remote && branch.upstream.as_ref() == Some(&base.name))))
+    }
+
     pub(crate) fn verify(&self, root: &Path) -> Result<()> {
         if !valid_id(self.id()) {
             return Err(Error::other("Expected a full commit ID."));

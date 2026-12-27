@@ -14,7 +14,8 @@ On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the
 
 ## Open or clone a checkout
 
-- Choose **+ → Open repository**, press **Ctrl+O** or drop a folder. Each worktree has one tab. Drag a tab to reorder it. With a tab focused, use **Left/Right** to switch, **Shift+Left/Right** to reorder and **Delete** to close. Reopening its path in the same launch restores the session. Save file edits before closing a tab.
+- Choose **+ → Open repository**, press **Ctrl+O** or drop a folder. Each worktree has one tab. Drag a tab to reorder it. With a tab focused, use **Left/Right** to switch, **Shift+Left/Right** to reorder and **Delete** to close. Use **Ctrl+Tab** and **Ctrl+Shift+Tab** to cycle between tabs while editing. Save or discard file and conflict edits before closing a tab.
+- Press **Ctrl+Shift+T** to reopen the last closed tab. **+ → Recently closed** and the welcome screen let you choose a worktree. LuXoGit remembers the selection and commit draft until you quit.
 - Choose **+ → Clone repository** and enter an HTTPS or SSH address or an absolute local path. Check the destination before starting. The parent must exist and the new folder must be free. **Settings → Cloning** sets a default parent for future clones.
 - **Settings → Accounts** records expected usernames for GitHub, GitLab.com and self-hosted GitLab instances. Choose the hosting service during cloning to add a project by its full namespace. **Load projects** uses an existing matching login in `gh` or `glab`. For an installation under a URL prefix, enter the namespace manually.
 - Choose **More → Repository account** to associate an expected login with this checkout. Git uses the computer’s configured credentials or SSH key. Check the destination before publishing. The profile does not sign you in, verify the Git credential or set the commit author. Keep passwords and tokens out of these fields.
@@ -32,14 +33,16 @@ Browsing reads local branches, remote-tracking refs, tags and HEAD without fetch
 ## Stage, edit and commit
 
 - Open **Working Changes** immediately above HEAD, or choose **Changes**. Select a file to inspect its patch. **Esc** returns to the graph, then closes the panel. **Enter** reopens the focused row.
-- Drag a path between **Unstaged** and **Staged**, use the file buttons or choose **Stage all** or **Unstage all**. With an eligible text file selected, click a changed line or hunk heading to move just that change. A partially staged file appears in both groups and counts once in the graph.
+- Drag a path between **Unstaged** and **Staged**, use the file buttons or choose **Stage all** or **Unstage all**. With an eligible text file selected, click a changed line or hunk heading to move just that change. Press **Space** on a focused file to stage or unstage it. A partially staged file appears in both groups and counts once in the graph. Use **Show staged** and **Show unstaged** above its patch to compare the two versions.
 - Double-click a file or press **Enter** on it to open the full text. From a historical or staged snapshot, **Edit working copy** loads the file on disk. **Create working copy** can restore an absent file from the snapshot. **Ctrl+S** saves to disk. Stage the resulting edits separately.
-- Enter a summary and optional description. **Commit** records only staged work. For a local branch, use the arrow beside Commit to choose **Commit & Push** and review the remote and branch. Selecting the action leaves the index intact until you click the main button. A rejected push leaves the new commit local.
+- Enter a summary and optional description. **Commit** records only staged work. With a message field focused, **Ctrl+Enter** submits an ordinary local commit. The shortcut is disabled for Commit & Push and operation-specific actions. For a local branch, use the arrow beside Commit to choose **Commit & Push** and review the remote and branch. Selecting the action leaves the index intact until you click the main button. A rejected push leaves the new commit local.
 
 ## Stash and sync
 
 - **Stash** previews staged and unstaged work. Opt in to include untracked files. On a clean checkout, open **Pop** and select a stash. **Apply** keeps it. **Pop stash** removes it after successful application. If a conflict occurs, the saved copy remains available while you resolve the files in Changes.
-- **Fetch** updates remote-tracking refs. **Pull** fetches and shows the incoming changes before you review a fast-forward or merge. **Push** shows where the current branch will go. LuXoGit does not force-push. If a transfer is rejected, refresh and compare the branches before retrying.
+- **Fetch** updates remote-tracking refs. **Pull** fetches the configured upstream and shows incoming and outgoing counts. For a hosted remote, review the connection first. Choose **Compare** to inspect both tips or **Fast-forward** to take a clean update.
+- When the histories diverge, **Merge** keeps both histories. Hold **Shift** to preview once or turn on **Settings → Merges → Always preview merges**. Conflicts and blockers open the preview automatically. **Review rebase** shows how the local commits would replay on the fetched tip. Only **Start rebase** begins rewriting them. The upstream stays fixed.
+- **Push** shows where the current branch will go. LuXoGit does not force-push. If a transfer is rejected, refresh and compare the branches before retrying.
 
 ## Switch local branches
 
@@ -80,6 +83,7 @@ Fast-forwarding requires a clean index and worktree, including no untracked file
 
 - Check out the target when prompted and review the refreshed preview. **Start merge** can create a two-parent commit immediately if Git merges cleanly. If Git stops, open **Changes → Resolve**. Compare the source lines, select the lines to keep and edit the result. Undo and redo cover both kinds of edit.
 - For Folio’s simple toolbar array, **Combine items** joins independent additions. Ambiguous changes require manual editing. **Save result** writes the working file and leaves staging to you. **Edit result** reopens it. After changing a saved result, stage it again.
+- If another editor changes a conflicted file, **Reload from disk** shows the disk changes, your draft and the proposed result. **Keep editing** preserves the draft. After confirming a reload, **Undo** brings your previous draft back. **Copy draft** and **Export draft** let you keep a separate copy. Export requires a new filename.
 - Check every staged path, both parents and the message before **Finish merge**. **Abort merge** asks before discarding resolution work. For binary files, unsupported structural conflicts or configurations requiring custom hooks or filters, use Git outside LuXoGit and refresh.
 
 ### Squash or cherry-pick

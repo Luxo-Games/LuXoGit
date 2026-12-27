@@ -459,7 +459,7 @@ fn controls(ui: &mut Ui, area: Rect, pair: &Pair, mode: Mode, failed: bool) -> C
                     Button::new(RichText::new(label).color(accent)).frame_when_inactive(false),
                 )
                 .on_disabled_hover_text(if next == Mode::Rebase {
-                    "Choose two local branches."
+                    "Choose a local branch to replay onto another local branch or its upstream."
                 } else {
                     "Choose a named source and a local target."
                 })

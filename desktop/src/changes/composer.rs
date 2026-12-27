@@ -158,7 +158,10 @@ fn submit(
     if let Some(reason) = reason {
         hit.on_hover_text(reason);
     } else {
-        hit.on_hover_cursor(CursorIcon::PointingHand);
+        let hit = hit.on_hover_cursor(CursorIcon::PointingHand);
+        if split && !session.sync.is_commit_push() {
+            hit.on_hover_text("Commit locally · Ctrl+Enter in the message");
+        }
     }
     if !split {
         return clicked;
@@ -248,7 +251,8 @@ fn submit(
     clicked
 }
 
-fn fields(ui: &mut Ui, session: &mut Session, compact: bool) {
+fn fields(ui: &mut Ui, session: &mut Session, compact: bool, local: bool) -> bool {
+    let mut submit = false;
     let mut area = ui.max_rect();
     let branch = session
         .repo
@@ -295,11 +299,11 @@ fn fields(ui: &mut Ui, session: &mut Session, compact: bool) {
         ),
     ] {
         let id = ui.id().with(caption);
-        let edge = if ui.memory(|m| m.has_focus(id)) {
-            TEAL
-        } else {
-            BORDER
-        };
+        let focused = ui.memory(|m| m.has_focus(id));
+        if local && focused && ui.is_enabled() && !Popup::is_any_open(ui.ctx()) {
+            submit |= ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Enter));
+        }
+        let edge = if focused { TEAL } else { BORDER };
         ui.painter().rect_filled(r, 5, FORM);
         ui.painter()
             .rect_stroke(r, 5, (1., edge), StrokeKind::Inside);
@@ -340,6 +344,7 @@ fn fields(ui: &mut Ui, session: &mut Session, compact: bool) {
             field.add(edit);
         }
     }
+    submit
 }
 
 pub(super) fn show(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChanges>) {
@@ -364,16 +369,18 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
     let (mut form, footer) = inner.split_top_bottom_at_y(inner.bottom() - h);
     let validation_y = form.bottom() - if compact { 12. } else { 16. };
     form.max.y -= if compact { 24. } else { 33. };
+    let local = ordinary(&status) && !session.sync.is_commit_push();
+    let mut submit_key = false;
     if form.height() < 87. {
         let mut field = pane(ui, form, "short fields");
         ScrollArea::vertical()
             .min_scrolled_height(0.)
             .show(&mut field, |ui| {
                 let (_, r) = ui.allocate_space(vec2(ui.available_width(), 120.));
-                fields(&mut pane(ui, r, "fields"), session, true);
+                submit_key = fields(&mut pane(ui, r, "fields"), session, true, local);
             });
     } else {
-        fields(&mut pane(ui, form, "fields"), session, compact);
+        submit_key = fields(&mut pane(ui, form, "fields"), session, compact, local);
     }
     let blocked = status
         .commit_blocker()
@@ -434,7 +441,11 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
         &status,
         blocked.as_deref(),
         galley,
-    ) {
+    ) || (submit_key
+        && blocked.is_none()
+        && session.branches.request.is_none()
+        && !session.sync.is_commit_push())
+    {
         let route = if ordinary(&status) && session.sync.is_commit_push() {
             let Some(route) = session.sync.commit_route() else {
                 session.warning = Some("Review the push destination before committing.".into());

@@ -1,8 +1,8 @@
 //! Use canonical worktree paths for focus, drag and activation. Positions are
 //! measured before any drag displacement so nearby tabs cannot swap twice.
-use crate::{App, icons, theme::*};
+use crate::{App, Session, icons, theme::*};
 use eframe::egui::*;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const HEIGHT: f32 = 36.0;
 const GAP: f32 = 2.0;
@@ -183,7 +183,205 @@ fn menu(hit: &Response) -> Popup<'_> {
     )
 }
 
+/// Show only the shortest parent suffix that distinguishes identical names.
+fn worktree_title<'a>(root: &Path, peers: impl Iterator<Item = &'a Session>) -> String {
+    let name = root
+        .file_name()
+        .unwrap_or(root.as_os_str())
+        .to_string_lossy();
+    let Some(parent) = root.parent() else {
+        return name.into_owned();
+    };
+    let depth = peers
+        .map(|s| s.repo.root.as_path())
+        .filter(|p| *p != root && p.file_name() == root.file_name())
+        .filter_map(Path::parent)
+        .map(|other| {
+            parent
+                .components()
+                .rev()
+                .zip(other.components().rev())
+                .take_while(|(a, b)| a == b)
+                .count()
+                + 1
+        })
+        .max()
+        .unwrap_or(0);
+    if depth == 0 {
+        return name.into_owned();
+    }
+    let mut parts = parent
+        .components()
+        .rev()
+        .take(depth)
+        .map(|p| p.as_os_str().to_string_lossy())
+        .collect::<Vec<_>>();
+    parts.reverse();
+    format!("{name} · {}", parts.join("/"))
+}
+
+pub(super) fn recent_height(count: usize) -> f32 {
+    if count == 0 {
+        0.
+    } else {
+        30. + count as f32 * 41.
+    }
+}
+
 impl App {
+    pub(super) fn tab_shortcuts(&mut self, ctx: &Context) {
+        if self.operation.is_some()
+            || self.opening.is_some()
+            || self.accounts.open
+            || self.clone.busy()
+            || self.settings.editing()
+            || Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.top_modal_layer().is_some())
+            || ctx.dragged_id().is_some()
+            || self.tabs.get(self.active).is_some_and(|s| {
+                s.branches.busy()
+                    || s.branches.review.is_some()
+                    || s.sync.busy()
+                    || s.stash.busy()
+                    || s.find.busy()
+                    || s.viewer.as_ref().is_some_and(|v| v.saving())
+                    || s.changes.editor.as_ref().is_some_and(|e| e.saving())
+            })
+        {
+            return;
+        }
+        let count = self.tabs.len();
+        let pressed = |key, shift| {
+            ctx.input_mut(|input| {
+                if input.modifiers.alt {
+                    return false;
+                }
+                let extra = if shift {
+                    Modifiers::SHIFT
+                } else {
+                    Modifiers::NONE
+                };
+                input.consume_key(Modifiers::CTRL | extra, key)
+                    || input.consume_key(Modifiers::COMMAND | extra, key)
+            })
+        };
+        if !self.closed.is_empty() && pressed(Key::T, true) {
+            self.reopen(ctx, self.closed.len() - 1);
+        } else if count > 1 {
+            let next = if pressed(Key::Tab, true) {
+                (self.active + count - 1) % count
+            } else if pressed(Key::Tab, false) {
+                (self.active + 1) % count
+            } else {
+                return;
+            };
+            self.active = next;
+            self.error = None;
+            ctx.memory_mut(|m| {
+                // egui also queues ordinary Tab navigation before the frame.
+                m.move_focus(FocusDirection::None);
+                m.request_focus(Id::new("worktree tab").with(&self.tabs[next].repo.root));
+            });
+        }
+    }
+
+    fn reopen(&mut self, ctx: &Context, index: usize) {
+        if self.opening.is_some() || self.operation.is_some() {
+            return;
+        }
+        let path = self.closed[index].repo.root.clone();
+        // Keep the suspended session until the fresh read succeeds. A cancelled
+        // or failed open must not lose the saved draft.
+        self.open(ctx, path);
+        if let Some(opening) = &mut self.opening {
+            opening.focus_existing = true;
+        }
+    }
+
+    /// The + popup and the empty workspace share the same newest-first list.
+    pub(super) fn recent_tabs(&mut self, ui: &Ui, rect: Rect, count: usize) -> bool {
+        let p = ui.painter();
+        let at = rect.left_top() + vec2(8., 14.);
+        p.text(at, Align2::LEFT_CENTER, "Recently closed", bold(12.), MUTED);
+        let shortcut = ui.ctx().format_shortcut(&KeyboardShortcut::new(
+            Modifiers::COMMAND | Modifiers::SHIFT,
+            Key::T,
+        ));
+        p.text(
+            pos2(rect.right() - 8., at.y),
+            Align2::RIGHT_CENTER,
+            &shortcut,
+            FontId::proportional(12.),
+            MUTED,
+        );
+        for (row, (index, session)) in self.closed.iter().enumerate().rev().take(count).enumerate()
+        {
+            let root = &session.repo.root;
+            let title = worktree_title(
+                root,
+                self.tabs.iter().chain(self.closed.iter().rev().take(count)),
+            );
+            let r = Rect::from_min_size(
+                rect.left_top() + vec2(0., 30. + row as f32 * 41.),
+                vec2(rect.width(), 40.),
+            );
+            let hit = ui.interact(r, ui.id().with(("reopen", root)), Sense::click());
+            hit.widget_info(|| {
+                WidgetInfo::labeled(
+                    WidgetType::Button,
+                    hit.enabled(),
+                    format!("Reopen {title}, {}", root.display()),
+                )
+            });
+            let hot = hit.hovered() || hit.has_focus();
+            if hot {
+                p.rect_filled(r, 5, SELECTED);
+            }
+            if hit.has_focus() {
+                p.rect_stroke(r, 5, (1., BLUE), StrokeKind::Inside);
+            }
+            icons::paint(
+                ui,
+                "Repository",
+                r.left_center() + vec2(18., 0.),
+                17.,
+                if hot { TEAL } else { MUTED },
+            );
+            let x = r.left() + 36.;
+            text(
+                p,
+                x,
+                r.center().y - 8.,
+                r.width() - 46.,
+                &title,
+                bold(13.),
+                INK,
+            );
+            text(
+                p,
+                x,
+                r.center().y + 8.,
+                r.width() - 46.,
+                &root.display().to_string(),
+                FontId::proportional(12.),
+                MUTED,
+            );
+            let mut hint = format!("Reopen {}", root.display());
+            if row == 0 {
+                hint.push_str(&format!(" · {shortcut}"));
+            }
+            if hit
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(hint)
+                .clicked()
+            {
+                self.reopen(ui.ctx(), index);
+                return true;
+            }
+        }
+        false
+    }
+
     pub(super) fn worktree_offer(&mut self, ctx: &Context) {
         let Some(target) = self
             .tabs
@@ -297,21 +495,7 @@ impl App {
                                 .enumerate()
                                 .map(|(i, tab)| {
                                     let path = &tab.repo.root;
-                                    let name = path
-                                        .file_name()
-                                        .unwrap_or(path.as_os_str())
-                                        .to_string_lossy();
-                                    let duplicate = self.tabs.iter().enumerate().any(|(j, s)| {
-                                        j != i && s.repo.root.file_name() == path.file_name()
-                                    });
-                                    let title = if duplicate
-                                        && let Some(parent) =
-                                            path.parent().and_then(|p| p.file_name())
-                                    {
-                                        format!("{name} · {}", parent.to_string_lossy())
-                                    } else {
-                                        name.to_string()
-                                    };
+                                    let title=worktree_title(path,self.tabs.iter());
                                     let active = i == self.active;
                                     let status = if tab.changes.paused() {
                                         Some("Operation in progress")
@@ -477,7 +661,7 @@ impl App {
                                     tab.status.map_or(String::new(), |s| format!(" · {s}"));
                                 let hit =
                                     hit.on_hover_cursor(CursorIcon::Grab).on_hover_text(format!(
-                                        "{}{status}\nDrag to reorder · Shift+← / →",
+                                        "{}{status}\nCtrl+Tab / Ctrl+Shift+Tab to switch\nDrag to reorder · Shift+← / →",
                                         path.display()
                                     ));
                                 if hit.clicked() {
@@ -544,7 +728,7 @@ impl App {
                     WidgetInfo::labeled(
                         WidgetType::Button,
                         plus.enabled(),
-                        "Open or clone repository",
+                        "Open, clone or reopen a repository",
                     )
                 });
                 if plus.hovered() || plus.has_focus() {
@@ -559,9 +743,11 @@ impl App {
                 );
                 let plus = plus
                     .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text("Open, clone or manage accounts");
-                menu(&plus).width(224.0).show(|ui| {
-                    ui.set_min_width(214.0);
+                    .on_hover_text("Open, clone or reopen a repository");
+                let recent=self.closed.len().min(5);
+                let width=if recent>0 {320.}else{224.};
+                menu(&plus).width(width).show(|ui| {
+                    ui.set_min_width(width-10.);
                     ui.spacing_mut().item_spacing.y = 1.0;
                     if item(ui, "Folder", "Open repository…") {
                         self.pick(ui.ctx());
@@ -570,6 +756,11 @@ impl App {
                         self.start_clone();
                     }
                     ui.separator();
+                    if recent>0 {
+                        let (_,rect)=ui.allocate_space(vec2(ui.available_width(),recent_height(recent)));
+                        if self.recent_tabs(ui,rect,recent) {ui.close();}
+                        ui.separator();
+                    }
                     if item(ui, "Tools", "Settings…") {
                         settings = true;
                     }
@@ -600,9 +791,20 @@ impl App {
                 );
                 return;
             }
+            if self.tabs[i]
+                .changes
+                .editor
+                .as_ref()
+                .is_some_and(|e| e.dirty() || e.saving())
+            {
+                self.active = i;
+                self.error =
+                    Some("Save or discard your conflict edits before closing the tab.".into());
+                return;
+            }
             let mut closed = self.tabs.remove(i);
             closed.suspend();
-            self.closed.insert(closed.repo.root.clone(), closed);
+            self.closed.push(closed);
             if self.active > i || self.active == self.tabs.len() {
                 self.active = self.active.saturating_sub(1);
             }

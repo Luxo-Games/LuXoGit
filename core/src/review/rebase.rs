@@ -52,11 +52,25 @@ impl Repository {
         let Revision::Named(branch) = source else {
             return Err(Error::other("Choose a local branch to rebase."));
         };
-        if !source.local()
-            || !target.local()
-            || matches!(target, Revision::Named(r) if r.name == branch.name)
+        if !source.can_rebase_onto(target) {
+            return Err(Error::other(
+                "Choose another local branch or the configured upstream as the base.",
+            ));
+        }
+        if let Revision::Named(base) = target
+            && !target.local()
         {
-            return Err(Error::other("Choose two different local branches."));
+            let current = run(git(&self.root).args([
+                "for-each-ref",
+                "--format=%(upstream)",
+                "--",
+                &branch.name,
+            ]))?;
+            if String::from_utf8_lossy(&current).trim_end() != base.name {
+                return Err(Error::other(
+                    "The upstream changed. Refresh and review the new branch pair.",
+                ));
+            }
         }
         let history = self.review(source, target, false, 0)?;
         let (tip, onto) = (source.id(), target.id());

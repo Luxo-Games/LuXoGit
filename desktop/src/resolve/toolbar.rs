@@ -133,6 +133,7 @@ impl Toolbar {
             text: String::with_capacity(draft.text.len()),
             origins: Vec::new(),
             final_newline: draft.final_newline,
+            crlf: draft.crlf,
         };
         for (i, (line, &origin)) in draft
             .text

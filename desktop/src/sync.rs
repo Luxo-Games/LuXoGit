@@ -321,7 +321,21 @@ impl SyncView {
             .on_disabled_hover_text(disabled.as_ref().unwrap_or(&pull))
             .clicked()
             {
-                self.review(Purpose::Pull);
+                // A local upstream has no login to confirm. Fetch only the
+                // tracked branch and still require an explicit integration.
+                if let Some(routes) = &self.routes
+                    && let Some((remote, branch)) = &routes.upstream
+                    && routes.remote(remote).is_some_and(|r| r.host().is_none())
+                {
+                    self.queued = Some(Command::fetch(
+                        routes,
+                        remote,
+                        None,
+                        Next::Pull(format!("refs/remotes/{remote}/{branch}")),
+                    ));
+                } else {
+                    self.review(Purpose::Pull);
+                }
             }
             let route = self.tracked();
             let full = route
@@ -492,12 +506,20 @@ impl Command {
             }
             (_, Err(error)) => session.warning = Some(error.to_string()),
             (Task::Push(_, message), Ok(())) => session.branches.receipt = Some(message),
-            (Task::Fetch(_, name, _, next), Ok(())) => match next {
+            (Task::Fetch(routes, name, _, next), Ok(())) => match next {
                 Next::Receipt => {
                     session.branches.receipt =
                         Some(format!("Fetched {name} · Local files unchanged"))
                 }
-                Next::Pull(reference) => session.sync.dialog = Some(Dialog::Integrate(reference)),
+                Next::Pull(reference) => {
+                    // A checkout switched outside the app while the transfer
+                    // completed must never inherit the previous Pull action.
+                    if !routes.same_checkout(&session.repo) {
+                        session.warning = Some("The checkout changed during fetch. Pull again to check the current branch.".into());
+                    } else {
+                        session.sync.dialog = Some(Dialog::Integrate(reference));
+                    }
+                }
                 Next::Compare(reference) => session.sync.compare = Some(reference),
             },
         }
@@ -729,7 +751,12 @@ fn route_line(ui: &mut Ui, line: &str) {
         });
 }
 
-fn integration(ui: &mut Ui, session: &Session, tracking: &str) -> Option<Mode> {
+fn integration(
+    ui: &mut Ui,
+    session: &Session,
+    tracking: &str,
+    always_preview: bool,
+) -> Option<Mode> {
     let Some(pair) = pair(&session.repo, tracking) else {
         ui.colored_label(
             AMBER,
@@ -737,14 +764,10 @@ fn integration(ui: &mut Ui, session: &Session, tracking: &str) -> Option<Mode> {
         );
         return None;
     };
-    route_line(
-        ui,
-        &format!(
-            "{} → {}",
-            crate::branches::name(&pair.source),
-            crate::branches::name(&pair.target)
-        ),
-    );
+    let (Revision::Named(upstream), Revision::Named(local)) = (&pair.source, &pair.target) else {
+        return None;
+    };
+    route_line(ui, &format!("{} → {}", upstream.short(), local.short()));
     if session.sync.job.is_some() {
         ui.horizontal(|ui| {
             ui.spinner();
@@ -752,43 +775,79 @@ fn integration(ui: &mut Ui, session: &Session, tracking: &str) -> Option<Mode> {
         });
         return None;
     }
-    let next = match session.sync.counts {
-        Some((_, 0)) => {
-            ui.colored_label(TEAL, "Already up to date.");
-            None
-        }
-        Some((ahead, behind)) => {
-            sheet::heading(ui, &format!("{behind} incoming · {ahead} outgoing"));
-            if ahead != 0 {
-                ui.colored_label(AMBER, "These branches have diverged. Review a merge here or rebase the local branch onto the upstream in Git.");
-                Some("Review merge")
-            } else {
-                sheet::note(
-                    ui,
-                    "The local branch can advance without a merge commit. Review incoming commits and files first.",
-                );
-                Some("Review fast-forward")
-            }
-        }
-        None => {
-            sheet::note(ui, "Review the two tips before integrating.");
-            None
-        }
-    };
-    if sheet::action(ui, "Compare").clicked() {
-        return Some(Mode::Compare);
+    if local.upstream.as_deref() != Some(tracking)
+        || session
+            .sync
+            .routes
+            .as_ref()
+            .and_then(|r| r.upstream.as_ref())
+            .is_none_or(|(remote, branch)| format!("refs/remotes/{remote}/{branch}") != tracking)
+    {
+        ui.colored_label(
+            AMBER,
+            "The upstream changed. Pull again to review the current branch.",
+        );
+        return None;
     }
-    if let Some(label) = next {
+    let counts = session.sync.counts;
+    let diverged = matches!(counts, Some((a,b)) if a>0 && b>0);
+    if let Some((ahead, behind)) = counts {
+        ui.horizontal_wrapped(|ui| {
+            sheet::heading(ui, &format!("{behind} incoming · {ahead} outgoing"));
+            sheet::path(ui, &format!("{} → {}", &upstream.tip[..8], &local.tip[..8]));
+        });
+        if behind == 0 {
+            ui.colored_label(TEAL, "Already up to date.");
+        } else if diverged {
+            ui.colored_label(AMBER, "The branches have diverged.");
+            sheet::note(
+                ui,
+                "Merge keeps both histories. Rebase replays your local commits on the fetched tip and gives them new IDs.",
+            );
+        } else {
+            sheet::note(
+                ui,
+                "Fast-forward updates the checked-out branch without a merge commit.",
+            );
+        }
+    } else {
+        sheet::note(
+            ui,
+            "The commit counts are unavailable. Compare the tips before integrating.",
+        );
+    }
+    let mut choice = None;
+    ui.horizontal_wrapped(|ui| {
+        if sheet::action(ui, "Compare").clicked() {
+            choice = Some(Mode::Compare);
+        }
+        if diverged && sheet::action(ui, "Review rebase").clicked() {
+            choice = Some(Mode::Rebase);
+        }
+    });
+    if counts.is_some_and(|(_, behind)| behind > 0) {
+        if !always_preview {
+            sheet::note(
+                ui,
+                "Only clean updates apply immediately. Hold Shift to preview first.",
+            );
+        }
+        let label = match (diverged, always_preview) {
+            (true, true) => "Review merge",
+            (true, false) => "Merge",
+            (false, true) => "Review fast-forward",
+            (false, false) => "Fast-forward",
+        };
         if confirm(ui, label) {
-            return Some(Mode::Merge);
+            choice = Some(Mode::Merge);
         }
     } else if sheet::footer(ui, "Close", true, false) == sheet::Reply::Accept {
         ui.close();
     }
-    None
+    choice
 }
 
-pub fn dialogs(ctx: &Context, session: &mut Session) -> Option<Command> {
+pub fn dialogs(ctx: &Context, session: &mut Session, always_preview: bool) -> Option<Command> {
     session.sync.poll(ctx);
     if let Some(tracking) = session.sync.compare.take() {
         show_review(ctx, session, &tracking, Mode::Compare);
@@ -815,7 +874,7 @@ pub fn dialogs(ctx: &Context, session: &mut Session) -> Option<Command> {
     let closed = sheet::show(ctx, key, "Remote repository", title, |ui| match &dialog {
         Dialog::Route(purpose) => done = session.sync.route_dialog(ui, *purpose),
         Dialog::Integrate(tracking) => {
-            if let Some(mode) = integration(ui, session, tracking) {
+            if let Some(mode) = integration(ui, session, tracking, always_preview) {
                 review = Some((tracking.clone(), mode));
             }
         }
@@ -856,8 +915,18 @@ pub fn dialogs(ctx: &Context, session: &mut Session) -> Option<Command> {
     if !closed && !done && review.is_none() {
         session.sync.dialog = Some(dialog);
     }
-    if let Some((tracking, mode)) = review {
-        show_review(ctx, session, &tracking, mode);
+    if let Some((tracking, mode)) = review
+        && let Some(mut pair) = pair(&session.repo, &tracking)
+    {
+        if mode == Mode::Merge && !always_preview && !ctx.input(|i| i.modifiers.shift) {
+            session.branches.request = Some(crate::operation::Request::MergeIfClean(pair));
+        } else {
+            // Merge brings upstream into local. Rebase moves local onto upstream.
+            if mode == Mode::Rebase {
+                pair.swap();
+            }
+            session.branches.review = Some(ReviewView::new(ctx, &session.repo, pair, mode));
+        }
     }
     session.sync.queued.take()
 }
@@ -899,7 +968,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ctx| assert!(dialogs(ctx, session).is_none()),
+                |ctx| assert!(dialogs(ctx, session, false).is_none()),
             );
             out.shapes
                 .into_iter()

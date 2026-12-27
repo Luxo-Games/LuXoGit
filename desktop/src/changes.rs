@@ -148,6 +148,7 @@ pub struct Changes {
     pub editor: Option<resolve::Editor>,
     snapshot: Option<Arc<WorkingChanges>>,
     focus_row: bool,
+    focus_file: Option<FileKey>,
     staged_count: usize,
     paused: bool,
     saved: Vec<PathBuf>,
@@ -202,6 +203,7 @@ impl Changes {
     }
     fn clear_file(&mut self) {
         self.layout.clear();
+        self.focus_file = None;
         self.selection = None;
         self.diff = None;
         self.diff_job = None;
@@ -222,6 +224,7 @@ impl Changes {
     }
     pub fn saved(&mut self, ctx: &Context, repo: &Arc<Repository>, path: PathBuf) {
         self.open = true;
+        self.clear_file();
         self.selection = Some((path, Unstaged));
         self.refresh(ctx, repo);
     }
@@ -283,15 +286,21 @@ impl Changes {
                         || status.files.iter().any(|file| file.unmerged);
                     self.snapshot = Some(status.clone());
                     self.saved = saved;
-                    if let Some((path, side)) = self.selection.take()
-                        && let Some(file) = status.files.iter().find(|f| f.path == path)
-                    {
-                        let group = if status_for(file, side).is_some() {
-                            side
+                    if let Some(key) = self.selection.clone() {
+                        if let Some(key) = after_refresh(&status.files, key) {
+                            self.load_file(ctx, repo, key);
                         } else {
-                            other(side)
-                        };
-                        self.select(ctx, repo, (path, group));
+                            self.clear_file();
+                        }
+                    }
+                    self.focus_file = self
+                        .focus_file
+                        .take()
+                        .and_then(|key| after_refresh(&status.files, key));
+                    if let Some((path, side)) = &self.focus_file
+                        && let Some(parent) = path.parent()
+                    {
+                        self.folded.remove(&(parent.to_owned(), *side));
                     }
                 }
             }
@@ -318,7 +327,17 @@ impl Changes {
         }
     }
     fn select(&mut self, ctx: &Context, repo: &Arc<Repository>, key: FileKey) {
-        self.clear_file();
+        if self.selection.as_ref() != Some(&key) {
+            self.clear_file();
+        }
+        self.load_file(ctx, repo, key);
+    }
+
+    fn load_file(&mut self, ctx: &Context, repo: &Arc<Repository>, key: FileKey) {
+        self.layout.invalidate();
+        self.diff = None;
+        self.diff_job = None;
+        self.diff_error = None;
         if let Some(parent) = key.0.parent() {
             self.folded.remove(&(parent.to_owned(), key.1));
         }
@@ -395,6 +414,16 @@ impl Changes {
             self.clear_file();
         }
     }
+}
+
+// Stay on the reviewed side while it still has changes, then follow that
+// same path across the index. Never jump to an unrelated file.
+fn after_refresh(files: &[WorkingFile], (path, side): FileKey) -> Option<FileKey> {
+    let file = files.iter().find(|f| f.path == path)?;
+    [side, other(side)]
+        .into_iter()
+        .find(|&s| status_for(file, s).is_some())
+        .map(|s| (path, s))
 }
 
 fn other(side: ChangeSide) -> ChangeSide {

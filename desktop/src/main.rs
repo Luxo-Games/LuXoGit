@@ -148,7 +148,7 @@ struct App {
     clone: clone::CloneView,
     logo: TextureHandle,
     tabs: Vec<Session>,
-    closed: std::collections::HashMap<PathBuf, Session>,
+    closed: Vec<Session>,
     active: usize,
     opening: Option<Opening>,
     operation: Option<operation::Operation>,
@@ -195,8 +195,12 @@ impl App {
                         }
                         self.active = index;
                     } else {
-                        if let Some(mut old) = self.closed.remove(&session.repo.root) {
-                            session.restore(ctx, &mut old);
+                        if let Some(index) = self
+                            .closed
+                            .iter()
+                            .position(|old| old.repo.root == session.repo.root)
+                        {
+                            session.restore(ctx, &mut self.closed.remove(index));
                         } else if let Some(prefs) =
                             self.settings.view.workspaces.get(&session.repo.root)
                         {
@@ -570,6 +574,7 @@ impl Client for App {
         self.poll(ctx);
         self.show_clone(ctx);
         self.account_dialog(ctx);
+        self.tab_shortcuts(ctx);
         if let Some(session) = self.tabs.get_mut(self.active) {
             session.sync.poll(ctx);
             let (user, required) = session
@@ -810,7 +815,7 @@ impl Client for App {
         }
         if !working
             && !editing
-            && let Some(cmd) = sync::dialogs(ctx, session)
+            && let Some(cmd) = sync::dialogs(ctx, session, self.settings.view.always_preview_merges)
         {
             session.branches.request = Some(operation::Request::Sync(cmd));
         }

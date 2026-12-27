@@ -208,9 +208,34 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     ui.click("Combine items");
     ui.key(Key::Z, Modifiers::COMMAND);
     ui.key(Key::Y, Modifiers::COMMAND);
+    let combined = toolbar(r#""Open", "Save", "Print", "Share""#);
+    ui.click("Copy draft");
+    let original = ui.copied.take().unwrap();
+    assert_eq!(original.replace("\r\n", "\n"), combined);
+
+    // A second editor changes the file while the conflict is open. Cancelling
+    // and undoing a reload must both preserve our draft, including CRLF.
+    let external = toolbar(r#""External edit""#);
+    std::fs::write(&config, &external).unwrap();
+    ui.click("Save result");
+    ui.wait("Save failed. Your draft is still open. The file changed on disk. Choose Reload from disk to compare versions or Export draft to keep a copy.");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), external);
+    ui.click("Reload from disk");
+    ui.wait("Disk changes");
+    ui.click("Keep editing");
+    ui.click("Copy draft");
+    assert_eq!(ui.copied.take().unwrap(), original);
+    ui.click("Reload from disk");
+    ui.click("After reload");
+    ui.click("Discard draft and reload");
+    ui.click("Copy draft");
+    assert_eq!(ui.copied.take().unwrap(), external);
+    ui.key(Key::Z, Modifiers::COMMAND);
+    ui.click("Copy draft");
+    assert_eq!(ui.copied.take().unwrap(), original);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), external);
     ui.click("Save result");
     ui.wait("Edit result");
-    let combined = toolbar(r#""Open", "Save", "Print", "Share""#);
     assert_eq!(
         std::fs::read_to_string(&config)
             .unwrap()

@@ -1,0 +1,109 @@
+use super::*;
+
+fn output(ui: &BranchUi, args: &[&str]) -> String {
+    let result = git(ui._dir.path()).args(args).output().unwrap();
+    assert!(
+        result.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    String::from_utf8(result.stdout).unwrap().trim().to_owned()
+}
+
+// Publish from another local branch through an ordinary fetch mapping.
+// The differently named upstream makes the direction observable.
+fn pull(diverged: bool, preview: bool) -> (BranchUi, String, String) {
+    let mut ui = BranchUi::new();
+    let before = output(&ui, &["rev-parse", "HEAD"]);
+    output(&ui, &["config", "user.name", "Folio Tester"]);
+    output(&ui, &["config", "user.email", "test@example.org"]);
+    output(&ui, &["config", "core.autocrlf", "false"]);
+    output(&ui, &["remote", "add", "origin", "."]);
+    output(
+        &ui,
+        &[
+            "switch",
+            "-qc",
+            "trunk",
+            if diverged { "HEAD~1" } else { "HEAD" },
+        ],
+    );
+    output(&ui, &["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+    std::fs::write(ui._dir.path().join("guide.md"), "Guide\n").unwrap();
+    output(&ui, &["add", "guide.md"]);
+    output(&ui, &["commit", "-qm", "Write guide"]);
+    let incoming = output(&ui, &["rev-parse", "HEAD"]);
+    output(&ui, &["switch", "-q", "main"]);
+    output(&ui, &["branch", "--set-upstream-to=origin/trunk"]);
+    ui.app.tabs[0] = Session::open(ui._dir.path().into()).unwrap();
+    ui.app.settings.view.always_preview_merges = preview;
+    let started = Instant::now();
+    loop {
+        ui.frame(vec![]);
+        if ui.app.tabs[0].sync.commit_disabled().is_none() {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(8));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ui.click_icon("Pull");
+    ui.wait_for_operation();
+    ui.wait("origin/trunk → main");
+    ui.wait(if diverged {
+        "1 incoming · 1 outgoing"
+    } else {
+        "1 incoming · 0 outgoing"
+    });
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), before);
+    assert_eq!(
+        output(&ui, &["rev-parse", "refs/remotes/origin/trunk"]),
+        incoming
+    );
+    (ui, before, incoming)
+}
+
+#[test]
+fn pull_fast_forward_requires_one_explicit_confirmation_and_respects_preview() {
+    let (mut ui, _, incoming) = pull(false, false);
+    ui.click("Fast-forward");
+    ui.wait_for_operation();
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), incoming);
+    assert!(ui._dir.path().join("guide.md").exists());
+    let (mut ui, before, _) = pull(false, true);
+    ui.click("Review fast-forward");
+    ui.wait("Fast-forward main");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), before);
+}
+
+#[test]
+fn diverged_pull_explicit_clean_merge_records_both_parents() {
+    let (mut ui, before, incoming) = pull(true, false);
+    ui.wait("Review rebase");
+    ui.click("Merge");
+    ui.wait_for_operation();
+    assert_eq!(
+        output(&ui, &["show", "--format=%P", "-s", "HEAD"]),
+        format!("{before} {incoming}")
+    );
+    assert_eq!(output(&ui, &["rev-parse", "trunk"]), incoming);
+}
+
+#[test]
+fn diverged_pull_rebase_reviews_and_only_rewrites_local_commits() {
+    let (mut ui, before, incoming) = pull(true, false);
+    ui.click("Review rebase");
+    ui.wait("Rebase main onto Remote · origin/trunk");
+    ui.wait("Start rebase");
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), before);
+    ui.click("Start rebase");
+    ui.wait_for_operation();
+    ui.wait("Rebase complete");
+    assert_eq!(output(&ui, &["rev-parse", "HEAD~1"]), incoming);
+    assert_eq!(output(&ui, &["branch", "--show-current"]), "main");
+    assert_eq!(
+        output(&ui, &["rev-parse", "refs/remotes/origin/trunk"]),
+        incoming
+    );
+    assert_eq!(output(&ui, &["show", "HEAD:toolbar.toml"]), "Print");
+}

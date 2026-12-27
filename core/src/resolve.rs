@@ -33,6 +33,24 @@ pub struct Resolution {
     identity: String,
 }
 
+impl Resolution {
+    /// Original worktree text, including conflict markers, for comparison only.
+    pub fn disk_text(&self) -> &str {
+        &self.disk
+    }
+
+    /// The worktree text can change during editing. Only reuse line choices
+    /// and history when Git still describes exactly the same conflict.
+    pub fn same_inputs(&self, other: &Self) -> bool {
+        self.path == other.path
+            && self.operation == other.operation
+            && self.progress == other.progress
+            && self.identity == other.identity
+            && self.inputs == other.inputs
+            && self.index == other.index
+    }
+}
+
 fn oid(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|c| c.is_ascii_hexdigit())
 }
@@ -443,12 +461,52 @@ impl Repository {
         }
         if fs::read(checked_file(root, path)?)? != resolution.disk.as_bytes() {
             return Err(Error::other(
-                "The file changed on disk. Copy your draft before reopening to compare.",
+                "The file changed on disk. Choose Reload from disk to compare versions or Export draft to keep a copy.",
             ));
         }
         // An interrupted save cannot approve different bytes for staging.
         manifest.persist(dir.join(RECORD)).map_err(|e| e.error)?;
         result.persist(full).map_err(|e| e.error)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_a_matching_conflict_can_reuse_the_draft_history() {
+        let sample = || Resolution {
+            operation: "Merge",
+            progress: None,
+            current: "ours".into(),
+            incoming: "theirs".into(),
+            base: None,
+            current_name: "main".into(),
+            incoming_name: "share".into(),
+            draft: "ours".into(),
+            path: "a.txt".into(),
+            disk: "first".into(),
+            inputs: ["".into(), "a".into(), "b".into()],
+            index: vec![1, 2],
+            identity: "merge".into(),
+        };
+        let mut next = sample();
+        next.disk = "external".into();
+        next.draft = next.disk.clone();
+        let initial = sample();
+        assert_eq!(next.disk_text(), "external");
+        assert!(initial.same_inputs(&next));
+        next.index.clear();
+        assert!(!initial.same_inputs(&next));
+        next = sample();
+        next.inputs.swap(1, 2);
+        assert!(!initial.same_inputs(&next));
+        next = sample();
+        next.identity.push('2');
+        assert!(!initial.same_inputs(&next));
+        next = sample();
+        next.path = "b.txt".into();
+        assert!(!initial.same_inputs(&next));
     }
 }

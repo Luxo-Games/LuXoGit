@@ -280,7 +280,7 @@ fn keyboard_tabs_follow_worktrees_and_resume_after_closing() {
     assert_eq!(ui.app.active, 0);
     ui.key(Key::Delete, Modifiers::NONE);
     assert_eq!(ui.app.tabs.len(), 1);
-    assert!(ui.app.closed.contains_key(&path));
+    assert!(ui.app.closed.iter().any(|s| s.repo.root == path));
     ui.app.open(&ui.ctx, path.clone());
     ui.wait(&label);
     assert_eq!(ui.app.tabs[ui.app.active].selected, Some(3));
@@ -485,11 +485,15 @@ fn changes_panel_stages_one_line_and_keeps_unstaged_work_on_commit() {
     ui.click("+Share");
     ui.wait("Partial");
     ui.wait("+Export");
+    ui.click("Show staged");
+    ui.wait("+Share");
+    ui.click("Show unstaged");
+    ui.wait("+Export");
     ui.key(Key::Escape, Modifiers::NONE);
     ui.wait("1 file · 1 staged");
     ui.click("Summary");
     ui.frame(vec![Event::Text("Add Share".into())]);
-    ui.click("Commit");
+    ui.key(Key::Enter, Modifiers::COMMAND);
     ui.wait("Add Share");
     let started = Instant::now();
     while ui.app.operation.is_some() {
@@ -1319,6 +1323,9 @@ fn forward_preview_cancels_without_moving_the_target() {
 #[path = "accounts/tests.rs"]
 mod account_forms;
 mod integration;
+mod pull;
+#[path = "tabs/tests.rs"]
+mod tab_navigation;
 mod tracking;
 mod viewer;
 mod workflows;

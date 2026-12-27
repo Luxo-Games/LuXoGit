@@ -1,7 +1,7 @@
 //! Execute only a reviewed linear replay. Git owns the sequencer; the
 //! small marker in its directory identifies sessions this client started.
 use crate::{
-    Checkout, MergeStep, RebaseKind, RefKind, Repository, Revision,
+    Checkout, MergeStep, RebaseKind, Repository, Revision,
     checkout::WriteGuard,
     forward::{check_ignored, check_ignored_additions},
     git::{diagnostic, git, lookup, run},
@@ -142,7 +142,7 @@ impl Repository {
         let head = self.head.clone().ok_or_else(stale)?;
         if ![&original, &onto, &patch].iter().all(|id| valid(id))
             || !branch.starts_with("refs/heads/")
-            || !target.starts_with("refs/heads/")
+            || !(target.starts_with("refs/heads/") || target.starts_with("refs/remotes/"))
             || branch != read(&dir, "head-name")?
             || original != read(&dir, "orig-head")?
             || onto != read(&dir, "onto")?
@@ -228,13 +228,16 @@ impl Repository {
         let (Revision::Named(branch), Revision::Named(base)) = (source, target) else {
             return Err(stale());
         };
-        if ![branch, base].iter().all(|r| {
-            r.kind == RefKind::Local
-                && self
-                    .refs
-                    .iter()
-                    .any(|known| known.kind == r.kind && known.name == r.name && known.tip == r.tip)
-        }) {
+        if !source.can_rebase_onto(target)
+            || ![branch, base].iter().all(|r| {
+                self.refs.iter().any(|known| {
+                    known.kind == r.kind
+                        && known.name == r.name
+                        && known.tip == r.tip
+                        && known.upstream == r.upstream
+                })
+            })
+        {
             return Err(stale());
         }
         self.check_head()?;

@@ -7,9 +7,56 @@ pub(super) struct Layout {
     rows: Vec<Row>,
     columns: usize,
     height: f32,
+    visible: Option<Anchor>,
+    edit: Option<Anchor>,
+}
+
+// Staging changes the index. The worktree line number in an unstaged
+// comparison, or HEAD line number in a staged comparison, stays useful
+// even when Git removes a hunk or merges two hunks after a write.
+#[derive(Clone, Copy)]
+struct Anchor {
+    axis: usize,
+    position: [usize; 2],
+    offset: f32,
+    kind: Option<StageSelection>,
+    keyboard: bool,
+}
+
+impl Anchor {
+    fn new(row: &Row, side: ChangeSide, top: f32) -> Self {
+        let axis = usize::from(side == Unstaged);
+        Self {
+            axis,
+            position: row.cursors,
+            offset: row.y - top,
+            kind: None,
+            keyboard: false,
+        }
+    }
+    fn nearest(self, rows: &[Row]) -> Option<usize> {
+        rows.iter()
+            .enumerate()
+            .min_by_key(|(_, row)| {
+                let same = matches!(
+                    (self.kind, row.choice),
+                    (Some(StageSelection::Hunk(_)), Some(StageSelection::Hunk(_)))
+                        | (Some(StageSelection::Line(_)), Some(StageSelection::Line(_)))
+                );
+                (
+                    self.kind.is_some() && !same,
+                    row.cursors[self.axis].abs_diff(self.position[self.axis]),
+                    row.cursors[1 - self.axis].abs_diff(self.position[1 - self.axis]),
+                    row.choice.is_none(),
+                )
+            })
+            .map(|(i, _)| i)
+    }
 }
 
 struct Row {
+    cursors: [usize; 2],
+    choice: Option<StageSelection>,
     y: f32,
     height: f32,
     old: usize,
@@ -26,6 +73,11 @@ fn number(range: Option<&str>) -> usize {
 
 impl Layout {
     pub(super) fn clear(&mut self) {
+        self.invalidate();
+        self.visible = None;
+        self.edit = None;
+    }
+    pub(super) fn invalidate(&mut self) {
         self.columns = 0;
         self.rows.clear();
     }
@@ -63,6 +115,8 @@ impl Layout {
                 26. + len.div_ceil(columns).saturating_sub(1) as f32 * 20.
             };
             self.rows.push(Row {
+                cursors: [old, new],
+                choice: line.selection,
                 y,
                 height,
                 old: if left { old } else { 0 },
@@ -332,9 +386,35 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
         }
         right -= size.x + 11.;
     }
+    let partial = c.snapshot.as_ref().is_some_and(|s| {
+        s.files
+            .iter()
+            .any(|file| file.path == path && file.staged.is_some() && file.unstaged.is_some())
+    });
+    if partial {
+        let (caption, width) = if side == Staged {
+            ("Show unstaged", 108.)
+        } else {
+            ("Show staged", 93.)
+        };
+        let button =
+            Rect::from_center_size(pos2(right - width / 2., head.center().y), vec2(width, 28.));
+        if panel::outlined(ui, button, caption, TEAL)
+            .on_hover_text(if side == Staged {
+                "Compare the index with your working copy"
+            } else {
+                "Compare HEAD with the index"
+            })
+            .clicked()
+        {
+            c.select(ui.ctx(), &session.repo, (path, other(side)));
+            return;
+        }
+        right -= width + 10.;
+    }
     let p = ui.painter();
     let y = head.center().y;
-    if c.diff.is_some() && c.additions + c.deletions > 0 {
+    if right - head.left() > 224. && c.diff.is_some() && c.additions + c.deletions > 0 {
         for (caption, color) in [
             (format!("−{}", c.deletions), CORAL),
             (format!("+{}", c.additions), GREEN),
@@ -434,40 +514,136 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
     let columns = ((body.width() - if body.width() < 500. { 119. } else { 154. }) / char_width)
         .max(12.) as usize;
     let layout = &mut c.layout;
+    let measured = layout.columns != columns;
     layout.measure(diff, columns);
-    ScrollArea::vertical()
-        .id_salt(("patch", &path))
+    let mut scroll = ScrollArea::vertical()
+        .id_salt(("patch", &session.repo.root, &path, side))
         .min_scrolled_height(0.)
-        .auto_shrink(false)
-        .show_viewport(&mut patch, |ui, viewport| {
-            ui.set_min_size(vec2(ui.available_width(), layout.height));
-            let origin = ui.min_rect().min;
-            let first = layout
-                .rows
-                .partition_point(|r| r.y + r.height < viewport.top() - 60.);
-            for (i, row) in layout.rows.iter().enumerate().skip(first) {
-                if row.y > viewport.bottom() + 60. {
-                    break;
-                }
-                let r = Rect::from_min_size(
-                    origin + vec2(0., row.y),
-                    vec2(ui.available_width(), row.height),
-                );
-                if line(ui, r, row, i, diff, columns)
-                    && let Some(choice) = diff.lines[i].selection
-                {
-                    session.branches.request = Some(Request::Changes(Box::new(Write::Partial(
-                        diff.clone(),
-                        choice,
-                    ))));
-                }
+        .auto_shrink(false);
+    let mut focus = None;
+    if measured
+        && let Some(anchor) = layout.edit.take().or(layout.visible)
+        && let Some(i) = anchor.nearest(&layout.rows)
+    {
+        let row = &layout.rows[i];
+        let offset = anchor
+            .offset
+            .min((body.height() - row.height.min(36.)).max(0.));
+        scroll = scroll.vertical_scroll_offset(
+            (row.y - offset).clamp(0., (layout.height - body.height()).max(0.)),
+        );
+        if anchor.keyboard && row.choice.is_some() {
+            focus = Some(i);
+        }
+    }
+    scroll.show_viewport(&mut patch, |ui, viewport| {
+        ui.set_min_size(vec2(ui.available_width(), layout.height));
+        let origin = ui.min_rect().min;
+        let midpoint = (viewport.top() + viewport.bottom().min(layout.height)) * 0.5;
+        let center = layout.rows.partition_point(|r| r.y + r.height < midpoint);
+        layout.visible = layout
+            .rows
+            .get(center)
+            .map(|row| Anchor::new(row, side, viewport.top()));
+        if let Some(i) = focus {
+            ui.memory_mut(|m| m.request_focus(ui.id().with(i)));
+        }
+        let first = layout
+            .rows
+            .partition_point(|r| r.y + r.height < viewport.top() - 60.);
+        for (i, row) in layout.rows.iter().enumerate().skip(first) {
+            if row.y > viewport.bottom() + 60. {
+                break;
             }
-        });
+            let r = Rect::from_min_size(
+                origin + vec2(0., row.y),
+                vec2(ui.available_width(), row.height),
+            );
+            if line(ui, r, row, i, diff, columns)
+                && let Some(choice) = diff.lines[i].selection
+                // Focus follows a keyboard action after refresh. Repeating
+                // the held key must not also move the next change.
+                && !ui.input(|input| {
+                    input.events.iter().any(|event| {
+                        matches!(
+                            event,
+                            Event::Key {
+                                key: Key::Space | Key::Enter,
+                                pressed: true,
+                                repeat: true,
+                                ..
+                            }
+                        )
+                    })
+                })
+            {
+                let mut anchor = Anchor::new(row, side, viewport.top());
+                anchor.kind = Some(choice);
+                anchor.keyboard =
+                    ui.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
+                layout.edit = Some(anchor);
+                session.branches.request = Some(Request::Changes(Box::new(Write::Partial(
+                    diff.clone(),
+                    choice,
+                ))));
+            }
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn anchor_tracks_worktree_when_staging_and_head_when_unstaging() {
+        let row = |old, new, choice| Row {
+            cursors: [old, new],
+            choice,
+            y: 700.,
+            height: 26.,
+            old,
+            new,
+        };
+        let clicked = row(100, 300, Some(StageSelection::Line(42)));
+        let rows = [
+            row(99, 99, Some(StageSelection::Line(1))),
+            row(100, 300, None),
+            row(275, 301, Some(StageSelection::Line(20))),
+            row(400, 500, Some(StageSelection::Line(28))),
+        ];
+        for (side, expected) in [(Unstaged, 2), (Staged, 0)] {
+            let mut anchor = Anchor::new(&clicked, side, 610.);
+            assert_eq!(anchor.offset, 90.);
+            assert_eq!(anchor.nearest(&rows), Some(1));
+            anchor.kind = clicked.choice;
+            assert_eq!(anchor.nearest(&rows), Some(expected));
+        }
+    }
+
+    #[test]
+    fn disappearing_hunk_prefers_a_nearby_hunk_header() {
+        let header = |n| Row {
+            cursors: [n, n],
+            choice: Some(StageSelection::Hunk(n)),
+            y: 80.,
+            height: 37.,
+            old: 0,
+            new: 0,
+        };
+        let old = header(245);
+        let mut anchor = Anchor::new(&old, Unstaged, 30.);
+        anchor.kind = old.choice;
+        let nearby_line = Row {
+            choice: Some(StageSelection::Line(244)),
+            ..header(244)
+        };
+        assert_eq!(
+            anchor.nearest(&[header(50), nearby_line, header(285)]),
+            Some(2)
+        );
+        assert_eq!(anchor.nearest(&[]), None);
+    }
+
     #[test]
     fn ranges_cover_deleted_and_added_files_and_omitted_counts() {
         assert_eq!(number(Some("-0,0")), 0);

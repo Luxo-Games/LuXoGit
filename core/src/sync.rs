@@ -238,6 +238,16 @@ impl Routes {
         })
     }
 
+    pub fn same_checkout(&self, repo: &Repository) -> bool {
+        self.root == repo.root
+            && self.head == repo.head
+            && self.branch.as_deref()
+                == repo
+                    .branch
+                    .as_deref()
+                    .and_then(|b| b.strip_prefix("refs/heads/"))
+    }
+
     pub fn remote(&self, name: &str) -> Option<&Remote> {
         self.remotes.iter().find(|r| r.name == name)
     }

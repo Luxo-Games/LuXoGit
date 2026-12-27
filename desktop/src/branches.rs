@@ -59,7 +59,7 @@ impl Pair {
             Mode::Squash => self.source.local() && self.target.local(),
             Mode::Compare => true,
             Mode::Merge => matches!(self.source, Revision::Named(_)) && self.target.local(),
-            Mode::Rebase => self.source.local() && self.target.local(),
+            Mode::Rebase => self.source.can_rebase_onto(&self.target),
         }
     }
 

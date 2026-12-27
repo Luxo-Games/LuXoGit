@@ -1,6 +1,8 @@
 //! Synchronized source comparison and an independently editable result.
 //! A source line owns a position only while its exact text survives.
 mod bars;
+mod recovery;
+use recovery::Command;
 mod sources;
 mod toolbar;
 use crate::{session::Job, theme::*};
@@ -26,6 +28,7 @@ pub struct Editor {
     document: Option<Document>,
     save: Option<Job<()>>,
     warning: Option<String>,
+    recovery: recovery::Recovery,
     confirm: bool,
     base: bool,
 }
@@ -37,7 +40,6 @@ struct Document {
     draft: Draft,
     undo: Vec<Draft>,
     redo: Vec<Draft>,
-    crlf: bool,
     files: bars::Files,
     sources: sources::Sources,
     result_height: Option<f32>,
@@ -50,6 +52,7 @@ struct Draft {
     // Toggling the only selected line off temporarily empties the draft.
     // Keep its ending policy until the user actually edits the text.
     final_newline: bool,
+    crlf: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +152,7 @@ impl Comparison {
             origins[index] = Origin::Line(id);
         }
         Ok(Draft {
+            crlf: false,
             final_newline: text.ends_with('\n'),
             text,
             origins,
@@ -236,6 +240,7 @@ impl Document {
         }
         let comparison = Comparison::new(&input.current, &input.incoming)?;
         let mut draft = comparison.draft(text)?;
+        draft.crlf = crlf;
         let toolbar = input
             .base
             .as_deref()
@@ -250,7 +255,6 @@ impl Document {
             draft,
             undo: Vec::new(),
             redo: Vec::new(),
-            crlf,
             files,
             sources: Default::default(),
             result_height: None,
@@ -258,7 +262,7 @@ impl Document {
     }
 
     fn result(&self) -> String {
-        if self.crlf {
+        if self.draft.crlf {
             self.draft.text.replace('\n', "\r\n")
         } else {
             self.draft.text.clone()
@@ -312,7 +316,8 @@ impl Document {
         path: &std::path::Path,
         base: &mut bool,
         warning: Option<&str>,
-    ) -> (bool, bool) {
+        notice: Option<&str>,
+    ) -> Command {
         use crate::workspace::{Side, split};
         let area = bars::rail(ui, ui.max_rect(), self, path);
         let short = area.height() < 465.;
@@ -388,7 +393,7 @@ impl Document {
         if result.is_positive() {
             sources::result(ui, result, self);
         }
-        bars::footer(ui, footer, self)
+        bars::footer(ui, footer, self, notice)
     }
 }
 
@@ -422,13 +427,20 @@ impl Editor {
             document: None,
             save: None,
             warning: None,
+            recovery: Default::default(),
             confirm: false,
             base: false,
         }
     }
 
+    pub fn dirty(&self) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(|doc| doc.result() != doc.input.draft)
+    }
+
     pub fn saving(&self) -> bool {
-        self.save.is_some()
+        self.save.is_some() || self.recovery.busy().is_some()
     }
 
     pub fn show(&mut self, ui: &mut Ui) -> Action {
@@ -443,15 +455,20 @@ impl Editor {
             self.save = None;
             match result {
                 Ok(()) => return Action::Saved(self.path.clone()),
-                Err(error) => self.warning = Some(error.to_string()),
+                Err(error) => {
+                    self.warning = Some(format!("Save failed. Your draft is still open. {error}"))
+                }
             }
         }
+        self.recovery.poll(&mut self.warning);
         if self.saving() {
             ui.spinner();
-            ui.label("Saving result…");
+            ui.label(self.recovery.busy().unwrap_or("Saving result…"));
             return Action::Stay;
         }
-        let mut close = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        let mut close = !self.recovery.reviewing()
+            && !Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
         let Some(doc) = &mut self.document else {
             ui.add_space(12.);
             ui.horizontal(|ui| {
@@ -472,17 +489,24 @@ impl Editor {
                 .id_salt(("resolve", &self.repo.root, &self.path))
                 .max_rect(ui.available_rect_before_wrap()),
         );
-        let (back, save) = doc.panes(
+        if self.confirm || self.recovery.reviewing() {
+            surface.disable();
+        }
+        let command = doc.panes(
             &mut surface,
             &self.path,
             &mut self.base,
             self.warning.as_deref(),
+            self.recovery.notice(ui.ctx()),
         );
+        if self.recovery.confirm(ui, doc, &mut self.warning) {
+            return Action::Stay;
+        }
         if self.confirm && close {
             self.confirm = false;
             return Action::Stay;
         }
-        if back || close {
+        if matches!(command, Command::Back) || close {
             if doc.result() == doc.input.draft {
                 return Action::Close;
             }
@@ -510,7 +534,8 @@ impl Editor {
             }
             return Action::Stay;
         }
-        if save && doc.blocker().is_none() {
+        if matches!(command, Command::Save) && doc.blocker().is_none() {
+            self.recovery.notice = None;
             self.warning = None;
             let repo = self.repo.clone();
             let input = doc.input.clone();
@@ -519,6 +544,9 @@ impl Editor {
                 repo.save_resolution(&input, &draft)
             }));
             ui.ctx().request_repaint();
+        } else {
+            self.recovery
+                .request(ui.ctx(), command, doc, &self.repo, &self.path);
         }
         Action::Stay
     }
