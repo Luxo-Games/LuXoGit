@@ -45,15 +45,23 @@ Choose **+** beside the repository tabs. Both actions are also available when yo
 
 ![[Clone repository.png]]
 
-Try any of these addresses in the [offline mockup](../Prototype/LuXoGit.html). You can clone by URL without linking a hosting account. Leave passwords and tokens out of the address.
+Try any of these addresses in the [clone dialog](../Prototype/LuXoGit.html#clone). You can clone by URL without linking a hosting account. Leave passwords and tokens out of the address.
 
 - `https://git.example/studio/Beacon.git`
 - `git@git.example:studio/Beacon.git`
 - `ssh://git@git.example:2222/studio/Beacon.git`
 
-The folder name follows the repository name until you edit it. Try `Beacon-2`. The sample tab starts on `main`, tracking `origin/main`. Hover over **origin** under Remotes to check the address. Close the tab and use **+ → Open repository…** to reopen `C:/Projects/Beacon-2`. Reloading clears all sample clones and account links.
+## Clone location
 
-For the desktop client, use a native folder picker for local worktrees and allow a pasted remote URL and a chosen parent directory for cloning. Show the resolved destination, progress and cancellation. Keep the current tab open on errors. Real cloning and authentication remain future work in the [[Delivery plan]].
+Set **Settings → Cloning → Default parent folder** and choose **Save default**. The mockup starts with `C:/Projects`. Change it to `D:/Dev Projects` to try the example above. Changing this setting leaves existing checkouts in place.
+
+In the clone dialog, edit **Parent folder** for this clone only. Type an absolute path or choose a suggested location. **Local folder name** follows the repository name until you edit it. The full path updates beneath both fields. The same controls apply to URLs and every [[Hosting accounts|linked account]].
+
+1. Clone Beacon into `D:/Dev Projects/Beacon`. The sample tab starts on `main`, tracking `origin/main`. Hover over **origin** under Remotes to check the address.
+2. Clone again with `C:/Personal` as the parent. The tabs now read **Beacon · Dev Projects** and **Beacon · Personal**. Hover over a tab to check its full path. Each checkout has its own history selection and changes.
+3. Close either tab. Choose **+ → Open repository…** and select its full path to resume. Trying to clone into an existing checkout prompts you to open it or choose another destination.
+
+The preview accepts drive paths, network shares and absolute Unix paths. All paths, account links and clones last only for this session. The desktop client should offer a native directory picker, remember the default across launches, check permissions and show progress with cancellation. Leave the current tab open on errors. See the [[Delivery plan]].
 
 ## Browse history
 

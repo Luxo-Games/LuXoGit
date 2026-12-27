@@ -606,8 +606,39 @@
 #luxo-spacing .clone-sources{display:grid;grid-template-columns:auto auto auto auto;gap:3px;background:var(--surface);border-radius:7px;padding:3px;margin:12px 0}
 #luxo-spacing .clone-sources button{font-size:12px;padding:7px 3px;color:var(--text)}
 #luxo-spacing .clone-sources [aria-pressed=true]{background:#244440;color:#80ebd1;font-weight:600}
-#luxo-spacing .clone-account{flex-wrap:wrap;margin:12px 0}
-#luxo-spacing .clone-account button{color:var(--teal);background:#28343a;padding:6px 9px}
+#luxo-spacing .sheet:has(.repo-form){scroll-padding-bottom:72px}
+#luxo-spacing .sheet .repo-form ~ .bottom{position:sticky;bottom:-19px;margin-bottom:-19px;padding-bottom:19px;background:#20252e;border-color:#36404b}
+@container (max-width:480px){
+  #luxo-spacing .sheet .repo-form ~ .bottom{bottom:-13px;margin:10px 0 -13px;padding:9px 0 13px}
+  #luxo-spacing .sheet .repo-form label{margin:8px 0 5px;gap:3px}
+  #luxo-spacing .sheet .clone-sources{margin:6px 0}
+  #luxo-spacing .sheet .clone-account{flex-wrap:nowrap;gap:6px;margin:8px 0}
+  #luxo-spacing .sheet .clone-account label{margin:0;min-width:0}
+  #luxo-spacing .sheet .clone-account button{font-size:12px;padding:9px 6px;flex-shrink:0}
+}
+#luxo-spacing .clone-account{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin:12px 0}
+#luxo-spacing .sheet .clone-account label{margin:0;flex:1 1 148px}
+#luxo-spacing .clone-account button,#luxo-spacing #add-account{color:var(--teal);background:#28343a;padding:8px 10px}
+#luxo-spacing .clone-location{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);column-gap:12px}
+#luxo-spacing .clone-location label{min-width:0}
+#luxo-spacing .clone-sources.pref-tabs{grid-template-columns:repeat(auto-fit,minmax(78px,1fr))}
+#luxo-spacing .account-heading{margin-top:16px;flex-wrap:wrap}
+#luxo-spacing .account-group{border-top:1px solid #37404c;margin-top:12px;padding:0 0 2px}
+#luxo-spacing .sheet .account-group h3{margin:12px 0 5px}
+#luxo-spacing .account-group .clone-origin{margin-bottom:4px}
+#luxo-spacing .account-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 0}
+#luxo-spacing .account-row strong{font-weight:500;min-width:0;flex:1 1 100px}
+#luxo-spacing .account-dot{display:grid;place-items:center;flex:none;width:24px;height:24px;border-radius:50%;background:#20495c;color:#a6e2fc;font-size:12px;font-weight:600}
+#luxo-spacing .account-row:nth-child(odd) .account-dot{background:#26433f;color:#90ead3}
+#luxo-spacing .account-default{font-size:12px;color:var(--teal);padding-inline:6px}
+#luxo-spacing .account-row button{font-size:12px;padding:6px 7px;background:#2c3440}
+#luxo-spacing .account-row button[data-remove]{background:none;color:var(--soft)}
+#luxo-spacing .account-row button[data-remove]:hover{color:var(--red)}
+@container (max-width:435px){
+  #luxo-spacing .clone-location{grid-template-columns:minmax(0,1fr)}
+  #luxo-spacing .account-row strong{flex-basis:calc(100% - 40px)}
+  #luxo-spacing .account-row{gap:4px 8px}
+}
 #luxo-spacing .repo-form .clone-origin{font:12px/1.4 Consolas,monospace;overflow-wrap:anywhere;color:var(--soft)}
 @container (max-width:435px){
   #luxo-spacing .clone-sources{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -1556,7 +1587,7 @@
       ["Cache "+unit+" locally",[6],file(src,init,init+nl+"pub fn cache() {}")],
       ["Read "+module+" settings",[6],file(config,"",version(8))],
       ["Initialize the "+module+" module",[7],file(src,"",init)],
-      ["Start "+repoName,[],file("README.md","","# "+repoName)]
+      ["Start "+folderName(repoName),[],file("README.md","","# "+folderName(repoName))]
     ];
     commits=lines.map(([subject,parents,change],i)=>({id:id(i),subject,parents:parents.map(id),time:data[i][3],author:(i+2)%names.length,files:[change],seed:i}));
     refs=Object.assign(Object.create(null),{main:id(0),[topic]:id(1),"origin/main":id(0),"origin/stable":id(6),"v0.1.0":id(6)});
@@ -1579,12 +1610,12 @@
     const scroll=tabList.scrollLeft;
     tabList.innerHTML=tabs.map(name=>{
       const active=repoName===name,status=repoStatus(name);
-      const label=name+(status?" · "+status:"");
+      const title=repoTitle(name),label=projectPath(name)+(status?" · "+status:"");
       const badge=status?'<span class="repo-status" aria-hidden="true">'+(status.endsWith("in progress")?"◆":"●")+'</span>':"";
       const menu=active&&!pending?btn("repo","⌄","repo","Repository menu"):"";
       return `<div class="repo-tab${active?" active":""}" role="presentation">
-        <button type="button" class="cursor-interaction" role="tab" data-act="tab:${name}" aria-selected="${active}" aria-label="${name}" data-tooltip="${label} · Drag to reorder" aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight" aria-description="${status}">${repoIcon}<span class="truncate">${name}</span>${badge}</button>
-        ${menu}${btn("close-tab:"+name,"×","close-repo","Close "+name)}
+        <button type="button" class="cursor-interaction" role="tab" data-act="tab:${name}" aria-selected="${active}" aria-label="${esc(title)}" data-tooltip="${esc(label)} · Drag to reorder" aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight" aria-description="${status}">${repoIcon}<span class="truncate">${esc(title)}</span>${badge}</button>
+        ${menu}${btn("close-tab:"+name,"×","close-repo","Close "+title)}
       </div>`;
     }).join("");
     tabList.scrollLeft=scroll;
@@ -1624,8 +1655,8 @@
     startPage.hidden=!!name;repoToolbar.hidden=!name;desk.hidden=!name;
     if(!name){
       startPage.innerHTML="<h2>Open a repository</h2>"+btn("open-local",icon("Folder")+"Open repository…")+
-        btn("clone-repo",icon("Fetch")+"Clone repository…")+"<h3>Sample repositories</h3>"+
-        Object.keys(repositories).map(n=>btn("tab:"+n,repoIcon+'<span class="truncate">'+esc(n)+'</span><span class="space muted">'+esc(repoStatus(n))+"</span>")).join("");
+        btn("clone-repo",icon("Fetch")+"Clone repository…")+btn("preferences",icon("Tools")+"Settings")+"<h3>Sample repositories</h3>"+
+        Object.keys(repositories).map(n=>btn("tab:"+n,repoIcon+'<span class="truncate">'+esc(repoTitle(n))+'</span><span class="space muted">'+esc(repoStatus(n))+"</span>","",projectPath(n))).join("");
       renderTabs(true);return;
     }
     if(saved){
@@ -1657,14 +1688,46 @@
   }
   function openRepoMenu(el){
     showPopup("Repositories",[
-      ["Open repository…",openLocal,"Folder"],["Clone repository…",cloneSample,"Fetch"],null,
+      ["Open repository…",openLocal,"Folder"],["Clone repository…",cloneSample,"Fetch"],["Settings…",()=>preferences(),"Tools"],null,
       ...Object.keys(repositories).map(n=>[
-        n+(tabs.includes(n)?" · Open":sessions.has(n)?" · Resume":""),()=>switchRepo(n),"Folder"
+        repoTitle(n)+(tabs.includes(n)?" · Open":sessions.has(n)?" · Resume":""),()=>switchRepo(n),"Folder"
       ])
     ],el);
   }
-  // The offline demo models one local parent directory. No filesystem or remote access.
-  const projectPath=name=>"C:/Projects/"+name;
+  // Repository keys remain stable when another checkout has the same folder name.
+  let defaultParent="C:/Projects";
+  const projectPath=id=>repositories[id]?.path||"C:/Projects/"+id;
+  const folderName=id=>repositories[id]?.folder||id;
+  function repoTitle(id){
+    if(!id)return "LuXoGit";
+    const name=folderName(id);
+    const same=Object.keys(repositories).filter(k=>folderName(k).toLowerCase()===name.toLowerCase());
+    if(same.length<2)return name;
+    const parent=k=>projectPath(k).slice(0,-folderName(k).length-1)||"/";
+    const short=k=>parent(k).split("/").pop()||"/";
+    return name+" · "+(same.some(k=>k!==id&&short(k)===short(id))?parent(id):short(id));
+  }
+  const pathKey=path=>path.startsWith("/")&&!path.startsWith("//")?path:path.toLowerCase();
+  const joinPath=(parent,name)=>parent.replace(/\/$/,"")+"/"+name;
+  function validFolder(name){
+    return !!name&&!/[\\/:*?"<>|\x00-\x1f]|[. ]$/.test(name)&&!/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(name);
+  }
+  function parentPath(value){
+    const path=value.trim().replaceAll("\\","/");
+    const root=path.match(/^(?:[a-z]:\/|\/\/|\/)/i)?.[0];
+    if(!root)return "";
+    const parts=path.slice(root.length).split("/").filter(Boolean);
+    if((root==="//"&&parts.length<2)||!parts.every(validFolder))return "";
+    return root.toUpperCase()+parts.join("/");
+  }
+  function parentField(id,label){
+    const paths=new Set([defaultParent,"C:/Projects","D:/Work","C:/Personal","/home/demo/code"]);
+    for(const repo of Object.values(repositories))if(repo?.parent)paths.add(repo.parent);
+    return '<label>'+label+'<input autocomplete="off" spellcheck="false" id="'+id+'" list="parent-suggestions" placeholder="C:/Projects"></label>'+
+      '<datalist id="parent-suggestions">'+Array.from(paths,p=>'<option value="'+esc(p)+'"></option>').join("")+'</datalist>';
+  }
+  const parentError="Enter an absolute parent folder such as D:/Work or /home/demo/code. Omit . and .. segments.";
+
   function openLocal(){
     const folders=Object.keys(repositories).map(n=>'<option value="'+esc(n)+'">'+esc(projectPath(n))+'</option>').join("");
     dialog("Open repository",'<div class="repo-form"><label>Repository folder<select id="local-folder">'+folders+'</select></label>'+
@@ -1682,8 +1745,16 @@
     };
     folder.onchange();
   }
-  // Account links and sample clones live only until the preview reloads.
-  const linkedHosts=new Set();
+  // Load fictional accounts only when the dedicated walkthrough is requested.
+  function accountExample(){
+    for(const source of ["github","gitlab","self"]){
+      const base=cloneSources[source].base||lastInstance;
+      const users=source==="github"?["alex","sam-work"]:["alex"];
+      connections.set(hostKey(source,base),{source,base,users,preferred:users[0]});
+    }
+    preferences();
+  }
+
   let lastInstance="https://git.team.example";
   const cloneSources={
     url:{label:"URL"},
@@ -1705,80 +1776,216 @@
       return name?{url:raw,name}:null;
     }catch{return null}
   }
-  function cloneSample(){
+  // A default belongs to one provider and instance. The preview keeps only demo handles.
+  const connections=new Map();
+  const hostKey=(source,base)=>source+"@"+base;
+  const hostGroup=(source,base)=>connections.get(hostKey(source,base));
+  const selfHosts=()=>Array.from(connections.values()).filter(g=>g.source==="self").map(g=>g.base);
+  const instanceField=id=>'<label id="instance-base">GitLab instance URL<input id="'+id+'" list="instance-suggestions" autocomplete="off" spellcheck="false" placeholder="https://git.team.example"></label>'+
+    '<datalist id="instance-suggestions">'+selfHosts().map(host=>'<option value="'+esc(host)+'"></option>').join("")+'</datalist>';
+  const instanceError="Enter the HTTPS address of your GitLab instance without credentials.";
+  let resumeClone=null;
+  function preferences(context=null){
+    const fromClone=!!context,done=[fromClone?"Back to clone":"Done",closeDialog];
+    const kicker="LuXoGit · Offline preview";
+    let source=context?.source||"github",instance=context?.host||lastInstance;
+    function page(tab,content,actions){
+      const section=(key,label)=>'<button type="button" class="cursor-interaction" data-pref="'+key+'" aria-pressed="'+(tab===key)+'">'+label+'</button>';
+      dialog("Settings",'<div class="repo-form"><div class="clone-sources pref-tabs" role="group" aria-label="Settings sections">'+
+        section("accounts","Accounts")+section("cloning","Cloning")+
+        (!fromClone&&repoName?section("layout","Layout ↗"):"")+'</div>'+content+'</div>',actions,kicker);
+      get('[data-pref="accounts"]').onclick=accounts;
+      get('[data-pref="cloning"]').onclick=cloning;
+      const layout=get('[data-pref="layout"]');
+      if(layout)layout.onclick=()=>{closeDialog();showLayout()};
+      positionDialog();
+    }
+    function cloning(){
+      page("cloning",parentField("default-parent","Default parent folder")+
+        '<p>New clones start here. You can choose a different location for each clone. Existing checkouts stay where they are.</p>'+
+        '<p>Demo preferences last until you reload.</p>',[cancel,["Save default",()=>{
+          const path=parentPath(input.value);
+          if(!path){error(parentError);return}
+          defaultParent=path;closeDialog();
+          if(!fromClone)toast("Default clone folder · "+path);
+        }]]);
+      const input=get("#default-parent");input.value=defaultParent;
+      input.oninput=()=>error("");input.select();
+    }
+    function accounts(){
+      const groups=Array.from(connections.values());
+      const rows=groups.map((g,i)=>{
+        const title=cloneSources[g.source].label;
+        return '<section class="account-group"><h3>'+title+'</h3>'+(g.source==="self"?'<div class="clone-origin">'+esc(g.base)+'</div>':"")+
+          g.users.map((user,j)=>'<div class="account-row" role="group" aria-label="@'+esc(user)+' · '+esc(g.base)+'" data-group="'+i+'" data-user="'+j+'">'+
+            '<span class="account-dot" aria-hidden="true">'+esc(user[0].toUpperCase())+'</span><strong>@'+esc(user)+'</strong>'+
+            (user===g.preferred?'<span class="account-default">Default</span>':'<button type="button" class="cursor-interaction" data-default>Make default</button>')+
+            '<button type="button" class="cursor-interaction" data-remove>Unlink</button></div>').join("")+'</section>';
+      }).join("");
+      page("accounts",'<div class="flex account-heading"><strong>Linked accounts</strong><button class="cursor-interaction" id="add-account" type="button">+ Add account</button></div>'+
+        (rows||'<p>Link a demo account to browse projects on GitHub, GitLab.com or your own GitLab instance.</p>')+
+        '<p>Each host has its own default for new clones. Demo links last until reload.</p>',[done]);
+      get("#add-account").onclick=add;
+      for(const row of all(".account-row")){
+        const group=groups[row.dataset.group],user=group.users[row.dataset.user];
+        const makeDefault=row.querySelector("[data-default]");
+        if(makeDefault)makeDefault.onclick=()=>{
+          group.preferred=user;const scroll=sheet.scrollTop;
+          accounts();sheet.scrollTop=scroll;
+        };
+        row.querySelector("[data-remove]").onclick=()=>{
+          dialog("Unlink @"+user+"?",'<p>'+esc(group.base)+'</p><p>This removes the demo connection. Your local repositories and remotes stay in place.</p>',
+            [["Cancel",accounts],["Unlink",()=>{
+              group.users=group.users.filter(u=>u!==user);
+              if(!group.users.length)connections.delete(hostKey(group.source,group.base));
+              else if(group.preferred===user)group.preferred=group.users[0];
+              if(group.source==="self"&&!hostGroup("self",lastInstance))lastInstance=selfHosts()[0]||"https://git.team.example";
+              accounts();
+            }]],kicker);
+        };
+      }
+    }
+    function add(){
+      const choices=Object.entries(cloneSources).filter(([k])=>k!=="url").map(([k,s])=>'<option value="'+k+'">'+s.label+'</option>').join("");
+      page("accounts",'<h3>Add account</h3><label>Provider<select id="account-provider">'+choices+'</select></label>'+
+        instanceField("account-host")+'<label>Demo username<input id="account-user" maxlength="40" autocomplete="off" spellcheck="false" placeholder="alex"></label>'+
+        '<p>Use a fictional username. This preview skips sign-in and never contacts the provider.</p>',
+        [["Cancel",accounts],["Link demo account",link]]);
+      const provider=get("#account-provider"),host=get("#account-host"),handle=get("#account-user");
+      provider.value=source;host.value=instance;
+      const base=()=>provider.value==="self"?parseRemote(host.value,true):cloneSources[provider.value].base;
+      function update(){
+        error("");get("#instance-base").hidden=provider.value!=="self";
+        const group=hostGroup(provider.value,base());
+        const taken=new Set(group?.users.map(u=>u.toLowerCase()));
+        if(!edited)handle.value=["alex","sam","maya"].find(u=>!taken.has(u))||"";
+        positionDialog();
+      }
+      let edited=false;
+      provider.onchange=host.oninput=update;
+      handle.oninput=()=>{edited=true;error("")};
+      update();handle.select();
+      function link(){
+        const address=base(),user=handle.value.trim().replace(/^@/,"");
+        if(!address){error(instanceError);return}
+        if(!/^[a-z0-9][a-z0-9._-]{0,38}$/i.test(user)){error("Choose a demo username such as alex or sam-work.");return}
+        source=provider.value;
+        const group=hostGroup(source,address)||{source,base:address,users:[],preferred:user};
+        if(group.users.some(u=>u.toLowerCase()===user.toLowerCase())){
+          error("That account is already linked on this host.");return;
+        }
+        group.users.push(user);connections.set(hostKey(source,address),group);
+        if(source==="self")instance=lastInstance=address;
+        if(fromClone){
+          context.added={source,base:address,user};closeDialog();
+        }else accounts();
+      }
+    }
+    if(fromClone&&context.add)add();else accounts();
+  }
+  function cloneSample(draft={}){
     const choices=Object.entries(cloneSources).map(([key,s])=>
       '<button type="button" class="cursor-interaction" data-source="'+key+'">'+s.label+'</button>').join("");
     dialog("Clone repository",'<div class="repo-form">'+
       '<div class="clone-sources" role="group" aria-label="Clone source">'+choices+'</div>'+
-      '<label id="direct-source">Repository URL · HTTPS or SSH<input id="clone-source" autocomplete="off" spellcheck="false" value="https://git.example/studio/Beacon.git" placeholder="git@host:group/project.git"></label>'+
-      '<div id="host-source" hidden><label id="instance-base">GitLab instance URL<input id="clone-host" autocomplete="off" spellcheck="false" placeholder="https://git.team.example"></label>'+
-      '<div class="flex clone-account"><span aria-live="polite"></span><button type="button" class="cursor-interaction"></button></div>'+
+      '<label id="direct-source">Repository URL · HTTPS or SSH<input id="clone-source" autocomplete="off" spellcheck="false" placeholder="git@host:group/project.git"></label>'+
+      '<div id="host-source" hidden>'+instanceField("clone-host")+
+      '<div class="clone-account"><label>Account<select id="clone-account"></select></label><button type="button" class="cursor-interaction" id="manage-accounts">Manage accounts</button></div>'+
       '<div id="project-picker"><label>Repository<select id="clone-project"></select></label><div class="clone-origin"></div></div></div>'+
-      '<div id="clone-target"><label>Local folder name<input id="clone-name" autocomplete="off" maxlength="96"></label>'+
+      '<div id="clone-target"><div class="clone-location">'+parentField("clone-parent","Parent folder")+
+      '<label>Local folder name<input id="clone-name" autocomplete="off" maxlength="96"></label></div>'+
       '<output aria-live="polite"></output></div><p>Offline preview. No sign-in or files created. Omit credentials.</p></div>',
       [cancel,["Clone & open",clone]],"Remote repository · Simulation");
     const direct=get("#clone-source"),host=get("#clone-host"),project=get("#clone-project"),folder=get("#clone-name");
-    const link=get(".clone-account button"),submit=get(".sheet .primary");
-    let source="url",custom=false;
-    host.value=lastInstance;
+    const account=get("#clone-account"),manage=get("#manage-accounts"),parent=get("#clone-parent"),submit=get(".sheet .primary");
+    let source=draft.source||"url",custom=!!draft.custom;
+    direct.value=draft.url??"https://git.example/studio/Beacon.git";
+    host.value=draft.host??lastInstance;
+    parent.value=draft.parent??defaultParent;
+    folder.value=draft.custom||"";
     const base=()=>source==="self"?parseRemote(host.value,true):cloneSources[source].base;
-    const account=()=>source+"@"+base();
+    const group=()=>hostGroup(source,base());
     function selected(){
       if(source==="url")return parseRemote(direct.value);
-      if(!linkedHosts.has(account())||!project.value)return null;
+      if(!group()?.users.includes(account.value)||!project.value)return null;
       return parseRemote(base()+"/"+project.value+".git");
     }
     function destination(){
-      error("");get(".repo-form output").textContent=projectPath(folder.value.trim());
+      const path=parentPath(parent.value),name=folder.value.trim();
+      error("");get(".repo-form output").textContent=path&&validFolder(name)?joinPath(path,name):"";
     }
     function refresh(){
-      const urlMode=source==="url",linked=linkedHosts.has(account()),remote=selected();
-      get("#direct-source").hidden=!urlMode;
-      get("#host-source").hidden=urlMode;
-      get("#instance-base").hidden=source!=="self";
-      get(".clone-account span").textContent=linked?"Linked as @alex":"Browse sample repositories";
-      link.textContent=linked?"Unlink":"Link demo account";
-      get("#project-picker").hidden=!linked;
-      get(".clone-origin").textContent=linked?remote?.url||"":"";
-      submit.disabled=!urlMode&&!linked;
-      get("#clone-target").hidden=submit.disabled;
+      const remote=selected();
+      get(".clone-origin").textContent=source==="url"?"":remote?.url||"";
       if(!custom)folder.value=(remote?.name||"").replace(/[^a-zA-Z0-9._-]/g,"-").slice(0,96);
       destination();positionDialog();
     }
-    function choose(key){
+    function projects(){
+      const user=account.value;
+      const list=user?cloneSources[source].projects.map(path=>user==="alex"?path:user+"/"+path.split("/").slice(1).join("/")):[];
+      project.replaceChildren(...list.map(name=>new Option(name,name)));
+      refresh();
+    }
+    function accounts(preferred){
+      const linked=group(),users=linked?.users||[];
+      account.replaceChildren(...users.map(u=>new Option("@"+u+(u===linked.preferred?" · Default":""),u)));
+      if(linked)account.value=users.includes(preferred)?preferred:linked.preferred;
+      account.closest("label").hidden=get("#project-picker").hidden=!linked;
+      manage.textContent=linked?"Manage accounts":"Add account…";
+      submit.disabled=source!=="url"&&!linked;
+      get("#clone-target").hidden=submit.disabled;
+      projects();
+    }
+    function choose(key,preferred){
       source=key;
       for(const button of all(".clone-sources button"))button.setAttribute("aria-pressed",button.dataset.source===source);
-      project.replaceChildren(...(cloneSources[source].projects||[]).map(name=>new Option(name,name)));
-      refresh();
+      get("#direct-source").hidden=source!=="url";
+      get("#host-source").hidden=source==="url";
+      get("#instance-base").hidden=source!=="self";
+      accounts(preferred);
       if(source==="url"){direct.focus();direct.select()}
       else if(source==="self"){host.focus();host.select()}
     }
     for(const button of all(".clone-sources button"))button.onclick=()=>choose(button.dataset.source);
-    link.onclick=()=>{
-      const address=base();
-      if(!address){error("Enter the HTTPS address of your GitLab instance without credentials.");host.focus();return}
-      if(linkedHosts.has(account()))linkedHosts.delete(account());
-      else{
-        linkedHosts.add(account());
-        if(source==="self")lastInstance=address;
-      }
-      refresh();
+    manage.onclick=()=>{
+      if(!base()){error(instanceError);host.focus();return}
+      const context={source,host:host.value,add:!group()};
+      const user=account.value,wasDefault=user===group()?.preferred,oldDefault=defaultParent;
+      resumeClone=()=>{
+        const added=context.added;
+        cloneSample({source:added?.source||source,host:added?.source==="self"?added.base:host.value,
+          account:added?.user||(wasDefault?undefined:user),url:direct.value,custom:custom?folder.value:"",
+          parent:parent.value===oldDefault?defaultParent:parent.value,
+          project:!added&&group()?.users.includes(user)?project.value:null,previousUser:user});
+      };
+      preferences(context);
     };
-    direct.oninput=host.oninput=project.onchange=refresh;
+    direct.oninput=project.onchange=refresh;
+    host.oninput=()=>accounts();
+    account.onchange=projects;
+    parent.oninput=destination;
     folder.oninput=()=>{custom=!!folder.value;destination()};
-    choose("url");
+    choose(source,draft.account);
+    if(draft.project&&account.value===draft.previousUser){
+      project.value=draft.project;refresh();
+    }
     function clone(){
-      const remote=selected(),name=folder.value.trim();
+      const remote=selected(),name=folder.value.trim(),directory=parentPath(parent.value);
       if(!remote){error("Enter an HTTPS or SSH repository URL without passwords, query strings or fragments.");return}
-      if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)||name.endsWith(".")){
-        error("Enter a sample folder name such as Beacon or Beacon-2.");return;
+      if(!directory){error(parentError);parent.focus();return}
+      if(!validFolder(name)){error("Enter a sample folder name such as Beacon or Beacon-2.");return}
+      const path=joinPath(directory,name);
+      if(Object.keys(repositories).some(id=>pathKey(projectPath(id))===pathKey(path))){
+        error("That folder already exists. Open the repository or choose another destination.");return;
       }
-      if(Object.keys(repositories).some(n=>n.toLowerCase()===name.toLowerCase())){
-        error("That folder already exists. Open the repository or choose another folder name.");return;
+      let id=name;
+      if(!/^[a-z0-9][a-z0-9._-]*$/i.test(id)||Object.hasOwn(repositories,id)){
+        let next=Object.keys(repositories).length;
+        do{id="checkout-"+next++}while(Object.hasOwn(repositories,id));
       }
-      repositories[name]={url:remote.url,base:0x83a91bf,topic:"feature/signals",item:"signals",
+      repositories[id]={url:remote.url,folder:name,parent:directory,path,base:0x83a91bf,topic:"feature/signals",item:"signals",
         title:"Display incoming signals",module:"receiver",setting:"timeout",unit:"events"};
-      closeDialog();switchRepo(name);toast("Simulated clone · "+projectPath(name));
+      closeDialog();switchRepo(id);toast("Simulated clone · "+path);
     }
   }
   function reorderTab(name,slot,keyboard=false){
@@ -1787,7 +1994,7 @@
     tabs.splice(from,1);tabs.splice(slot,0,name);
     renderTabs();
     if(keyboard)get('[data-act="tab:'+name+'"]').focus();
-    get(".lx-announcement").textContent=name+" moved to position "+(slot+1)+" of "+tabs.length;
+    get(".lx-announcement").textContent=repoTitle(name)+" moved to position "+(slot+1)+" of "+tabs.length;
   }
   function positionTab(g){
     const strip=tabList.getBoundingClientRect();
@@ -1816,7 +2023,7 @@
   }
   tabList.addEventListener("keydown",ev=>{
     if(!ev.target.matches('[role="tab"]'))return;
-    const name=ev.target.getAttribute("aria-label"),i=tabs.indexOf(name);
+    const name=ev.target.dataset.act.slice(4),i=tabs.indexOf(name);
     if(ev.shiftKey&&["ArrowRight","ArrowLeft"].includes(ev.key)){
       ev.preventDefault();reorderTab(name,i+(ev.key==="ArrowRight"?1:-1),true);return;
     }
@@ -1827,7 +2034,7 @@
   });
   tabList.addEventListener("auxclick",ev=>{
     const tab=ev.target.closest(".repo-tab")?.querySelector('[role="tab"]');
-    if(ev.button===1&&tab){ev.preventDefault();closeRepo(tab.getAttribute("aria-label"))}
+    if(ev.button===1&&tab){ev.preventDefault();closeRepo(tab.dataset.act.slice(4))}
   });
   function ancestry(id){
     const found=new Set(),pending=[id];
@@ -1959,8 +2166,8 @@
     lastNotice=setTimeout(()=>{notice.hidden=true},2600);
   }
   function updateSidebar(){
-    panel.setAttribute("aria-label","LuXoGit · "+repoName+" demo");
-    area.setAttribute("aria-label",repoName+" commit history");
+    panel.setAttribute("aria-label","LuXoGit · "+repoTitle(repoName)+" demo");
+    area.setAttribute("aria-label",repoTitle(repoName)+" commit history");
     renderTabs();
     const group=(key,label)=>btn("group:"+key,(sections[key]?"⌄":"›")+" &nbsp;"+label,"group");
     const branch=n=>`<button class="item cursor-interaction${n===head?" ishead":""}" data-ref="${esc(n)}"${branchStatus(n)}>${local(n)?laptop:remote(n)?owner:"◇"}<span class="truncate">${esc(n)}</span>${n===head?checkedBadge:""}</button>`;
@@ -1970,7 +2177,7 @@
       group("remotes","Remotes")+(sections.remotes?btn("remote",owner+"origin <span class='space'>"+(sections.origin?"⌄":"›")+"</span>","item",repositories[repoName]?.url?"origin · "+repositories[repoName].url:"")+(sections.origin?entries().filter(remote).map(branch).join(""):""):"")+
       group("tags","Tags")+(sections.tags?Array.from(tags).map(branch).join(""):"")+
       group("stashes","Stashes")+(sections.stashes?(stashes.map((a,i)=>btn("stashpick:"+i,icon("Stash")+'<span class="truncate">'+esc(a.msg)+'</span>',"item")).join("")||btn("pop","No saved stashes")):"")+
-      btn("layout",icon("Tools")+"Settings","settingslink");
+      btn("preferences",icon("Tools")+"Settings","settingslink");
     pick.innerHTML=icon("Branch")+'<span class="truncate">'+esc(headText())+'</span>⌄';
     pick.dataset.ref=head||"HEAD";pick.setAttribute("aria-label",headText());pick.dataset.tooltip=headText();
     updatePush();
@@ -2851,10 +3058,13 @@
     (pop.querySelector('[aria-checked="true"]')||pop.querySelector("button"))?.focus({preventScroll:true});
   }
   function closeDialog(){
+    if(resumeClone){
+      const resume=resumeClone;resumeClone=null;resume();return;
+    }
     shade.hidden=true;expanded=false;sheet.innerHTML="";
     (viewer?.box||get('[data-id="'+focusId+'"] .lx-subject'))?.focus({preventScroll:true});
   }
-  function dialog(title,content,actions=[],kicker=repoName+" · Simulation"){
+  function dialog(title,content,actions=[],kicker=repoTitle(repoName)+" · Simulation"){
     hidePop();hideSettings();notice.hidden=true;
     shade.hidden=false;dialogActions=actions.map(a=>a[1]);
     sheet.innerHTML=`<div class="badge">${esc(kicker)}</div><div class="flex"><h2 id="modalName">${esc(title)}</h2>${btn("dismiss","×","dismiss","Close")}</div>
@@ -2926,7 +3136,7 @@
     }
     dialog("Compare "+labelOf(a)+" → "+labelOf(b),
       `<p class="muted">${a.id} → ${b.id} · ${diff.length} changed file${diff.length===1?"":"s"}</p><div class="results">${diff.map(f=>'<h3>'+esc(f.path)+'</h3>'+patch(f)).join("")||"<p>These snapshots match.</p>"}</div>`,
-      [["Swap sides",()=>compare(b,a)],["Done",closeDialog]],repoName+" · Read only");
+      [["Swap sides",()=>compare(b,a)],["Done",closeDialog]],repoTitle(repoName)+" · Read only");
   }
   function newCommit(subject,parents,files,author=0,special=""){
     const id=special&&!record(special)?special:((repositories[repoName]?.base||0xe517a00)+1+seq++).toString(16);
@@ -3007,7 +3217,7 @@
       ${needsCheckout?'<p>Check out <strong>'+esc(change.ref)+'</strong> first. You can review this plan again after switching.</p>':""}`;
     const primary=needsCheckout?["Checkout "+change.ref,()=>{checkout(change.ref);plan(kind,a,b,parentIndex)}]:
       [ff?"Fast-forward":issue?"Start "+verb:replay?"Start rebase":pickOne?"Cherry-pick":squash?"Start squash merge":"Start merge",resolve];
-    dialog(title,content,noop?[["Close",closeDialog]]:[cancel,primary],repoName+" · Preview only");
+    dialog(title,content,noop?[["Close",closeDialog]]:[cancel,primary],repoTitle(repoName)+" · Preview only");
   }
   function pair(a,b,point){
     if(pending){removeHighlights();toast("Finish or abort the "+pending.verb+" in Changes first");return}
@@ -3105,7 +3315,7 @@
     if(!panel.contains(e.target)||e.button!==0||!e.isPrimary||!shade.hidden)return;
     const tabButton=e.target.closest('.repo-tab [role="tab"]');
     if(tabButton&&tabs.length>1){
-      gesture={tab:tabButton.parentElement,name:tabButton.getAttribute("aria-label"),pid:e.pointerId,
+      gesture={tab:tabButton.parentElement,name:tabButton.dataset.act.slice(4),pid:e.pointerId,
         start:e.clientX-tabList.getBoundingClientRect().left+tabList.scrollLeft,ox:e.clientX,oy:e.clientY,dragging:false};
       return;
     }
@@ -3366,11 +3576,12 @@
       case "open-repo":openRepoMenu(el);break;
       case "open-local":openLocal();break;
       case "clone-repo":cloneSample();break;
-      case "repo":showPopup(repoName+" · Sample repository",[
+      case "repo":showPopup(projectPath(repoName),[
         ["Find a commit…",find,"Find"],["Reset sample repository",resetRepo,"History"]],el);break;
       case "branches":showPopup("Checkout a branch",[...entries().filter(local).map(n=>[(n===head?"✓ ":"")+n,()=>activate(n),"Branch"]),null,["Create branch here…",()=>makeBranch(headId())]],el);break;
       case "group":sections[arg]=!sections[arg];updateSidebar();break;
       case "remote":sections.origin=!sections.origin;updateSidebar();break;
+      case "preferences":preferences();break;
       case "layout":showLayout();break;
       case "spacing":spacing(29);save();break;
       case "actions":context(row(arg),pointFor(el));break;
@@ -3420,17 +3631,17 @@
       case "commit-options":commitOptions(el);break;
       case "finish":finishReview();break;
       case "abort-op":abortReview();break;
-      case "more":showPopup(repoName,[
+      case "more":showPopup(repoTitle(repoName),[
         ["New branch…",()=>makeBranch(focusId),"Branch"],["Merge…",()=>branchPicker("merge")],["Rebase…",()=>branchPicker("rebase")],["Compare…",()=>branchPicker("compare")],null,
         ...(repoName==="Folio"?[["Try partial staging…",()=>tryStaging(),"Changes"],["Try clean merge…",tryCleanMerge,"Branch"],["Try conflict editor…",tryResolver,"Changes"],null]:[]),
-        ["Graph columns…",()=>toggle(true),"Layout"],["Find…",find,"Find"],null,
+        ["Graph columns…",()=>toggle(true),"Layout"],["Find…",find,"Find"],["Settings…",()=>preferences(),"Tools"],null,
         !!opUndo&&["Undo last simulated action",undo],["Reset sample repository",resetRepo,"History"]
       ],el);break;
     }
   }
   function resetRepo(){
     setupRepository();position="beside";sideOn=true;smallRail=false;sections={local:true,remotes:true,tags:false,stashes:false};
-    redraw();toast(repoName+" restored · Layout preferences kept");
+    redraw();toast(repoTitle(repoName)+" restored · Layout preferences kept");
   }
   stage.addEventListener("click",ev=>{
     if(ignoreClick)return;
@@ -3526,9 +3737,12 @@
   else if(location.hash==="#stage"||stage.hasAttribute("data-staging"))tryStaging();
   else if(!location.hash||location.hash==="#working"||stage.hasAttribute("data-working"))tryStaging(true);
   else if(location.hash==="#clean")tryCleanMerge();
+  else if(location.hash==="#accounts"){tryStaging(true);accountExample()}
+  else if(location.hash==="#clone"){tryStaging(true);cloneSample()}
   const observer=new ResizeObserver(()=>{
     if(gesture?.dragging||!repoName)return;
     revealActiveTab();shells();draw();alignCommitMenu();
+    if(!shade.hidden&&get(".sheet .repo-form"))positionDialog();
   });
   observer.observe(panel);observer.observe(area);
   if(!window.openai)stage.addEventListener("pointerover",e=>{

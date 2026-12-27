@@ -21,7 +21,7 @@ Click the amber **Working Changes** row to open the [[Commit panel]] alongside t
 
 **History**　[[History and files]] · [[Graph columns]] · [[Branch indicators]] · [[File list]]
 
-**Repositories**　[[Workspace layouts#Open or clone a repository|Open or clone]] · [[Hosting accounts|GitHub and GitLab accounts]]
+**Repositories**　[[Workspace layouts#Open or clone a repository|Open or clone]] · [[Workspace layouts#Clone location|Clone location]] · [[Hosting accounts]] · [Try account settings](Prototype/LuXoGit.html#accounts)
 
 **Actions**　[[Top toolbar]] · [[Checkout]] · [[Drag and drop]] · [[Commit panel]] · [[Commit panel#Commit or Commit & Push|Commit & Push]]
 

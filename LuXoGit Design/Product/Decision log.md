@@ -45,6 +45,8 @@ tags:
 | D32 | Put Working Changes above the checked-out commit. | Open the [[Commit panel#Working Changes]] on the right. Keep the graph visible until the user selects a file, including while staging whole files and writing the message. |
 | D33 | Offer Commit and Commit & Push on a split button. | Default to local commits. Show the full destination in the [[Commit panel]] before publishing. Retain the local commit if the push fails. |
 | D34 | Support cloning directly from a URL. | Accept HTTPS and SSH in [[Workspace layouts#Open or clone a repository]]. Keep the address field available independently of [[Hosting accounts]]. |
+| D35 | Manage multiple accounts per provider in Settings. | Group [[Hosting accounts]] by host. Offer an account picker for each clone and keep separate defaults for different GitLab instances. |
+| D36 | Let users choose the clone location. | Show the complete [[Workspace layouts#Clone location]] before cloning. Distinguish same-named checkouts by path. |
 
 ## Proposed defaults
 
