@@ -661,10 +661,17 @@ impl Picker {
         ) == Reply::Accept
     }
 
-    fn repository(&mut self, ui: &mut Ui, store: &mut Accounts, session: &crate::Session) -> bool {
+    fn repository(
+        &mut self,
+        ui: &mut Ui,
+        store: &mut Accounts,
+        session: &crate::Session,
+        hooks: &mut crate::hooks::Policies,
+    ) -> bool {
         let root = &session.repo.root;
         sheet::heading(ui, &root.file_name().unwrap_or_default().to_string_lossy());
         sheet::path(ui, &root.display().to_string());
+        crate::hooks::settings(ui, root, hooks);
         ui.add_space(8.0);
         let remote = session.sync.account_endpoint();
         if let Some(url) = remote {
@@ -941,9 +948,14 @@ impl App {
                 }
                 done = match picker.section {
                     Section::Accounts => picker.profiles(ui, store),
-                    Section::Repository => {
-                        repository.is_none_or(|session| picker.repository(ui, store, session))
-                    }
+                    Section::Repository => repository.is_none_or(|session| {
+                        picker.repository(
+                            ui,
+                            store,
+                            session,
+                            &mut self.settings.view.checkout_hooks,
+                        )
+                    }),
                     Section::Cloning => picker.cloning(ui, default),
                     Section::Merges => {
                         sheet::heading(ui, "Merge behavior");

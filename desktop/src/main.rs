@@ -19,6 +19,7 @@ mod folders;
 #[cfg(feature = "g4")]
 mod g4;
 mod history;
+mod hooks;
 mod icons;
 mod inspector;
 mod lanes;
@@ -650,6 +651,9 @@ impl Client for App {
         self.show_tools(ctx);
         self.show_clone(ctx);
         self.account_dialog(ctx);
+        if let Some(op) = &mut self.operation {
+            op.hooks.show(ctx, &mut self.settings.view.checkout_hooks);
+        }
         self.tab_shortcuts(ctx);
         if let Some(session) = self.tabs.get_mut(self.active) {
             session.sync.poll(ctx);

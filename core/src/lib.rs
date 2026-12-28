@@ -19,7 +19,7 @@ pub use replay::{RebaseAction, ReplayState};
 pub use resolve::{ConflictChoice, FileConflict, Resolution};
 
 pub use changes::*;
-pub use checkout::{Checkout, WorktreeInUse};
+pub use checkout::{Checkout, CheckoutHook, HookIdentity, WorktreeInUse};
 pub use forward::{MergeStep, merge_message};
 pub use git::{Commit, History, Ref, RefKind, Repository};
 pub use inspect::{Change, Diff};

@@ -1021,3 +1021,67 @@ fn checkout_does_not_run_repository_hooks_or_smudge_commands() {
     assert!(!p.join("filter-ran").exists() && !p.join("hook-ran").exists());
     assert_eq!(git(p, &["branch", "--show-current"]), "main");
 }
+
+#[test]
+fn checkout_hook_requires_consent_and_reports_failure_after_switch() {
+    let dir = fixture();
+    let p = dir.path();
+    let old = commit(p, "file", "base", "Start");
+    git(p, &["switch", "-c", "side"]);
+    let new = commit(p, "file", "other", "Other");
+    git(p, &["switch", "main"]);
+    git(p, &["config", "core.hooksPath", "custom hooks"]);
+    fs::create_dir(p.join("custom hooks")).unwrap();
+    let hook = p.join("custom hooks/post-checkout");
+    fs::write(&hook, "#!/bin/sh\necho \"$@\" >> ran\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let repo = Repository::open(p).unwrap();
+    let Revision::Named(branch) = named(&repo, "side") else {
+        unreachable!()
+    };
+    let request = Checkout::Branch(branch);
+    repo.checkout_with_hook(&request, &|_| Err(std::io::Error::other("cancel")))
+        .unwrap_err();
+    assert_eq!(git(p, &["branch", "--show-current"]), "main");
+    assert!(!p.join("ran").exists());
+    let err = repo
+        .checkout_with_hook(&request, &|h| {
+            assert_eq!(h.contents, fs::read(&hook)?);
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("Checkout completed"), "{err}");
+    assert_eq!(git(p, &["branch", "--show-current"]), "side");
+    assert_eq!(
+        fs::read_to_string(p.join("ran")).unwrap().trim(),
+        format!("{old} {new} 1")
+    );
+}
+
+#[test]
+fn checkout_hook_replaced_by_target_is_skipped() {
+    let dir = fixture();
+    let p = dir.path();
+    fs::create_dir(p.join("hooks")).unwrap();
+    let path = "hooks/post-checkout";
+    commit(p, path, "#!/bin/sh\nexit 0\n", "Start");
+    git(p, &["update-index", "--chmod=+x", path]);
+    git(p, &["commit", "--allow-empty", "-m", "Executable"]);
+    git(p, &["switch", "-c", "side"]);
+    commit(p, path, "#!/bin/sh\ntouch ran\n", "Changed");
+    git(p, &["switch", "main"]);
+    git(p, &["config", "core.hooksPath", "hooks"]);
+    let repo = Repository::open(p).unwrap();
+    let Revision::Named(branch) = named(&repo, "side") else {
+        unreachable!()
+    };
+    let err = repo
+        .checkout_with_hook(&Checkout::Branch(branch), &|_| Ok(()))
+        .unwrap_err();
+    assert!(err.to_string().contains("skipped"), "{err}");
+    assert!(!p.join("ran").exists());
+}

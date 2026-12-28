@@ -133,7 +133,9 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 - LuXoGit uses `git switch` without forcing, stashing or updating submodules. Git can carry unrelated edits across a switch. Overlapping changes, ignored files that would be overwritten, active operations, moved tips and branches held by other worktrees can block checkout.
 - If local edits block checkout, choose **View changes** or **Stash…**. Stashing still requires review. Retry checkout when ready.
 - If another worktree already has that branch checked out, LuXoGit shows its folder. Choose **Open in new tab** or **Switch to tab** if it’s already open. **Dismiss** leaves you in the current worktree. Opening the other worktree leaves both branches and their edits in place.
-- For checkouts that need a content filter or checkout-related hook, review the configuration and switch with Git outside LuXoGit. Press **F5** to refresh afterward.
+- Direct checkouts ask before running a `post-checkout` file, including one in `core.hooksPath`. Review the file, cancel, allow once or remember approval for this worktree. Only trust hooks whose dependencies you trust. Changes to scripts they call won't trigger another prompt.
+- In **Settings → Repository → Git hooks**, choose **Ask before running** to clear approval or **Block** to refuse checkouts with a hook. Approval is stored locally and applies to the reviewed path and contents. If switching replaces that hook, LuXoGit skips it and reports the completed checkout. Hook failures leave the switch in place.
+- For other checkout hooks, config-defined hook events, affected content filters or checkout steps inside other workflows that require hooks, switch with Git outside LuXoGit. Press **F5** to refresh afterward.
 
 ### Manage branches
 

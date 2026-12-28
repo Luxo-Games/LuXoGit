@@ -35,6 +35,7 @@ pub(super) struct Operation {
     original: Arc<Repository>,
     pub label: String,
     job: Job<Completed>,
+    pub hooks: crate::hooks::Dialog,
 }
 
 struct Completed {
@@ -106,7 +107,11 @@ impl Request {
         }
     }
 
-    fn perform(mut self, repo: &Repository) -> io::Result<Completed> {
+    fn perform(
+        mut self,
+        repo: &Repository,
+        authorize: &dyn Fn(luxogit_core::CheckoutHook) -> io::Result<()>,
+    ) -> io::Result<Completed> {
         let result = match &mut self {
             Self::BranchAdmin(op) => op.perform(repo),
             Self::Tool(op) => op.perform(repo),
@@ -129,7 +134,7 @@ impl Request {
             Self::Changes(op) => op.perform(repo),
             Self::Sync(op) => op.perform(repo),
             Self::Stash(op) => op.perform(repo),
-            Self::Checkout(request) => repo.checkout(request),
+            Self::Checkout(request) => repo.checkout_with_hook(request, authorize),
             Self::MergeIfClean(pair) => match repo.merge_if_clean(&pair.source, &pair.target) {
                 Ok(Some(step)) => {
                     // Share the normal success receipt and selection handling.
@@ -357,7 +362,17 @@ impl Completed {
                 }
             }
             Request::Checkout(request) => {
-                if let Err(error) = self.result {
+                if let Err(error) = &self.result
+                    && error.kind() == io::ErrorKind::Interrupted
+                {
+                    fresh.branches.receipt = Some("Checkout cancelled".into());
+                } else if let Err(error) = &self.result
+                    && repo.branch == request.branch()
+                    && repo.head.as_deref() == Some(request.id())
+                {
+                    fresh.warning = Some(error.to_string());
+                    select_head = true;
+                } else if let Err(error) = self.result {
                     fresh.branches.checkout_blocker = Some(format!(
                         "Could not check out {}\n{}",
                         destination(&request),
@@ -481,8 +496,10 @@ impl App {
             .filter(|t| request.refresh_siblings() && !Arc::ptr_eq(&t.repo, &original))
             .map(|t| t.repo.clone())
             .collect();
+        let (hooks, authorize) =
+            crate::hooks::Dialog::new(ctx, &repo.root, &self.settings.view.checkout_hooks);
         let job = Job::spawn(ctx, move || {
-            let mut completed = request.perform(&repo)?;
+            let mut completed = request.perform(&repo, &authorize)?;
             if !siblings.is_empty()
                 && let Ok(common) = repo.common_directory()
             {
@@ -496,6 +513,7 @@ impl App {
             Ok(completed)
         });
         self.operation = Some(Operation {
+            hooks,
             original,
             label,
             job,

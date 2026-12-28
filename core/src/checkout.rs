@@ -4,10 +4,81 @@ use crate::{
     git::{git, lookup, run},
     review::{active_operations, filter_overrides, git_path},
 };
+use sha2::{Digest, Sha256};
 use std::{
     io::{Error, Result, Seek, Write},
     path::{Path, PathBuf},
 };
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HookIdentity {
+    pub path: PathBuf,
+    resolved: PathBuf,
+    digest: [u8; 32],
+}
+
+pub struct CheckoutHook {
+    pub identity: HookIdentity,
+    pub contents: Vec<u8>,
+}
+
+impl CheckoutHook {
+    fn read(root: &Path) -> Result<Option<Self>> {
+        // Config-defined commands can run alongside the file hook, even with
+        // core.hooksPath redirected. Never authorize those implicitly.
+        let keys = run(git(root).args(["config", "-z", "--name-only", "--list"]))?;
+        if keys
+            .split(|b| *b == 0)
+            .any(|k| k.starts_with(b"hook.") && k.ends_with(b".event"))
+        {
+            return Err(Error::other(
+                "Configured hook events require checkout outside LuXoGit.",
+            ));
+        }
+        let path = git_path(root, &["--path-format=absolute", "--git-path", "hooks"])?
+            .join("post-checkout");
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        let meta = path.metadata()?;
+        if !meta.is_file() || meta.len() > 1024 * 1024 {
+            return Err(Error::other(
+                "Expected a regular post-checkout hook up to 1 MiB.",
+            ));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o111 == 0 {
+                return Ok(None);
+            }
+        }
+        let resolved = path.canonicalize()?;
+        let contents = std::fs::read(&resolved)?;
+        let digest = Sha256::digest(&contents).into();
+        Ok(Some(Self {
+            identity: HookIdentity {
+                path,
+                resolved,
+                digest,
+            },
+            contents,
+        }))
+    }
+}
+
+impl HookIdentity {
+    fn execute(&self, root: &Path, old: &str, new: &str) -> Result<()> {
+        if CheckoutHook::read(root)?.as_ref().map(|h| &h.identity) != Some(self) {
+            return Err(Error::other(
+                "Hook changed during checkout and was skipped.",
+            ));
+        }
+        // Preserve the actual script location for hooks sourcing sibling files.
+        run(git(root).args(["hook", "run", "post-checkout", "--", old, new, "1"]))?;
+        Ok(())
+    }
+}
 
 /// A local branch held by another checkout. Keep the path as data instead
 /// of parsing a localized diagnostic from a failed switch.
@@ -234,6 +305,23 @@ impl Repository {
         request: &Checkout,
         source: Option<&Revision>,
     ) -> Result<()> {
+        self.switch_checked(request, source, None)
+    }
+
+    pub fn checkout_with_hook(
+        &self,
+        request: &Checkout,
+        authorize: &dyn Fn(CheckoutHook) -> Result<()>,
+    ) -> Result<()> {
+        self.switch_checked(request, None, Some(authorize))
+    }
+
+    fn switch_checked(
+        &self,
+        request: &Checkout,
+        source: Option<&Revision>,
+        authorize: Option<&dyn Fn(CheckoutHook) -> Result<()>>,
+    ) -> Result<()> {
         let root = &self.root;
         let target = match request {
             Checkout::Branch(branch) => {
@@ -286,7 +374,28 @@ impl Repository {
             ));
         }
 
-        let guard = WriteGuard::new(root, head, target.id(), &["post-checkout"])?;
+        let approved = if let Some(authorize) = authorize
+            && let Some(hook) = CheckoutHook::read(root)?
+        {
+            let identity = hook.identity.clone();
+            authorize(hook)?;
+            if CheckoutHook::read(root)?.as_ref().map(|h| &h.identity) != Some(&identity) {
+                return Err(Error::other("Hook changed during review. Retry checkout."));
+            }
+            Some(identity)
+        } else {
+            None
+        };
+        let guard = WriteGuard::new(
+            root,
+            head,
+            target.id(),
+            if authorize.is_some() {
+                &[]
+            } else {
+                &["post-checkout"]
+            },
+        )?;
         let operations = active_operations(root)?;
         if !operations.is_empty() {
             return Err(Error::other(format!(
@@ -332,6 +441,11 @@ impl Repository {
             return Err(Error::other(
                 "HEAD changed during checkout. Check the refreshed branch before continuing.",
             ));
+        }
+        if let Some(identity) = approved {
+            identity.execute(root, head, target.id()).map_err(|e| {
+                Error::other(format!("Checkout completed. post-checkout failed: {e}"))
+            })?;
         }
         Ok(())
     }

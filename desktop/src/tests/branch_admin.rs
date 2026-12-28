@@ -163,3 +163,62 @@ fn b8_bulk_review_excludes_ineligible_refs_and_reports_late_changes() {
             .any(|r| r.short() == "moving" && Some(&r.tip) == repo.head.as_ref())
     );
 }
+
+#[test]
+fn checkout_hook_prompt_remembers_only_the_reviewed_file() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let hook = root.join(".git/hooks/post-checkout");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho ran >> .git/hook-log\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let switch = |ui: &mut BranchUi, name: &str| {
+        let branch = ui.app.tabs[0]
+            .repo
+            .refs
+            .iter()
+            .find(|r| r.short() == name)
+            .unwrap()
+            .clone();
+        ui.app.begin_operation(
+            &ui.ctx,
+            crate::operation::Request::Checkout(luxogit_core::Checkout::Branch(branch)),
+        );
+    };
+    switch(&mut ui, "feature/share");
+    ui.wait("Allow once");
+    ui.click("Cancel");
+    ui.wait_for_operation();
+    ui.wait_for_branch("main");
+    assert!(!root.join(".git/hook-log").exists());
+    switch(&mut ui, "feature/share");
+    ui.wait("Allow once");
+    ui.click("Allow once");
+    ui.wait_for_operation();
+    ui.wait_for_branch("feature/share");
+    assert!(ui.app.settings.view.checkout_hooks.is_empty());
+    switch(&mut ui, "main");
+    ui.wait("Always allow for this repository");
+    ui.click("Always allow for this repository");
+    ui.wait_for_operation();
+    ui.wait_for_branch("main");
+    switch(&mut ui, "feature/share");
+    ui.wait_for_operation();
+    ui.wait_for_branch("feature/share");
+    std::fs::write(&hook, "#!/bin/sh\necho changed >> .git/hook-log\n").unwrap();
+    switch(&mut ui, "main");
+    ui.wait("Allow once");
+    ui.click("Cancel");
+    ui.wait_for_operation();
+    assert_eq!(
+        std::fs::read_to_string(root.join(".git/hook-log"))
+            .unwrap()
+            .lines()
+            .collect::<Vec<_>>(),
+        ["ran"; 3]
+    );
+}
