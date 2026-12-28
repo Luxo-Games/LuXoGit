@@ -78,11 +78,31 @@ fn main() {
     let source = "../LuXoGit Design/Figures/LuXoGit cup.svg";
     println!("cargo:rerun-if-changed={source}");
     let tree = usvg::Tree::from_data(&fs::read(source).unwrap(), &Default::default()).unwrap();
-    let mut image = tiny_skia::Pixmap::new(128, 128).unwrap();
-    let scale = 128.0 / tree.size().width();
-    let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(0.0, 4.0);
-    resvg::render(&tree, transform, &mut image.as_mut());
-    fs::write(out.join("cup.rgba"), rgba(&image)).unwrap();
+    let cup = |size: u32| {
+        let mut image = tiny_skia::Pixmap::new(size, size).unwrap();
+        let scale = size as f32 / tree.size().width();
+        let transform =
+            tiny_skia::Transform::from_scale(scale, scale).post_translate(0.0, size as f32 / 32.0);
+        resvg::render(&tree, transform, &mut image.as_mut());
+        rgba(&image)
+    };
+    fs::write(out.join("cup.rgba"), cup(128)).unwrap();
+
+    if env::var_os("CARGO_CFG_WINDOWS").is_some() {
+        use image::codecs::ico::{IcoEncoder, IcoFrame};
+
+        let frames = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256].map(|size| {
+            IcoFrame::as_png(&cup(size), size, size, image::ExtendedColorType::Rgba8).unwrap()
+        });
+        let icon = out.join("cup.ico");
+        IcoEncoder::new(fs::File::create(&icon).unwrap())
+            .encode_images(&frames)
+            .unwrap();
+        winresource::WindowsResource::new()
+            .set_icon(icon.to_str().unwrap())
+            .compile()
+            .expect("embed the LuXoGit icon in the Windows executable");
+    }
 }
 
 fn rgba(image: &tiny_skia::Pixmap) -> Vec<u8> {
