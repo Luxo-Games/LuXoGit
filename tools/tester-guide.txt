@@ -15,13 +15,15 @@ included disposable repository first. It has no remote.
 5. Save the result, stage the file and finish the merge. Select the new
    commit in the graph and inspect both parents.
 
-Extract the ZIP into a fresh folder to try again. To update LuXoGit,
-close the app and extract the next build into a new folder.
+Extract the ZIP into a fresh folder to try again. Keep your edited sample.
 
 Use Updates on the welcome screen or + > Settings > Updates to check
 your build. Configured builds use Windows system curl to check daily.
-Choose Download in browser, then Copy SHA-256 and compare with
-Get-FileHash in PowerShell. No installation runs automatically.
+Choose Download update, then Install and restart when ready. Save edits,
+finish operations and end terminal sessions first. Keep using LuXoGit.exe
+in the original folder. For a manual update choose Download in browser,
+compare Copy SHA-256 with Get-FileHash in PowerShell, extract into a
+fresh folder and quit the old app before opening the new one.
 
 Fetch can use Git's saved credentials without a separate sign-in.
 If asked for a repository account, Add account records an expected

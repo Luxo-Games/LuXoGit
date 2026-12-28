@@ -31,7 +31,7 @@ struct Envelope {
     signature: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 pub(super) struct Release {
     schema: u32,
     channel: Channel,
@@ -43,7 +43,7 @@ pub(super) struct Release {
     linux_x86_64: Archive,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 pub(super) struct Archive {
     pub bytes: u64,
     pub sha256: String,
@@ -136,7 +136,7 @@ impl Feed {
 
 // Use an absolute system executable even when launched from an untrusted
 // checkout. Ignore curlrc, prohibit redirects and cap chunked responses too.
-fn download(url: &str) -> io::Result<String> {
+pub(super) fn curl(url: &str, limit: u64, seconds: u32) -> io::Result<std::process::Child> {
     #[cfg(windows)]
     let mut command = {
         use std::{os::windows::process::CommandExt, path::PathBuf};
@@ -155,9 +155,7 @@ fn download(url: &str) -> io::Result<String> {
         cmd.current_dir("/");
         cmd
     };
-    let failed =
-        || Error::other("Couldn’t reach the update feed. Check your connection and try again.");
-    let mut child = command
+    command
         .args([
             "--disable",
             "--silent",
@@ -167,9 +165,9 @@ fn download(url: &str) -> io::Result<String> {
             "--connect-timeout",
             "6",
             "--max-time",
-            "15",
+            &seconds.to_string(),
             "--max-filesize",
-            &LIMIT.to_string(),
+            &limit.to_string(),
             "--write-out",
             "%{http_code}",
             "--url",
@@ -179,7 +177,13 @@ fn download(url: &str) -> io::Result<String> {
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|_| Error::other("Couldn’t start system curl to check for updates."))?;
+        .map_err(|_| Error::other("Couldn’t start system curl to check for updates."))
+}
+
+fn download(url: &str) -> io::Result<String> {
+    let failed =
+        || Error::other("Couldn’t reach the update feed. Check your connection and try again.");
+    let mut child = curl(url, LIMIT, 15)?;
     let mut data = Vec::new();
     if child
         .stdout

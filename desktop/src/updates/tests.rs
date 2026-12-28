@@ -2,6 +2,97 @@ use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
+use std::sync::atomic::AtomicBool;
+
+#[test]
+fn selected_package_must_still_match_signature_channel_size_and_hash() {
+    let state = example();
+    let raw = state.prefs.signed_release.as_deref().unwrap();
+    let release = state.available().unwrap();
+    let valid = |r| transfer::recheck(&feed(), Channel::Preview, raw, r).is_ok();
+    assert!(valid(release));
+    let mut stale = release.clone();
+    stale.version = Version::new(1, 0, 0);
+    assert!(!valid(&stale));
+    let mut stale = release.clone();
+    stale.notes.push('!');
+    assert!(!valid(&stale));
+    let mut item = feed::Archive {
+        bytes: 4,
+        sha256: package::digest(b"test"),
+    };
+    assert!(package::verify(b"test", &item).is_ok());
+    assert!(package::verify(b"rest", &item).is_err());
+    assert!(package::verify(b"tes", &item).is_err());
+    item.bytes = 3;
+    assert!(package::verify(b"test", &item).is_err());
+    assert!(package::check_space(100, 101).is_err());
+    assert!(package::check_space(128 << 20, 32 << 20).is_ok());
+}
+
+#[test]
+#[ignore = "provide LUXOGIT_PACKAGE_DIR with the signed preview and both real archives"]
+fn extract_published_packages_without_executing_them() {
+    let dir = PathBuf::from(std::env::var_os("LUXOGIT_PACKAGE_DIR").unwrap());
+    let raw = fs::read_to_string(dir.join("preview.json")).unwrap();
+    let mut source = feed();
+    let public = STANDARD
+        .decode(std::env::var("LUXOGIT_UPDATE_KEY").unwrap())
+        .unwrap();
+    source.key = ed25519_dalek::VerifyingKey::from_bytes(&public.try_into().unwrap()).unwrap();
+    let release = source
+        .verify(&raw, Channel::Preview, Utc::now().timestamp())
+        .unwrap();
+    for windows in [true, false] {
+        let (archive, name) = release.archive(windows);
+        let data = fs::read(dir.join(name)).unwrap();
+        package::verify(&data, archive).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let hashes = package::extract(
+            &data,
+            windows,
+            &release.version,
+            tmp.path(),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        assert!(package::intact(tmp.path(), &hashes, windows));
+        assert!(!tmp.path().join("SampleRepository").exists());
+    }
+}
+
+#[test]
+#[ignore = "requires a configured preview build and public network access"]
+fn download_preview_without_installing() {
+    let mut source = Feed::configured().unwrap();
+    source.installed = Version::new(0, 0, 0);
+    let now = Utc::now().timestamp();
+    let raw = source.check(Channel::Preview).unwrap();
+    let selected = source.verify(&raw, Channel::Preview, now).unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let transfer = transfer::Transfer::start(
+        &Context::default(),
+        source,
+        Channel::Preview,
+        selected,
+        tmp.path(),
+    );
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(result) = transfer.job.poll() {
+            let staged = result.unwrap();
+            assert!(package::intact(
+                staged.dir.path(),
+                &staged.hashes,
+                cfg!(windows)
+            ));
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(180));
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(tmp.path().read_dir().unwrap().count(), 0);
+}
 
 fn signing_key() -> SigningKey {
     SigningKey::from_bytes(&[13; 32])
@@ -35,6 +126,66 @@ pub(crate) fn example() -> Updates {
     updates.prefs.last_attempt = Some(now);
     updates.finish(Ok(signed("0.1.0-alpha.10", Channel::Preview, now)), now);
     updates
+}
+
+pub(crate) fn staged_example(dir: &std::path::Path) -> Updates {
+    let mut state = example();
+    let store = dir.join("versions");
+    let root = store.join("install");
+    let release = state.release.clone().unwrap();
+    state.file = Some(dir.join("updates.json"));
+    state.save();
+    state.runtime = Some(launcher::Runtime::register(&store, root.clone(), None).unwrap());
+    // Missing files simulate a package removed between download and restart.
+    state.staged = Some(launcher::Staged {
+        dir: launcher::stage(&root, &release.version).unwrap(),
+        release,
+        hashes: vec![],
+    });
+    state
+}
+
+#[test]
+fn cancelled_transfer_drops_late_results_and_retry_does_not_restart() {
+    let ctx = Context::default();
+    let mut state = example();
+    let cancelled = std::sync::Arc::new(transfer::Progress::default());
+    cancelled.cancel();
+    state.transfer = Some(transfer::Transfer {
+        progress: cancelled,
+        job: Job::spawn(&ctx, || Err(io::Error::other("connection closed"))),
+    });
+    let poll = |state: &mut Updates| {
+        let start = std::time::Instant::now();
+        while state.transfer.is_some() {
+            state.poll_download(&ctx);
+            assert!(start.elapsed() < Duration::from_secs(5));
+            std::thread::yield_now();
+        }
+    };
+    poll(&mut state);
+    assert!(state.error.is_none());
+    state.transfer = Some(transfer::Transfer {
+        progress: Default::default(),
+        job: Job::spawn(&ctx, || Err(io::Error::other("interrupted"))),
+    });
+    poll(&mut state);
+    assert!(state.retry);
+    let release = state.available().unwrap().clone();
+    state.transfer = Some(transfer::Transfer {
+        progress: Default::default(),
+        job: Job::spawn(&ctx, move || {
+            Ok(launcher::Staged {
+                dir: tempfile::tempdir()?,
+                release,
+                hashes: vec![],
+            })
+        }),
+    });
+    poll(&mut state);
+    assert!(state.staged.is_some() && !state.restart_requested && !state.retry);
+    state.select(Channel::Stable);
+    assert!(state.staged.is_none());
 }
 
 #[test]

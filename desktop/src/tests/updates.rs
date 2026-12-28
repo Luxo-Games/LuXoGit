@@ -51,3 +51,139 @@ fn updates_open_from_both_views_and_download_only_on_request() {
     assert!(!ui.app.updates.notify());
     assert!(ui.opened_url.is_none());
 }
+
+#[test]
+fn updates_keep_accounts_tabs_and_git_changes_when_staged_files_disappear() {
+    use std::fs;
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let graph = dir.path().join("graph.json");
+    let file = dir.path().join("session.json");
+    ui.app.resume = crate::resume::Resume::load(Some(file.clone())).0;
+    ui.app.updates = crate::updates::tests::staged_example(dir.path());
+    let first = ui.app.tabs[0].repo.root.clone();
+    let second = dir.path().join("sample");
+    fs::create_dir(&second).unwrap();
+    fixture(&second);
+    ui.app.tabs.push(Session::open(second).unwrap());
+    ui.app.active = 1;
+    let second = ui.app.tabs[1].repo.root.clone();
+    let remote = "https://github.com/tester/project.git";
+    ui.app.settings.view.accounts = serde_json::from_value(serde_json::json!({
+        "hosts": {"https://github.com": ["tester"]},
+        "connected": {"https://github.com@tester": 57},
+        "projects": {"https://github.com@tester": ["tester/project"]},
+        "checkouts": {}
+    }))
+    .unwrap();
+    ui.app
+        .settings
+        .view
+        .accounts
+        .assign(&first, remote, "tester");
+    ui.app.settings.view.zoom = 110;
+    fs::write(first.join("toolbar.toml"), "staged").unwrap();
+    assert!(
+        git(&first)
+            .args(["add", "toolbar.toml"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(first.join("toolbar.toml"), "unstaged").unwrap();
+    let index = fs::read(first.join(".git/index")).unwrap();
+    let version = semver::Version::parse("0.1.0-alpha.10").unwrap();
+    press(&mut ui, "Update available");
+    ui.wait("Install and restart");
+    assert!(!file.exists());
+    press(&mut ui, "Install and restart");
+    ui.wait("Couldn’t restart. Staged files changed. Download again.");
+    assert!(ui.app.exit == crate::exit::State::Idle);
+    let restored = crate::profile::Profile::load(&graph).unwrap();
+    assert_eq!(restored, ui.app.settings.view);
+    assert_eq!(
+        restored.accounts.selection(&first, remote).0.as_deref(),
+        Some("tester")
+    );
+    assert_eq!(fs::read(first.join(".git/index")).unwrap(), index);
+    assert_eq!(
+        fs::read_to_string(first.join("toolbar.toml")).unwrap(),
+        "unstaged"
+    );
+    let fingerprint = ui.app.restart_fingerprint(&version).unwrap();
+    ui.app.tabs.clear();
+    ui.app.active = 0;
+    ui.app.resume = crate::resume::Resume::load(Some(file)).0;
+    let start = Instant::now();
+    while ui.app.resume.restoring() {
+        ui.app.poll_restore(&ui.ctx);
+        assert!(start.elapsed() < Duration::from_secs(12));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(ui.app.tabs[0].repo.root, first);
+    assert_eq!(ui.app.tabs[1].repo.root, second);
+    assert_eq!(ui.app.active, 1);
+    assert_eq!(ui.app.restart_fingerprint(&version).unwrap(), fingerprint);
+    ui.app.settings.view.accounts = Default::default();
+    assert_ne!(ui.app.restart_fingerprint(&version).unwrap(), fingerprint);
+}
+
+#[test]
+fn updates_block_save_errors_foreign_settings_and_hidden_terminals() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    ui.app.resume = crate::resume::Resume::load(Some(file.clone())).0;
+    ui.app.updates = crate::updates::tests::staged_example(dir.path());
+    std::fs::create_dir(&file).unwrap();
+    press(&mut ui, "Update available");
+    press(&mut ui, "Install and restart");
+    for _ in 0..4 {
+        ui.frame(vec![]);
+    }
+    assert!(
+        ui.labels
+            .iter()
+            .any(|(s, _)| s.starts_with("Couldn’t restart."))
+    );
+    assert!(ui.app.exit == crate::exit::State::Idle);
+    ui.wait("Install and restart");
+    let graph = dir.path().join("graph.json");
+    std::fs::write(&graph, r#"{"zoom":150}"#).unwrap();
+    press(&mut ui, "Install and restart");
+    ui.wait("Couldn’t restart. Settings changed on disk. Reopen LuXoGit before updating.");
+    assert_eq!(std::fs::read_to_string(graph).unwrap(), r#"{"zoom":150}"#);
+    press(&mut ui, "Done");
+    ui.app.tools.toggle_terminal(&ui.app.tabs[0]);
+    ui.wait("End session");
+    ui.app.tools.toggle_terminal(&ui.app.tabs[0]);
+    assert!(
+        ui.app
+            .check_restart()
+            .unwrap_err()
+            .to_string()
+            .contains("End session")
+    );
+}
+
+#[test]
+fn updates_cannot_discard_open_or_recent_commit_drafts() {
+    let mut ui = BranchUi::new();
+    ui.app.tabs[0].changes.open = true;
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("keep my draft".into())]);
+    ui.wait("keep my draft");
+    assert!(ui.app.check_restart().is_err());
+    let tab = ui.app.tabs.pop().unwrap();
+    ui.app
+        .closed
+        .push(crate::resume::Closed::Live(Box::new(tab)));
+    assert!(
+        ui.app
+            .check_restart()
+            .unwrap_err()
+            .to_string()
+            .contains("keep my draft")
+    );
+    assert!(ui.app.exit == crate::exit::State::Idle);
+}

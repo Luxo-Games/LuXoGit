@@ -83,9 +83,20 @@ fn main() -> DesktopResult {
     let benchmark = std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--g4"));
     #[cfg(feature = "g4")]
     let path = path.filter(|p| !benchmark || p != "--g4-startup");
-    let opening = path.map(|path| Opening::read(None, path.into()));
     #[cfg(not(feature = "g4"))]
     let benchmark = false;
+    let probe = path.as_deref() == Some(std::ffi::OsStr::new(updates::PROBE));
+    let updates = if benchmark {
+        Default::default()
+    } else {
+        let Some(updates) = updates::Updates::load(probe)? else {
+            return Ok(());
+        };
+        updates
+    };
+    let opening = path
+        .filter(|_| !probe)
+        .map(|path| Opening::read(None, path.into()));
     let file = profile::path()
         .filter(|_| !benchmark)
         .map(|path| path.with_file_name("session.json"));
@@ -112,11 +123,7 @@ fn main() -> DesktopResult {
             closed,
             resume,
             exit: Default::default(),
-            updates: if benchmark {
-                Default::default()
-            } else {
-                updates::Updates::load()
-            },
+            updates,
             active: 0,
             opening,
             operation: None,
@@ -649,6 +656,9 @@ impl App {
 
 impl Client for App {
     fn update(&mut self, ctx: &Context, _previous_cpu_seconds: f32) {
+        if self.update_transition(ctx) {
+            return;
+        }
         self.resume.observe_window(ctx);
         if self.handle_quit(ctx) {
             return;

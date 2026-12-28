@@ -83,12 +83,28 @@ impl Settings {
             return None;
         }
         // Save once per completed edit, including direct header gestures.
-        self.saved = self.view.clone();
         let path = profile::path()?;
-        self.view
-            .save(&path)
-            .err()
-            .map(|e| format!("Couldn't save graph settings. {e}"))
+        match self.view.save(&path) {
+            Ok(()) => {
+                self.saved = self.view.clone();
+                None
+            }
+            Err(e) => Some(format!("Couldn't save graph settings. {e}")),
+        }
+    }
+
+    pub fn flush_for_restart(&mut self, path: &std::path::Path) -> std::io::Result<()> {
+        // Never overwrite another instance's account or workspace changes.
+        if Profile::load(path)? != self.saved {
+            return Err(std::io::Error::other(
+                "Settings changed on disk. Reopen LuXoGit before updating.",
+            ));
+        }
+        if self.saved != self.view {
+            self.view.save(path)?;
+            self.saved = self.view.clone();
+        }
+        Ok(())
     }
 
     pub fn open_columns(&mut self) {
