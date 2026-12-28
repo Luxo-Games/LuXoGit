@@ -125,7 +125,7 @@ impl Repository {
             );
             clean.then_some(MergeStep::Checkout)
         } else if clean {
-            match self.prepare_merge(source, dest, diverged) {
+            match crate::hooks::preview(|| self.prepare_merge(source, dest, diverged)) {
                 Ok(_) => Some(if diverged {
                     MergeStep::Merge
                 } else {
@@ -193,12 +193,7 @@ impl Repository {
                 ],
             );
         }
-        let guard = WriteGuard::new(
-            root,
-            &dest.tip,
-            source.id(),
-            &["pre-merge-commit", "post-merge"],
-        )?;
+        let guard = WriteGuard::new(root, &dest.tip, source.id(), &["post-merge"])?;
         check_ignored(root, &dest.tip, source.id(), &mut git(root))?;
         // A two-tree dry run compares stat data too. Refresh a private
         // index so touched but clean files do not produce false refusals.
@@ -208,9 +203,12 @@ impl Repository {
         if real.try_exists()? {
             crate::changes::copy_index(&real, &std::fs::File::create_new(&index)?)?;
         }
+        let silent = tempfile::tempdir()?;
         let scratch = || {
             let mut command = guard.command(root);
             command
+                .arg("-c")
+                .arg(format!("core.hooksPath={}", silent.path().display()))
                 .env("GIT_INDEX_FILE", &index)
                 .args(["-c", "core.splitIndex=false"]);
             command

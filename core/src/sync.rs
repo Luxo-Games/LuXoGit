@@ -4,7 +4,7 @@ use crate::{
     RefKind, Repository,
     git::{git, run},
     hosting::Connection,
-    review::{active_operations, git_path},
+    review::active_operations,
 };
 use std::{
     io::{Error, Result},
@@ -474,22 +474,10 @@ fn fetch_hint(stderr: &[u8], connected: bool) -> &'static str {
     }
 }
 
-/// Refuse hooks instead of bypassing a project's publication policy.
-pub(crate) struct Transfer(tempfile::TempDir);
+pub(crate) struct Transfer(crate::hooks::HookDir);
 
 impl Transfer {
     pub(crate) fn new(root: &Path, push: bool) -> Result<Self> {
-        let hooks = git_path(root, &["--path-format=absolute", "--git-path", "hooks"])?;
-        for hook in ["reference-transaction", "post-index-change"]
-            .into_iter()
-            .chain(push.then_some("pre-push"))
-        {
-            if hooks.join(hook).try_exists()? {
-                return Err(Error::other(format!(
-                    "Review the {hook} hook and run this transfer in Git outside LuXoGit."
-                )));
-            }
-        }
         let custom = git(root).args([
             "config", "--local", "--get-regexp",
             r"^(core\.(sshcommand|askpass)|credential(\..*)?\.helper|http(\..*)?\.extraheader|push\.(pushoption|gpgsign))$"
@@ -499,7 +487,14 @@ impl Transfer {
                 "Review custom transport, credentials or signing settings and transfer with Git outside LuXoGit.",
             ));
         }
-        Ok(Self(tempfile::tempdir()?))
+        Ok(Self(crate::hooks::HookDir::new(
+            root,
+            if push {
+                &["reference-transaction", "pre-push"]
+            } else {
+                &["reference-transaction"]
+            },
+        )?))
     }
 
     /// A command-local remote without a fetch refspec. Reuse this transfer's

@@ -230,6 +230,7 @@ pub fn clone_with_connection(
     let isolated = tempfile::tempdir()?;
     let empty = isolated.path().join("empty");
     fs::create_dir(&empty)?;
+    let transfer_hooks = crate::hooks::HookDir::for_clone(isolated.path())?;
     let base = || {
         let mut command = git(isolated.path());
         command
@@ -251,7 +252,10 @@ pub fn clone_with_connection(
                 "maintenance.auto=false",
             ])
             .arg("-c")
-            .arg(format!("core.hooksPath={}", empty.display()));
+            .arg(format!(
+                "core.hooksPath={}",
+                transfer_hooks.path().display()
+            ));
         command
     };
     let resolved = base()
@@ -308,13 +312,29 @@ pub fn clone_with_connection(
             "--stdin",
         ]))?)
         .map_err(Error::other)?;
-        let guard = WriteGuard::new(&checkout, empty_tree.trim(), &head, &["post-checkout"])?;
+        let guard = WriteGuard::new(&checkout, empty_tree.trim(), &head, &[])?;
         progress.execute(
             guard
                 .command(&checkout)
                 .args(["read-tree", "-m", "-u", &head]),
             "Could not prepare the checkout. Check permissions and Git filters.",
         )?;
+        // read-tree prepares the checkout without firing post-checkout.
+        let guard = WriteGuard::new(&checkout, &head, &head, &["post-checkout"])?;
+        if guard.has_hook("post-checkout") {
+            progress.execute(
+                guard.command(&checkout).args([
+                    "hook",
+                    "run",
+                    "post-checkout",
+                    "--",
+                    &"0".repeat(head.len()),
+                    &head,
+                    "1",
+                ]),
+                "The post-checkout hook failed. The destination was not published.",
+            )?;
+        }
     }
     progress.check()?;
     vacant(&target)?;

@@ -34,7 +34,8 @@ impl CloneView {
 }
 
 struct Transfer {
-    job: Job<PathBuf>,
+    job: Job<(PathBuf, Vec<String>)>,
+    hooks: crate::hooks::Dialog,
     progress: Arc<Progress>,
     account: Option<(String, String)>,
     target: PathBuf,
@@ -245,7 +246,7 @@ impl App {
         if let Some(result) = self.clone.running.as_ref().and_then(|op| op.job.poll()) {
             let mut op = self.clone.running.take().unwrap();
             match result {
-                Ok(checkout) => {
+                Ok((checkout, warnings)) => {
                     if let Some((url, username)) = op.account.take() {
                         self.settings
                             .view
@@ -254,6 +255,9 @@ impl App {
                     }
                     self.clone.draft = None;
                     self.open(ctx, checkout);
+                    if !warnings.is_empty() {
+                        self.error = Some(warnings.join("\n"));
+                    }
                     return;
                 }
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {
@@ -283,6 +287,9 @@ impl App {
                 }
             },
         );
+        if let Some(transfer) = &mut self.clone.running {
+            transfer.hooks.show(ctx, &mut self.settings.view.git_hooks);
+        }
         if close {
             if let Some(transfer) = &self.clone.running {
                 transfer.progress.cancel();
@@ -313,18 +320,23 @@ impl App {
                     .view
                     .accounts
                     .connection(&source, username.as_deref());
+                let (hooks, authorize) =
+                    crate::hooks::Dialog::new(ctx, &target, &self.settings.view.git_hooks);
                 let job = Job::spawn(ctx, move || {
-                    let path = clone_with_connection(
-                        &source,
-                        &parent,
-                        &name,
-                        username.as_deref(),
-                        &worker,
-                        connection.as_ref(),
-                    )?;
-                    Ok(Repository::open(&path)?.root)
+                    let (path, warnings) = luxogit_core::with_hook_permissions(authorize, || {
+                        clone_with_connection(
+                            &source,
+                            &parent,
+                            &name,
+                            username.as_deref(),
+                            &worker,
+                            connection.as_ref(),
+                        )
+                    });
+                    Ok((Repository::open(&path?)?.root, warnings))
                 });
                 self.clone.running = Some(Transfer {
+                    hooks,
                     job,
                     progress,
                     account,

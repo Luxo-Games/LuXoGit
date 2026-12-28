@@ -1,84 +1,14 @@
 //! Switch to a local branch or an exact commit from the displayed snapshot.
+use crate::hooks::{Hook as CheckoutHook, HookDir};
 use crate::{
     Ref, RefKind, Repository, Revision,
     git::{git, lookup, run},
     review::{active_operations, filter_overrides, git_path},
 };
-use sha2::{Digest, Sha256};
 use std::{
     io::{Error, Result, Seek, Write},
     path::{Path, PathBuf},
 };
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct HookIdentity {
-    pub path: PathBuf,
-    resolved: PathBuf,
-    digest: [u8; 32],
-}
-
-pub struct CheckoutHook {
-    pub identity: HookIdentity,
-    pub contents: Vec<u8>,
-}
-
-impl CheckoutHook {
-    fn read(root: &Path) -> Result<Option<Self>> {
-        // Config-defined commands can run alongside the file hook, even with
-        // core.hooksPath redirected. Never authorize those implicitly.
-        let keys = run(git(root).args(["config", "-z", "--name-only", "--list"]))?;
-        if keys
-            .split(|b| *b == 0)
-            .any(|k| k.starts_with(b"hook.") && k.ends_with(b".event"))
-        {
-            return Err(Error::other(
-                "Configured hook events require checkout outside LuXoGit.",
-            ));
-        }
-        let path = git_path(root, &["--path-format=absolute", "--git-path", "hooks"])?
-            .join("post-checkout");
-        if !path.try_exists()? {
-            return Ok(None);
-        }
-        let meta = path.metadata()?;
-        if !meta.is_file() || meta.len() > 1024 * 1024 {
-            return Err(Error::other(
-                "Expected a regular post-checkout hook up to 1 MiB.",
-            ));
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o111 == 0 {
-                return Ok(None);
-            }
-        }
-        let resolved = path.canonicalize()?;
-        let contents = std::fs::read(&resolved)?;
-        let digest = Sha256::digest(&contents).into();
-        Ok(Some(Self {
-            identity: HookIdentity {
-                path,
-                resolved,
-                digest,
-            },
-            contents,
-        }))
-    }
-}
-
-impl HookIdentity {
-    fn execute(&self, root: &Path, old: &str, new: &str) -> Result<()> {
-        if CheckoutHook::read(root)?.as_ref().map(|h| &h.identity) != Some(self) {
-            return Err(Error::other(
-                "Hook changed during checkout and was skipped.",
-            ));
-        }
-        // Preserve the actual script location for hooks sourcing sibling files.
-        run(git(root).args(["hook", "run", "post-checkout", "--", old, new, "1"]))?;
-        Ok(())
-    }
-}
 
 /// A local branch held by another checkout. Keep the path as data instead
 /// of parsing a localized diagnostic from a failed switch.
@@ -281,11 +211,10 @@ impl Repository {
     pub fn create_branch(&self, name: &str, at: &Revision) -> Result<()> {
         self.check_new_branch(name)?;
         self.check_head()?;
-        let head = self
-            .head
-            .as_deref()
-            .ok_or_else(|| Error::other("Create a first commit before branching."))?;
-        let guard = WriteGuard::new(&self.root, head, head, &[])?;
+        if self.head.is_none() {
+            return Err(Error::other("Create a first commit before branching."));
+        }
+        let guard = WriteGuard::only(&self.root, &["reference-transaction"])?;
         let (track, start) = self.branch_start(at)?;
         self.check_head()?;
         at.verify(&self.root)?;
@@ -375,11 +304,11 @@ impl Repository {
         }
 
         let approved = if let Some(authorize) = authorize
-            && let Some(hook) = CheckoutHook::read(root)?
+            && let Some(hook) = CheckoutHook::checkout(root)?
         {
             let identity = hook.identity.clone();
             authorize(hook)?;
-            if CheckoutHook::read(root)?.as_ref().map(|h| &h.identity) != Some(&identity) {
+            if CheckoutHook::checkout(root)?.as_ref().map(|h| &h.identity) != Some(&identity) {
                 return Err(Error::other("Hook changed during review. Retry checkout."));
             }
             Some(identity)
@@ -471,34 +400,32 @@ impl Repository {
     }
 }
 
-/// Only allow operations that don't depend on repository programs. Keep
-/// hooks disabled for the lifetime of the command even if configuration changes.
+/// Keep Git on the private allowlist even if repository settings change.
 pub(crate) struct WriteGuard {
     overrides: Vec<String>,
-    hooks: tempfile::TempDir,
+    hooks: HookDir,
 }
 
 impl WriteGuard {
     pub fn new(root: &Path, head: &str, tip: &str, hooks: &[&str]) -> Result<Self> {
-        let dir = git_path(root, &["--path-format=absolute", "--git-path", "hooks"])?;
-        for hook in ["post-index-change", "reference-transaction"]
-            .into_iter()
-            .chain(hooks.iter().copied())
-        {
-            if dir.join(hook).try_exists()? {
-                return Err(Error::other(format!(
-                    "This repository uses a {hook} hook. Review it and run this operation in Git outside LuXoGit."
-                )));
-            }
-        }
-        let overrides = filter_overrides(root)?;
-        if !overrides.is_empty() && head != tip {
+        let mut events = vec!["post-index-change", "reference-transaction"];
+        events.extend_from_slice(hooks);
+        let guard = Self::only(root, &events)?;
+        if !guard.overrides.is_empty() && head != tip {
             check_filters(root, head, tip)?;
         }
+        Ok(guard)
+    }
+
+    pub(crate) fn only(root: &Path, events: &[&str]) -> Result<Self> {
         Ok(Self {
-            overrides,
-            hooks: tempfile::tempdir()?,
+            hooks: HookDir::new(root, events)?,
+            overrides: filter_overrides(root)?,
         })
+    }
+
+    pub fn has_hook(&self, name: &str) -> bool {
+        self.hooks.path().join(name).is_file()
     }
 
     pub fn command(&self, root: &Path) -> std::process::Command {

@@ -325,7 +325,7 @@ impl Repository {
         if message.trim().is_empty() || message.contains('\0') || review.edit != TipEdit::Amend {
             return Err(Error::other("Enter a commit message before amending."));
         }
-        let guard = self.amend_guard()?;
+        let guard = crate::hooks::preview(|| self.amend_guard())?;
         self.validate_tip(review)?;
         let root = &self.root;
         let old = String::from_utf8(run(git(root).args(["cat-file", "commit", &review.old]))?)
@@ -404,6 +404,44 @@ impl Repository {
         {
             return Err(stale());
         }
+        // Amend publishes a reviewed object with update-ref. Git won't
+        // dispatch commit hooks for that plumbing command.
+        if ["pre-commit", "prepare-commit-msg", "commit-msg"]
+            .iter()
+            .any(|name| index.guard.has_hook(name))
+        {
+            if !proposal.staged {
+                run(index.command(root).args(["read-tree", &review.old]))?;
+            }
+            let message = index.work.path().join("COMMIT_EDITMSG");
+            let (_, body) = std::str::from_utf8(&proposal.bytes)
+                .map_err(Error::other)?
+                .split_once("\n\n")
+                .ok_or_else(stale)?;
+            let body = body.as_bytes();
+            fs::write(&message, body)?;
+            for name in ["pre-commit", "prepare-commit-msg", "commit-msg"] {
+                if index.guard.has_hook(name) {
+                    let mut cmd = index.command(root);
+                    cmd.env("GIT_EDITOR", ":").args(["hook", "run", name]);
+                    if name != "pre-commit" {
+                        cmd.arg("--").arg(&message);
+                    }
+                    if name == "prepare-commit-msg" {
+                        cmd.args(["commit", &review.old]);
+                    }
+                    run(&mut cmd)?;
+                }
+            }
+            if fs::read(&message)? != body
+                || string(run(index.command(root).arg("write-tree"))?)? != proposal.tree
+            {
+                return Err(Error::other(
+                    "A hook changed the reviewed amendment. The branch was left unchanged. Review the hook edits in Git.",
+                ));
+            }
+            self.validate_tip(review)?;
+        }
         let id = string(run(index
             .command(root)
             .args(["hash-object", "-w", "-t", "commit", "--stdin"])
@@ -420,6 +458,25 @@ impl Repository {
             &id,
             &review.old,
         ]))?;
+        if index.guard.has_hook("post-commit")
+            && let Err(error) = run(index.command(root).args(["hook", "run", "post-commit"]))
+        {
+            crate::hooks::post_failure("post-commit", error);
+        }
+        if index.guard.has_hook("post-rewrite") {
+            let mapping = index.work.path().join("rewritten");
+            if let Err(error) =
+                fs::write(&mapping, format!("{} {id}\n", review.old)).and_then(|_| {
+                    run(index
+                        .command(root)
+                        .args(["hook", "run", "--to-stdin"])
+                        .arg(mapping)
+                        .args(["post-rewrite", "--", "amend"]))
+                })
+            {
+                crate::hooks::post_failure("post-rewrite", error);
+            }
+        }
         self.verify_tip(&id)
     }
 }

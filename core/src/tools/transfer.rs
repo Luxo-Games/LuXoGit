@@ -52,7 +52,7 @@ pub(super) fn review(
     state: &mut State,
 ) -> Result<String> {
     let routes = access.routes(repo)?;
-    let guard = Transfer::new(&repo.root, true)?;
+    let guard = crate::hooks::preview(|| Transfer::new(&repo.root, true))?;
     let (name, source) = names(repo, target)?;
     let out = access
         .command(repo, &routes, &guard)?

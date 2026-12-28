@@ -19,9 +19,11 @@ pub use replay::{RebaseAction, ReplayState};
 pub use resolve::{ConflictChoice, FileConflict, Resolution};
 
 pub use changes::*;
-pub use checkout::{Checkout, CheckoutHook, HookIdentity, WorktreeInUse};
+mod hooks;
+pub use checkout::{Checkout, WorktreeInUse};
 pub use forward::{MergeStep, merge_message};
 pub use git::{Commit, History, Ref, RefKind, Repository};
+pub use hooks::{HOOKS, Hook, Hook as CheckoutHook, HookIdentity, with_hook_permissions};
 pub use inspect::{Change, Diff};
 pub use review::{
     Forecast, MergeKind, MergePlan, RebaseKind, RebasePlan, ReplayStep, Review, Revision, Side,

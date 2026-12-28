@@ -200,7 +200,7 @@ fn checkout_hook_prompt_remembers_only_the_reviewed_file() {
     ui.click("Allow once");
     ui.wait_for_operation();
     ui.wait_for_branch("feature/share");
-    assert!(ui.app.settings.view.checkout_hooks.is_empty());
+    assert!(ui.app.settings.view.git_hooks.is_empty());
     switch(&mut ui, "main");
     ui.wait("Always allow for this repository");
     ui.click("Always allow for this repository");
@@ -220,5 +220,74 @@ fn checkout_hook_prompt_remembers_only_the_reviewed_file() {
             .lines()
             .collect::<Vec<_>>(),
         ["ran"; 3]
+    );
+}
+
+#[test]
+fn hook_branch_approval_is_independent_of_index_policy() {
+    let mut ui = BranchUi::new();
+    let repo = ui.app.tabs[0].repo.clone();
+    let root = &repo.root;
+    for name in ["reference-transaction", "post-index-change"] {
+        let path = root.join(".git/hooks").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            "#!/bin/sh\necho \"$1\" >> .git/transactions\ncat >/dev/null\n",
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    ui.app
+        .settings
+        .view
+        .git_hooks
+        .entry(root.clone())
+        .or_default()
+        .insert("post-index-change".into(), crate::hooks::Policy::Block);
+    let create = |ui: &mut BranchUi, name: &str| {
+        ui.app.begin_operation(
+            &ui.ctx,
+            crate::operation::Request::CreateBranch {
+                name: name.into(),
+                at: luxogit_core::Revision::Commit(repo.head.clone().unwrap()),
+            },
+        );
+    };
+    create(&mut ui, "approved");
+    ui.wait("Allow reference-transaction?");
+    ui.click("Always allow for this repository");
+    ui.wait_for_operation();
+    assert!(
+        ui.app.tabs[0]
+            .repo
+            .refs
+            .iter()
+            .any(|r| r.short() == "approved")
+    );
+    assert!(
+        std::fs::read_to_string(root.join(".git/transactions"))
+            .unwrap()
+            .contains("committed")
+    );
+    ui.app
+        .settings
+        .view
+        .git_hooks
+        .get_mut(root)
+        .unwrap()
+        .insert("reference-transaction".into(), crate::hooks::Policy::Block);
+    create(&mut ui, "blocked");
+    ui.wait_for_operation();
+    assert!(
+        !ui.app.tabs[0]
+            .repo
+            .refs
+            .iter()
+            .any(|r| r.short() == "blocked")
     );
 }

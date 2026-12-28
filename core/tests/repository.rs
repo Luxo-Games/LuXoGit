@@ -398,12 +398,7 @@ fn fast_forward_never_runs_custom_merge_behavior_or_merges_diverged_tips() {
         "#!/bin/sh\necho ran > flag\n",
     )
     .unwrap();
-    assert!(
-        preview_forward(&repo)
-            .blockers
-            .join(" ")
-            .contains("post-merge")
-    );
+    assert_eq!(preview_forward(&repo).step, Some(MergeStep::FastForward));
     assert!(repo.merge_step(&a, &b, MergeStep::FastForward).is_err());
     assert!(!p.join("flag").exists());
     assert_eq!(git(p, &["rev-parse", "HEAD"]), b.id());
@@ -1084,4 +1079,48 @@ fn checkout_hook_replaced_by_target_is_skipped() {
         .unwrap_err();
     assert!(err.to_string().contains("skipped"), "{err}");
     assert!(!p.join("ran").exists());
+}
+
+#[test]
+fn hook_merge_preview_is_silent_and_apply_forwards_arguments() {
+    let dir = forward_fixture();
+    let p = dir.path();
+    let repo = Repository::open(p).unwrap();
+    let (a, b) = (named(&repo, "feature/share"), named(&repo, "main"));
+    let folder = ".git/hook files' dir";
+    git(p, &["config", "core.hooksPath", folder]);
+    fs::create_dir(p.join(folder)).unwrap();
+    for (name, body) in [
+        ("post-merge", "echo \"$1\" >> .git/merged"),
+        (
+            "reference-transaction",
+            "echo \"$1\" >> .git/transactions\ncat >> .git/transactions",
+        ),
+    ] {
+        let file = p.join(folder).join(name);
+        fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    assert_eq!(preview_forward(&repo).step, Some(MergeStep::FastForward));
+    assert!(!p.join(".git/merged").exists());
+    assert!(!p.join(".git/transactions").exists());
+    let (result, warnings) = luxogit_core::with_hook_permissions(
+        |_| Ok(()),
+        || repo.merge_step(&a, &b, MergeStep::FastForward),
+    );
+    result.unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        fs::read_to_string(p.join(".git/merged")).unwrap().trim(),
+        "0"
+    );
+    let tx = fs::read_to_string(p.join(".git/transactions")).unwrap();
+    assert!(
+        tx.contains("prepared") && tx.contains("committed") && tx.contains("refs/heads/main"),
+        "{tx}"
+    );
 }

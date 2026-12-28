@@ -43,6 +43,7 @@ struct Completed {
     session: Session,
     request: Request,
     result: io::Result<()>,
+    hook_warnings: Vec<String>,
 }
 
 fn destination(request: &Checkout) -> String {
@@ -165,6 +166,7 @@ impl Request {
             siblings: Vec::new(),
             session,
             request: self,
+            hook_warnings: vec![],
             result,
         })
     }
@@ -497,9 +499,16 @@ impl App {
             .map(|t| t.repo.clone())
             .collect();
         let (hooks, authorize) =
-            crate::hooks::Dialog::new(ctx, &repo.root, &self.settings.view.checkout_hooks);
+            crate::hooks::Dialog::new(ctx, &repo.root, &self.settings.view.git_hooks);
         let job = Job::spawn(ctx, move || {
-            let mut completed = request.perform(&repo, &authorize)?;
+            let authorize = std::rc::Rc::new(authorize);
+            let direct = authorize.clone();
+            let (completed, warnings) = luxogit_core::with_hook_permissions(
+                move |hook| authorize(hook),
+                || request.perform(&repo, &*direct),
+            );
+            let mut completed = completed?;
+            completed.hook_warnings = warnings;
             if !siblings.is_empty()
                 && let Ok(common) = repo.common_directory()
             {
@@ -571,7 +580,14 @@ impl App {
         };
         match result {
             Err(error) => self.error = Some(error.to_string()),
-            Ok(completed) => completed.apply(ctx, tab),
+            Ok(mut completed) => {
+                let mut warnings = std::mem::take(&mut completed.hook_warnings);
+                completed.apply(ctx, tab);
+                if !warnings.is_empty() {
+                    warnings.extend(tab.warning.take());
+                    tab.warning = Some(warnings.join("\n"));
+                }
+            }
         }
         ctx.request_repaint();
     }

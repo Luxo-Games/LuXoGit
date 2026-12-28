@@ -66,7 +66,7 @@ impl Repository {
                 pending.join(", ")
             )));
         }
-        WriteGuard::new(&self.root, &branch.tip, &branch.tip, &[])
+        WriteGuard::only(&self.root, &["reference-transaction"])
     }
 
     // Include the symbolic-ref and ownership markers so that replacing the

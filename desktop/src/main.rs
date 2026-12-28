@@ -652,7 +652,7 @@ impl Client for App {
         self.show_clone(ctx);
         self.account_dialog(ctx);
         if let Some(op) = &mut self.operation {
-            op.hooks.show(ctx, &mut self.settings.view.checkout_hooks);
+            op.hooks.show(ctx, &mut self.settings.view.git_hooks);
         }
         self.tab_shortcuts(ctx);
         if let Some(session) = self.tabs.get_mut(self.active) {

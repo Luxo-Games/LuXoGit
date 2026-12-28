@@ -949,12 +949,7 @@ impl App {
                 done = match picker.section {
                     Section::Accounts => picker.profiles(ui, store),
                     Section::Repository => repository.is_none_or(|session| {
-                        picker.repository(
-                            ui,
-                            store,
-                            session,
-                            &mut self.settings.view.checkout_hooks,
-                        )
+                        picker.repository(ui, store, session, &mut self.settings.view.git_hooks)
                     }),
                     Section::Cloning => picker.cloning(ui, default),
                     Section::Merges => {

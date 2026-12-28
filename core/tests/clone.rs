@@ -131,3 +131,74 @@ fn cancellation_and_failed_clones_leave_parent_untouched() {
     assert!(clone_repository(source, parent, "failed", None, &Progress::default()).is_err());
     assert_eq!(fs::read_dir(parent).unwrap().count(), 0);
 }
+
+#[test]
+fn hook_clone_uses_reviewed_global_hook_and_null_old_tip() {
+    // Change global Git configuration only in this test's child process.
+    if let Some(parent) = std::env::var_os("LUXOGIT_TEST_CLONE_PARENT") {
+        let parent = Path::new(&parent);
+        let source = parent.join("source");
+        let (result, warnings) = luxogit_core::with_hook_permissions(
+            |h| {
+                assert_eq!(h.name, "post-checkout");
+                Ok(())
+            },
+            || {
+                clone_repository(
+                    source.to_str().unwrap(),
+                    parent,
+                    "copy",
+                    None,
+                    &Progress::default(),
+                )
+            },
+        );
+        let target = result.unwrap();
+        assert!(warnings.is_empty());
+        let id = git(&target, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            fs::read_to_string(target.join(".git/args")).unwrap().trim(),
+            format!("{} {id} 1", "0".repeat(id.len()))
+        );
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    git(p, &["init", "-b", "main", "source"]);
+    git(
+        &p.join("source"),
+        &["commit", "--allow-empty", "-m", "Root"],
+    );
+    let folder = p.join("global hooks");
+    fs::create_dir(&folder).unwrap();
+    let hook = folder.join("post-checkout");
+    fs::write(&hook, "#!/bin/sh\necho \"$@\" > .git/args\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    git(
+        p,
+        &[
+            "config",
+            "--file",
+            "global",
+            "core.hooksPath",
+            folder.to_str().unwrap(),
+        ],
+    );
+    assert!(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "hook_clone_uses_reviewed_global_hook_and_null_old_tip"
+            ])
+            .env("LUXOGIT_TEST_CLONE_PARENT", p)
+            .env("GIT_CONFIG_GLOBAL", p.join("global"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .status()
+            .unwrap()
+            .success()
+    );
+}
