@@ -2,10 +2,12 @@
 //! A default for new clones never selects a push account.
 use luxogit_core::hosting::Connection;
 mod browser;
+mod gitlab_guide;
 pub(super) mod sheet;
 use crate::{App, theme::*};
 pub use browser::Browser;
 use eframe::egui::*;
+use gitlab_guide::Guide;
 use serde::{Deserialize, Serialize};
 use sheet::Reply;
 use std::{
@@ -304,6 +306,7 @@ struct Add {
     provider: usize,
     custom: String,
     user: String,
+    guide: Option<Guide>,
     application_host: Option<String>,
     application_id: String,
     // Closing or switching sheets drops the sole owner and cancels the listener.
@@ -439,14 +442,19 @@ impl Add {
             self.error.clear();
         }
         if self_hosted {
-            ui.colored_label(MUTED, "Application ID for browser sign-in");
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(MUTED, "Application ID for browser sign-in");
+                if sheet::action(ui, "Setup guide").clicked() {
+                    self.guide = Some(Guide::Browser);
+                }
+            });
             if sheet::input(ui, &mut self.application_id, "Public GitLab Application ID").changed()
             {
                 self.error.clear();
             }
             sheet::note(
                 ui,
-                "Register http://127.0.0.1/ as the redirect URI. Leave Confidential off. Keep the application secret private.",
+                "Use only the public ID here. Keep the application secret private.",
             );
         }
         let mut sign_in = false;
@@ -488,10 +496,12 @@ impl Add {
             return AddReply::Wait;
         }
         if self_hosted {
-            sheet::note(
-                ui,
-                "Browser requests read_user, read_repository and write_repository. For token sign-in, leave the ID blank and enter a personal token in Git Credential Manager.",
-            );
+            ui.horizontal_wrapped(|ui| {
+                sheet::note(ui, "No Application ID? Use a personal access token.");
+                if sheet::action(ui, "Token guide").clicked() {
+                    self.guide = Some(Guide::Token);
+                }
+            });
             sheet::note(
                 ui,
                 "Add account saves only an expected username and uses Git’s existing credentials.",
@@ -907,6 +917,12 @@ impl App {
     pub fn account_dialog(&mut self, ctx: &Context) {
         let picker = &mut self.accounts;
         if !picker.open {
+            return;
+        }
+        if let Some(add) = &mut picker.add
+            && let Some(guide) = add.guide
+        {
+            add.guide = guide.show(ctx, add.application_host.as_deref());
             return;
         }
         let store = &mut self.settings.view.accounts;

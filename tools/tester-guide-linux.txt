@@ -57,16 +57,21 @@ Run ./setup.sh --accounts to check sign-in prerequisites. To review
 missing packages use ./setup.sh --install --accounts. Setup leaves
 your Git configuration and choice of desktop keyring alone.
 
-For browser sign-in, ask the GitLab administrator to register LuXoGit
-under Admin > Applications. Use http://127.0.0.1/ as the redirect URI,
-leave Confidential and Trusted off, and allow read_user, read_repository
-and write_repository. Only the public Application ID is needed.
-
 In Settings > Accounts > + Add account, select Self-hosted GitLab.
-Enter the HTTPS instance URL, username and Application ID. Choose
-Browser and authorize LuXoGit on that computer. LuXoGit refreshes the
-login when needed and uses Git Credential Manager for secure storage.
-Select the verified login under More > Repository account.
+Enter the HTTPS instance URL and username. Open Setup guide beside
+Application ID, or choose Token guide to skip app registration.
+
+If your team already registered LuXoGit, ask for the public Application
+ID. Otherwise open Edit profile > Access > Applications in GitLab and
+add LuXoGit. An administrator can register it for the whole instance
+under Admin > Applications. Use http://127.0.0.1/ as the redirect URI.
+Leave Confidential and Trusted off if shown. Select read_user,
+read_repository and write_repository. Save the application.
+
+Paste only the Application ID into LuXoGit and choose Browser. Approve
+on the same computer. Keep the application secret private. LuXoGit
+renews the login as needed and uses Git Credential Manager for secure
+storage. Select the login under More > Repository account.
 
 Without an Application ID, choose Sign in with token. Enter the token
 only in Git Credential Manager. Use read_user and read_repository for

@@ -86,6 +86,84 @@ fn self_hosted_gitlab_offers_native_browser_and_token_sign_in() {
 }
 
 #[test]
+fn gitlab_guide_preserves_account_fields_and_uses_the_selected_instance() {
+    let mut ui = preferences();
+    let host = "https://git.team.example:8443/work";
+    ui.app.settings.view.accounts = serde_json::from_value(serde_json::json!({
+        "hosts": { (host): ["mila"] }, "checkouts": {}, "projects": {}
+    }))
+    .unwrap();
+    let accounts = ui.app.settings.view.accounts.clone();
+    ui.app.manage_accounts(false);
+    press(&mut ui, "Sign in…");
+    press(&mut ui, "Public GitLab Application ID");
+    ui.frame(vec![Event::Text("demo-client".into())]);
+    press(&mut ui, "Setup guide");
+    ui.wait("Set up self-hosted GitLab");
+    ui.wait("read_user  read_repository  write_repository");
+    assert!(ui.opened_url.is_none());
+    press(&mut ui, "Copy URI");
+    assert_eq!(ui.copied.as_deref(), Some("http://127.0.0.1/"));
+    press(&mut ui, "Open Applications");
+    assert_eq!(
+        ui.opened_url.take(),
+        Some(format!("{host}/-/user_settings/applications"))
+    );
+    press(&mut ui, "Personal access token");
+    for scope in [
+        "read_user",
+        "read_repository",
+        "write_repository",
+        "read_api",
+    ] {
+        ui.wait(scope);
+    }
+    press(&mut ui, "Open Personal access tokens");
+    assert_eq!(
+        ui.opened_url.take(),
+        Some(format!("{host}/-/user_settings/personal_access_tokens"))
+    );
+    press(&mut ui, "Back to sign-in");
+    ui.wait("demo-client");
+    ui.wait("mila");
+    ui.wait(host);
+    press(&mut ui, "Token guide");
+    ui.wait("1. Create a token in GitLab");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.wait("demo-client");
+    assert_eq!(ui.app.settings.view.accounts, accounts);
+}
+
+#[test]
+fn setup_help_works_before_entering_a_gitlab_url_without_opening_a_site() {
+    let mut ui = preferences();
+    ui.app.manage_accounts(false);
+    press(&mut ui, "+ Add account");
+    ui.wait("GitHub");
+    assert!(!ui.labels.iter().any(|(label, _)| label == "Setup guide"));
+    press(&mut ui, "GitHub");
+    press(&mut ui, "Self-hosted GitLab");
+    press(&mut ui, "Setup guide");
+    ui.wait("1. Add LuXoGit in GitLab");
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(label, _)| label == "Open Applications")
+    );
+    press(&mut ui, "Personal access token");
+    ui.wait("1. Create a token in GitLab");
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(label, _)| label == "Open Personal access tokens")
+    );
+    press(&mut ui, "Browser sign-in");
+    press(&mut ui, "Back to sign-in");
+    ui.wait("Sign in with token…");
+    assert!(ui.opened_url.is_none());
+}
+
+#[test]
 fn switching_hosts_and_adding_accounts_resumes_the_clone_on_the_right_login() {
     let mut ui = preferences();
     ui.app.start_clone();

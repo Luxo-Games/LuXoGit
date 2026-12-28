@@ -62,11 +62,17 @@ If only the first works, check whether Git needs a prompt or the remote redirect
 
 ## Connect self-hosted GitLab in a browser
 
-1. **GitLab administrator** — Under **Admin → Applications → New application**, [register LuXoGit](https://docs.gitlab.com/integration/oauth_provider/#create-an-instance-wide-application). Set the redirect URI to `http://127.0.0.1/` including the trailing slash. Leave **Confidential** and **Trusted** off. Select `read_user`, `read_repository` and `write_repository`. Give testers only the public **Application ID**.
-2. **Tester** — In **Settings → Accounts → + Add account → Self-hosted GitLab**, enter the HTTPS instance URL including any port and installation prefix, your username and that Application ID. Choose **Browser…** and approve on the same computer. Use **Reconnect…** for an existing account. Choose the verified login under **More → Repository account** for your checkout.
-3. **If GitLab reports an unknown client**, cancel and check that the Application ID belongs to this exact instance. Check the redirect URI and scopes if authorization is rejected. Token sign-in remains available without an Application ID.
+In **Settings → Accounts → + Add account → Self-hosted GitLab**, enter the HTTPS instance URL including any port and installation prefix, then your username. Open **Setup guide** beside Application ID. The guide links to your server and lets you copy the redirect URI.
 
-LuXoGit uses [authorization code with PKCE](https://docs.gitlab.com/api/oauth2/#authorization-code-with-proof-key-for-code-exchange-pkce) and a temporary loopback port. No client secret or Git configuration change is needed. The public ID is saved with the account. Git Credential Manager stores the token pair in the OS credential store. LuXoGit renews it as needed before operations and verifies the username and numeric ID. These permissions cover identity and Git transfers. To list private projects, use a personal access token with `read_api` as well.
+1. If your team has registered LuXoGit, ask for its public **Application ID** and skip to step 3. Otherwise, [add a user-owned application](https://docs.gitlab.com/integration/oauth_provider/#create-a-user-owned-application) in **Edit profile → Access → Applications → Add new application**. An administrator can instead [register it for everyone](https://docs.gitlab.com/integration/oauth_provider/#create-an-instance-wide-application) in **Admin → Applications → New application**.
+2. Name the application **LuXoGit**. Set the redirect URI to `http://127.0.0.1/` including the trailing slash. Leave **Confidential** and **Trusted** off if shown. Select `read_user`, `read_repository` and `write_repository`. Save the application.
+3. Select **Back to sign-in**, paste only the public **Application ID** and choose **Browser…**. Authorize on the same computer. For an existing account, start with **Reconnect…**. Choose the verified login under **More → Repository account**.
+
+If registration is restricted or you prefer a personal token, open **Token guide** on the sign-in form. In GitLab, open **Edit profile → Access → Personal access tokens**. [Generate a token](https://docs.gitlab.com/user/profile/personal_access_tokens/) with `read_user` and `read_repository` for Fetch. Add `write_repository` to push or `read_api` to list private projects. Choose **Sign in with token…** and paste the token only in Git Credential Manager. You can leave the Application ID empty.
+
+If GitLab reports an unknown client, cancel and check that the Application ID belongs to this exact instance. Check the redirect URI and scopes if authorization is rejected.
+
+LuXoGit uses [authorization code with PKCE](https://docs.gitlab.com/api/oauth2/#authorization-code-with-proof-key-for-code-exchange-pkce) and a temporary loopback port. No client secret or Git configuration change is needed. The public ID is saved with the account. Git Credential Manager stores the token pair in the OS credential store. LuXoGit renews it as needed before operations and verifies the username and numeric ID. These browser permissions cover identity and Git transfers.
 
 ## Open or clone a checkout
 
