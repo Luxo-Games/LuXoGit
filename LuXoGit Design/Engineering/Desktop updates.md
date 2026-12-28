@@ -7,9 +7,9 @@ tags:
 
 Milestone A covers discovery and manual downloads for Windows x64 and Linux x86-64. The user chooses when to download, quit and launch the new copy. Existing builds need one manual upgrade to a configured version. Installation, restart and rollback belong to Milestone B.
 
-## Private distribution
+## Distribution from a private repository
 
-Keep the source repository and its GitHub Releases private. The [tag workflow](../../.github/workflows/portable-prerelease.yml) can also produce a separate, signed distribution for a static HTTPS directory. A server on the testers’ VPN works. The client must be able to read the JSON directly without redirects or authentication. The browser can handle a separate login for the archives. The app never sends checkout paths, GitHub tokens or saved Git credentials.
+Keep the source repository and its GitHub Releases private. The [tag workflow](../../.github/workflows/portable-prerelease.yml) also produces a signed distribution when configured. LuXoGit uses a public R2 bucket. Other distributors can use a static HTTPS directory. The client must be able to read the JSON directly without redirects or authentication. The app never sends checkout paths, GitHub tokens or saved Git credentials.
 
 A configured build fetches only `preview.json` or `stable.json` with system curl. On Linux this is `/usr/bin/curl`. On Windows it is `System32\curl.exe`. The client checks the signature over the exact payload bytes with the embedded Ed25519 public key. It checks the channel, schema, version and expiry before offering the matching archive. It constructs the download URL from the built-in directory, version and platform. Release notes are plain text. The archive digest is available for manual comparison. The app does not read or execute the downloaded file.
 
@@ -23,20 +23,34 @@ A configured build fetches only `preview.json` or `stable.json` with system curl
    openssl genpkey -algorithm ED25519 -out updates.pem
    openssl pkey -in updates.pem -pubout -outform DER | tail -c 32 | openssl base64 -A
    ```
-3. Set the repository variables below before tagging. Configure an `updates` GitHub Actions environment for trusted release tags and review the job before approval. Store the PEM and any upload credential as environment secrets available only to that job. Keep an offline backup. Changing the public key requires a manually distributed build that trusts the new key.
+3. Set the repository variables below before tagging. Configure an `updates` GitHub Actions environment with a deployment policy allowing only tags matching `v[0-9]*.[0-9]*.[0-9]*`. Restrict creation of release tags to trusted maintainers. Store the PEM and upload credentials as environment secrets. Keep a secure backup of the signing key. Changing the public key requires a manually distributed build that trusts the new key.
 4. Push a fresh release tag using the [release instructions](../../README.md#publish-a-windows-and-linux-pre-release). The two builds embed the tag, revision, Preview channel, HTTPS directory and public key. With no feed variables set, the original private release process still works and the app makes no update requests.
 
 | Setting | Where | Value |
 |---|---|---|
 | `LUXOGIT_UPDATE_BASE` | Repository variable | Canonical HTTPS directory for metadata and both archives |
 | `LUXOGIT_UPDATE_KEY` | Repository variable | Standard Base64 of the raw 32-byte public key |
-| `LUXOGIT_UPDATE_NOTES` | Repository variable | Reviewed plain text for this tag, up to 8,192 UTF-8 bytes. Replaces commit subjects in the portable changelog. |
+| `LUXOGIT_UPDATE_NOTES` | Optional repository variable | Public plain text for this tag, up to 8,192 UTF-8 bytes. Clear it after use. The default names the release and platforms without including private commit subjects. |
 | `LUXOGIT_UPDATE_SIGNING_KEY` | Environment secret | Dedicated Ed25519 private PEM, including header and footer |
-| `LUXOGIT_UPLOAD_TOKEN` | Optional environment secret | Bearer token scoped to HTTPS PUT in this distribution directory. Leave unset for manual distribution. |
+| `LUXOGIT_R2_BUCKET` | Repository variable | `luxo-downloads` enables R2 publishing for the LuXoGit distribution URL |
+| `R2_ACCOUNT_ID` | Environment secret | Cloudflare account ID from R2 Overview, 32 hex characters |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Environment secrets | S3 access key pair for the release bucket |
+| `LUXOGIT_UPLOAD_TOKEN` | Optional environment secret | For other distributions only, a bearer token scoped to HTTPS PUT. Ignored when R2 is configured. |
 
-### Publish only the distribution files
+## Publish to Cloudflare R2
 
-The workflow creates a private `signed-preview` artifact. For manual distribution, copy the following three files from it into the configured directory in order. Never mirror the source repository, GitHub-generated source archives, private release notes or workflow logs. For automatic distribution, the optional upload step sends those same three files to the configured endpoint. Use write-once archive names and publish the channel file atomically.
+1. In the account managing `luxo.games`, connect `downloads.luxo.games` to the Standard bucket `luxo-downloads`. Use the default jurisdiction. Everything in this bucket is public through the custom domain. Keep release credentials and source archives out of it.
+2. In [R2 Overview](https://dash.cloudflare.com/?to=/:account/r2/overview), open **Manage API Tokens** and create an account token with **Object Read & Write** scoped to **luxo-downloads**. Store the [S3 access key pair](https://developers.cloudflare.com/r2/api/tokens/) and account ID under **GitHub → Settings → Environments → updates → Environment secrets**. This token has access to the whole bucket. Use a dedicated token so it can be revoked independently.
+3. In **Settings → Secrets and variables → Actions → Variables**, set the public verification key, `LUXOGIT_UPDATE_BASE=https://downloads.luxo.games/luxogit/` and `LUXOGIT_R2_BUCKET=luxo-downloads`. The trailing slash matters. Each version tag containing this workflow publishes to Preview after the private GitHub release succeeds.
+4. The [publisher](../../tools/publish_r2.py) uses the Ubuntu runner's AWS CLI v2 to write only the two versioned archives and `luxogit/preview.json`. It checks each public file over HTTPS without credentials or redirects. Both archive hashes must match before it replaces the feed. Keep the feed uncached and let browsers cache the immutable archives.
+
+If publication fails, check the **distribution** log. Correct any missing environment secrets or public domain settings and choose **Re-run failed jobs** on the same run. Identical archives can be reused. A conflicting archive requires a new release tag. The publisher rejects older versions and a concurrent feed change. If only the last public check failed, the feed may already be live. Verify it before retrying. Keep the last working archives available to clients with cached notices.
+
+Run `python3 -B -m unittest discover -s tools -p test_publish_r2.py` with Python 3.11+ and OpenSSL 3 for the offline publishing tests. They use a disposable signing key and simulated storage and HTTP responses.
+
+### Manual distribution and other HTTPS hosts
+
+The workflow creates a private `signed-preview` artifact. With `LUXOGIT_R2_BUCKET` and `LUXOGIT_UPLOAD_TOKEN` unset, copy the following files from it into the configured directory in order. Never mirror the source repository, GitHub-generated source archives, private release notes or workflow logs. Set only the upload token to enable automatic HTTPS PUT for a compatible host. Use write-once archive names and publish the channel file atomically.
 
 1. `LuXoGit-v<VERSION>-win64.zip`
 2. `LuXoGit-v<VERSION>-linux-x86_64.tar.gz`

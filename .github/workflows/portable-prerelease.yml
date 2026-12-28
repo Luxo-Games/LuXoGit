@@ -15,7 +15,8 @@ env:
   LUXOGIT_REVISION: ${{ github.sha }}
   LUXOGIT_UPDATE_BASE: ${{ vars.LUXOGIT_UPDATE_BASE }}
   LUXOGIT_UPDATE_KEY: ${{ vars.LUXOGIT_UPDATE_KEY }}
-  LUXOGIT_UPDATE_NOTES: ${{ vars.LUXOGIT_UPDATE_NOTES }}
+  # Never put private commit subjects or GitHub-generated notes in a public package.
+  LUXOGIT_UPDATE_NOTES: ${{ vars.LUXOGIT_UPDATE_NOTES || format('LuXoGit {0} preview for Windows and Linux.', github.ref_name) }}
 
 jobs:
   windows:
@@ -83,6 +84,7 @@ jobs:
 
       - name: Test the workspace and build Linux x86-64
         run: |
+          python3 -B -m unittest discover -s tools -p test_publish_r2.py
           cargo test --workspace --locked -- --test-threads=1
           cargo test --locked -p luxogit publisher_and_client_agree_on_signed_bytes -- --ignored
           cargo build --release --locked -p luxogit
@@ -130,6 +132,7 @@ jobs:
     needs: publish
     if: vars.LUXOGIT_UPDATE_BASE != ''
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     environment: updates
     concurrency: luxogit-preview-feed
     steps:
@@ -150,14 +153,27 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: signed-preview
+          overwrite: true
           path: |
-            target/distribution/*.zip
-            target/distribution/*.tar.gz
+            target/distribution/LuXoGit-${{ github.ref_name }}-win64.zip
+            target/distribution/LuXoGit-${{ github.ref_name }}-linux-x86_64.tar.gz
             target/distribution/preview.json
           if-no-files-found: error
           compression-level: 0
 
+      - name: Publish both archives and the signed Preview feed to Cloudflare R2
+        if: vars.LUXOGIT_R2_BUCKET != ''
+        env:
+          R2_BUCKET: ${{ vars.LUXOGIT_R2_BUCKET }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: python3 -I tools/publish_r2.py target/distribution "$GITHUB_REF_NAME"
+
       - name: Upload packages first and metadata last if HTTPS PUT is enabled
+        if: vars.LUXOGIT_R2_BUCKET == ''
         working-directory: target/distribution
         env:
           UPLOAD_TOKEN: ${{ secrets.LUXOGIT_UPLOAD_TOKEN }}

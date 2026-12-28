@@ -281,7 +281,9 @@ git tag -a v0.1.0-alpha.1 -m "LuXoGit v0.1.0-alpha.1"
 git push origin refs/tags/v0.1.0-alpha.1
 ```
 
-GitHub Actions runs the workspace tests and checks both extracted packages. The Linux job also launches the desktop under Xvfb and completes the sample merge using Git. After both jobs succeed, a separate job publishes the Windows ZIP, Linux tarball, both SHA-256 checksums and release notes together. Use a fresh tag for each build. Branch pushes and tag deletions do not publish anything.
+GitHub Actions runs the workspace tests and checks both extracted packages. The Linux job also launches the desktop under Xvfb and completes the sample merge using Git. After both jobs succeed, a separate job publishes the Windows ZIP, Linux tarball, both SHA-256 checksums and release notes together in the private repository. Use a fresh tag for each build. Branch pushes and tag deletions do not publish anything.
+
+**A release tag also publishes public downloads when R2 is configured.** The `updates` job publishes the two archives under `https://downloads.luxo.games/luxogit/`, verifies the public downloads and publishes the signed `preview.json` last. The Stable channel stays unchanged. See [R2 release setup and recovery](LuXoGit%20Design/Engineering/Desktop%20updates.md#publish-to-cloudflare-r2) before tagging.
 
 To package locally, run `cargo build --release --locked` and then `pwsh -File tools/package-portable.ps1 -Tag v0.1.0-local.1` from the workspace root with PowerShell 7.4 or newer. Look in `target/portable` for the host platform's archive and checksum. This command creates no Git tag.
 
