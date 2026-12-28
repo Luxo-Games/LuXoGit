@@ -109,16 +109,17 @@ fn preview_preference_round_trips_and_defaults_off_for_existing_profiles() {
     ui.click("Git");
     ui.click("Fetch immediately");
     ui.click("Pull immediately");
+    ui.click("Push immediately");
     ui.click("Merges");
     ui.click("Always preview merges");
     ui.click("Done");
     let json = serde_json::to_string(&ui.app.settings.view).unwrap();
     let saved: crate::profile::Profile = serde_json::from_str(&json).unwrap();
     assert!(saved.always_preview_merges);
-    assert!(saved.fetch_immediately && saved.pull_immediately);
+    assert!(saved.fetch_immediately && saved.pull_immediately && saved.push_immediately);
     let old: crate::profile::Profile = serde_json::from_str("{}").unwrap();
     assert!(!old.always_preview_merges);
-    assert!(!old.fetch_immediately && !old.pull_immediately);
+    assert!(!old.fetch_immediately && !old.pull_immediately && !old.push_immediately);
 }
 
 fn shared_tip_item(name: &str) -> (BranchUi, Pos2) {

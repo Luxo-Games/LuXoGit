@@ -367,6 +367,13 @@ impl SyncView {
         }
     }
 
+    fn direct_push(route: &Destination, fits: bool, enabled: bool) -> bool {
+        enabled
+            && fits
+            && (route.remote().host().is_none() || route.connected())
+            && route.known_branch()
+    }
+
     fn direct_transfer(&self, remote: &Remote, enabled: bool) -> bool {
         remote.host().is_none()
             || (enabled && self.selected == remote.name && self.account.is_some())
@@ -508,10 +515,9 @@ impl SyncView {
             if response.clicked() {
                 if self.missing_account() {
                     self.picker = true;
-                } else if fits
-                    && let Some(route) = route
-                    && (route.remote().host().is_none() || route.connected())
-                    && route.known_branch()
+                } else if let Some(route) = route
+                    && Self::direct_push(&route, fits, settings.push_immediately)
+                    && !ui.input(|i| i.modifiers.shift)
                 {
                     self.queued = Some(Command::push(route));
                 } else {
@@ -1121,11 +1127,10 @@ mod tests {
             let _ = ctx.run(RawInput::default(), |ctx| {
                 CentralPanel::default().show(ctx, |ui| {
                     let tools = sync.measure_toolbar(ui);
-                    answer = tools.fits
-                        && tools
-                            .route
-                            .as_ref()
-                            .is_some_and(|route| route.known_branch() && route.connected());
+                    answer = tools.route.as_ref().is_some_and(|route| {
+                        assert!(!SyncView::direct_push(route, tools.fits, false));
+                        SyncView::direct_push(route, tools.fits, true)
+                    });
                 });
             });
             answer

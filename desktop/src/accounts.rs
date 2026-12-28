@@ -975,6 +975,12 @@ impl App {
                             ui,
                             "Fetch the tracked branch and fast-forward when safe. Diverged branches and blocked updates still open for review. Always preview merges takes precedence.",
                         );
+                        ui.add_space(6.);
+                        ui.checkbox(&mut self.settings.view.push_immediately, "Push immediately");
+                        sheet::note(
+                            ui,
+                            "Skip review for a fully visible tracked branch on a local remote or with a verified HTTPS account. Hold Shift when clicking Push to review once.",
+                        );
                         sheet::footer(ui, "Done", true, false) == Reply::Accept
                     }
                     Section::Merges => {
