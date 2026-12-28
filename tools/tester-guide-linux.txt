@@ -57,11 +57,20 @@ Run ./setup.sh --accounts to check sign-in prerequisites. To review
 missing packages use ./setup.sh --install --accounts. Setup leaves
 your Git configuration and choice of desktop keyring alone.
 
-For self-hosted GitLab, go to Settings > Accounts > + Add account.
-Choose Self-hosted GitLab, enter the instance URL and username, then
-choose Sign in with token. Use a personal access token with read_user
-and read_repository for Fetch. Enter it only in Git Credential Manager.
-Select the account under More > Repository account. This sign-in needs
+For browser sign-in, ask the GitLab administrator to register LuXoGit
+under Admin > Applications. Use http://127.0.0.1/ as the redirect URI,
+leave Confidential and Trusted off, and allow read_user, read_repository
+and write_repository. Only the public Application ID is needed.
+
+In Settings > Accounts > + Add account, select Self-hosted GitLab.
+Enter the HTTPS instance URL, username and Application ID. Choose
+Browser and authorize LuXoGit on that computer. LuXoGit refreshes the
+login when needed and uses Git Credential Manager for secure storage.
+Select the verified login under More > Repository account.
+
+Without an Application ID, choose Sign in with token. Enter the token
+only in Git Credential Manager. Use read_user and read_repository for
+Fetch. Push needs write_repository. Both sign-in options need
 curl, libsecret and an unlocked Secret Service keyring in the desktop
 session. If the prompt fails on Wayland, check that XWayland is available.
 

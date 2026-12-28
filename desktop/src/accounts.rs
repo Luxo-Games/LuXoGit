@@ -1,6 +1,6 @@
-//! The profile stores public names, account IDs and project paths only.
+//! Only public account metadata, application IDs and project paths go in the profile.
 //! A default for new clones never selects a push account.
-use luxogit_core::hosting::{Connection, SignInMethod};
+use luxogit_core::hosting::Connection;
 mod browser;
 pub(super) mod sheet;
 use crate::{App, theme::*};
@@ -20,6 +20,8 @@ pub struct Accounts {
     hosts: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     connected: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    gitlab_apps: BTreeMap<String, String>,
     checkouts: BTreeMap<PathBuf, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     approved: BTreeMap<PathBuf, BTreeMap<String, String>>,
@@ -92,7 +94,23 @@ impl Accounts {
             .iter()
             .any(|u| u == user)
             .then_some(())?;
-        Connection::from_profile(host, user, *id).ok()
+        let account = Connection::from_profile(host, user, *id).ok()?;
+        match self.gitlab_apps.get(&format!("{host}@{user}")) {
+            Some(client) => account.with_gitlab_application(client).ok(),
+            None => Some(account),
+        }
+    }
+
+    fn link(&mut self, host: &str, account: &Connection) {
+        let user = account.login();
+        self.add(host, user);
+        let key = format!("{host}@{user}");
+        self.connected.insert(key.clone(), account.id());
+        if let Some(client) = account.application_id() {
+            self.gitlab_apps.insert(key, client.to_owned());
+        } else {
+            self.gitlab_apps.remove(&key);
+        }
     }
     pub fn connection(&self, url: &str, user: Option<&str>) -> Option<Connection> {
         url.strip_prefix("https://")?;
@@ -138,6 +156,7 @@ impl Accounts {
         }
         self.projects.remove(&format!("{host}@{user}"));
         self.connected.remove(&format!("{host}@{user}"));
+        self.gitlab_apps.remove(&format!("{host}@{user}"));
     }
     pub fn selection(&self, root: &Path, remote: &str) -> (Option<String>, bool) {
         let Some(host) = self.host_for(remote) else {
@@ -285,6 +304,10 @@ struct Add {
     provider: usize,
     custom: String,
     user: String,
+    application_host: Option<String>,
+    application_id: String,
+    // Closing or switching sheets drops the sole owner and cancels the listener.
+    lifetime: std::sync::Arc<()>,
     repository: bool,
     error: String,
     signing_in: Option<crate::Job<luxogit_core::hosting::SignIn>>,
@@ -335,10 +358,7 @@ impl Add {
                 match result {
                     Ok(account) => {
                         let user = account.login().to_owned();
-                        store.add(&host, &user);
-                        store
-                            .connected
-                            .insert(format!("{host}@{user}"), account.id());
+                        store.link(&host, &account);
                         return AddReply::Added(host, user);
                     }
                     Err(e) => self.error = e.to_string(),
@@ -401,62 +421,87 @@ impl Add {
         let self_hosted = host
             .as_deref()
             .map_or(self.provider == 2, |h| provider(h) == 2);
-        let browser = self_hosted
-            && host
-                .as_deref()
-                .is_some_and(|h| !h["https://".len()..].contains('/'));
-        let mut method = None;
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    can_sign,
-                    Button::new(
-                        RichText::new(match (self_hosted, previous.is_some()) {
-                            (true, false) => "Sign in with token…",
-                            (true, true) => "Reconnect with token…",
-                            (false, true) => "Reconnect…",
-                            (false, false) => "Sign in…",
-                        })
-                        .color(TEAL),
-                    ),
-                )
-                .clicked()
-            {
-                method = Some(SignInMethod::Default);
-            }
-            if browser
-                && ui
-                    .add_enabled(can_sign, Button::new("Browser…"))
-                    .on_hover_text(
-                        "Requires Git Credential Manager OAuth setup on this GitLab instance.",
-                    )
-                    .clicked()
-            {
-                method = Some(SignInMethod::GitLabBrowser);
-            }
-            ui.label(
-                RichText::new("via Git Credential Manager")
-                    .color(MUTED)
-                    .size(12.),
-            );
-        });
-        if let (Some(method), Some(host)) = (method, host.clone()) {
-            let login = name.to_owned();
+        if self.application_host != host {
+            self.application_id = host
+                .as_ref()
+                .and_then(|h| {
+                    store.gitlab_apps.get(&format!("{h}@{name}")).or_else(|| {
+                        store
+                            .hosts
+                            .get(h)?
+                            .iter()
+                            .find_map(|user| store.gitlab_apps.get(&format!("{h}@{user}")))
+                    })
+                })
+                .cloned()
+                .unwrap_or_default();
+            self.application_host.clone_from(&host);
             self.error.clear();
+        }
+        if self_hosted {
+            ui.colored_label(MUTED, "Application ID for browser sign-in");
+            if sheet::input(ui, &mut self.application_id, "Public GitLab Application ID").changed()
+            {
+                self.error.clear();
+            }
+            sheet::note(
+                ui,
+                "Register http://127.0.0.1/ as the redirect URI. Leave Confidential off. Keep the application secret private.",
+            );
+        }
+        let mut sign_in = false;
+        let mut browser = false;
+        ui.horizontal_wrapped(|ui| {
+            let label = match (self_hosted, previous.is_some()) {
+                (true, false) => "Sign in with token…",
+                (true, true) => "Reconnect with token…",
+                (false, true) => "Reconnect…",
+                (false, false) => "Sign in…",
+            };
+            sign_in = ui.add_enabled(can_sign, Button::new(RichText::new(label).color(TEAL))).clicked();
+            if self_hosted {
+                browser = ui.add_enabled(can_sign && !self.application_id.trim().is_empty(),
+                    Button::new("Browser…"))
+                    .on_disabled_hover_text("Enter the GitLab URL, username and public Application ID.")
+                    .on_hover_text("Authorize LuXoGit with GitLab using PKCE. The app refreshes the login automatically.")
+                    .clicked();
+            } else {
+                ui.label(RichText::new("via Git Credential Manager").color(MUTED).size(12.0));
+            }
+        });
+        if (sign_in || browser)
+            && let Some(host) = host.clone()
+        {
+            self.error.clear();
+            let login = name.to_owned();
+            let client = self.application_id.trim().to_owned();
+            let lifetime = std::sync::Arc::downgrade(&self.lifetime);
             self.signing_in = Some(crate::Job::spawn(ui.ctx(), move || {
-                Connection::sign_in_with(&host, &login, previous, method)
+                if browser {
+                    Connection::sign_in_gitlab(&host, &login, previous, &client, || {
+                        lifetime.upgrade().is_none()
+                    })
+                } else {
+                    Connection::sign_in(&host, &login, previous)
+                }
             }));
+            return AddReply::Wait;
         }
         if self_hosted {
             sheet::note(
                 ui,
-                "Enter a personal access token in Git Credential Manager. Use read_user for sign-in and read_repository for Fetch. Push needs write_repository.",
+                "Browser requests read_user, read_repository and write_repository. For token sign-in, leave the ID blank and enter a personal token in Git Credential Manager.",
+            );
+            sheet::note(
+                ui,
+                "Add account saves only an expected username and uses Git’s existing credentials.",
+            );
+        } else {
+            sheet::note(
+                ui,
+                "Sign in to verify HTTPS transfers and browse projects. Add account saves only an expected username. Enter credentials only in the provider or Credential Manager window.",
             );
         }
-        sheet::note(
-            ui,
-            "Sign in to verify HTTPS transfers and browse projects. Add account saves only an expected username. Enter credentials only in the provider or Credential Manager window.",
-        );
         if !self.error.is_empty() {
             ui.colored_label(AMBER, &self.error);
         }
@@ -647,7 +692,7 @@ impl Picker {
         ui.add_space(7.0);
         sheet::note(
             ui,
-            "Each host has its own default for new clones. A check marks accounts connected through Git Credential Manager.",
+            "Each host has its own default for new clones. A check marks verified accounts.",
         );
         sheet::footer(
             ui,
@@ -986,6 +1031,51 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gitlab_registration_is_remembered_per_account_without_storing_tokens() {
+        let host = "https://git.example/work";
+        let url = "https://git.example/work/a/b.git";
+        let login = Connection::from_profile(host, "sam", 12).unwrap();
+        let mut store = Accounts::default();
+        store.link(
+            host,
+            &login.clone().with_gitlab_application("public-id").unwrap(),
+        );
+        let json = serde_json::to_string(&store).unwrap();
+        assert!(json.contains("public-id"));
+        for secret in ["access_token", "refresh_token", "password", "client_secret"] {
+            assert!(!json.contains(secret));
+        }
+        let mut restored: Accounts = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            restored
+                .connection(url, Some("sam"))
+                .unwrap()
+                .application_id(),
+            Some("public-id")
+        );
+        assert!(
+            restored
+                .connection("https://git.example/other/a/b.git", Some("sam"))
+                .is_none()
+        );
+        restored.link(host, &login);
+        assert!(
+            restored
+                .connection(url, Some("sam"))
+                .unwrap()
+                .application_id()
+                .is_none()
+        );
+        assert!(
+            !serde_json::to_string(&restored)
+                .unwrap()
+                .contains("public-id")
+        );
+        store.unlink(host, "sam");
+        assert!(store.gitlab_apps.is_empty());
+    }
 
     #[test]
     fn stable_provider_ids_are_bound_to_instances_and_clear_on_unlink() {

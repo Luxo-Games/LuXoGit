@@ -46,9 +46,11 @@ If you unlink a selected account, the affected repositories show **Choose accoun
 
 ## Current desktop workflow
 
-Select a provider and username. [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/environment.md) handles the browser or token prompt. **Add account** by itself keeps a username for Git’s existing credentials.
+Select a provider and username. [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/environment.md) handles prompts for GitHub, GitLab.com and personal tokens. **Add account** by itself keeps a username for Git’s existing credentials.
 
-For self-hosted GitLab, choose **Sign in with token…**. Give the personal access token [`read_user` for identity verification and `read_repository` for Fetch](https://docs.gitlab.com/security/tokens/access_token_scopes/). Push needs `write_repository` and browsing private projects needs `read_api`. **Browser…** is a separate choice for installations at the host root with [OAuth configured for Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/gitlab.md). If GitLab rejects the OAuth client, cancel the pending sign-in and use the token option.
+For self-hosted GitLab, enter the instance address, username and public Application ID, then choose **Browser…**. [Register the application on that instance](../../README.md#connect-self-hosted-gitlab-in-a-browser) with the loopback redirect `http://127.0.0.1/` and scopes `read_user`, `read_repository` and `write_repository`. LuXoGit uses PKCE and checks the callback state before exchanging the code. Git Credential Manager stores the access and refresh tokens together in the OS credential store. The app renews them before expiry on use or after an unauthorized identity check.
+
+Without an Application ID, choose **Sign in with token…**. Give the personal access token [`read_user` for identity verification and `read_repository` for Fetch](https://docs.gitlab.com/security/tokens/access_token_scopes/). Push needs `write_repository` and browsing private projects needs `read_api`.
 
 A check marks connected accounts. Connecting verifies the username with the host and binds the returned numeric ID to this instance. LuXoGit checks the stored credential against the same identity before each connected HTTPS transfer. If a connected remote changes its HTTPS address, select an account for the new address. A cancelled browser exchange cannot replace the saved login. **Load projects** requests up to 2,000 projects on demand. **Reconnect…** is available if access expires. Unlinking clears local selections and cached projects. It leaves the OS credential and provider authorization in place.
 

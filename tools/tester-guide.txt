@@ -25,8 +25,19 @@ username. Git must be able to supply a login without prompting.
 For optional verified account sign-in, run .\setup.cmd --accounts.
 It checks Git Credential Manager and curl.exe. If needed, rerun the
 Git for Windows installer with Git Credential Manager selected.
-For self-hosted GitLab choose Sign in with token in Settings > Accounts
-unless your organization has configured browser sign-in for that server.
+
+For browser sign-in, ask the GitLab administrator to register LuXoGit
+under Admin > Applications. Use http://127.0.0.1/ as the redirect URI,
+leave Confidential and Trusted off, and allow read_user, read_repository
+and write_repository. Only the public Application ID is needed.
+
+In Settings > Accounts > + Add account, select Self-hosted GitLab.
+Enter the HTTPS instance URL, username and Application ID. Choose
+Browser and authorize LuXoGit on that computer. LuXoGit refreshes the
+login when needed and uses Git Credential Manager for secure storage.
+Select the verified login under More > Repository account.
+
+Without an Application ID, use Sign in with token for self-hosted GitLab.
 Keep tokens out of remote URLs and reports.
 
 When reporting a problem, include the build from CHANGELOG.txt, your

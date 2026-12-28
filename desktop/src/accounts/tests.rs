@@ -63,10 +63,10 @@ fn linked_accounts_fit_and_unlink_requires_confirmation() {
 }
 
 #[test]
-fn self_hosted_gitlab_offers_token_sign_in_and_limits_browser_to_root_instances() {
-    for (host, browser) in [
-        ("https://git.team.example", true),
-        ("https://git.team.example/work", false),
+fn self_hosted_gitlab_offers_native_browser_and_token_sign_in() {
+    for host in [
+        "https://git.team.example",
+        "https://git.team.example:8443/work",
     ] {
         let mut ui = preferences();
         ui.app.settings.view.accounts = serde_json::from_value(serde_json::json!({
@@ -76,7 +76,11 @@ fn self_hosted_gitlab_offers_token_sign_in_and_limits_browser_to_root_instances(
         ui.app.manage_accounts(false);
         press(&mut ui, "Sign in…");
         ui.wait("Sign in with token…");
-        assert_eq!(ui.labels.iter().any(|(t, _)| t == "Browser…"), browser);
+        ui.wait("Application ID for browser sign-in");
+        ui.wait("Browser…");
+        press(&mut ui, "Public GitLab Application ID");
+        ui.frame(vec![Event::Text("demo-client".into())]);
+        ui.wait("demo-client");
         press(&mut ui, "Cancel");
     }
 }
