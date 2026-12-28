@@ -45,7 +45,7 @@ enum Purpose {
 
 enum Dialog {
     Route(Purpose),
-    Integrate(String),
+    Integrate(String, bool),
     Failed(String, Box<Destination>),
 }
 
@@ -367,7 +367,25 @@ impl SyncView {
         }
     }
 
-    pub fn toolbar(&mut self, ui: &mut Ui, repo: &Repository, tools: Toolbar) {
+    fn direct_push(route: &Destination, fits: bool, enabled: bool) -> bool {
+        enabled
+            && fits
+            && (route.remote().host().is_none() || route.connected())
+            && route.known_branch()
+    }
+
+    fn direct_transfer(&self, remote: &Remote, enabled: bool) -> bool {
+        remote.host().is_none()
+            || (enabled && self.selected == remote.name && self.account.is_some())
+    }
+
+    pub fn toolbar(
+        &mut self,
+        ui: &mut Ui,
+        repo: &Repository,
+        tools: Toolbar,
+        settings: &crate::profile::Profile,
+    ) {
         use crate::icons;
         ui.scope(|ui| {
             ui.spacing_mut().button_padding.x = 6.0;
@@ -384,13 +402,13 @@ impl SyncView {
             {
                 if let Some(routes) = &self.routes
                     && routes.remotes.len() == 1
-                    && routes.remotes[0].host().is_none()
+                    && self.direct_transfer(&routes.remotes[0], settings.fetch_immediately)
                 {
                     self.queued = Some(Command::fetch(
                         routes,
                         &routes.remotes[0].name,
-                        None,
-                        None,
+                        self.account.clone(),
+                        self.connection.clone(),
                         Next::Receipt,
                     ));
                 } else {
@@ -416,18 +434,19 @@ impl SyncView {
             .on_disabled_hover_text(disabled.as_ref().unwrap_or(&pull))
             .clicked()
             {
-                // A local upstream has no login to confirm. Fetch only the
-                // tracked branch and still require an explicit integration.
+                let immediate = settings.pull_immediately && !ui.input(|i| i.modifiers.shift);
                 if let Some(routes) = &self.routes
                     && let Some((remote, branch)) = &routes.upstream
-                    && routes.remote(remote).is_some_and(|r| r.host().is_none())
+                    && routes
+                        .remote(remote)
+                        .is_some_and(|r| self.direct_transfer(r, immediate))
                 {
                     self.queued = Some(Command::fetch(
                         routes,
                         remote,
-                        None,
-                        None,
-                        Next::Pull(format!("refs/remotes/{remote}/{branch}")),
+                        self.account.clone(),
+                        self.connection.clone(),
+                        Next::Pull(format!("refs/remotes/{remote}/{branch}"), immediate),
                     ));
                 } else {
                     self.review(Purpose::Pull);
@@ -496,10 +515,9 @@ impl SyncView {
             if response.clicked() {
                 if self.missing_account() {
                     self.picker = true;
-                } else if fits
-                    && let Some(route) = route
-                    && (route.remote().host().is_none() || route.connected())
-                    && route.known_branch()
+                } else if let Some(route) = route
+                    && Self::direct_push(&route, fits, settings.push_immediately)
+                    && !ui.input(|i| i.modifiers.shift)
                 {
                     self.queued = Some(Command::push(route));
                 } else {
@@ -532,7 +550,7 @@ impl SyncView {
 
 enum Next {
     Receipt,
-    Pull(String),
+    Pull(String, bool),
     Compare(String),
 }
 
@@ -560,6 +578,12 @@ impl Command {
         connection: Option<Connection>,
         next: Next,
     ) -> Self {
+        // The toolbar account may belong to a separate push remote. Local
+        // upstreams never use a hosted identity, even when one is selected.
+        let (account, connection) = match routes.remote(remote).and_then(Remote::host) {
+            Some(_) => (account, connection),
+            None => (None, None),
+        };
         Self(Box::new(Task::Fetch(
             routes.clone(),
             remote.to_owned(),
@@ -583,7 +607,7 @@ impl Command {
             Task::Fetch(routes, name, account, connection, next) => {
                 let tracking = match next {
                     Next::Receipt => None,
-                    Next::Pull(reference) | Next::Compare(reference) => Some(reference.as_str()),
+                    Next::Pull(reference, _) | Next::Compare(reference) => Some(reference.as_str()),
                 };
                 routes.fetch_with(
                     repo,
@@ -609,13 +633,13 @@ impl Command {
                     session.branches.receipt =
                         Some(format!("Fetched {name} · Local files unchanged"))
                 }
-                Next::Pull(reference) => {
+                Next::Pull(reference, immediate) => {
                     // A checkout switched outside the app while the transfer
                     // completed must never inherit the previous Pull action.
                     if !routes.same_checkout(&session.repo) {
                         session.warning = Some("The checkout changed during fetch. Pull again to check the current branch.".into());
                     } else {
-                        session.sync.dialog = Some(Dialog::Integrate(reference));
+                        session.sync.dialog = Some(Dialog::Integrate(reference, immediate));
                     }
                 }
                 Next::Compare(reference) => session.sync.compare = Some(reference),
@@ -787,7 +811,10 @@ impl SyncView {
         } else {
             let next = if purpose == Purpose::Pull {
                 route_line(ui, &format!("{}/{} → {local}", self.selected, self.branch));
-                Next::Pull(format!("refs/remotes/{}/{}", self.selected, self.branch))
+                Next::Pull(
+                    format!("refs/remotes/{}/{}", self.selected, self.branch),
+                    false,
+                )
             } else {
                 Next::Receipt
             };
@@ -858,6 +885,16 @@ fn route_line(ui: &mut Ui, line: &str) {
         });
 }
 
+fn same_upstream(session: &Session, upstream: Option<&str>, tracking: &str) -> bool {
+    upstream == Some(tracking)
+        && session
+            .sync
+            .routes
+            .as_ref()
+            .and_then(|r| r.upstream.as_ref())
+            .is_some_and(|(remote, branch)| format!("refs/remotes/{remote}/{branch}") == tracking)
+}
+
 fn integration(
     ui: &mut Ui,
     session: &Session,
@@ -882,14 +919,7 @@ fn integration(
         });
         return None;
     }
-    if local.upstream.as_deref() != Some(tracking)
-        || session
-            .sync
-            .routes
-            .as_ref()
-            .and_then(|r| r.upstream.as_ref())
-            .is_none_or(|(remote, branch)| format!("refs/remotes/{remote}/{branch}") != tracking)
-    {
+    if !same_upstream(session, local.upstream.as_deref(), tracking) {
         ui.colored_label(
             AMBER,
             "The upstream changed. Pull again to review the current branch.",
@@ -963,6 +993,29 @@ pub fn dialogs(ctx: &Context, session: &mut Session, always_preview: bool) -> Op
     let Some(dialog) = session.sync.dialog.take() else {
         return session.sync.queued.take();
     };
+    if let Dialog::Integrate(tracking, true) = &dialog {
+        // Wait for refreshed refs and counts before deciding whether review is needed.
+        if session.sync.job.is_some() {
+            session.sync.dialog = Some(dialog);
+            return None;
+        }
+        if let Some(pair) = pair(&session.repo, tracking)
+            && let Revision::Named(local) = &pair.target
+            && same_upstream(session, local.upstream.as_deref(), tracking)
+        {
+            match session.sync.counts {
+                Some((_, 0)) => {
+                    session.branches.receipt = Some("Already up to date.".into());
+                    return None;
+                }
+                Some((0, _)) if !always_preview => {
+                    session.branches.request = Some(crate::operation::Request::MergeIfClean(pair));
+                    return None;
+                }
+                _ => {}
+            }
+        }
+    }
     let (key, title) = match &dialog {
         Dialog::Route(purpose) => (
             "sync route",
@@ -973,14 +1026,14 @@ pub fn dialogs(ctx: &Context, session: &mut Session, always_preview: bool) -> Op
                 Purpose::Commit => "Commit & Push",
             },
         ),
-        Dialog::Integrate(_) => ("incoming commits", "Pull · Review incoming commits"),
+        Dialog::Integrate(..) => ("incoming commits", "Pull · Review incoming commits"),
         Dialog::Failed(..) => ("publication error", "Check publication"),
     };
     let mut review = None;
     let mut done = false;
     let closed = sheet::show(ctx, key, "Remote repository", title, |ui| match &dialog {
         Dialog::Route(purpose) => done = session.sync.route_dialog(ui, *purpose),
-        Dialog::Integrate(tracking) => {
+        Dialog::Integrate(tracking, _) => {
             if let Some(mode) = integration(ui, session, tracking, always_preview) {
                 review = Some((tracking.clone(), mode));
             }
@@ -1080,17 +1133,19 @@ mod tests {
             let _ = ctx.run(RawInput::default(), |ctx| {
                 CentralPanel::default().show(ctx, |ui| {
                     let tools = sync.measure_toolbar(ui);
-                    answer = tools.fits
-                        && tools
-                            .route
-                            .as_ref()
-                            .is_some_and(|route| route.known_branch() && route.connected());
+                    answer = tools.route.as_ref().is_some_and(|route| {
+                        assert!(!SyncView::direct_push(route, tools.fits, false));
+                        SyncView::direct_push(route, tools.fits, true)
+                    });
                 });
             });
             answer
         };
         tab.sync.set_account(Some("alex".into()), true, None);
         assert!(!fit(&tab.sync));
+        let origin = tab.sync.remote().unwrap();
+        assert!(!tab.sync.direct_transfer(origin, false));
+        assert!(tab.sync.direct_transfer(origin, true));
         tab.sync
             .set_account(Some("alex".into()), true, Some(login("alex")));
         assert!(fit(&tab.sync));

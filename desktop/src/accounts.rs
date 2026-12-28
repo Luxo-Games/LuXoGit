@@ -492,6 +492,7 @@ enum Section {
     Accounts,
     Repository,
     Cloning,
+    Git,
     Merges,
     Layout,
 }
@@ -904,16 +905,29 @@ impl App {
                         Section::Accounts,
                         Section::Repository,
                         Section::Cloning,
+                        Section::Git,
                         Section::Merges,
                         Section::Layout,
                     ][..]
                 } else {
-                    &[Section::Accounts, Section::Cloning, Section::Merges][..]
+                    &[
+                        Section::Accounts,
+                        Section::Cloning,
+                        Section::Git,
+                        Section::Merges,
+                    ][..]
                 };
                 let titles = if repository.is_some() {
-                    &["Accounts", "Repository", "Cloning", "Merges", "Layout ↗"][..]
+                    &[
+                        "Accounts",
+                        "Repository",
+                        "Cloning",
+                        "Git",
+                        "Merges",
+                        "Layout ↗",
+                    ][..]
                 } else {
-                    &["Accounts", "Cloning", "Merges"][..]
+                    &["Accounts", "Cloning", "Git", "Merges"][..]
                 };
                 let selected = pages
                     .iter()
@@ -945,6 +959,30 @@ impl App {
                         repository.is_none_or(|session| picker.repository(ui, store, session))
                     }
                     Section::Cloning => picker.cloning(ui, default),
+                    Section::Git => {
+                        sheet::heading(ui, "Confirmations");
+                        ui.checkbox(
+                            &mut self.settings.view.fetch_immediately,
+                            "Fetch immediately",
+                        );
+                        sheet::note(
+                            ui,
+                            "Skip review when there is one remote and the account is known.",
+                        );
+                        ui.add_space(6.);
+                        ui.checkbox(&mut self.settings.view.pull_immediately, "Pull immediately");
+                        sheet::note(
+                            ui,
+                            "Fetch the tracked branch and fast-forward when safe. Diverged branches and blocked updates still open for review. Always preview merges takes precedence.",
+                        );
+                        ui.add_space(6.);
+                        ui.checkbox(&mut self.settings.view.push_immediately, "Push immediately");
+                        sheet::note(
+                            ui,
+                            "Skip review for a fully visible tracked branch on a local remote or with a verified HTTPS account. Hold Shift when clicking Push to review once.",
+                        );
+                        sheet::footer(ui, "Done", true, false) == Reply::Accept
+                    }
                     Section::Merges => {
                         sheet::heading(ui, "Merge behavior");
                         ui.checkbox(

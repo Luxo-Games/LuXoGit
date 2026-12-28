@@ -392,7 +392,9 @@ impl App {
                 Layout::left_to_right(Align::Center),
             );
             ui.spacing_mut().item_spacing.x = tools.gap;
-            session.sync.toolbar(ui, &session.repo, tools);
+            session
+                .sync
+                .toolbar(ui, &session.repo, tools, &self.settings.view);
             let (divider, _) = ui.allocate_exact_size(vec2(13., 21.), Sense::hover());
             ui.painter().vline(
                 divider.center().x,

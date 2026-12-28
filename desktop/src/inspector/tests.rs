@@ -568,6 +568,47 @@ fn saved_location_reopens_the_merge_parent_file_and_patch_offset() {
 }
 
 #[test]
+fn collapsed_tree_keeps_the_first_patch_and_temporarily_opens_filtered_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::tests::fixture(dir.path());
+    let ctx = Context::default();
+    crate::theme::setup(&ctx);
+    let mut tab = Session::open(dir.path().into()).unwrap();
+    tab.workspace.prefs.collapse_folders = true;
+    tab.select(&ctx, 255, true);
+    tab.workspace.view = View::Files;
+    wait_for_read(&ctx, &mut tab);
+    let view = &tab.inspector.as_ref().unwrap().view;
+    let selected = view.patch.as_ref().unwrap().file_id;
+    let output = frame(&ctx, &mut tab, vec![]);
+    assert!(shows(&output, "config"));
+    assert!(!shows(&output, "toolbar.toml"));
+    assert!(ctx.read_response(selected).is_none());
+
+    tab.inspector.as_mut().unwrap().view.filter = "toolbar".into();
+    assert!(shows(&frame(&ctx, &mut tab, vec![]), "toolbar.toml"));
+    tab.inspector.as_mut().unwrap().view.filter.clear();
+    assert!(!shows(&frame(&ctx, &mut tab, vec![]), "toolbar.toml"));
+    tab.workspace.prefs.tree = false;
+    assert!(shows(&frame(&ctx, &mut tab, vec![]), "config/toolbar.toml"));
+    tab.workspace.prefs.tree = true;
+    assert!(!shows(&frame(&ctx, &mut tab, vec![]), "toolbar.toml"));
+    click_mode(&ctx, &mut tab, "config");
+    assert!(shows(&frame(&ctx, &mut tab, vec![]), "toolbar.toml"));
+    tab.workspace.prefs.collapse_folders = false;
+    assert!(shows(&frame(&ctx, &mut tab, vec![]), "toolbar.toml"));
+    click_mode(&ctx, &mut tab, "config");
+    assert!(!shows(&frame(&ctx, &mut tab, vec![]), "toolbar.toml"));
+    tab.inspector.as_mut().unwrap().view.status = Some('A');
+    assert!(shows(&frame(&ctx, &mut tab, vec![]), "toolbar.toml"));
+    tab.inspector.as_mut().unwrap().view.status = None;
+    assert!(!shows(&frame(&ctx, &mut tab, vec![]), "toolbar.toml"));
+    tab.workspace.prefs.collapse_folders = true;
+    assert!(!shows(&frame(&ctx, &mut tab, vec![]), "toolbar.toml"));
+    assert_eq!(tab.inspector.unwrap().view.patch.unwrap().file_id, selected);
+}
+
+#[test]
 fn expanded_list_counts_sort_restore_and_copy_selected_paths() {
     let dir = tempfile::tempdir().unwrap();
     crate::tests::fixture(dir.path());

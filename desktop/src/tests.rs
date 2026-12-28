@@ -210,7 +210,7 @@ fn reset_pane_sizes_keeps_the_repository_view_and_graph_spacing() {
     let prefs: workspace::Preferences = serde_json::from_str(
         r#"{
         "sidebar_width":282, "beside_width":410, "files_width":410,
-        "tree":false, "sidebar":false, "dock":"below",
+        "tree":false, "collapse_folders":true, "sidebar":false, "dock":"below",
         "file_order":{"column":"status","descending":true}
     }"#,
     )
@@ -223,7 +223,7 @@ fn reset_pane_sizes_keeps_the_repository_view_and_graph_spacing() {
     ui.click_at(at);
     let expected: workspace::Preferences = serde_json::from_str(
         r#"{
-        "tree":false, "sidebar":false, "dock":"below",
+        "tree":false, "collapse_folders":true, "sidebar":false, "dock":"below",
         "file_order":{"column":"status","descending":true}
     }"#,
     )

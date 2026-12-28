@@ -32,6 +32,49 @@ fn assert_idle(ui: &BranchUi) {
 }
 
 #[test]
+fn collapsed_tree_keeps_staging_sides_independent_and_follows_keyboard_focus() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 1000.;
+    let root = ui._dir.path();
+    std::fs::create_dir_all(root.join("src/nested")).unwrap();
+    std::fs::write(root.join("src/first.txt"), "Staged\n").unwrap();
+    output(&ui, &["add", "src/first.txt"]);
+    std::fs::write(root.join("src/nested/second.txt"), "New\n").unwrap();
+    std::fs::write(root.join("src/other.txt"), "Sibling\n").unwrap();
+    std::fs::write(root.join("notes.md"), "Root\n").unwrap();
+    ui.app.tabs[0] = Session::open(root.into()).unwrap();
+    ui.click("4 files · 1 staged");
+    ui.wait("second.txt");
+    ui.wait("first.txt");
+    ui.click_icon("Layout");
+    ui.click("Collapse folders by default");
+    ui.click("Apply");
+    ui.wait("notes.md");
+    assert_eq!(ui.labels.iter().filter(|(s, _)| s == "src").count(), 2);
+    assert!(!ui.labels.iter().any(|(s, _)| s.ends_with(".txt")));
+
+    ui.click("src");
+    ui.click("nested");
+    ui.wait("second.txt");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "first.txt"));
+    ui.click("second.txt");
+    ui.wait("Stage hunk");
+    space(&mut ui, true, false);
+    ui.wait_for_operation();
+    ui.wait("Unstage hunk");
+    ui.wait("second.txt");
+    ui.wait("first.txt");
+    space(&mut ui, false, false);
+    space(&mut ui, true, false);
+    ui.wait_for_operation();
+    ui.wait("Stage hunk");
+    assert_eq!(
+        output(&ui, &["diff", "--cached", "--name-only"]),
+        "src/first.txt"
+    );
+}
+
+#[test]
 fn tree_stages_a_collapsed_parent_and_unstages_a_single_subfolder() {
     let mut ui = BranchUi::new();
     ui.size.y = 1000.;
