@@ -12,8 +12,8 @@ fn output(ui: &BranchUi, args: &[&str]) -> String {
 
 // Publish from another local branch through an ordinary fetch mapping.
 // The differently named upstream makes the direction observable.
-fn pull(diverged: bool, preview: bool) -> (BranchUi, String, String) {
-    let mut ui = BranchUi::new();
+fn local_upstream(diverged: bool) -> (BranchUi, String, String) {
+    let ui = BranchUi::new();
     let before = output(&ui, &["rev-parse", "HEAD"]);
     output(&ui, &["config", "user.name", "Folio Tester"]);
     output(&ui, &["config", "user.email", "test@example.org"]);
@@ -35,6 +35,16 @@ fn pull(diverged: bool, preview: bool) -> (BranchUi, String, String) {
     let incoming = output(&ui, &["rev-parse", "HEAD"]);
     output(&ui, &["switch", "-q", "main"]);
     output(&ui, &["branch", "--set-upstream-to=origin/trunk"]);
+    (ui, before, incoming)
+}
+
+fn pull(diverged: bool, preview: bool) -> (BranchUi, String, String) {
+    pull_with_options(diverged, preview, false)
+}
+
+fn pull_with_options(diverged: bool, preview: bool, immediate: bool) -> (BranchUi, String, String) {
+    let (mut ui, before, incoming) = local_upstream(diverged);
+    ui.app.settings.view.pull_immediately = immediate;
     ui.app.tabs[0] = Session::open(ui._dir.path().into()).unwrap();
     ui.app.settings.view.always_preview_merges = preview;
     let started = Instant::now();
@@ -48,6 +58,9 @@ fn pull(diverged: bool, preview: bool) -> (BranchUi, String, String) {
     }
     ui.click_icon("Pull");
     ui.wait_for_operation();
+    if immediate && !diverged && !preview {
+        return (ui, before, incoming);
+    }
     ui.wait("origin/trunk → main");
     ui.wait(if diverged {
         "1 incoming · 1 outgoing"
@@ -60,6 +73,51 @@ fn pull(diverged: bool, preview: bool) -> (BranchUi, String, String) {
         incoming
     );
     (ui, before, incoming)
+}
+
+#[test]
+fn local_pull_ignores_connected_https_push_remote_and_opens_review_by_default() {
+    let (mut ui, before, incoming) = local_upstream(false);
+    let url = "https://git.example/team/notes.git";
+    output(&ui, &["remote", "add", "publish", url]);
+    output(&ui, &["config", "branch.main.pushRemote", "publish"]);
+    ui.app.tabs[0] = Session::open(ui._dir.path().into()).unwrap();
+    let accounts = &mut ui.app.settings.view.accounts;
+    *accounts = serde_json::from_str(
+        r#"{
+            "hosts": {"https://git.example": ["alex"]},
+            "connected": {"https://git.example@alex": 35},
+            "checkouts": {}, "projects": {}
+        }"#,
+    )
+    .unwrap();
+    accounts.assign(&ui.app.tabs[0].repo.root, url, "alex");
+    assert!(accounts.connection(url, Some("alex")).is_some());
+    ui.wait("@alex");
+    assert_eq!(ui.app.tabs[0].sync.account_endpoint(), Some(url));
+
+    ui.click_icon("Pull");
+    ui.wait_for_operation();
+    ui.wait("Pull · Review incoming commits");
+    ui.wait("origin/trunk → main");
+    ui.wait("1 incoming · 0 outgoing");
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), before);
+    assert_eq!(output(&ui, &["rev-parse", "origin/trunk"]), incoming);
+}
+
+#[test]
+fn immediate_pull_only_applies_clean_fast_forwards_without_preview() {
+    let (mut ui, before, incoming) = pull_with_options(false, false, true);
+    ui.wait(&format!(
+        "Fast-forwarded main   {} → {}",
+        &before[..8],
+        &incoming[..8]
+    ));
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), incoming);
+    let (mut ui, _, _) = pull_with_options(true, false, true);
+    ui.wait("Review rebase");
+    let (mut ui, _, _) = pull_with_options(false, true, true);
+    ui.wait("Review fast-forward");
 }
 
 #[test]
