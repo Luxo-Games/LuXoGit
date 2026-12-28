@@ -117,7 +117,15 @@ try {
     Write-PackageText "$stage/$setup" (Get-Content -LiteralPath "$PSScriptRoot/$setup")
     Write-PackageText "$stage/README.txt" (Get-Content -LiteralPath "$PSScriptRoot/$guide")
     $revision = git rev-parse --short HEAD
-    $changes = git log --no-merges -20 --format='- %s (%h)'
+    if ($env:LUXOGIT_UPDATE_BASE) {
+        if ($env:LUXOGIT_RELEASE_TAG -cne $Tag -or [string]::IsNullOrWhiteSpace($env:LUXOGIT_UPDATE_NOTES)) {
+            throw 'Distribution packages need a matching release tag and approved LUXOGIT_UPDATE_NOTES.'
+        }
+        # Commit subjects can contain private development information.
+        $changes = $env:LUXOGIT_UPDATE_NOTES.Trim() -split '\r?\n'
+    } else {
+        $changes = git log --no-merges -20 --format='- %s (%h)'
+    }
     Write-PackageText "$stage/CHANGELOG.txt" @(
         "LuXoGit $Tag ($revision)", '', 'Recent changes', $changes
     )

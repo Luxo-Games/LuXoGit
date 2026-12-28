@@ -4,6 +4,14 @@ LuXoGit is a desktop client for Git. Follow branches through a commit graph, sta
 
 The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample data. The desktop client runs Git against real files and refs. Use a trusted checkout and try the [Folio merge](LuXoGit%20Design/Reference/The%20Folio%20merge.md) in a disposable repository first.
 
+## Check for desktop updates
+
+Open **Updates…** on the welcome screen or **+ → Settings → Updates** in a workspace. A configured Windows x64 or Linux x86-64 build checks a signed feed once a day while running. **Check for updates** works with daily checks off. Choose **Preview** for test builds or **Stable** for stable releases. Development builds and packages without a configured feed make no update requests.
+
+Select **Update available** to review the release notes and download size. **Later** pauses the reminder for a day. **Skip this version** hides that release until you undo the choice or a newer release arrives. **Download in browser** opens the archive for your platform. Use **Copy SHA-256** to compare the signed digest with the downloaded file. Extract into a fresh folder and quit the old app before launching the new one. LuXoGit never installs an update or restarts on its own.
+
+The checker uses system curl and sends no Git account or checkout details. Preferences and the signed response are stored in `updates.json` beside `session.json`. See [Desktop updates](LuXoGit%20Design/Engineering/Desktop%20updates.md) for distribution setup, signing and testing.
+
 ## Try a Windows pre-release
 
 Use Git 2.45 or newer on PATH. On the repository’s **Releases** page, download the **LuXoGit-v…-win64.zip** asset. Extract the entire ZIP into a new folder, launch `LuXoGit.exe` and open `SampleRepository` with **Ctrl+O**. Follow `README.txt` to try a merge. The sample has no remote. Rust is only needed to build from source.
@@ -278,7 +286,9 @@ git tag -a v0.1.0-alpha.1 -m "LuXoGit v0.1.0-alpha.1"
 git push origin refs/tags/v0.1.0-alpha.1
 ```
 
-GitHub Actions runs the workspace tests and checks both extracted packages. The Linux job also launches the desktop under Xvfb and completes the sample merge using Git. After both jobs succeed, a separate job publishes the Windows ZIP, Linux tarball, both SHA-256 checksums and release notes together. Use a fresh tag for each build. Branch pushes and tag deletions do not publish anything.
+GitHub Actions runs the workspace tests and checks both extracted packages. The Linux job also launches the desktop under Xvfb and completes the sample merge using Git. After both jobs succeed, a separate job publishes the Windows ZIP, Linux tarball, both SHA-256 checksums and release notes together in the private repository. Use a fresh tag for each build. Branch pushes and tag deletions do not publish anything.
+
+**A release tag also publishes public downloads when R2 is configured.** The `updates` job publishes the two archives under `https://downloads.luxo.games/luxogit/`, verifies the public downloads and publishes the signed `preview.json` last. The Stable channel stays unchanged. See [R2 release setup and recovery](LuXoGit%20Design/Engineering/Desktop%20updates.md#publish-to-cloudflare-r2) before tagging.
 
 To package locally, run `cargo build --release --locked` and then `pwsh -File tools/package-portable.ps1 -Tag v0.1.0-local.1` from the workspace root with PowerShell 7.4 or newer. Look in `target/portable` for the host platform's archive and checksum. This command creates no Git tag.
 

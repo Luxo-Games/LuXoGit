@@ -1,7 +1,76 @@
 use resvg::{tiny_skia, usvg};
 use std::{env, fs, path::PathBuf};
 
+fn build_info() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use semver::Version;
+    for key in [
+        "LUXOGIT_RELEASE_TAG",
+        "LUXOGIT_RELEASE_CHANNEL",
+        "LUXOGIT_REVISION",
+        "LUXOGIT_UPDATE_BASE",
+        "LUXOGIT_UPDATE_KEY",
+    ] {
+        println!("cargo:rerun-if-env-changed={key}");
+    }
+    let var = |name| env::var(name).unwrap_or_default();
+    let tag = var("LUXOGIT_RELEASE_TAG");
+    let revision = var("LUXOGIT_REVISION");
+    let base = var("LUXOGIT_UPDATE_BASE");
+    let key = var("LUXOGIT_UPDATE_KEY");
+    if tag.is_empty() {
+        assert!(
+            base.is_empty() && key.is_empty(),
+            "An update feed requires a release tag"
+        );
+    } else {
+        let version = Version::parse(
+            tag.strip_prefix('v')
+                .expect("Expected a v-prefixed release tag"),
+        )
+        .expect("Invalid release version");
+        assert!(version.build.is_empty() && tag.len() <= 80);
+        let channel = match var("LUXOGIT_RELEASE_CHANNEL").as_str() {
+            "preview" => "preview",
+            "" if !version.pre.is_empty() => "preview",
+            "" | "stable" if version.pre.is_empty() => "stable",
+            _ => panic!("Invalid release channel for {tag}"),
+        };
+        println!("cargo:rustc-env=LUXOGIT_DEFAULT_CHANNEL={channel}");
+        assert!(
+            revision.len() == 40 && revision.bytes().all(|c| c.is_ascii_hexdigit()),
+            "Expected the full release commit ID"
+        );
+        println!("cargo:rustc-env=LUXOGIT_VERSION={version}");
+        println!("cargo:rustc-env=LUXOGIT_BUILD={revision}");
+    }
+    if !base.is_empty() || !key.is_empty() {
+        let url = url::Url::parse(&base).expect("Invalid distribution URL");
+        assert!(
+            url.scheme() == "https"
+                && url.has_host()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none()
+                && base.ends_with('/')
+                && url.as_str() == base,
+            "Expected a canonical HTTPS directory URL without credentials"
+        );
+        assert_eq!(
+            STANDARD
+                .decode(&key)
+                .expect("Invalid update public key")
+                .len(),
+            32
+        );
+        println!("cargo:rustc-env=LUXOGIT_FEED={base}");
+        println!("cargo:rustc-env=LUXOGIT_VERIFY_KEY={key}");
+    }
+}
+
 fn main() {
+    build_info();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     // Rasterize the same symbols that the interactive prototype uses. Keep
     // SVG parsing and rendering out of the shipped application.
@@ -98,7 +167,15 @@ fn main() {
         IcoEncoder::new(fs::File::create(&icon).unwrap())
             .encode_images(&frames)
             .unwrap();
-        winresource::WindowsResource::new()
+        let mut resource = winresource::WindowsResource::new();
+        if let Ok(tag) = env::var("LUXOGIT_RELEASE_TAG")
+            && let Some(version) = tag.strip_prefix('v')
+        {
+            resource
+                .set("ProductVersion", version)
+                .set("FileVersion", version);
+        }
+        resource
             .set_icon(icon.to_str().unwrap())
             .compile()
             .expect("embed the LuXoGit icon in the Windows executable");

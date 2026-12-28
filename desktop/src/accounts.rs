@@ -600,6 +600,7 @@ enum Section {
     Cloning,
     Git,
     Merges,
+    Updates,
     Layout,
 }
 
@@ -1106,6 +1107,18 @@ impl App {
         self.accounts.section = Section::Cloning;
     }
 
+    pub fn update_button(&mut self, ui: &mut Ui) {
+        let label = if self.updates.notify() {
+            RichText::new("Update available").color(TEAL).strong()
+        } else {
+            RichText::new("Updates…").color(MUTED)
+        };
+        if ui.button(label).clicked() {
+            self.manage_accounts(false);
+            self.accounts.section = Section::Updates;
+        }
+    }
+
     pub fn clone_accounts(&mut self, host: String, add: bool) {
         self.manage_accounts(false);
         self.accounts.add = add.then(|| Add::new(&host, false));
@@ -1192,7 +1205,7 @@ impl App {
                     ui,
                     "Tools",
                     "Settings",
-                    "Manage accounts and repository preferences.",
+                    "Manage accounts, repositories and application settings.",
                 );
                 ui.add_space(8.0);
                 let pages = if repository.is_some() {
@@ -1202,6 +1215,7 @@ impl App {
                         Section::Cloning,
                         Section::Git,
                         Section::Merges,
+                        Section::Updates,
                         Section::Layout,
                     ][..]
                 } else {
@@ -1210,6 +1224,7 @@ impl App {
                         Section::Cloning,
                         Section::Git,
                         Section::Merges,
+                        Section::Updates,
                     ][..]
                 };
                 let titles = if repository.is_some() {
@@ -1219,10 +1234,11 @@ impl App {
                         "Cloning",
                         "Git",
                         "Merges",
+                        "Updates",
                         "Layout ↗",
                     ][..]
                 } else {
-                    &["Accounts", "Cloning", "Git", "Merges"][..]
+                    &["Accounts", "Cloning", "Git", "Merges", "Updates"][..]
                 };
                 let selected = pages
                     .iter()
@@ -1248,6 +1264,7 @@ impl App {
                     Section::Merges => {
                         Picker::merges(ui, &mut self.settings.view.always_preview_merges)
                     }
+                    Section::Updates => self.updates.panel(ui),
                     Section::Layout => {
                         layout = true;
                         true

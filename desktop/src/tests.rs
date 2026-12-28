@@ -319,6 +319,7 @@ impl BranchUi {
             closed: Default::default(),
             resume: Default::default(),
             exit: Default::default(),
+            updates: Default::default(),
             opening: None,
             operation: None,
             tools: Default::default(),
@@ -1393,6 +1394,7 @@ mod staging_keys;
 #[path = "tabs/tests.rs"]
 mod tab_navigation;
 mod tracking;
+mod updates;
 mod viewer;
 mod workflows;
 mod worktrees;
