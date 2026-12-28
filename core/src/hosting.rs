@@ -1,10 +1,11 @@
-//! Opt-in HTTPS connections. Only the provider ID, instance and login belong
-//! to the profile. Recheck the exact secret used for a transfer every time.
+//! Opt-in HTTPS connections. Keep secrets in the platform credential store.
+//! Recheck the exact secret used for a transfer every time.
 use base64::{
     Engine as _,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
 };
 use serde_json::Value;
+mod gitlab;
 pub(crate) mod reviews;
 use std::{
     io::{self, Error, Result},
@@ -21,6 +22,7 @@ pub struct Connection {
     host: String,
     login: String,
     id: u64,
+    application_id: Option<String>,
 }
 
 // Deliberately neither Debug, Clone nor serializable.
@@ -28,38 +30,25 @@ pub(crate) struct Credential {
     password: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum SignInMethod {
-    Default,
-    GitLabBrowser,
-}
-
 /// A successful credential exchange. Dropping this value cancels the link
 /// without replacing the OS credential of a previously connected account.
 pub struct SignIn {
     account: Connection,
-    credential: Credential,
+    secret: String,
 }
 
 impl SignIn {
     pub fn save(self) -> Result<Connection> {
-        let Self {
-            account,
-            credential,
-        } = self;
-        manager(
-            &account.host,
-            &account.login,
-            &account.namespace(),
-            "store",
-            None,
-            Some(&credential.password),
-        )?;
-        // Some credential stores can accept the request but fail to persist
-        // it. Confirm the same secret is available before marking this login linked.
-        if account.stored()?.password != credential.password {
-            return Err(failed());
-        }
+        let Self { account, secret } = self;
+        // Don't race a refresh of the same OAuth login.
+        let _guard = account
+            .application_id
+            .as_ref()
+            .map(|_| gitlab::lock())
+            .transpose()?;
+        account.persist(&secret).map_err(|_| Error::other(
+            "Sign-in verified, but the login could not be saved. Check Git Credential Manager and unlock your OS credential store."
+        ))?;
         Ok(account)
     }
 }
@@ -195,7 +184,7 @@ fn manager(
     user: &str,
     namespace: &str,
     operation: &str,
-    prompt: Option<SignInMethod>,
+    interactive: bool,
     password: Option<&str>,
 ) -> Result<Vec<u8>> {
     // Use a clean working directory so project-local config cannot influence
@@ -203,19 +192,9 @@ fn manager(
     let isolated = tempfile::tempdir()?;
     let instance = &host["https://".len()..];
     let (authority, prefix) = instance.split_once('/').unwrap_or((instance, ""));
-    let interactive = prompt.is_some();
-    // GitLab.com's OAuth client is not registered on a private installation.
-    // Only offer browser auth there when the user explicitly chose it.
-    let gitlab_modes = match prompt {
-        Some(SignInMethod::GitLabBrowser) if !prefix.is_empty() || host == GITHUB => {
-            return Err(Error::other(
-                "Browser sign-in requires a GitLab instance at the host root.",
-            ));
-        }
-        Some(SignInMethod::GitLabBrowser) => "browser",
-        _ if host == GITLAB => "browser,pat",
-        _ => "pat",
-    };
+    // Private instances use native PKCE. The interactive GCM path there
+    // is only for personal access tokens.
+    let gitlab_modes = if host == GITLAB { "browser,pat" } else { "pat" };
     let mut input = format!("protocol=https\nhost={authority}\nusername={user}\n");
     if !prefix.is_empty() {
         input.push_str(&format!("path={prefix}\n"));
@@ -332,26 +311,7 @@ fn request(url: &str, header: &[u8]) -> Result<Vec<u8>> {
 
 fn api_request(url: &str, header: &[u8], method: &str, body: Option<&Value>) -> Result<Vec<u8>> {
     let isolated = tempfile::tempdir()?;
-    let mut cmd = Command::new("curl");
-    cmd.current_dir(isolated.path());
-    cmd.args([
-        "--disable",
-        "--silent",
-        "--fail",
-        "--globoff",
-        "--proto",
-        "=https",
-        "--connect-timeout",
-        "8",
-        "--max-time",
-        "25",
-        "--max-filesize",
-        "4194304",
-        "--user-agent",
-        "LuXoGit",
-        "--write-out",
-        "%{http_code}",
-    ]);
+    let mut cmd = curl(isolated.path(), url);
     if !header.is_empty() {
         cmd.args(["--header", "@-"]);
     }
@@ -368,16 +328,48 @@ fn api_request(url: &str, header: &[u8], method: &str, body: Option<&Value>) -> 
             "@request.json",
         ]);
     }
-    // No --location. Never send credentials on redirects or asset requests.
-    let mut data = pipe(cmd.args(["--url", url]), header).map_err(|e| {
+    response(&mut cmd, header, method != "GET")
+}
+
+// Keep TLS verification on, ignore user curl configuration and never follow
+// redirects. OAuth exchanges use this same transport with the form on stdin.
+fn curl(dir: &Path, url: &str) -> Command {
+    let mut cmd = Command::new("curl");
+    cmd.current_dir(dir);
+    cmd.args([
+        "--disable",
+        "--silent",
+        "--globoff",
+        "--proto",
+        "=https",
+        "--connect-timeout",
+        "8",
+        "--max-time",
+        "25",
+        "--max-filesize",
+        "4194304",
+        "--user-agent",
+        "LuXoGit",
+        "--write-out",
+        "%{http_code}",
+    ]);
+    cmd.args(["--url", url]);
+    cmd
+}
+
+fn response(cmd: &mut Command, input: &[u8], allow_created: bool) -> Result<Vec<u8>> {
+    let mut data = pipe(cmd, input).map_err(|e| {
         if e.kind() == io::ErrorKind::NotFound {
             Error::other("Install curl to use provider sign-in.")
         } else {
             failed()
         }
     })?;
+    if data.ends_with(b"401") {
+        return Err(Error::new(io::ErrorKind::PermissionDenied, failed()));
+    }
     if !(data.ends_with(b"200")
-        || (method != "GET" && (data.ends_with(b"201") || data.ends_with(b"204"))))
+        || (allow_created && (data.ends_with(b"201") || data.ends_with(b"204"))))
         || data.len() > LIMIT + 3
     {
         return Err(failed());
@@ -411,6 +403,7 @@ impl Connection {
             host: host.into(),
             login: login.into(),
             id,
+            application_id: None,
         })
     }
     pub fn id(&self) -> u64 {
@@ -420,6 +413,9 @@ impl Connection {
         &self.login
     }
     fn namespace(&self) -> String {
+        if let Some(client) = &self.application_id {
+            return gitlab::namespace(&self.host, self.id, client);
+        }
         format!("luxogit-{}-{}", URL_SAFE_NO_PAD.encode(&self.host), self.id)
     }
     fn api(&self, path: &str) -> String {
@@ -431,40 +427,54 @@ impl Connection {
     }
 
     pub fn sign_in(host: &str, login: &str, previous: Option<u64>) -> Result<SignIn> {
-        Self::sign_in_with(host, login, previous, SignInMethod::Default)
-    }
-
-    pub fn sign_in_with(
-        host: &str,
-        login: &str,
-        previous: Option<u64>,
-        method: SignInMethod,
-    ) -> Result<SignIn> {
-        let mut account = Self::from_profile(host, login, 1)?;
+        let account = Self::from_profile(host, login, 1)?;
         // A fresh exchange cannot accidentally reuse the active Git CLI user.
         let temp = tempfile::tempdir()?;
         let key = format!(
             "luxogit-signin-{}",
             temp.path().file_name().unwrap().to_string_lossy()
         );
-        let credential =
-            Credential::parse(&manager(host, login, &key, "get", Some(method), None)?)?;
-        account.id = identity(
-            &credential.json(&account.api("user"))?,
-            host == GITHUB,
-            login,
-        )?;
-        if let Some(old) = previous
-            && old != account.id
-        {
+        let credential = Credential::parse(&manager(host, login, &key, "get", true, None)?)?;
+        account
+            .verify_sign_in(previous, &credential)
+            .map(|account| SignIn {
+                account,
+                secret: credential.password,
+            })
+    }
+
+    fn verify_sign_in(mut self, previous: Option<u64>, credential: &Credential) -> Result<Self> {
+        self.id = self.user_id(credential)?;
+        if previous.is_some_and(|old| old != self.id) {
             return Err(Error::other(
                 "This username now belongs to a different account. Unlink the old account and review your checkouts.",
             ));
         }
-        Ok(SignIn {
-            account,
-            credential,
-        })
+        Ok(self)
+    }
+
+    fn user_id(&self, secret: &Credential) -> Result<u64> {
+        identity(
+            &secret.json(&self.api("user"))?,
+            self.host == GITHUB,
+            &self.login,
+        )
+    }
+
+    fn persist(&self, secret: &str) -> Result<()> {
+        manager(
+            &self.host,
+            &self.login,
+            &self.namespace(),
+            "store",
+            false,
+            Some(secret),
+        )?;
+        // A store may accept the request but fail to persist it.
+        if self.stored()?.password != secret {
+            return Err(failed());
+        }
+        Ok(())
     }
 
     fn stored(&self) -> Result<Credential> {
@@ -473,22 +483,23 @@ impl Connection {
             &self.login,
             &self.namespace(),
             "get",
-            None,
+            false,
             None,
         )?)
     }
 
-    fn credentials(&self) -> Result<Credential> {
-        let secret = self.stored()?;
-        let id = identity(
-            &secret.json(&self.api("user"))?,
-            self.host == GITHUB,
-            &self.login,
-        )?;
-        if id != self.id {
+    fn verified(&self, credential: Credential) -> Result<Credential> {
+        if self.user_id(&credential)? != self.id {
             return Err(failed());
         }
-        Ok(secret)
+        Ok(credential)
+    }
+
+    fn credentials(&self) -> Result<Credential> {
+        if let Some(client) = &self.application_id {
+            return gitlab::credentials(self, client);
+        }
+        self.verified(self.stored()?)
     }
 
     fn path<'a>(&self, source: &'a str) -> Result<&'a str> {
@@ -637,7 +648,7 @@ mod tests {
     thread_local! {
         static REPLIES: RefCell<VecDeque<Reply>> = const { RefCell::new(VecDeque::new()) };
     }
-    fn expect(requests: &[Reply]) {
+    pub(super) fn expect(requests: &[Reply]) {
         REPLIES.with_borrow_mut(|calls| {
             assert!(calls.is_empty(), "expected more calls");
             calls.extend(requests);
@@ -656,9 +667,12 @@ mod tests {
         let input = std::str::from_utf8(input).unwrap();
         assert!(!args.iter().any(|arg| arg.contains("only-for-tests")));
         if cmd.get_program() == "curl" {
-            assert_eq!(args.last().copied(), Some(target));
+            assert!(args.windows(2).any(|pair| pair == ["--url", target]));
             assert!(!args.contains(&"--location"));
-            if target.starts_with("https://avatars.") || target.contains("/uploads/") {
+            if target.ends_with("/oauth/token") {
+                assert!(args.windows(2).any(|p| p == ["--data-binary", "@-"]));
+                gitlab::tests::exchange_form(input);
+            } else if target.starts_with("https://avatars.") || target.contains("/uploads/") {
                 assert!(input.is_empty());
                 assert!(!args.contains(&"--header"));
             } else {
@@ -688,6 +702,10 @@ mod tests {
             let fresh = provider != "generic";
             assert_eq!(env("GCM_NAMESPACE").starts_with("luxogit-signin-"), fresh);
             assert_eq!(env("GCM_INTERACTIVE"), if fresh { "1" } else { "0" });
+            if env("GCM_NAMESPACE").starts_with("luxogit-oauth-") {
+                assert!(!fresh);
+                return Ok(gitlab::tests::vault(target, input));
+            }
             assert_eq!(
                 input.contains("password=only-for-tests\n"),
                 target == "generic store"
@@ -928,7 +946,7 @@ mod tests {
     }
 
     #[test]
-    fn self_hosted_gitlab_uses_a_token_unless_browser_sign_in_is_requested() {
+    fn self_hosted_gitlab_manager_prompts_only_for_tokens() {
         let host = "https://team.example:8443";
         let profile = r#"{"username":"sam","id":9}200"#;
         let user = ("https://team.example:8443/api/v4/user", profile);
@@ -937,8 +955,6 @@ mod tests {
             .and_then(SignIn::save)
             .unwrap();
         assert_eq!(account.id(), 9);
-        expect(&[("gitlab get browser", SECRET), user]);
-        Connection::sign_in_with(host, "sam", Some(9), SignInMethod::GitLabBrowser).unwrap();
         expect(&[
             ("gitlab get browser,pat", SECRET),
             ("https://gitlab.com/api/v4/user", profile),
@@ -954,7 +970,6 @@ mod tests {
             "https://team.example/work/api/v4/user",
             r#"{"username":"sam","id":9}200"#,
         );
-        assert!(Connection::sign_in_with(host, "sam", None, SignInMethod::GitLabBrowser).is_err());
         expect(&[("gitlab get pat", SECRET), user, ("generic store", ""), GET]);
         let account = Connection::sign_in(host, "sam", None)
             .and_then(SignIn::save)

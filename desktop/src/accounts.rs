@@ -1,11 +1,13 @@
-//! The profile stores public names, account IDs and project paths only.
+//! Only public account metadata, application IDs and project paths go in the profile.
 //! A default for new clones never selects a push account.
-use luxogit_core::hosting::{Connection, SignInMethod};
+use luxogit_core::hosting::Connection;
 mod browser;
+mod gitlab_guide;
 pub(super) mod sheet;
 use crate::{App, theme::*};
 pub use browser::Browser;
 use eframe::egui::*;
+use gitlab_guide::GitLabMethod;
 use serde::{Deserialize, Serialize};
 use sheet::Reply;
 use std::{
@@ -20,6 +22,8 @@ pub struct Accounts {
     hosts: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     connected: BTreeMap<String, u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    gitlab_apps: BTreeMap<String, String>,
     checkouts: BTreeMap<PathBuf, BTreeMap<String, String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     approved: BTreeMap<PathBuf, BTreeMap<String, String>>,
@@ -92,7 +96,23 @@ impl Accounts {
             .iter()
             .any(|u| u == user)
             .then_some(())?;
-        Connection::from_profile(host, user, *id).ok()
+        let account = Connection::from_profile(host, user, *id).ok()?;
+        match self.gitlab_apps.get(&format!("{host}@{user}")) {
+            Some(client) => account.with_gitlab_application(client).ok(),
+            None => Some(account),
+        }
+    }
+
+    fn link(&mut self, host: &str, account: &Connection) {
+        let user = account.login();
+        self.add(host, user);
+        let key = format!("{host}@{user}");
+        self.connected.insert(key.clone(), account.id());
+        if let Some(client) = account.application_id() {
+            self.gitlab_apps.insert(key, client.to_owned());
+        } else {
+            self.gitlab_apps.remove(&key);
+        }
     }
     pub fn connection(&self, url: &str, user: Option<&str>) -> Option<Connection> {
         url.strip_prefix("https://")?;
@@ -138,6 +158,7 @@ impl Accounts {
         }
         self.projects.remove(&format!("{host}@{user}"));
         self.connected.remove(&format!("{host}@{user}"));
+        self.gitlab_apps.remove(&format!("{host}@{user}"));
     }
     pub fn selection(&self, root: &Path, remote: &str) -> (Option<String>, bool) {
         let Some(host) = self.host_for(remote) else {
@@ -285,6 +306,12 @@ struct Add {
     provider: usize,
     custom: String,
     user: String,
+    method: GitLabMethod,
+    guide_open: bool,
+    application_host: Option<String>,
+    application_id: String,
+    // Closing or switching sheets drops the sole owner and cancels the listener.
+    lifetime: std::sync::Arc<()>,
     repository: bool,
     error: String,
     signing_in: Option<crate::Job<luxogit_core::hosting::SignIn>>,
@@ -335,10 +362,7 @@ impl Add {
                 match result {
                     Ok(account) => {
                         let user = account.login().to_owned();
-                        store.add(&host, &user);
-                        store
-                            .connected
-                            .insert(format!("{host}@{user}"), account.id());
+                        store.link(&host, &account);
                         return AddReply::Added(host, user);
                     }
                     Err(e) => self.error = e.to_string(),
@@ -355,28 +379,102 @@ impl Add {
                     ui.label("Waiting for sign-in…");
                 });
                 sheet::path(ui, &host);
-                sheet::note(
-                    ui,
-                    "Complete sign-in in your browser or Git Credential Manager. Closing this page discards this sign-in result.",
-                );
+                ui.label(match self.gitlab_method() {
+                    Some(GitLabMethod::Browser) => {
+                        "Approve access in your browser, then return to LuXoGit."
+                    }
+                    Some(GitLabMethod::Token) => "Enter your token in Git Credential Manager.",
+                    None => "Follow the prompts in your browser or Git Credential Manager.",
+                });
+                sheet::note(ui, "Closing this window discards the sign-in result.");
                 if ui.button("Cancel").clicked() {
                     return AddReply::Cancel;
                 }
                 return AddReply::Wait;
             }
         }
-        sheet::heading(ui, "Account details");
-        ui.colored_label(MUTED, "Provider");
+        let (host, login, add_only) = sheet::body(ui, "account form", |ui| {
+            let host = sheet::step(ui, 1, 2, |ui| self.details(ui, store));
+            let name = self.user.trim().trim_start_matches('@');
+            let existing = host.as_ref().and_then(|h| {
+                store
+                    .hosts
+                    .get(h)?
+                    .iter()
+                    .find(|user| user.eq_ignore_ascii_case(name))
+            });
+            let login = existing.map_or(name, String::as_str).to_owned();
+            self.sync_application(store, host.as_deref(), &login);
+            sheet::step(ui, 2, 2, |ui| self.method_fields(ui));
+            if !self.error.is_empty() {
+                ui.colored_label(AMBER, &self.error);
+            }
+            let add_only = existing.is_none() && username_only(ui, host.is_some() && valid(&login));
+            (host, login, add_only)
+        });
+        if add_only && let Some(host) = host {
+            if store.add(&host, &login) {
+                return AddReply::Added(host, login);
+            }
+            self.error = "This username is already linked on this host.".into();
+            return AddReply::Wait;
+        }
+        let previous = host
+            .as_ref()
+            .and_then(|h| store.identity(h, &login))
+            .map(|c| c.id());
+        let method = self.gitlab_method();
+        let browser = method == Some(GitLabMethod::Browser);
+        let label = match (method, previous.is_some()) {
+            (Some(GitLabMethod::Browser), _) => "Continue in browser…",
+            (Some(GitLabMethod::Token), false) => "Sign in with token…",
+            (Some(GitLabMethod::Token), true) => "Reconnect with token…",
+            (None, false) => "Sign in…",
+            (None, true) => "Reconnect…",
+        };
+        let enabled =
+            host.is_some() && valid(&login) && (!browser || !self.application_id.trim().is_empty());
+        match sheet::footer(ui, label, enabled, true) {
+            Reply::Cancel => return AddReply::Cancel,
+            Reply::Wait => return AddReply::Wait,
+            Reply::Accept => (),
+        }
+        if let Some(host) = host {
+            self.error.clear();
+            let client = self.application_id.trim().to_owned();
+            let lifetime = std::sync::Arc::downgrade(&self.lifetime);
+            self.signing_in = Some(crate::Job::spawn(ui.ctx(), move || {
+                if browser {
+                    Connection::sign_in_gitlab(&host, &login, previous, &client, || {
+                        lifetime.upgrade().is_none()
+                    })
+                } else {
+                    Connection::sign_in(&host, &login, previous)
+                }
+            }));
+        }
+        AddReply::Wait
+    }
+
+    fn details(&mut self, ui: &mut Ui, store: &Accounts) -> Option<String> {
+        sheet::step_heading(ui, "Account details");
         let host = ui
             .add_enabled_ui(!self.repository, |ui| {
-                dropdown(ui, "provider", PROVIDERS[self.provider], |ui| {
-                    for (i, p) in PROVIDERS.iter().enumerate() {
-                        if ui.selectable_value(&mut self.provider, i, *p).clicked() {
-                            self.error.clear();
-                            ui.close();
-                        }
+                if ui.available_width() >= 365.0 {
+                    if let Some(index) = sheet::sections(ui, self.provider, &PROVIDERS) {
+                        self.provider = index;
+                        self.error.clear();
                     }
-                });
+                } else {
+                    dropdown(ui, "provider", PROVIDERS[self.provider], |ui| {
+                        for (i, p) in PROVIDERS.iter().enumerate() {
+                            if ui.selectable_value(&mut self.provider, i, *p).clicked() {
+                                self.error.clear();
+                                ui.close();
+                            }
+                        }
+                    });
+                }
                 host_field(ui, store, self.provider, &mut self.custom)
             })
             .inner;
@@ -384,106 +482,114 @@ impl Add {
         if sheet::input(ui, &mut self.user, "alex").changed() {
             self.error.clear();
         }
-        let name = self.user.trim().trim_start_matches('@');
-        let existing = host.as_ref().and_then(|h| {
-            store
-                .hosts
-                .get(h)?
-                .iter()
-                .find(|u| u.eq_ignore_ascii_case(name))
-        });
-        let name = existing.map_or(name, String::as_str);
-        let previous = host
-            .as_ref()
-            .and_then(|h| store.identity(h, name))
-            .map(|c| c.id());
-        let can_sign = host.is_some() && valid(name);
-        let self_hosted = host
-            .as_deref()
-            .map_or(self.provider == 2, |h| provider(h) == 2);
-        let browser = self_hosted
-            && host
-                .as_deref()
-                .is_some_and(|h| !h["https://".len()..].contains('/'));
-        let mut method = None;
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    can_sign,
-                    Button::new(
-                        RichText::new(match (self_hosted, previous.is_some()) {
-                            (true, false) => "Sign in with token…",
-                            (true, true) => "Reconnect with token…",
-                            (false, true) => "Reconnect…",
-                            (false, false) => "Sign in…",
-                        })
-                        .color(TEAL),
-                    ),
-                )
-                .clicked()
-            {
-                method = Some(SignInMethod::Default);
-            }
-            if browser
-                && ui
-                    .add_enabled(can_sign, Button::new("Browser…"))
-                    .on_hover_text(
-                        "Requires Git Credential Manager OAuth setup on this GitLab instance.",
-                    )
-                    .clicked()
-            {
-                method = Some(SignInMethod::GitLabBrowser);
-            }
-            ui.label(
-                RichText::new("via Git Credential Manager")
-                    .color(MUTED)
-                    .size(12.),
-            );
-        });
-        if let (Some(method), Some(host)) = (method, host.clone()) {
-            let login = name.to_owned();
-            self.error.clear();
-            self.signing_in = Some(crate::Job::spawn(ui.ctx(), move || {
-                Connection::sign_in_with(&host, &login, previous, method)
-            }));
+        if !self.user.trim().is_empty() && !valid(self.user.trim().trim_start_matches('@')) {
+            ui.colored_label(AMBER, "Enter a valid username.");
         }
-        if self_hosted {
+        host
+    }
+
+    fn sync_application(&mut self, store: &Accounts, host: Option<&str>, name: &str) {
+        if self.application_host.as_deref() != host {
+            self.application_id = host
+                .and_then(|h| {
+                    store.gitlab_apps.get(&format!("{h}@{name}")).or_else(|| {
+                        store
+                            .hosts
+                            .get(h)?
+                            .iter()
+                            .find_map(|user| store.gitlab_apps.get(&format!("{h}@{user}")))
+                    })
+                })
+                .cloned()
+                .unwrap_or_default();
+            self.application_host = host.map(str::to_owned);
+            self.error.clear();
+        }
+    }
+
+    fn gitlab_method(&self) -> Option<GitLabMethod> {
+        let index = self
+            .application_host
+            .as_deref()
+            .map_or(self.provider, provider);
+        (index == 2).then_some(self.method)
+    }
+
+    fn method_fields(&mut self, ui: &mut Ui) {
+        let Some(method) = self.gitlab_method() else {
+            let host = self.application_host.as_deref().unwrap_or(GITHUB);
+            sheet::step_heading(ui, &format!("Sign in to {}", PROVIDERS[provider(host)]));
+            ui.label("Follow the prompts in Git Credential Manager to verify this account.");
             sheet::note(
                 ui,
-                "Enter a personal access token in Git Credential Manager. Use read_user for sign-in and read_repository for Fetch. Push needs write_repository.",
+                "Enter credentials only in your provider’s window or Git Credential Manager.",
             );
+            return;
+        };
+        sheet::step_heading(ui, "Sign-in method");
+        if let Some(selected) = method.tabs(ui) {
+            self.method = selected;
+            self.error.clear();
         }
-        sheet::note(
+        let (field, guide) = match self.method {
+            GitLabMethod::Browser => ("Application ID", "Setup guide"),
+            GitLabMethod::Token => ("No Application ID needed", "Token guide"),
+        };
+        sheet::pair(
             ui,
-            "Sign in to verify HTTPS transfers and browse projects. Add account saves only an expected username. Enter credentials only in the provider or Credential Manager window.",
-        );
-        if !self.error.is_empty() {
-            ui.colored_label(AMBER, &self.error);
-        }
-        let name = self.user.trim().trim_start_matches('@');
-        match sheet::footer(
-            ui,
-            "Add account",
-            host.is_some() && !name.is_empty() && existing.is_none(),
-            true,
-        ) {
-            Reply::Accept => {
-                let Some(host) = host else {
-                    return AddReply::Wait;
-                };
-                if !valid(name) {
-                    self.error = "Enter a valid username.".into();
-                } else if store.add(&host, name) {
-                    return AddReply::Added(host, name.into());
-                } else {
-                    self.error = "This username is already linked on this host.".into();
+            276.0,
+            |ui| {
+                ui.colored_label(MUTED, field);
+            },
+            |ui| {
+                if sheet::action(ui, guide).clicked() {
+                    self.guide_open = true;
                 }
+            },
+        );
+        if self.method == GitLabMethod::Browser {
+            if sheet::input(ui, &mut self.application_id, "Public GitLab Application ID").changed()
+            {
+                self.error.clear();
             }
-            Reply::Cancel => return AddReply::Cancel,
-            Reply::Wait => (),
+            sheet::note(
+                ui,
+                "Use only the public ID. Keep the application secret private.",
+            );
+        } else {
+            ui.label("Paste your token only in Git Credential Manager when it opens.");
         }
-        AddReply::Wait
     }
+}
+
+fn username_only(ui: &mut Ui, enabled: bool) -> bool {
+    let mut add = false;
+    ui.add_space(10.0);
+    Frame::new()
+        .fill(PANEL)
+        .corner_radius(7)
+        .inner_margin(12)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            sheet::pair(
+                ui,
+                434.0,
+                |ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        sheet::heading(ui, "Use Git’s existing credentials");
+                        sheet::note(ui, "Save just the username without signing in.");
+                    });
+                },
+                |ui| {
+                    add = ui
+                        .add_enabled_ui(enabled, |ui| sheet::action(ui, "Add account"))
+                        .inner
+                        .clicked();
+                },
+            );
+        });
+    add
 }
 
 #[derive(Default, PartialEq, Eq, Clone, Copy)]
@@ -521,7 +627,7 @@ struct Picture {
 }
 
 fn badge(ui: &mut Ui, user: &str, index: usize) {
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
     let (fill, ink) = if index.is_multiple_of(2) {
         (
             Color32::from_rgb(32, 73, 92),
@@ -533,7 +639,7 @@ fn badge(ui: &mut Ui, user: &str, index: usize) {
             Color32::from_rgb(144, 234, 211),
         )
     };
-    ui.painter().circle_filled(rect.center(), 12.0, fill);
+    ui.painter().circle_filled(rect.center(), 15.0, fill);
     let initial = user.chars().next().unwrap_or('?').to_ascii_uppercase();
     ui.painter().text(
         rect.center(),
@@ -545,154 +651,231 @@ fn badge(ui: &mut Ui, user: &str, index: usize) {
 }
 
 impl Picker {
-    fn profiles(&mut self, ui: &mut Ui, store: &mut Accounts) -> bool {
-        ui.horizontal(|ui| {
-            sheet::heading(ui, "Linked accounts");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if sheet::action(ui, "+ Add account").clicked() {
-                    self.add = Some(Add::new(
-                        self.clone_host.as_deref().unwrap_or(GITHUB),
-                        false,
-                    ));
+    fn profile_row(
+        &mut self,
+        ui: &mut Ui,
+        host: &str,
+        user: &str,
+        i: usize,
+        verified: bool,
+        application: bool,
+    ) -> bool {
+        let mut preferred = false;
+        let identity = |ui: &mut Ui| {
+            badge(ui, user, i);
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                let name = format!("@{user}");
+                ui.add(Label::new(RichText::new(&name).font(bold(14.0)).color(INK)).truncate())
+                    .on_hover_text(name);
+                if verified {
+                    ui.label(RichText::new("✓ Verified").size(12.0).color(TEAL))
+                        .on_hover_text("LuXoGit checks this login before HTTPS transfers.");
+                } else {
+                    sheet::note(ui, "Username only");
                 }
             });
-        });
-        let mut hosts: Vec<_> = store
-            .hosts
-            .iter()
-            .filter(|(_, users)| !users.is_empty())
-            .map(|(h, _)| h.clone())
-            .collect();
-        hosts.sort_by_key(|h| provider(h));
-        if hosts.is_empty() {
-            ui.add_space(6.0);
-            sheet::note(
+        };
+        let mut actions = |ui: &mut Ui| {
+            ui.spacing_mut().button_padding = vec2(7.0, 5.0);
+            if ui
+                .add(Button::new(RichText::new("Unlink").size(12.0).color(MUTED)).frame(false))
+                .clicked()
+            {
+                self.remove = Some((host.to_owned(), user.to_owned()));
+            }
+            if sheet::action(
                 ui,
-                "Add a GitHub, GitLab.com or self-hosted GitLab username to browse projects and choose a push account.",
+                if verified {
+                    "Reconnect…"
+                } else {
+                    "Sign in…"
+                },
+            )
+            .clicked()
+            {
+                let mut add = Add::new(host, false);
+                add.user = user.to_owned();
+                if verified && provider(host) == 2 && !application {
+                    add.method = GitLabMethod::Token;
+                }
+                self.add = Some(add);
+            }
+            if i == 0 {
+                ui.label(RichText::new("Default").font(bold(12.0)).color(TEAL));
+            } else if ui
+                .add(
+                    Button::new(RichText::new("Make default").size(12.0))
+                        .fill(MENU)
+                        .stroke(Stroke::NONE),
+                )
+                .clicked()
+            {
+                preferred = true;
+            }
+        };
+        if ui.available_width() >= 410.0 {
+            ui.horizontal(|ui| {
+                ui.set_height(38.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    actions(ui);
+                    ui.with_layout(Layout::left_to_right(Align::Center), identity);
+                });
+            });
+        } else {
+            ui.horizontal(identity);
+            ui.with_layout(
+                Layout::right_to_left(Align::Center).with_main_wrap(true),
+                actions,
             );
         }
-        for host in hosts {
-            ui.add_space(3.0);
-            ui.separator();
-            ui.add_space(2.0);
-            sheet::heading(ui, PROVIDERS[provider(&host)]);
-            if provider(&host) == 2 {
-                sheet::path(ui, &host);
+
+        preferred
+    }
+
+    fn profiles(&mut self, ui: &mut Ui, store: &mut Accounts) -> bool {
+        sheet::body(ui, "linked accounts", |ui| {
+            sheet::pair(
+                ui,
+                260.0,
+                |ui| sheet::step_heading(ui, "Linked accounts"),
+                |ui| {
+                    if sheet::action(ui, "+ Add account").clicked() {
+                        self.add = Some(Add::new(
+                            self.clone_host.as_deref().unwrap_or(GITHUB),
+                            false,
+                        ));
+                    }
+                },
+            );
+            let mut hosts: Vec<_> = store
+                .hosts
+                .iter()
+                .filter(|(_, users)| !users.is_empty())
+                .map(|(h, _)| h.clone())
+                .collect();
+            hosts.sort_by_key(|h| provider(h));
+            if hosts.is_empty() {
+                sheet::panel(ui, |ui| {
+                    sheet::heading(ui, "Connect your first account");
+                    ui.label("Add a GitHub or GitLab account to browse projects and choose a push account.");
+                });
+                return;
             }
-            let users = store.hosts.get_mut(&host).unwrap();
-            let mut preferred = None;
-            for (i, user) in users.iter().enumerate() {
-                ui.push_id((&host, user), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.set_height(32.0);
-                        badge(ui, user, i);
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            ui.spacing_mut().button_padding = vec2(7.0, 5.0);
-                            if ui
-                                .add(
-                                    Button::new(RichText::new("Unlink").size(12.0).color(MUTED))
-                                        .frame(false),
-                                )
-                                .clicked()
-                            {
-                                self.remove = Some((host.clone(), user.clone()));
-                            }
-                            let verified = store.connected.contains_key(&format!("{host}@{user}"));
-                            if sheet::action(
-                                ui,
-                                if verified {
-                                    "Reconnect…"
-                                } else {
-                                    "Sign in…"
-                                },
-                            )
-                            .clicked()
-                            {
-                                let mut add = Add::new(&host, false);
-                                add.user = user.clone();
-                                self.add = Some(add);
-                            }
-                            if i == 0 {
-                                ui.label(RichText::new("Default").size(12.0).color(TEAL));
-                            } else if ui
-                                .add(
-                                    Button::new(RichText::new("Make default").size(12.0))
-                                        .fill(Color32::from_rgb(44, 52, 64))
-                                        .stroke(Stroke::NONE),
-                                )
-                                .clicked()
-                            {
-                                preferred = Some(i);
-                            }
-                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                let label = format!("@{user}");
-                                if verified {
-                                    ui.colored_label(TEAL, "✓").on_hover_text(
-                                        "Connected · HTTPS identity rechecked before each transfer",
-                                    );
-                                }
-                                ui.add(
-                                    Label::new(RichText::new(&label).font(bold(13.0))).truncate(),
-                                )
-                                .on_hover_text(label);
-                            });
-                        });
+            sheet::note(
+                ui,
+                "Each server has its own default account for new clones.",
+            );
+            for host in hosts {
+                ui.add_space(3.0);
+                sheet::panel(ui, |ui| {
+                    let users = store.hosts.get_mut(&host).unwrap();
+                    let mut preferred = None;
+                    ui.horizontal_wrapped(|ui| {
+                        sheet::heading(ui, PROVIDERS[provider(&host)]);
+                        if provider(&host) == 2 {
+                            sheet::note(ui, &host);
+                        }
                     });
+                    for (i, user) in users.iter().enumerate() {
+                        let key = format!("{host}@{user}");
+                        ui.separator();
+                        let selected = ui
+                            .push_id((&host, user), |ui| {
+                                self.profile_row(
+                                    ui,
+                                    &host,
+                                    user,
+                                    i,
+                                    store.connected.contains_key(&key),
+                                    store.gitlab_apps.contains_key(&key),
+                                )
+                            })
+                            .inner;
+                        if selected {
+                            preferred = Some(i);
+                        }
+                    }
+                    if let Some(i) = preferred {
+                        let entry = users.remove(i);
+                        users.insert(0, entry);
+                    }
                 });
             }
-            if let Some(i) = preferred {
-                let entry = users.remove(i);
-                users.insert(0, entry);
-            }
-        }
-        ui.add_space(7.0);
-        sheet::note(
-            ui,
-            "Each host has its own default for new clones. A check marks accounts connected through Git Credential Manager.",
-        );
-        sheet::footer(
-            ui,
-            if self.clone_host.is_some() {
-                "Back to clone"
-            } else {
-                "Done"
-            },
-            true,
-            false,
-        ) == Reply::Accept
+        });
+        let done = if self.clone_host.is_some() {
+            "Back to clone"
+        } else {
+            "Done"
+        };
+        sheet::footer(ui, done, true, false) == Reply::Accept
     }
 
     fn repository(&mut self, ui: &mut Ui, store: &mut Accounts, session: &crate::Session) -> bool {
-        let root = &session.repo.root;
-        sheet::heading(ui, &root.file_name().unwrap_or_default().to_string_lossy());
-        sheet::path(ui, &root.display().to_string());
-        ui.add_space(8.0);
-        let remote = session.sync.account_endpoint();
-        if let Some(url) = remote {
-            let remote_name = session.sync.account_remote_name().unwrap_or("Remote");
-            if store
-                .host_for(url)
-                .is_none_or(|h| provider(&h) == 2 && !store.hosts.contains_key(&h))
-            {
-                ui.horizontal(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
-                    crate::icons::paint(ui, "Remote", rect.center(), 16.0, MUTED);
-                    sheet::heading(ui, remote_name);
-                });
-            } else {
-                sheet::heading(ui, remote_name);
+        let result = sheet::body(ui, "repository account", |ui| {
+            self.repository_fields(ui, store, session)
+        });
+        let Some(enabled) = result else {
+            return sheet::footer(ui, "Close", true, false) == Reply::Accept;
+        };
+        match sheet::footer(ui, "Save account", enabled, true) {
+            Reply::Accept => {
+                if let Some((_, selected)) = &self.chosen
+                    && let Some(url) = session.sync.account_endpoint()
+                {
+                    store.assign(&session.repo.root, url, selected);
+                }
+                true
             }
-            sheet::path(ui, url);
+            Reply::Cancel => true,
+            Reply::Wait => false,
         }
+    }
+
+    fn repository_fields(
+        &mut self,
+        ui: &mut Ui,
+        store: &Accounts,
+        session: &crate::Session,
+    ) -> Option<bool> {
+        let root = &session.repo.root;
+        let remote = session.sync.account_endpoint();
+        sheet::panel(ui, |ui| {
+            let item = |ui: &mut Ui, icon: &str, title: &str, path: &str| {
+                ui.horizontal(|ui| {
+                    let (tile, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                    crate::icons::paint(ui, icon, tile.center(), 20.0, TEAL);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        sheet::heading(ui, title);
+                        sheet::path(ui, path);
+                    });
+                });
+            };
+            item(
+                ui,
+                "Folder",
+                &root.file_name().unwrap_or_default().to_string_lossy(),
+                &root.display().to_string(),
+            );
+            if let Some(url) = remote {
+                ui.separator();
+                item(
+                    ui,
+                    "Remote",
+                    session.sync.account_remote_name().unwrap_or("Remote"),
+                    url,
+                );
+            }
+        });
         let Some((url, host)) = remote
             .filter(|_| session.sync.account_host().is_some())
             .and_then(|url| Some((url, store.host_for(url)?)))
         else {
-            sheet::note(
-                ui,
-                "Choose an HTTPS or SSH remote in this repository to set a push account.",
-            );
-            return sheet::footer(ui, "Close", true, false) == Reply::Accept;
+            ui.add_space(6.0);
+            sheet::step_heading(ui, "Push account");
+            ui.label("Choose an HTTPS or SSH remote in this repository to set a push account.");
+            return None;
         };
         let users = store.hosts.get(&host).map_or(&[][..], Vec::as_slice);
         if self.chosen.as_ref().is_none_or(|(h, _)| h != &host) {
@@ -705,18 +888,29 @@ impl Picker {
         if !users.contains(selected) {
             selected.clear();
         }
-        ui.add_space(7.0);
+        ui.add_space(6.0);
+        sheet::pair(
+            ui,
+            260.0,
+            |ui| sheet::step_heading(ui, "Push account"),
+            |ui| {
+                if sheet::action(ui, "Add account…").clicked() {
+                    self.add = Some(Add::new(&host, true));
+                }
+            },
+        );
         if !users.is_empty() {
-            ui.colored_label(MUTED, "Push account");
             account_select(ui, users, selected, false);
+        } else {
+            sheet::note(
+                ui,
+                "Add an account on this server to choose a push account.",
+            );
+            return None;
         }
-        if sheet::action(ui, "Add account…").clicked() {
-            self.add = Some(Add::new(&host, true));
-        }
-        ui.add_space(5.0);
         sheet::note(
             ui,
-            "This choice applies to Push and Commit & Push here. Your commit author and the default for new clones stay the same.",
+            "Used for Push and Commit & Push in this repository. Your commit author and clone defaults stay the same.",
         );
         let connected = store.connection(url, Some(selected));
         let invalid = connected
@@ -728,10 +922,7 @@ impl Picker {
             ui.colored_label(AMBER,"The HTTPS address does not match this account’s instance and project format. Check the remote URL.");
         } else if let Some(connection) = connected {
             let remote = session.sync.account_remote_name().unwrap_or("origin");
-            sheet::note(
-                ui,
-                "Connected. LuXoGit will verify this login again before each HTTPS transfer.",
-            );
+            ui.colored_label(TEAL, "✓ Verified for HTTPS transfers");
             if self.picture.as_ref().is_some_and(|p| {
                 p.source != url || p.remote != remote || p.account != connection || p.root != *root
             }) {
@@ -785,6 +976,9 @@ impl Picker {
         } else {
             self.picture = None;
             self.picture_status.clear();
+            if selected.is_empty() {
+                return Some(false);
+            }
             sheet::note(
                 ui,
                 if url.starts_with("https://") {
@@ -794,32 +988,27 @@ impl Picker {
                 },
             );
         }
-        if users.is_empty() {
-            return sheet::footer(ui, "Close", true, false) == Reply::Accept;
-        }
-        match sheet::footer(ui, "Save account", !selected.is_empty() && !invalid, true) {
-            Reply::Accept => {
-                store.assign(root, url, selected);
-                true
-            }
-            Reply::Cancel => true,
-            Reply::Wait => false,
-        }
+
+        Some(!selected.is_empty() && !invalid)
     }
 
     fn cloning(&mut self, ui: &mut Ui, default: &mut Option<PathBuf>) -> bool {
-        ui.colored_label(MUTED, "Default parent folder");
-        if sheet::parent(ui, &mut self.parent) {
-            self.parent_error = false;
-        }
-        sheet::note(
-            ui,
-            "New clones start here. You can choose a different location for each clone. Existing checkouts stay where they are.",
-        );
+        sheet::body(ui, "clone folder", |ui| {
+            sheet::step_heading(ui, "Default parent folder");
+            ui.label("Choose where LuXoGit puts new repositories.");
+            sheet::panel(ui, |ui| {
+                if sheet::parent(ui, &mut self.parent) {
+                    self.parent_error = false;
+                }
+                if !Path::new(&self.parent).is_absolute() || self.parent_error {
+                    ui.colored_label(AMBER, "Choose an existing folder with an absolute path.");
+                } else {
+                    sheet::note(ui, "You can pick a different folder each time you clone.");
+                }
+            });
+            sheet::note(ui, "Existing repositories stay where they are.");
+        });
         let parent = Path::new(&self.parent);
-        if !parent.is_absolute() || self.parent_error {
-            ui.colored_label(AMBER, "Choose an existing folder with an absolute path.");
-        }
         match sheet::footer(ui, "Save default", parent.is_absolute(), true) {
             Reply::Accept if parent.is_dir() => {
                 *default = Some(parent.to_owned());
@@ -832,6 +1021,61 @@ impl Picker {
             Reply::Cancel => true,
             Reply::Wait => false,
         }
+    }
+
+    fn confirmations(ui: &mut Ui, fetch: &mut bool, pull: &mut bool, push: &mut bool) -> bool {
+        sheet::body(ui, "git confirmations", |ui| {
+            sheet::step_heading(ui, "Confirmations");
+            sheet::panel(ui, |ui| {
+                sheet::toggle(ui, "Fetch immediately", fetch);
+                sheet::note(
+                    ui,
+                    "Skip review when there is one remote and the account is known.",
+                );
+            });
+            sheet::panel(ui, |ui| {
+                sheet::toggle(ui, "Pull immediately", pull);
+                sheet::note(
+                    ui,
+                    "Fast-forward the tracked branch when safe. Diverged branches and blocked updates still open for review. Always preview merges takes precedence.",
+                );
+            });
+            sheet::panel(ui, |ui| {
+                sheet::toggle(ui, "Push immediately", push);
+                sheet::note(
+                    ui,
+                    "Skip review for a fully visible tracked branch on a local remote or with a verified HTTPS account.",
+                );
+            });
+            sheet::shortcut(
+                ui,
+                "Shift",
+                "Hold while clicking Pull or Push to review once.",
+            );
+        });
+        sheet::footer(ui, "Done", true, false) == Reply::Accept
+    }
+
+    fn merges(ui: &mut Ui, preview: &mut bool) -> bool {
+        sheet::body(ui, "merge behavior", |ui| {
+            sheet::step_heading(ui, "Merge behavior");
+            sheet::panel(ui, |ui| {
+                sheet::toggle(ui, "Always preview merges", preview);
+                ui.label(if *preview {
+                    "Review each merge before applying it to the checked-out branch."
+                } else {
+                    "Clean merges and fast-forwards apply immediately to the checked-out branch."
+                });
+            });
+            if !*preview {
+                sheet::shortcut(ui, "Shift", "Hold while choosing Merge to preview it once.");
+            }
+            sheet::note(
+                ui,
+                "Conflicts and blocked merges always open for review. Switching branches is a separate action.",
+            );
+        });
+        sheet::footer(ui, "Done", true, false) == Reply::Accept
     }
 }
 
@@ -865,6 +1109,12 @@ impl App {
         if !picker.open {
             return;
         }
+        if let Some(add) = &mut picker.add
+            && add.guide_open
+        {
+            add.guide_open = add.method.guide(ctx, add.application_host.as_deref());
+            return;
+        }
         let store = &mut self.settings.view.accounts;
         let default = &mut self.settings.view.clone_parent;
         let repository = self
@@ -878,28 +1128,65 @@ impl App {
             .as_ref()
             .map(|(_, user)| format!("Unlink @{user}?"))
             .unwrap_or_else(|| "Settings".into());
-        let dismissed = sheet::show(
-            ctx,
-            "account preferences",
-            "LuXoGit · Preferences",
-            &title,
-            |ui| {
-                if let Some((host, user)) = &picker.remove {
-                    sheet::path(ui, host);
-                    sheet::note(
-                        ui,
-                        "This removes the account and project list from LuXoGit. Repositories, remotes and credentials in the operating system stay in place. Revoke access separately on the provider.",
-                    );
-                    match sheet::footer(ui, "Unlink", true, true) {
-                        Reply::Accept => {
-                            store.unlink(host, user);
-                            picker.remove = None;
-                        }
-                        Reply::Cancel => picker.remove = None,
-                        Reply::Wait => (),
+        let dismissed = if let Some(add) = &mut picker.add {
+            let modal = sheet::modal(ctx, Id::new("sign in")).show(ctx, |ui| {
+                let close = sheet::account_header(
+                    ui,
+                    "Connect an account",
+                    "Browse projects and verify your login.",
+                );
+                ui.add_space(12.0);
+                (close, add.show(ui, store))
+            });
+            let dismissed = modal.should_close() || modal.inner.0;
+            match modal.inner.1 {
+                AddReply::Wait => (),
+                AddReply::Cancel => picker.add = None,
+                AddReply::Added(host, user) => {
+                    if add.repository {
+                        picker.chosen = Some((host, user));
+                    } else if picker.clone_host.is_some() {
+                        picker.added = Some((host, user));
+                        done = true;
                     }
-                    return;
+                    picker.add = None;
                 }
+            }
+            dismissed
+        } else {
+            let modal = sheet::modal(ctx, Id::new("account preferences")).show(ctx, |ui| {
+                if let Some((host, user)) = &picker.remove {
+                    let close = sheet::settings_header(ui, "Remote", &title, host);
+                    ui.add_space(8.0);
+                    sheet::body(ui, "unlink", |ui| {
+                        sheet::panel(ui, |ui| {
+                            sheet::heading(ui, "What LuXoGit will remove");
+                            ui.label("The linked username and its cached project list.");
+                            ui.separator();
+                            sheet::heading(ui, "What stays on this computer");
+                            ui.label("Repositories, remotes and saved Git credentials.");
+                        });
+                        sheet::note(
+                            ui,
+                            "To revoke access, remove LuXoGit in your provider’s settings.",
+                        );
+                    });
+                    let reply = sheet::footer(ui, "Unlink", true, true);
+                    if reply == Reply::Accept {
+                        store.unlink(host, user);
+                    }
+                    if reply != Reply::Wait {
+                        picker.remove = None;
+                    }
+                    return close;
+                }
+                let close = sheet::settings_header(
+                    ui,
+                    "Tools",
+                    "Settings",
+                    "Manage accounts and repository preferences.",
+                );
+                ui.add_space(8.0);
                 let pages = if repository.is_some() {
                     &[
                         Section::Accounts,
@@ -937,76 +1224,31 @@ impl App {
                     picker.section = pages[i];
                     picker.add = None;
                 }
-                if let Some(add) = &mut picker.add {
-                    match add.show(ui, store) {
-                        AddReply::Wait => return,
-                        AddReply::Cancel => (),
-                        AddReply::Added(host, user) => {
-                            if add.repository {
-                                picker.chosen = Some((host, user));
-                            } else if picker.clone_host.is_some() {
-                                picker.added = Some((host, user));
-                                done = true;
-                            }
-                        }
-                    }
-                    picker.add = None;
-                    return;
-                }
+
                 done = match picker.section {
                     Section::Accounts => picker.profiles(ui, store),
                     Section::Repository => {
                         repository.is_none_or(|session| picker.repository(ui, store, session))
                     }
                     Section::Cloning => picker.cloning(ui, default),
-                    Section::Git => {
-                        sheet::heading(ui, "Confirmations");
-                        ui.checkbox(
-                            &mut self.settings.view.fetch_immediately,
-                            "Fetch immediately",
-                        );
-                        sheet::note(
-                            ui,
-                            "Skip review when there is one remote and the account is known.",
-                        );
-                        ui.add_space(6.);
-                        ui.checkbox(&mut self.settings.view.pull_immediately, "Pull immediately");
-                        sheet::note(
-                            ui,
-                            "Fetch the tracked branch and fast-forward when safe. Diverged branches and blocked updates still open for review. Always preview merges takes precedence.",
-                        );
-                        ui.add_space(6.);
-                        ui.checkbox(&mut self.settings.view.push_immediately, "Push immediately");
-                        sheet::note(
-                            ui,
-                            "Skip review for a fully visible tracked branch on a local remote or with a verified HTTPS account. Hold Shift when clicking Push to review once.",
-                        );
-                        sheet::footer(ui, "Done", true, false) == Reply::Accept
-                    }
+                    Section::Git => Picker::confirmations(
+                        ui,
+                        &mut self.settings.view.fetch_immediately,
+                        &mut self.settings.view.pull_immediately,
+                        &mut self.settings.view.push_immediately,
+                    ),
                     Section::Merges => {
-                        sheet::heading(ui, "Merge behavior");
-                        ui.checkbox(
-                            &mut self.settings.view.always_preview_merges,
-                            "Always preview merges",
-                        );
-                        sheet::note(
-                            ui,
-                            "When off, choosing Merge immediately applies a clean merge or fast-forward into the checked-out branch. Hold Shift while choosing Merge to preview it once.",
-                        );
-                        ui.add_space(6.);
-                        sheet::note(
-                            ui,
-                            "Conflicts and other blocked merges always open for review. Switching branches still requires a separate action.",
-                        );
-                        sheet::footer(ui, "Done", true, false) == Reply::Accept
+                        Picker::merges(ui, &mut self.settings.view.always_preview_merges)
                     }
                     Section::Layout => {
                         layout = true;
                         true
                     }
                 };
-            },
-        );
+                close
+            });
+            modal.inner || modal.should_close()
+        };
         if dismissed || done {
             picker.open = false;
             picker.add = None;
@@ -1024,6 +1266,51 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gitlab_registration_is_remembered_per_account_without_storing_tokens() {
+        let host = "https://git.example/work";
+        let url = "https://git.example/work/a/b.git";
+        let login = Connection::from_profile(host, "sam", 12).unwrap();
+        let mut store = Accounts::default();
+        store.link(
+            host,
+            &login.clone().with_gitlab_application("public-id").unwrap(),
+        );
+        let json = serde_json::to_string(&store).unwrap();
+        assert!(json.contains("public-id"));
+        for secret in ["access_token", "refresh_token", "password", "client_secret"] {
+            assert!(!json.contains(secret));
+        }
+        let mut restored: Accounts = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            restored
+                .connection(url, Some("sam"))
+                .unwrap()
+                .application_id(),
+            Some("public-id")
+        );
+        assert!(
+            restored
+                .connection("https://git.example/other/a/b.git", Some("sam"))
+                .is_none()
+        );
+        restored.link(host, &login);
+        assert!(
+            restored
+                .connection(url, Some("sam"))
+                .unwrap()
+                .application_id()
+                .is_none()
+        );
+        assert!(
+            !serde_json::to_string(&restored)
+                .unwrap()
+                .contains("public-id")
+        );
+        store.unlink(host, "sam");
+        assert!(store.gitlab_apps.is_empty());
+    }
 
     #[test]
     fn stable_provider_ids_are_bound_to_instances_and_clear_on_unlink() {

@@ -61,18 +61,26 @@ impl Settings {
 
     pub fn layout_popup(&mut self, button: &Response, session: &mut Session) {
         let id = button.id.with(("layout", &session.repo.root));
-        let width = (button.ctx.content_rect().width() - 34.).clamp(270., 335.);
+        let width = (button.ctx.content_rect().width() - 34.).clamp(300., 400.);
         Popup::menu(button)
             .id(id)
             .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
             .width(width + 28.)
-            .frame(crate::branches::visuals::menu_frame().inner_margin(14))
+            .frame(
+                crate::branches::visuals::menu_frame()
+                    .fill(TOOLBAR)
+                    .corner_radius(9)
+                    .inner_margin(14),
+            )
             .show(|ui| {
                 ui.set_width(width);
-                ui.spacing_mut().item_spacing = vec2(6., 4.);
+                let height = self.row_height(ui);
+                let compact = ui.ctx().content_rect().height() < 560.;
+                sheet::style(ui);
+                ui.spacing_mut().item_spacing = vec2(6., if compact { 2. } else { 6. });
+                ui.spacing_mut().interact_size.y = if compact { 22. } else { 26. };
                 ui.spacing_mut().button_padding = vec2(7., 4.);
                 ui.style_mut().visuals.slider_trailing_fill = true;
-                let height = self.row_height(ui);
                 let pane = session.visible_rows * height;
                 let preview = self
                     .layout
@@ -82,10 +90,14 @@ impl Settings {
                 let mut save_curve = false;
                 let mut valid = true;
                 ScrollArea::vertical()
-                    .max_height((ui.ctx().content_rect().height() - 112.).max(130.))
+                    .max_height((ui.ctx().content_rect().height() - 166.).max(130.))
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
+                            let (tile, _) =
+                                ui.allocate_exact_size(Vec2::splat(30.), Sense::hover());
+                            ui.painter().rect_filled(tile, 8, sheet::ACCENT_BG);
+                            crate::icons::paint(ui, "Layout", tile.center(), 18., TEAL);
                             ui.label(RichText::new("Layout").font(bold(17.)).color(INK));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 if ui
@@ -102,7 +114,7 @@ impl Settings {
                                     .clicked();
                             });
                         });
-                        crate::workspace::menu(ui, session);
+                        sheet::panel(ui, |ui| crate::workspace::menu(ui, session));
 
                         heading(ui, "Lane spacing", |ui| {
                             if ui
@@ -116,7 +128,7 @@ impl Settings {
                         valid &= pixels(ui, 14, &mut self.view.lane, &mut preview.lane_text);
                         heading(ui, "Graph curves", |ui| {
                             columns = ui
-                                .button(RichText::new("Graph columns…").size(12.))
+                                .button(RichText::new("Graph columns…").size(12.).color(TEAL))
                                 .clicked();
                         });
                         let focus_curve =
@@ -132,27 +144,20 @@ impl Settings {
                             };
                             ui.label(RichText::new(label).size(12.).color(MUTED));
                         });
-                        ui.horizontal(|ui| {
-                            let w = (ui.available_width() - ui.spacing().item_spacing.x * 2.) / 3.;
-                            for (name, px) in
-                                [("Dense", 20.), ("Compact", 24.), ("Comfortable", 32.)]
-                            {
-                                if ui
-                                    .add_sized(
-                                        vec2(w, 30.),
-                                        Button::selectable(
-                                            self.view.row == px,
-                                            RichText::new(name).size(12.),
-                                        ),
-                                    )
-                                    .on_hover_text(format!("{px} px"))
-                                    .clicked()
-                                {
-                                    self.view.row = px;
-                                    preview.row_text = px.to_string();
-                                }
-                            }
-                        });
+                        let heights = [20., 24., 32.];
+                        let selected = heights
+                            .iter()
+                            .position(|&px| px == self.view.row)
+                            .unwrap_or(heights.len());
+                        if let Some(index) = sheet::sections_with_hints(
+                            ui,
+                            selected,
+                            &["Dense", "Compact", "Comfortable"],
+                            &["20 px", "24 px", "32 px"],
+                        ) {
+                            self.view.row = heights[index];
+                            preview.row_text = self.view.row.to_string();
+                        }
                         valid &= pixels(ui, 20, &mut self.view.row, &mut preview.row_text);
                     });
                 let updated = effective(ui, self.view.row);
@@ -326,8 +331,10 @@ fn curves(ui: &mut Ui, curve: &mut Curve, initial_focus: bool) -> bool {
             p.rect_filled(
                 rect,
                 5,
-                if selected || hit.hovered() {
-                    SELECTED
+                if selected {
+                    sheet::ACCENT_BG
+                } else if hit.hovered() {
+                    LINE
                 } else {
                     INPUT
                 },

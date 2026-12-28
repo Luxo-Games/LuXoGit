@@ -85,38 +85,52 @@ impl Settings {
         let Some((zoom, contrast)) = self.accessibility else {
             return;
         };
-        let result = dialog(ctx, "accessibility", Align2::RIGHT_BOTTOM, |ui| {
-            scroll_content(ui, |ui| {
-                ui.label(RichText::new("Accessibility").font(bold(18.)).color(INK));
-                ui.label("Applies to all repositories.");
-                ui.separator();
-                ui.checkbox(&mut self.view.high_contrast, "High contrast");
-                ui.colored_label(MUTED, "Ctrl+Shift+H toggles high contrast.");
-                ui.add_space(8.);
-                ui.label(RichText::new("Interface zoom").font(bold(14.)).color(INK));
-                ui.horizontal_wrapped(|ui| {
-                    for zoom in [100, 125, 150, 200] {
-                        ui.selectable_value(&mut self.view.zoom, zoom, format!("{zoom}%"));
+        let result = dialog(
+            ctx,
+            "accessibility",
+            Align2::RIGHT_BOTTOM,
+            "Tools",
+            "Accessibility",
+            "Display preferences apply to all repositories.",
+            |ui| {
+                sheet::body(ui, "display", |ui| {
+                    sheet::panel(ui, |ui| {
+                        sheet::toggle(ui, "High contrast", &mut self.view.high_contrast);
+                        sheet::shortcut(ui, "Ctrl+Shift+H", "Switch contrast at any time.");
+                    });
+                    ui.add_space(5.);
+                    sheet::step_heading(ui, "Interface zoom");
+                    let levels = [100, 125, 150, 200];
+                    let selected = levels
+                        .iter()
+                        .position(|&n| n == self.view.zoom)
+                        .unwrap_or(levels.len());
+                    if let Some(index) =
+                        sheet::sections(ui, selected, &["100%", "125%", "150%", "200%"])
+                    {
+                        self.view.zoom = levels[index];
                     }
-                });
-                ui.add(Slider::new(&mut self.view.zoom, 80..=200).suffix("%"));
-                let limit = applied(ctx, self.view.zoom);
-                if limit < self.view.zoom {
-                    ui.colored_label(
-                        AMBER,
-                        format!(
-                            "Using {limit}% to fit this window. Enlarge it to use {}%.",
-                            self.view.zoom
-                        ),
+                    ui.spacing_mut().slider_width = (ui.available_width() - 70.).max(60.);
+                    ui.style_mut().visuals.slider_trailing_fill = true;
+                    ui.add(Slider::new(&mut self.view.zoom, 80..=200).suffix("%"));
+                    let limit = applied(ctx, self.view.zoom);
+                    if limit < self.view.zoom {
+                        ui.colored_label(
+                            AMBER,
+                            format!(
+                                "Using {limit}% to fit this window. Enlarge it to use {}%.",
+                                self.view.zoom
+                            ),
+                        );
+                    }
+                    sheet::note(
+                        ui,
+                        "Ctrl+Plus or Ctrl+Minus adjusts zoom. Ctrl+0 restores 100%.",
                     );
-                }
-                ui.colored_label(
-                    MUTED,
-                    "Ctrl+Plus or Ctrl+Minus adjusts zoom. Ctrl+0 restores 100%.",
-                );
-            });
-            footer(ui, true, None)
-        });
+                });
+                footer(ui, true, None)
+            },
+        );
         if result == Action::Cancel {
             self.view.zoom = zoom;
             self.view.high_contrast = contrast;

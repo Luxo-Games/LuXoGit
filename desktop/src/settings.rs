@@ -1,4 +1,5 @@
 use crate::{
+    accounts::sheet,
     dates::{Dates, Mode, PRESETS, Pattern},
     profile::{self, Author, Column, Columns, Curve, Profile},
     session::Session,
@@ -167,15 +168,38 @@ impl Settings {
             .get(session.selected.unwrap_or_else(|| session.top_commit()))
             .and_then(|e| e.timestamp.as_ref());
         if let Some(editor) = &mut self.pattern {
-            let result = dialog(ctx, "pattern", Align2::LEFT_BOTTOM, |ui| {
-                editor.show(ui, &mut self.view.columns.dates, sample)
-            });
+            let (title, subtitle) = if self.view.columns.dates.mode == Mode::Hybrid {
+                (
+                    "Hybrid dates",
+                    "Show relative dates for recent commits, then a date and time.",
+                )
+            } else {
+                (
+                    "Custom date and time",
+                    "Choose how commit dates appear in the graph.",
+                )
+            };
+            let result = dialog(
+                ctx,
+                "pattern",
+                Align2::LEFT_BOTTOM,
+                "History",
+                title,
+                subtitle,
+                |ui| editor.show(ui, &mut self.view.columns.dates, sample),
+            );
             self.finish_pattern(result);
         } else if let Some(editor) = &mut self.columns {
             let mut pattern = false;
-            let result = dialog(ctx, "columns", Align2::RIGHT_BOTTOM, |ui| {
-                editor.show(ui, &mut self.view.columns, sample, &mut pattern)
-            });
+            let result = dialog(
+                ctx,
+                "columns",
+                Align2::RIGHT_BOTTOM,
+                "Layout",
+                "Graph columns",
+                "Drag rows or use the arrows. The graph stays on the left.",
+                |ui| editor.show(ui, &mut self.view.columns, sample, &mut pattern),
+            );
             if pattern && result == Action::None {
                 self.start_pattern(self.view.columns.dates.mode == Mode::Hybrid);
             }
@@ -184,7 +208,15 @@ impl Settings {
     }
 }
 
-fn dialog(ctx: &Context, id: &str, align: Align2, show: impl FnOnce(&mut Ui) -> Action) -> Action {
+fn dialog(
+    ctx: &Context,
+    id: &str,
+    align: Align2,
+    icon: &str,
+    title: &str,
+    subtitle: &str,
+    show: impl FnOnce(&mut Ui) -> Action,
+) -> Action {
     let key = Id::new(("graph_settings", id));
     let offset = vec2(
         if align == Align2::RIGHT_BOTTOM {
@@ -194,23 +226,23 @@ fn dialog(ctx: &Context, id: &str, align: Align2, show: impl FnOnce(&mut Ui) -> 
         },
         -42.0,
     );
-    let height = ctx.content_rect().height() - 88.0;
-    let response = Modal::new(key)
+    // Keep the live graph visible beside the editor.
+    let height = (ctx.content_rect().height() - 98.0).max(204.0);
+    let width = (ctx.content_rect().width() - 84.0).clamp(310.0, 458.0);
+    let response = sheet::modal(ctx, key)
         .area(
             Modal::default_area(key)
-                .default_size(vec2(424.0, height))
+                .default_size(vec2(width + 40.0, height))
                 .anchor(align, offset),
-        )
-        .frame(
-            crate::branches::visuals::menu_frame()
-                .inner_margin(16)
-                .fill(TOOLBAR),
         )
         .backdrop_color(Color32::from_black_alpha(20))
         .show(ctx, |ui| {
-            ui.set_width(390.0);
+            ui.set_width(width);
             ui.set_max_height(height);
-            show(ui)
+            sheet::style(ui);
+            let close = sheet::header(ui, icon, title, subtitle);
+            ui.add_space(8.0);
+            if close { Action::Cancel } else { show(ui) }
         });
     if response.should_close() {
         Action::Cancel
@@ -219,36 +251,27 @@ fn dialog(ctx: &Context, id: &str, align: Align2, show: impl FnOnce(&mut Ui) -> 
     }
 }
 
-// Keep Apply and Cancel in reach even with Format help open on a short screen.
-fn scroll_content<T>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> T) -> T {
-    ScrollArea::vertical()
-        .max_height(ui.available_height() - 48.0)
-        .auto_shrink([false, true])
-        .show(ui, show)
-        .inner
+fn footer(ui: &mut Ui, valid: bool, reset: Option<&mut bool>) -> Action {
+    match sheet::footer_with(ui, "Apply", valid, true, |ui| {
+        if let Some(reset) = reset {
+            *reset = ui
+                .add(Button::new(RichText::new("Reset columns").color(MUTED)).frame(false))
+                .clicked();
+        }
+    }) {
+        sheet::Reply::Accept => Action::Apply,
+        sheet::Reply::Cancel => Action::Cancel,
+        sheet::Reply::Wait => Action::None,
+    }
 }
 
-fn footer(ui: &mut Ui, valid: bool, reset: Option<&mut bool>) -> Action {
-    ui.separator();
-    let mut action = Action::None;
-    ui.horizontal(|ui| {
-        if let Some(reset) = reset {
-            *reset = ui.button("Reset columns").clicked();
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui
-                .add_enabled_ui(valid, |ui| primary(ui, "Apply"))
-                .inner
-                .clicked()
-            {
-                action = Action::Apply;
-            }
-            if ui.button("Cancel").clicked() {
-                action = Action::Cancel;
-            }
+fn date_preview(ui: &mut Ui, value: &str) {
+    sheet::panel(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            sheet::note(ui, "Preview");
+            ui.label(RichText::new(value).font(bold(14.0)).color(TEAL));
         });
     });
-    action
 }
 
 fn valid_days(text: &str) -> Option<u32> {
@@ -260,7 +283,11 @@ fn valid_days(text: &str) -> Option<u32> {
 fn days_input(ui: &mut Ui, days: &mut String) -> bool {
     ui.horizontal(|ui| {
         ui.label("Relative for");
-        let response = ui.add(TextEdit::singleline(days).desired_width(68.0));
+        let response = ui.add(
+            TextEdit::singleline(days)
+                .desired_width(50.0)
+                .margin(Margin::symmetric(8, 5)),
+        );
         ui.label(if days == "1" { "day" } else { "days" });
         response.changed()
     })
@@ -277,7 +304,7 @@ impl ColumnEditor {
         sample: Option<&DateTime<FixedOffset>>,
         pattern: &mut bool,
     ) -> Action {
-        let valid = scroll_content(ui, |ui| self.content(ui, cols, sample, pattern));
+        let valid = sheet::body(ui, "columns", |ui| self.content(ui, cols, sample, pattern));
         let mut reset = false;
         let action = footer(ui, valid, Some(&mut reset));
         if reset {
@@ -294,106 +321,112 @@ impl ColumnEditor {
         sample: Option<&DateTime<FixedOffset>>,
         pattern: &mut bool,
     ) -> bool {
-        ui.label(RichText::new("Graph columns").font(bold(18.)).color(INK));
-        ui.colored_label(MUTED, "Graph stays on the left. Drag rows to reorder.");
-        ui.separator();
-        let mut movement = None;
-        let count = cols.order.len();
-        for (index, spec) in cols.order.iter_mut().enumerate() {
-            let id = spec.id;
-            let row = ui
-                .push_id(id, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.set_min_width(ui.available_width());
-                        let (rect, handle) =
-                            ui.allocate_exact_size(vec2(18.0, 26.0), Sense::drag());
-                        for x in [-2.5, 2.5] {
-                            for y in [-5.0, 0.0, 5.0] {
-                                ui.painter()
-                                    .circle_filled(rect.center() + vec2(x, y), 1.25, MUTED);
+        sheet::panel(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.spacing_mut().button_padding = vec2(9., 4.);
+            let mut movement = None;
+            let count = cols.order.len();
+            for (index, spec) in cols.order.iter_mut().enumerate() {
+                let id = spec.id;
+                let row = ui
+                    .push_id(id, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.set_min_width(ui.available_width());
+                            let (rect, handle) =
+                                ui.allocate_exact_size(vec2(18.0, 26.0), Sense::drag());
+                            for x in [-2.5, 2.5] {
+                                for y in [-5.0, 0.0, 5.0] {
+                                    ui.painter().circle_filled(
+                                        rect.center() + vec2(x, y),
+                                        1.25,
+                                        MUTED,
+                                    );
+                                }
                             }
-                        }
-                        handle
-                            .on_hover_cursor(CursorIcon::Grab)
-                            .dnd_set_drag_payload(id);
-                        ui.allocate_ui(vec2(143.0, 26.0), |ui| {
-                            ui.set_min_width(143.0);
-                            ui.add_enabled(
-                                id != Column::Subject,
-                                Checkbox::new(&mut spec.visible, id.title()),
-                            );
+                            handle
+                                .on_hover_cursor(CursorIcon::Grab)
+                                .dnd_set_drag_payload(id);
+                            let label_width = (ui.available_width() - 164.).max(95.);
+                            ui.allocate_ui(vec2(label_width, 26.0), |ui| {
+                                ui.set_min_width(label_width);
+                                ui.add_enabled(
+                                    id != Column::Subject,
+                                    Checkbox::new(&mut spec.visible, id.title()),
+                                );
+                            });
+                            if ui
+                                .add_enabled(index > 0, Button::new("↑"))
+                                .on_hover_text("Move earlier")
+                                .clicked()
+                            {
+                                movement = Some((index, index - 1));
+                            }
+                            if ui
+                                .add_enabled(index + 1 < count, Button::new("↓"))
+                                .on_hover_text("Move later")
+                                .clicked()
+                            {
+                                movement = Some((index, index + 1));
+                            }
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                if id == Column::Subject {
+                                    ui.colored_label(MUTED, "Fill");
+                                } else if id == Column::Author && cols.author == Author::Avatar {
+                                    ui.colored_label(MUTED, "Avatar");
+                                } else {
+                                    ui.add_enabled(
+                                        spec.visible,
+                                        DragValue::new(&mut spec.width)
+                                            .speed(1.0)
+                                            .range(id.limits())
+                                            .suffix(" px"),
+                                    );
+                                }
+                            });
                         });
-                        if ui
-                            .add_enabled(index > 0, Button::new("↑"))
-                            .on_hover_text("Move earlier")
-                            .clicked()
-                        {
-                            movement = Some((index, index - 1));
-                        }
-                        if ui
-                            .add_enabled(index + 1 < count, Button::new("↓"))
-                            .on_hover_text("Move later")
-                            .clicked()
-                        {
-                            movement = Some((index, index + 1));
-                        }
-                        if id == Column::Subject {
-                            ui.colored_label(MUTED, "Fill");
-                        } else if id == Column::Author && cols.author == Author::Avatar {
-                            ui.colored_label(MUTED, "Avatar");
-                        } else {
-                            ui.add_enabled(
-                                spec.visible,
-                                DragValue::new(&mut spec.width)
-                                    .speed(1.0)
-                                    .range(id.limits())
-                                    .suffix(" px"),
-                            );
-                        }
-                    });
-                })
-                .response;
-            if row.dnd_hover_payload::<Column>().is_some() {
-                ui.painter()
-                    .hline(row.rect.x_range(), row.rect.bottom(), (1.5, TEAL));
+                    })
+                    .response;
+                if row.dnd_hover_payload::<Column>().is_some() {
+                    ui.painter()
+                        .hline(row.rect.x_range(), row.rect.bottom(), (1.5, TEAL));
+                }
+                if let Some(source) = row.dnd_release_payload::<Column>() {
+                    movement = Some((cols.index(*source), index));
+                    break;
+                }
             }
-            if let Some(source) = row.dnd_release_payload::<Column>() {
-                movement = Some((cols.index(*source), index));
-                break;
+            if let Some((from, to)) = movement {
+                cols.move_to(from, to);
             }
-        }
-        if let Some((from, to)) = movement {
-            cols.move_to(from, to);
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.add_sized(vec2(90.0, 26.0), Label::new("Author").halign(Align::Min));
-            ComboBox::from_id_salt("author_mode")
-                .selected_text(author_title(cols.author))
-                .show_ui(ui, |ui| {
-                    for mode in [Author::Both, Author::Name, Author::Avatar] {
-                        ui.selectable_value(&mut cols.author, mode, author_title(mode));
-                    }
-                });
         });
+        ui.add_space(4.0);
+        sheet::heading(ui, "Author display");
+        let authors = [Author::Both, Author::Name, Author::Avatar];
+        let selected = authors.iter().position(|a| *a == cols.author).unwrap();
+        if let Some(index) = sheet::sections(ui, selected, &authors.map(author_title)) {
+            cols.author = authors[index];
+        }
         let mut valid = true;
         let visible = cols.order[cols.index(Column::Date)].visible;
         ui.add_enabled_ui(visible, |ui| {
-            ui.horizontal(|ui| {
-                ui.add_sized(
-                    vec2(90.0, 26.0),
-                    Label::new("Date format").halign(Align::Min),
-                );
-                ComboBox::from_id_salt("date_mode")
-                    .selected_text(cols.dates.mode.title())
-                    .show_ui(ui, |ui| {
-                        for mode in [Mode::Relative, Mode::Calendar, Mode::Hybrid] {
-                            ui.selectable_value(&mut cols.dates.mode, mode, mode.title());
-                        }
-                    });
-                let can_edit = cols.dates.mode != Mode::Hybrid || valid_days(&self.days).is_some();
-                *pattern = ui.add_enabled(can_edit, Button::new("Pattern…")).clicked();
-            });
+            sheet::pair(
+                ui,
+                185.,
+                |ui| sheet::heading(ui, "Date format"),
+                |ui| {
+                    let can_edit =
+                        cols.dates.mode != Mode::Hybrid || valid_days(&self.days).is_some();
+                    *pattern = ui
+                        .add_enabled_ui(can_edit, |ui| sheet::action(ui, "Pattern…"))
+                        .inner
+                        .clicked();
+                },
+            );
+            let modes = [Mode::Relative, Mode::Calendar, Mode::Hybrid];
+            let selected = modes.iter().position(|m| *m == cols.dates.mode).unwrap();
+            if let Some(index) = sheet::sections(ui, selected, &modes.map(Mode::title)) {
+                cols.dates.mode = modes[index];
+            }
             if cols.dates.mode == Mode::Hybrid {
                 days_input(ui, &mut self.days);
                 if let Some(days) = valid_days(&self.days) {
@@ -404,7 +437,7 @@ impl ColumnEditor {
                 }
             }
             let value = cols.dates.label(sample, Utc::now().timestamp());
-            ui.colored_label(TEAL, format!("Preview   {value}"));
+            date_preview(ui, &value);
         });
         valid
     }
@@ -445,37 +478,39 @@ impl PatternEditor {
         dates: &mut Dates,
         sample: Option<&DateTime<FixedOffset>>,
     ) -> Action {
-        scroll_content(ui, |ui| self.content(ui, dates, sample));
+        sheet::body(ui, "pattern", |ui| self.content(ui, dates, sample));
         footer(ui, self.error.is_none(), None)
     }
 
     fn content(&mut self, ui: &mut Ui, dates: &mut Dates, sample: Option<&DateTime<FixedOffset>>) {
         let hybrid = dates.mode == Mode::Hybrid;
-        ui.heading(if hybrid {
-            "Hybrid dates"
-        } else {
-            "Custom date and time"
-        });
         let mut changed = false;
         if hybrid {
             changed |= days_input(ui, &mut self.days);
         }
-        ui.label(if hybrid { "Then use" } else { "Pattern" });
+        sheet::pair(
+            ui,
+            250.,
+            |ui| sheet::step_heading(ui, "Date pattern"),
+            |ui| {
+                ui.menu_button(RichText::new("Presets").color(TEAL), |ui| {
+                    for preset in PRESETS {
+                        if ui.button(RichText::new(preset).monospace()).clicked() {
+                            self.source = preset.into();
+                            changed = true;
+                            ui.close();
+                        }
+                    }
+                });
+            },
+        );
         let response = ui.add(
             TextEdit::singleline(&mut self.source)
                 .desired_width(f32::INFINITY)
+                .margin(Margin::symmetric(10, 8))
                 .font(TextStyle::Monospace),
         );
         changed |= response.changed();
-        ui.menu_button("Presets", |ui| {
-            for preset in PRESETS {
-                if ui.button(RichText::new(preset).monospace()).clicked() {
-                    self.source = preset.into();
-                    changed = true;
-                    ui.close();
-                }
-            }
-        });
         if changed {
             self.preview(dates);
         }
@@ -497,17 +532,22 @@ impl PatternEditor {
                     .render(&date.with_timezone(&Local).fixed_offset())
             })
             .unwrap_or_else(|| "Unknown".into());
-        ui.colored_label(TEAL, format!("Preview   {example}"));
+        date_preview(ui, &example);
         ui.collapsing("Format help", |ui| {
-            for line in [
-                "d dd ddd dddd    Day or weekday",
-                "M MM MMM MMMM    Month",
-                "yy yyyy          Year",
-                "H HH / h hh      24 or 12 hours",
-                "m mm / s ss      Minutes or seconds",
-                "a A / Z          am, AM or UTC offset",
-            ] { ui.monospace(line); }
-            ui.label("Use m or mm for minutes after hours or before seconds. Elsewhere they mean month. Quote words with ' and use '' for an apostrophe.");
+            for (meaning, pattern) in [
+                ("Day or weekday", "d dd ddd dddd"),
+                ("Month", "M MM MMM MMMM"),
+                ("Year", "yy yyyy"),
+                ("24 or 12 hours", "H HH / h hh"),
+                ("Minutes or seconds", "m mm / s ss"),
+                ("AM, PM or UTC offset", "a A / Z"),
+            ] {
+                sheet::pair(ui, 290., |ui| {ui.label(meaning);}, |ui| {
+                    ui.label(RichText::new(pattern).monospace().color(TEAL));
+                });
+            }
+            ui.separator();
+            sheet::note(ui, "Use m or mm for minutes after hours or before seconds. Elsewhere they mean month. Quote words with ' and use '' for an apostrophe.");
         });
     }
 }

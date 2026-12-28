@@ -200,6 +200,7 @@ struct BranchUi {
     size: Vec2,
     labels: Vec<(String, Pos2)>,
     copied: Option<String>,
+    opened_url: Option<String>,
     _dir: tempfile::TempDir,
 }
 
@@ -330,6 +331,7 @@ impl BranchUi {
             size: vec2(1280.0, 720.0),
             labels: vec![],
             copied: None,
+            opened_url: None,
             _dir: dir,
         };
         ui.frame(vec![]);
@@ -352,8 +354,10 @@ impl BranchUi {
         };
         let output = self.ctx.run(input, |ctx| self.app.update(ctx, 0.0));
         for command in output.platform_output.commands {
-            if let OutputCommand::CopyText(text) = command {
-                self.copied = Some(text);
+            match command {
+                OutputCommand::CopyText(text) => self.copied = Some(text),
+                OutputCommand::OpenUrl(link) => self.opened_url = Some(link.url),
+                _ => (),
             }
         }
         self.labels = output

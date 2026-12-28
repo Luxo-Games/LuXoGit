@@ -260,13 +260,17 @@ pub fn menu(ui: &mut Ui, session: &mut Session) {
             ui.close();
         }
     });
-    ui.checkbox(&mut session.workspace.prefs.sidebar, "Repository sidebar");
-    ui.checkbox(
-        &mut session.workspace.prefs.collapse_folders,
+    crate::accounts::sheet::toggle(
+        ui,
+        "Repository sidebar",
+        &mut session.workspace.prefs.sidebar,
+    );
+    crate::accounts::sheet::toggle(
+        ui,
         "Collapse folders by default",
+        &mut session.workspace.prefs.collapse_folders,
     )
     .on_hover_text("Applies to Tree view in Working Changes, commit details and comparisons for this worktree.");
-    ui.separator();
 }
 
 pub enum Side {

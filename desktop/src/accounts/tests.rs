@@ -39,6 +39,27 @@ fn press(ui: &mut BranchUi, label: &str) {
 }
 
 #[test]
+fn compact_settings_keep_navigation_and_actions_visible() {
+    let mut ui = preferences();
+    ui.size = vec2(760.0, 480.0);
+    ui.app.manage_accounts(false);
+    press(&mut ui, "Cloning");
+    ui.wait("Default parent folder");
+    press(&mut ui, "Git");
+    press(&mut ui, "Fetch immediately");
+    assert!(ui.app.settings.view.fetch_immediately);
+    press(&mut ui, "Done");
+    assert!(!ui.app.accounts.open);
+    ui.app.manage_accounts(false);
+    press(&mut ui, "Merges");
+    press(&mut ui, "Always preview merges");
+    assert!(ui.app.settings.view.always_preview_merges);
+    press(&mut ui, "Accounts");
+    press(&mut ui, "Done");
+    assert!(!ui.app.accounts.open);
+}
+
+#[test]
 fn linked_accounts_fit_and_unlink_requires_confirmation() {
     let mut ui = preferences();
     ui.app.manage_accounts(false);
@@ -63,10 +84,66 @@ fn linked_accounts_fit_and_unlink_requires_confirmation() {
 }
 
 #[test]
-fn self_hosted_gitlab_offers_token_sign_in_and_limits_browser_to_root_instances() {
-    for (host, browser) in [
-        ("https://git.team.example", true),
-        ("https://git.team.example/work", false),
+fn hosted_sign_in_uses_the_selected_provider_and_keeps_the_username() {
+    let mut ui = preferences();
+    ui.app.manage_accounts(false);
+    press(&mut ui, "+ Add account");
+    ui.wait("Connect an account");
+    ui.wait("Sign in to GitHub");
+    press(&mut ui, "alex");
+    ui.frame(vec![Event::Text("lena".into())]);
+    press(&mut ui, "GitLab.com");
+    ui.wait("Sign in to GitLab.com");
+    ui.wait("lena");
+    ui.wait("Sign in…");
+    assert!(!ui.labels.iter().any(|(label, _)| label == "Setup guide"));
+    ui.size = vec2(390.0, 620.0);
+    press(&mut ui, "GitLab.com");
+    press(&mut ui, "GitHub");
+    ui.wait("Sign in to GitHub");
+    ui.wait("lena");
+    press(&mut ui, "Cancel");
+    ui.size = vec2(1200.0, 722.0);
+    ui.wait("Linked accounts");
+    assert!(ui.opened_url.is_none());
+}
+
+#[test]
+fn reconnect_uses_the_saved_method_for_each_provider() {
+    for (host, method) in [
+        ("https://github.com", "Sign in to GitHub"),
+        ("https://gitlab.com", "Sign in to GitLab.com"),
+        ("https://git.team.example", "Reconnect with token…"),
+        ("https://git.team.example:8443/work", "Continue in browser…"),
+    ] {
+        let mut ui = preferences();
+        let key = format!("{host}@mila");
+        let mut profile = serde_json::json!({
+            "hosts": { (host): ["mila"] }, "connected": { (key.clone()): 42 },
+            "checkouts": {}, "projects": {}
+        });
+        if host.ends_with("/work") {
+            profile["gitlab_apps"] = serde_json::json!({ (key): "demo-client" });
+        }
+        ui.app.settings.view.accounts = serde_json::from_value(profile).unwrap();
+        ui.app.manage_accounts(false);
+        press(&mut ui, "Reconnect…");
+        ui.wait(method);
+        ui.wait("mila");
+        assert!(!ui.labels.iter().any(|(label, _)| label == "Add account"));
+        if host.ends_with("/work") {
+            ui.wait("demo-client");
+        }
+        press(&mut ui, "Cancel");
+        ui.wait("Linked accounts");
+    }
+}
+
+#[test]
+fn self_hosted_gitlab_offers_native_browser_and_token_sign_in() {
+    for host in [
+        "https://git.team.example",
+        "https://git.team.example:8443/work",
     ] {
         let mut ui = preferences();
         ui.app.settings.view.accounts = serde_json::from_value(serde_json::json!({
@@ -75,10 +152,120 @@ fn self_hosted_gitlab_offers_token_sign_in_and_limits_browser_to_root_instances(
         .unwrap();
         ui.app.manage_accounts(false);
         press(&mut ui, "Sign in…");
+        ui.wait("Continue in browser…");
+        ui.wait("Application ID");
+        ui.wait("Setup guide");
+        press(&mut ui, "Public GitLab Application ID");
+        ui.frame(vec![Event::Text("demo-client".into())]);
+        ui.wait("demo-client");
+        press(&mut ui, "Personal access token");
         ui.wait("Sign in with token…");
-        assert_eq!(ui.labels.iter().any(|(t, _)| t == "Browser…"), browser);
+        ui.wait("Token guide");
+        assert!(!ui.labels.iter().any(|(label, _)| label == "demo-client"));
+        press(&mut ui, "Browser sign-in");
+        ui.wait("demo-client");
         press(&mut ui, "Cancel");
+        ui.wait("Linked accounts");
     }
+}
+
+#[test]
+fn gitlab_guide_preserves_account_fields_and_uses_the_selected_instance() {
+    let mut ui = preferences();
+    let host = "https://git.team.example:8443/work";
+    ui.app.settings.view.accounts = serde_json::from_value(serde_json::json!({
+        "hosts": { (host): ["mila"] }, "checkouts": {}, "projects": {}
+    }))
+    .unwrap();
+    let accounts = ui.app.settings.view.accounts.clone();
+    ui.app.manage_accounts(false);
+    press(&mut ui, "Sign in…");
+    press(&mut ui, "Public GitLab Application ID");
+    ui.frame(vec![Event::Text("demo-client".into())]);
+    press(&mut ui, "Setup guide");
+    ui.wait("Set up self-hosted GitLab");
+    for scope in ["read_user", "read_repository", "write_repository"] {
+        ui.wait(scope);
+    }
+    assert!(ui.opened_url.is_none());
+    press(&mut ui, "Copy URI");
+    assert_eq!(ui.copied.as_deref(), Some("http://127.0.0.1/"));
+    ui.wait("Copied!");
+    press(&mut ui, "Open Applications");
+    assert_eq!(
+        ui.opened_url.take(),
+        Some(format!("{host}/-/user_settings/applications"))
+    );
+    press(&mut ui, "Personal access token");
+    for scope in [
+        "read_user",
+        "read_repository",
+        "write_repository",
+        "read_api",
+    ] {
+        ui.wait(scope);
+    }
+    press(&mut ui, "Open Personal access tokens");
+    assert_eq!(
+        ui.opened_url.take(),
+        Some(format!("{host}/-/user_settings/personal_access_tokens"))
+    );
+    press(&mut ui, "Back to sign-in");
+    ui.wait("Sign in with token…");
+    ui.wait("mila");
+    ui.wait(host);
+    press(&mut ui, "Token guide");
+    ui.wait("Create a personal access token");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.wait("Sign in with token…");
+    press(&mut ui, "Browser sign-in");
+    ui.wait("demo-client");
+    assert_eq!(ui.app.settings.view.accounts, accounts);
+}
+
+#[test]
+fn setup_help_works_before_entering_a_gitlab_url_without_opening_a_site() {
+    let mut ui = preferences();
+    ui.app.manage_accounts(false);
+    press(&mut ui, "+ Add account");
+    ui.wait("GitHub");
+    assert!(!ui.labels.iter().any(|(label, _)| label == "Setup guide"));
+    press(&mut ui, "Self-hosted GitLab");
+    press(&mut ui, "Setup guide");
+    ui.wait("Add LuXoGit to GitLab");
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(label, _)| label == "Open Applications")
+    );
+    press(&mut ui, "Personal access token");
+    ui.wait("Create a personal access token");
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(label, _)| label == "Open Personal access tokens")
+    );
+    press(&mut ui, "Browser sign-in");
+    press(&mut ui, "Back to sign-in");
+    ui.wait("Continue in browser…");
+    assert!(ui.opened_url.is_none());
+}
+
+#[test]
+fn compact_gitlab_guide_keeps_navigation_visible() {
+    let mut ui = preferences();
+    ui.app.manage_accounts(false);
+    press(&mut ui, "+ Add account");
+    press(&mut ui, "Self-hosted GitLab");
+    press(&mut ui, "Setup guide");
+    ui.size = vec2(390.0, 420.0);
+    ui.wait("Edit profile → Access → Applications");
+    press(&mut ui, "Personal access token");
+    ui.wait("Edit profile → Access → Personal access tokens");
+    press(&mut ui, "Back to sign-in");
+    ui.size = vec2(1200.0, 722.0);
+    ui.wait("Sign in with token…");
+    assert!(ui.opened_url.is_none());
 }
 
 #[test]
@@ -141,6 +328,13 @@ fn active_tab_menu_copies_the_checked_out_path_and_opens_repository_settings() {
     ui.wait("Settings");
     ui.wait(&path.display().to_string());
     assert!(ui.app.accounts.open);
+    ui.wait(url);
+    press(&mut ui, "Add account…");
+    ui.wait("Sign in to GitHub");
+    press(&mut ui, "Self-hosted GitLab");
+    ui.wait("Sign in to GitHub");
+    assert!(!ui.labels.iter().any(|(label, _)| label == "Setup guide"));
+    press(&mut ui, "Cancel");
     ui.wait(url);
     press(&mut ui, "Choose account…");
     press(&mut ui, "@sam-work");
