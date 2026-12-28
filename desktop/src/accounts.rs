@@ -811,9 +811,17 @@ impl Picker {
         sheet::footer(ui, done, true, false) == Reply::Accept
     }
 
-    fn repository(&mut self, ui: &mut Ui, store: &mut Accounts, session: &crate::Session) -> bool {
+    fn repository(
+        &mut self,
+        ui: &mut Ui,
+        store: &mut Accounts,
+        session: &crate::Session,
+        hooks: &mut crate::hooks::Policies,
+    ) -> bool {
         let result = sheet::body(ui, "repository account", |ui| {
-            self.repository_fields(ui, store, session)
+            let enabled = self.repository_fields(ui, store, session);
+            crate::hooks::settings(ui, &session.repo.root, hooks);
+            enabled
         });
         let Some(enabled) = result else {
             return sheet::footer(ui, "Close", true, false) == Reply::Accept;
@@ -1227,9 +1235,9 @@ impl App {
 
                 done = match picker.section {
                     Section::Accounts => picker.profiles(ui, store),
-                    Section::Repository => {
-                        repository.is_none_or(|session| picker.repository(ui, store, session))
-                    }
+                    Section::Repository => repository.is_none_or(|session| {
+                        picker.repository(ui, store, session, &mut self.settings.view.git_hooks)
+                    }),
                     Section::Cloning => picker.cloning(ui, default),
                     Section::Git => Picker::confirmations(
                         ui,

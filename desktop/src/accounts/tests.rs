@@ -299,6 +299,22 @@ fn switching_hosts_and_adding_accounts_resumes_the_clone_on_the_right_login() {
 }
 
 #[test]
+fn repository_hook_settings_work_without_a_remote() {
+    let mut ui = preferences();
+    let root = ui.app.tabs[0].repo.root.clone();
+    ui.app.manage_accounts(true);
+    press(&mut ui, "Block");
+    assert_eq!(
+        ui.app.settings.view.git_hooks[&root]["post-checkout"],
+        crate::hooks::Policy::Block
+    );
+    press(&mut ui, "Close");
+    ui.app.manage_accounts(true);
+    press(&mut ui, "Ask before running");
+    assert!(!ui.app.settings.view.git_hooks.contains_key(&root));
+}
+
+#[test]
 fn active_tab_menu_copies_the_checked_out_path_and_opens_repository_settings() {
     let mut ui = preferences();
     let path = ui.app.tabs[0].repo.root.clone();

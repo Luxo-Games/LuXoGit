@@ -288,7 +288,7 @@ impl Repository {
         })
     }
 
-    fn check_changes(&self, seen: &WorkingChanges) -> Result<()> {
+    pub(crate) fn check_changes(&self, seen: &WorkingChanges) -> Result<()> {
         if self.working_changes()? != *seen {
             return Err(stale());
         }
@@ -296,6 +296,9 @@ impl Repository {
     }
 
     fn changes_guard(&self, hooks: &[&str]) -> Result<WriteGuard> {
+        if hooks.is_empty() {
+            return WriteGuard::only(&self.root, &["post-index-change"]);
+        }
         let head = self.head.as_deref().unwrap_or("HEAD");
         WriteGuard::new(&self.root, head, head, hooks)
     }
@@ -420,11 +423,37 @@ impl Repository {
     /// Stage or unstage the entire reviewed group in a single index
     /// transaction. An obstruction on any path leaves every entry intact.
     pub fn stage_group(&self, changes: &WorkingChanges, side: ChangeSide) -> Result<()> {
+        self.stage_matching(changes, side, |_| true)
+    }
+
+    /// Include only reviewed descendants on this side, even if a deleted
+    /// file and its replacement directory have the same name.
+    pub fn stage_folder(
+        &self,
+        changes: &WorkingChanges,
+        folder: &Path,
+        side: ChangeSide,
+    ) -> Result<()> {
+        if folder.as_os_str().is_empty() {
+            return Err(Error::other("Choose a folder in Changes."));
+        }
+        self.stage_matching(changes, side, |path| {
+            path.parent()
+                .is_some_and(|parent| parent.starts_with(folder))
+        })
+    }
+
+    fn stage_matching(
+        &self,
+        changes: &WorkingChanges,
+        side: ChangeSide,
+        include: impl Fn(&Path) -> bool,
+    ) -> Result<()> {
         self.check_head()?;
         let index = Index::new(&self.root, self.changes_guard(&[])?)?;
         self.check_changes(changes)?;
         let mut count = 0;
-        for file in &changes.files {
+        for file in changes.files.iter().filter(|file| include(&file.path)) {
             if match side {
                 ChangeSide::Staged => file.staged.is_some(),
                 ChangeSide::Unstaged => file.unstaged.is_some(),
@@ -594,7 +623,6 @@ impl Repository {
             "prepare-commit-msg",
             "commit-msg",
             "post-commit",
-            "pre-merge-commit",
         ])?;
         let index = Index::new(root, guard)?;
         self.check_changes(changes)?;
@@ -642,6 +670,18 @@ impl Repository {
             return Err(Error::other(
                 "The commit parent changed. Review the refreshed history.",
             ));
+        }
+        // A commit hook can stage formatting edits in Git's private index.
+        if index.guard.has_hook("pre-commit")
+            || index.guard.has_hook("post-commit")
+            || index.guard.has_hook("commit-msg")
+            || index.guard.has_hook("prepare-commit-msg")
+        {
+            index.install().map_err(|e| {
+                Error::other(format!(
+                    "Commit completed but the updated index could not be installed. {e}"
+                ))
+            })?;
         }
         Ok(id)
     }

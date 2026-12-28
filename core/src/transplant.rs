@@ -238,7 +238,7 @@ impl Repository {
         } else {
             Forecast::NotNeeded
         };
-        if !checkout && let Err(error) = guard(root, id, dest, op) {
+        if !checkout && let Err(error) = crate::hooks::preview(|| guard(root, id, dest, op)) {
             blockers.push(error.to_string());
         }
         self.verify_pair(source, target)?;

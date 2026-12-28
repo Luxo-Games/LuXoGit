@@ -35,6 +35,7 @@ pub(super) struct Operation {
     original: Arc<Repository>,
     pub label: String,
     job: Job<Completed>,
+    pub hooks: crate::hooks::Dialog,
 }
 
 struct Completed {
@@ -42,6 +43,7 @@ struct Completed {
     session: Session,
     request: Request,
     result: io::Result<()>,
+    hook_warnings: Vec<String>,
 }
 
 fn destination(request: &Checkout) -> String {
@@ -106,7 +108,11 @@ impl Request {
         }
     }
 
-    fn perform(mut self, repo: &Repository) -> io::Result<Completed> {
+    fn perform(
+        mut self,
+        repo: &Repository,
+        authorize: &dyn Fn(luxogit_core::CheckoutHook) -> io::Result<()>,
+    ) -> io::Result<Completed> {
         let result = match &mut self {
             Self::BranchAdmin(op) => op.perform(repo),
             Self::Tool(op) => op.perform(repo),
@@ -129,7 +135,7 @@ impl Request {
             Self::Changes(op) => op.perform(repo),
             Self::Sync(op) => op.perform(repo),
             Self::Stash(op) => op.perform(repo),
-            Self::Checkout(request) => repo.checkout(request),
+            Self::Checkout(request) => repo.checkout_with_hook(request, authorize),
             Self::MergeIfClean(pair) => match repo.merge_if_clean(&pair.source, &pair.target) {
                 Ok(Some(step)) => {
                     // Share the normal success receipt and selection handling.
@@ -160,6 +166,7 @@ impl Request {
             siblings: Vec::new(),
             session,
             request: self,
+            hook_warnings: vec![],
             result,
         })
     }
@@ -357,7 +364,17 @@ impl Completed {
                 }
             }
             Request::Checkout(request) => {
-                if let Err(error) = self.result {
+                if let Err(error) = &self.result
+                    && error.kind() == io::ErrorKind::Interrupted
+                {
+                    fresh.branches.receipt = Some("Checkout cancelled".into());
+                } else if let Err(error) = &self.result
+                    && repo.branch == request.branch()
+                    && repo.head.as_deref() == Some(request.id())
+                {
+                    fresh.warning = Some(error.to_string());
+                    select_head = true;
+                } else if let Err(error) = self.result {
                     fresh.branches.checkout_blocker = Some(format!(
                         "Could not check out {}\n{}",
                         destination(&request),
@@ -481,8 +498,17 @@ impl App {
             .filter(|t| request.refresh_siblings() && !Arc::ptr_eq(&t.repo, &original))
             .map(|t| t.repo.clone())
             .collect();
+        let (hooks, authorize) =
+            crate::hooks::Dialog::new(ctx, &repo.root, &self.settings.view.git_hooks);
         let job = Job::spawn(ctx, move || {
-            let mut completed = request.perform(&repo)?;
+            let authorize = std::rc::Rc::new(authorize);
+            let direct = authorize.clone();
+            let (completed, warnings) = luxogit_core::with_hook_permissions(
+                move |hook| authorize(hook),
+                || request.perform(&repo, &*direct),
+            );
+            let mut completed = completed?;
+            completed.hook_warnings = warnings;
             if !siblings.is_empty()
                 && let Ok(common) = repo.common_directory()
             {
@@ -496,6 +522,7 @@ impl App {
             Ok(completed)
         });
         self.operation = Some(Operation {
+            hooks,
             original,
             label,
             job,
@@ -553,7 +580,14 @@ impl App {
         };
         match result {
             Err(error) => self.error = Some(error.to_string()),
-            Ok(completed) => completed.apply(ctx, tab),
+            Ok(mut completed) => {
+                let mut warnings = std::mem::take(&mut completed.hook_warnings);
+                completed.apply(ctx, tab);
+                if !warnings.is_empty() {
+                    warnings.extend(tab.warning.take());
+                    tab.warning = Some(warnings.join("\n"));
+                }
+            }
         }
         ctx.request_repaint();
     }

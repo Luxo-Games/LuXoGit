@@ -64,6 +64,70 @@ fn staging_groups_preserves_work_and_refuses_a_late_addition() {
 }
 
 #[test]
+fn folder_staging_is_recursive_and_preserves_other_index_entries() {
+    let dir = fixture();
+    let p = dir.path();
+    fs::create_dir_all(p.join("src/ui")).unwrap();
+    fs::create_dir(p.join("src-old")).unwrap();
+    fs::write(p.join("src/removed"), "original\n").unwrap();
+    fs::write(p.join("src/ui/file"), "original\n").unwrap();
+    git(p, &["add", "src"]);
+    let repo = start(p, "original\n");
+    fs::remove_file(p.join("src/removed")).unwrap();
+    fs::write(p.join("src/new file"), "new\n").unwrap();
+    fs::write(p.join("src/ui/file"), "staged\n").unwrap();
+    fs::write(p.join("toolbar"), "staged\n").unwrap();
+    git(p, &["add", "src/ui/file", "toolbar"]);
+    fs::write(p.join("src/ui/file"), "working\n").unwrap();
+    fs::write(p.join("toolbar"), "working\n").unwrap();
+    fs::write(p.join("src-old/file"), "untracked\n").unwrap();
+
+    let folder = Path::new("src");
+    repo.stage_folder(&repo.working_changes().unwrap(), folder, Unstaged)
+        .unwrap();
+    assert_eq!(
+        git(p, &["diff", "--cached", "--name-only"]),
+        "src/new file\nsrc/removed\nsrc/ui/file\ntoolbar"
+    );
+    assert_eq!(git(p, &["show", ":src/ui/file"]), "working");
+    assert_eq!(git(p, &["show", ":toolbar"]), "staged");
+    repo.stage_folder(&repo.working_changes().unwrap(), folder, Staged)
+        .unwrap();
+    assert_eq!(git(p, &["diff", "--cached", "--name-only"]), "toolbar");
+    assert_eq!(git(p, &["show", ":toolbar"]), "staged");
+    assert_eq!(git(p, &["show", ":src/ui/file"]), "original");
+    assert_eq!(
+        fs::read_to_string(p.join("src/ui/file")).unwrap(),
+        "working\n"
+    );
+    assert_eq!(fs::read_to_string(p.join("src/new file")).unwrap(), "new\n");
+    assert!(!p.join("src/removed").exists());
+}
+
+#[test]
+fn folder_staging_rejects_stale_or_blocked_groups_without_partial_writes() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original\n");
+    fs::create_dir(p.join("src")).unwrap();
+    fs::write(p.join("src/first"), "ok\n").unwrap();
+    fs::write(p.join(".gitattributes"), "src/last filter=external\n").unwrap();
+    let seen = repo.working_changes().unwrap();
+    let folder = Path::new("src");
+    fs::write(p.join("src/last"), "blocked\n").unwrap();
+    assert!(repo.stage_folder(&seen, folder, Unstaged).is_err());
+    let current = repo.working_changes().unwrap();
+    let error = repo.stage_folder(&current, folder, Unstaged).unwrap_err();
+    assert!(error.to_string().contains("content filter"), "{error}");
+    assert_eq!(git(p, &["diff", "--cached", "--name-only"]), "");
+    assert!(
+        repo.stage_folder(&current, Path::new(""), Unstaged)
+            .is_err()
+    );
+    assert!(repo.stage_folder(&current, folder, Staged).is_err());
+}
+
+#[test]
 fn private_index_keeps_same_size_edits_with_a_matching_timestamp() {
     use std::time::{Duration, SystemTime};
 
@@ -601,4 +665,145 @@ fn reset_modes_preserve_only_the_reviewed_layers_and_detect_obstructions() {
         );
         assert_eq!(fs::read_to_string(p.join("keep")).unwrap(), "unrelated");
     }
+}
+
+fn hook(p: &Path, name: &str, body: &str) {
+    let file = p.join(".git/hooks").join(name);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn hook_commit_preflight_veto_message_and_post_failure() {
+    let dir = fixture();
+    let p = dir.path();
+    start(p, "root");
+    fs::write(p.join("added"), "file").unwrap();
+    git(p, &["add", "added"]);
+    let repo = Repository::open(p).unwrap();
+    let changes = repo.working_changes().unwrap();
+    let apply = || repo.commit_staged(&changes, "reviewed", "");
+    hook(p, "pre-commit", "echo called >> .git/log-hook\nexit 1");
+    hook(p, "commit-msg", "echo edited >> \"$1\"");
+    hook(p, "post-commit", "exit 1");
+    let (result, _) = luxogit_core::with_hook_permissions(
+        |h| {
+            if h.name == "commit-msg" {
+                Err(std::io::Error::other("blocked"))
+            } else {
+                Ok(())
+            }
+        },
+        apply,
+    );
+    assert_eq!(result.unwrap_err().to_string(), "blocked");
+    assert!(!p.join(".git/log-hook").exists());
+    let (result, warnings) = luxogit_core::with_hook_permissions(|_| Ok(()), apply);
+    assert!(result.is_err());
+    assert!(
+        warnings.iter().any(|w| w.contains("pre-commit")),
+        "{warnings:?}"
+    );
+    assert_eq!(
+        git(p, &["rev-parse", "HEAD"]),
+        repo.head.as_ref().unwrap().as_str()
+    );
+    hook(p, "pre-commit", "exit 0");
+    let (result, warnings) = luxogit_core::with_hook_permissions(|_| Ok(()), apply);
+    result.unwrap();
+    assert!(
+        warnings.iter().any(|w| w.contains("post-commit")),
+        "{warnings:?}"
+    );
+    assert!(git(p, &["log", "-1", "--format=%B"]).contains("edited"));
+}
+
+#[test]
+fn hook_changed_during_prompt_is_never_run() {
+    let dir = fixture();
+    let p = dir.path();
+    start(p, "root");
+    fs::write(p.join("added"), "file").unwrap();
+    git(p, &["add", "added"]);
+    let repo = Repository::open(p).unwrap();
+    let changes = repo.working_changes().unwrap();
+    hook(p, "pre-commit", "exit 0");
+    let path = p.to_owned();
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |_| {
+            hook(&path, "pre-commit", "echo unsafe > .git/ran");
+            Ok(())
+        },
+        || repo.commit_staged(&changes, "reviewed", ""),
+    );
+    assert!(result.is_err());
+    assert!(!p.join(".git/ran").exists());
+}
+
+#[test]
+fn hook_amend_checks_the_exact_message_and_reports_rewritten_ids() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "root");
+    hook(p, "commit-msg", "echo unreviewed >> \"$1\"");
+    hook(
+        p,
+        "post-rewrite",
+        "echo \"$1\" > .git/rewrite\ncat >> .git/rewrite",
+    );
+    let review = repo.review_tip(luxogit_core::TipEdit::Amend).unwrap();
+    let proposal = repo.plan_amendment(&review, "Corrected", false).unwrap();
+    let amend = || repo.amend_tip(&review, &proposal);
+    let (result, _) = luxogit_core::with_hook_permissions(|_| Ok(()), amend);
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("reviewed amendment")
+    );
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), review.old);
+    hook(p, "commit-msg", "exit 0");
+    let (result, warnings) = luxogit_core::with_hook_permissions(|_| Ok(()), amend);
+    result.unwrap();
+    assert!(warnings.is_empty());
+    assert_eq!(
+        fs::read_to_string(p.join(".git/rewrite")).unwrap(),
+        format!("amend\n{} {}\n", review.old, proposal.id())
+    );
+}
+
+#[test]
+fn hook_stage_uses_one_approval_and_passes_index_flags() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "base");
+    fs::write(p.join("toolbar"), "changed").unwrap();
+    let changes = repo.working_changes().unwrap();
+    hook(
+        p,
+        "post-index-change",
+        "echo \"$1 $2\" >> .git/index-events",
+    );
+    hook(p, "reference-transaction", "exit 1");
+    let (result, warnings) = luxogit_core::with_hook_permissions(
+        |h| {
+            assert_eq!(h.name, "post-index-change");
+            Ok(())
+        },
+        || repo.stage_group(&changes, Unstaged),
+    );
+    result.unwrap();
+    assert!(warnings.is_empty());
+    let events = fs::read_to_string(p.join(".git/index-events")).unwrap();
+    assert!(
+        events
+            .lines()
+            .any(|e| matches!(e, "0 0" | "1 0" | "0 1" | "1 1"))
+    );
+    assert_eq!(git(p, &["show", ":toolbar"]), "changed");
 }

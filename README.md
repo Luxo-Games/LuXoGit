@@ -123,6 +123,7 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 ## Stage, edit and commit
 
 - Open **Working Changes** immediately above HEAD, or choose **Changes**. Select a file to inspect its patch. **Esc** returns to the graph, then closes the panel. **Enter** reopens the focused row.
+- In **Tree**, choose **Stage folder** or **Unstage folder**, or drag a folder to the other group. The count includes changes in subfolders, even when collapsed. Click the folder name to expand or collapse it. Clear the path filter and save any conflict resolutions in the folder before staging it.
 - Drag a path between **Unstaged** and **Staged**, use the file buttons or choose **Stage all** or **Unstage all**. With an eligible text file selected, click a changed line or hunk heading to move just that change. Press **Space** on a focused file to stage or unstage it. A partially staged file appears in both groups and counts once in the graph. Use **Show staged** and **Show unstaged** above its patch to compare the two versions.
 - Double-click a file or press **Enter** on it to open the full text. From a historical or staged snapshot, **Edit working copy** loads the file on disk. **Create working copy** can restore an absent file from the snapshot. **Ctrl+S** saves to disk. Stage the resulting edits separately.
 - In the full-file viewer, click another filename to switch files. Green lines show additions and red marks show deletions. Choose **Diff** to see removed text and **Full file** to return. The diff shows the selected Git comparison and excludes unsaved edits.
@@ -148,7 +149,11 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 - LuXoGit uses `git switch` without forcing, stashing or updating submodules. Git can carry unrelated edits across a switch. Overlapping changes, ignored files that would be overwritten, active operations, moved tips and branches held by other worktrees can block checkout.
 - If local edits block checkout, choose **View changes** or **Stash…**. Stashing still requires review. Retry checkout when ready.
 - If another worktree already has that branch checked out, LuXoGit shows its folder. Choose **Open in new tab** or **Switch to tab** if it’s already open. **Dismiss** leaves you in the current worktree. Opening the other worktree leaves both branches and their edits in place.
-- For checkouts that need a content filter or checkout-related hook, review the configuration and switch with Git outside LuXoGit. Press **F5** to refresh afterward.
+- For a hook that might run, choose **View hook**, **Cancel**, **Allow once** or **Always allow for this repository**. Allow once applies to the whole operation, including repeated calls during a rebase. Cancelling a later step leaves earlier steps in place.
+- **Settings → Repository → Git hooks** lists each hook separately. Choose **Ask before running** to clear approval or **Block** to stop operations that may run it. Local approvals apply to the worktree, hook name, path and contents. Existing checkout approvals carry over.
+- Hooks can run arbitrary programs and access credentials available to Git. Review scripts they call too. Changes to those dependencies do not trigger another prompt. LuXoGit checks the approved file again before execution and reports failures even when Git keeps the completed change.
+- Supported files in the Git hooks directory or `core.hooksPath` include `post-checkout`, `pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`, `pre-merge-commit`, `post-merge`, `pre-rebase`, `post-rewrite`, `pre-push`, `reference-transaction` and `post-index-change`. Git determines which hooks fire. Previews never grant approval. Amend stops if a hook changes the reviewed tree or message.
+- Use Git outside LuXoGit for config-defined hook events, hook files larger than 1 MiB or affected content filters. Press **F5** to refresh afterward.
 
 ### Manage branches
 

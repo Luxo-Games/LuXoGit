@@ -398,12 +398,7 @@ fn fast_forward_never_runs_custom_merge_behavior_or_merges_diverged_tips() {
         "#!/bin/sh\necho ran > flag\n",
     )
     .unwrap();
-    assert!(
-        preview_forward(&repo)
-            .blockers
-            .join(" ")
-            .contains("post-merge")
-    );
+    assert_eq!(preview_forward(&repo).step, Some(MergeStep::FastForward));
     assert!(repo.merge_step(&a, &b, MergeStep::FastForward).is_err());
     assert!(!p.join("flag").exists());
     assert_eq!(git(p, &["rev-parse", "HEAD"]), b.id());
@@ -1020,4 +1015,112 @@ fn checkout_does_not_run_repository_hooks_or_smudge_commands() {
     );
     assert!(!p.join("filter-ran").exists() && !p.join("hook-ran").exists());
     assert_eq!(git(p, &["branch", "--show-current"]), "main");
+}
+
+#[test]
+fn checkout_hook_requires_consent_and_reports_failure_after_switch() {
+    let dir = fixture();
+    let p = dir.path();
+    let old = commit(p, "file", "base", "Start");
+    git(p, &["switch", "-c", "side"]);
+    let new = commit(p, "file", "other", "Other");
+    git(p, &["switch", "main"]);
+    git(p, &["config", "core.hooksPath", "custom hooks"]);
+    fs::create_dir(p.join("custom hooks")).unwrap();
+    let hook = p.join("custom hooks/post-checkout");
+    fs::write(&hook, "#!/bin/sh\necho \"$@\" >> ran\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let repo = Repository::open(p).unwrap();
+    let Revision::Named(branch) = named(&repo, "side") else {
+        unreachable!()
+    };
+    let request = Checkout::Branch(branch);
+    repo.checkout_with_hook(&request, &|_| Err(std::io::Error::other("cancel")))
+        .unwrap_err();
+    assert_eq!(git(p, &["branch", "--show-current"]), "main");
+    assert!(!p.join("ran").exists());
+    let err = repo
+        .checkout_with_hook(&request, &|h| {
+            assert_eq!(h.contents, fs::read(&hook)?);
+            Ok(())
+        })
+        .unwrap_err();
+    assert!(err.to_string().contains("Checkout completed"), "{err}");
+    assert_eq!(git(p, &["branch", "--show-current"]), "side");
+    assert_eq!(
+        fs::read_to_string(p.join("ran")).unwrap().trim(),
+        format!("{old} {new} 1")
+    );
+}
+
+#[test]
+fn checkout_hook_replaced_by_target_is_skipped() {
+    let dir = fixture();
+    let p = dir.path();
+    fs::create_dir(p.join("hooks")).unwrap();
+    let path = "hooks/post-checkout";
+    commit(p, path, "#!/bin/sh\nexit 0\n", "Start");
+    git(p, &["update-index", "--chmod=+x", path]);
+    git(p, &["commit", "--allow-empty", "-m", "Executable"]);
+    git(p, &["switch", "-c", "side"]);
+    commit(p, path, "#!/bin/sh\ntouch ran\n", "Changed");
+    git(p, &["switch", "main"]);
+    git(p, &["config", "core.hooksPath", "hooks"]);
+    let repo = Repository::open(p).unwrap();
+    let Revision::Named(branch) = named(&repo, "side") else {
+        unreachable!()
+    };
+    let err = repo
+        .checkout_with_hook(&Checkout::Branch(branch), &|_| Ok(()))
+        .unwrap_err();
+    assert!(err.to_string().contains("skipped"), "{err}");
+    assert!(!p.join("ran").exists());
+}
+
+#[test]
+fn hook_merge_preview_is_silent_and_apply_forwards_arguments() {
+    let dir = forward_fixture();
+    let p = dir.path();
+    let repo = Repository::open(p).unwrap();
+    let (a, b) = (named(&repo, "feature/share"), named(&repo, "main"));
+    let folder = ".git/hook files' dir";
+    git(p, &["config", "core.hooksPath", folder]);
+    fs::create_dir(p.join(folder)).unwrap();
+    for (name, body) in [
+        ("post-merge", "echo \"$1\" >> .git/merged"),
+        (
+            "reference-transaction",
+            "echo \"$1\" >> .git/transactions\ncat >> .git/transactions",
+        ),
+    ] {
+        let file = p.join(folder).join(name);
+        fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    assert_eq!(preview_forward(&repo).step, Some(MergeStep::FastForward));
+    assert!(!p.join(".git/merged").exists());
+    assert!(!p.join(".git/transactions").exists());
+    let (result, warnings) = luxogit_core::with_hook_permissions(
+        |_| Ok(()),
+        || repo.merge_step(&a, &b, MergeStep::FastForward),
+    );
+    result.unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        fs::read_to_string(p.join(".git/merged")).unwrap().trim(),
+        "0"
+    );
+    let tx = fs::read_to_string(p.join(".git/transactions")).unwrap();
+    assert!(
+        tx.contains("prepared") && tx.contains("committed") && tx.contains("refs/heads/main"),
+        "{tx}"
+    );
 }

@@ -308,13 +308,15 @@ impl Sequence {
         }
     }
 
-    pub(super) fn execute(&self, repo: &Repository, state: &State) -> Result<String> {
+    pub(super) fn execute(&self, repo: &Repository, plan: &Plan) -> Result<String> {
         use Sequence::*;
+        let state = &plan.state;
         let root = &repo.root;
         let head = repo.head.as_deref().ok_or_else(stale)?;
         let data = std::str::from_utf8(&state.payload).map_err(Error::other)?;
         let target = data.lines().next().unwrap_or(head);
         let guard = crate::replay::guard(root, head, target)?;
+        plan.recheck(repo)?;
         for id in data
             .lines()
             .filter_map(|l| l.split_ascii_whitespace().next_back())

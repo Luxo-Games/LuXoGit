@@ -53,6 +53,160 @@ fn change(dir: &Path, file: &str, content: &str) -> String {
 fn apply(repo: &Repository, action: Action) -> String {
     action.review(repo).unwrap().apply(repo).unwrap()
 }
+
+fn reference_hook(repo: &Repository) {
+    let hooks = repo.root.join(".git/hooks");
+    fs::create_dir_all(&hooks).unwrap();
+    let script = hooks.join("reference-transaction");
+    fs::write(&script, "#!/bin/sh\necho ran >> .git/hook-log\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(script, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn hook_review_preserves_ignored_file_created_while_approving_worktree_removal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = init(&tmp.path().join("repo"));
+    let other = tmp.path().join("linked");
+    git(
+        &repo.root,
+        &["worktree", "add", "-b", "topic", other.to_str().unwrap()],
+    );
+    fs::create_dir_all(repo.root.join(".git/info")).unwrap();
+    fs::write(repo.root.join(".git/info/exclude"), "local.cache\n").unwrap();
+    reference_hook(&repo);
+    let plan = Action::RemoveWorktree(other.clone()).review(&repo).unwrap();
+    let ignored = other.join("local.cache");
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "reference-transaction");
+            fs::write(&ignored, "keep me")
+        },
+        || plan.apply(&repo),
+    );
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(
+        fs::read_to_string(other.join("local.cache")).unwrap(),
+        "keep me"
+    );
+    assert_eq!(git(&other, &["branch", "--show-current"]), "topic");
+}
+
+#[test]
+fn hook_review_preserves_replaced_remote_and_tracking_refs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = init(&tmp.path().join("repo"));
+    git(
+        &repo.root,
+        &["remote", "add", "origin", "https://example.org/old.git"],
+    );
+    git(
+        &repo.root,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    reference_hook(&repo);
+    let plan = Action::RemoveRemote("origin".into()).review(&repo).unwrap();
+    let root = repo.root.clone();
+    let replacement = "https://example.org/new.git";
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "reference-transaction");
+            git(&root, &["config", "remote.origin.url", replacement]);
+            Ok(())
+        },
+        || plan.apply(&repo),
+    );
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(
+        git(&repo.root, &["remote", "get-url", "origin"]),
+        replacement
+    );
+    assert_eq!(
+        git(&repo.root, &["rev-parse", "refs/remotes/origin/main"]),
+        repo.head.unwrap()
+    );
+    assert!(!repo.root.join(".git/hook-log").exists());
+}
+
+#[test]
+fn hook_review_rechecks_head_after_permission_even_if_the_snapshot_is_unchanged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = init(&tmp.path().join("repo"));
+    git(&repo.root, &["branch", "other"]);
+    git(&repo.root, &["tag", "keep"]);
+    reference_hook(&repo);
+    let plan = Action::DeleteTag("keep".into()).review(&repo).unwrap();
+    let root = repo.root.clone();
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |_| {
+            git(
+                &root,
+                &["-c", "core.hooksPath=.git/empty", "switch", "other"],
+            );
+            Ok(())
+        },
+        || plan.apply(&repo),
+    );
+    assert!(result.unwrap_err().to_string().contains("HEAD changed"));
+    assert_eq!(git(&repo.root, &["branch", "--show-current"]), "other");
+    assert_eq!(
+        git(&repo.root, &["rev-parse", "refs/tags/keep"]),
+        repo.head.unwrap()
+    );
+}
+
+#[test]
+fn hook_review_export_bypasses_blocked_ref_hook_but_tag_creation_does_not() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = init(&tmp.path().join("repo"));
+    fs::write(repo.root.join("readme"), "export this\n").unwrap();
+    git(&repo.root, &["add", "readme"]);
+    reference_hook(&repo);
+    let output = tmp.path().join("staged.patch");
+    let export = Action::Export {
+        path: output.clone(),
+        commit: None,
+        file: "readme".into(),
+    };
+    let tag = Action::Tag {
+        name: "blocked".into(),
+        commit: repo.head.clone().unwrap(),
+        message: String::new(),
+    };
+    let prompts = std::rc::Rc::new(std::cell::Cell::new(0));
+    let calls = prompts.clone();
+    luxogit_core::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "reference-transaction");
+            calls.set(calls.get() + 1);
+            Err(std::io::Error::other("blocked"))
+        },
+        || {
+            apply(&repo, export);
+            assert_eq!(prompts.get(), 0);
+            assert!(
+                fs::read_to_string(&output)
+                    .unwrap()
+                    .contains("+export this")
+            );
+            assert_eq!(
+                tag.review(&repo)
+                    .unwrap()
+                    .apply(&repo)
+                    .unwrap_err()
+                    .to_string(),
+                "blocked"
+            );
+        },
+    );
+    assert_eq!(prompts.get(), 1);
+    assert!(git(&repo.root, &["tag", "--list", "blocked"]).is_empty());
+    assert!(!repo.root.join(".git/hook-log").exists());
+}
+
 fn access(remote: &Path) -> Access {
     Access {
         name: "origin".into(),

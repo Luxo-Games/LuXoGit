@@ -109,7 +109,7 @@ impl RemoteAccess {
     }
 
     pub fn preview_prune(&self, repo: &Repository) -> Result<Vec<Ref>> {
-        let guard = Transfer::new(&repo.root, false)?;
+        let guard = crate::hooks::preview(|| Transfer::new(&repo.root, false))?;
         let heads = self.heads(repo, &guard)?;
         let prefix = format!("refs/remotes/{}/", self.remote.name);
         Ok(repo

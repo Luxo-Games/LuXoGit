@@ -32,7 +32,9 @@ Reversing the drag reverses the names throughout the menu. A drop never executes
 
 ## Move files in Changes
 
-Drag a file from **Unstaged** to **Staged**, or back, in Tree or List. Highlight the destination group as the pointer enters it. On release apply the change directly and focus the file in its new group. A drop in the source group, a drop outside either list, Escape or lost focus cancels the gesture. Ignore folders and unresolved files until a result is saved. Use the adjacent button for keyboard access.
+Drag a file from **Unstaged** to **Staged**, or back, in Tree or List. Highlight the destination group as the pointer enters it. On release apply the change directly and focus the file in its new group. A drop in the source group, a drop outside either list, Escape or lost focus cancels the gesture. Save a conflict resolution before dragging the file. Use the adjacent button for keyboard access.
+
+In the desktop app’s Tree view, drag a folder to move all its changes in that group, including nested files. Clear any path filter and save all conflict resolutions in the folder first. A refresh during the drag cancels the drop.
 
 For a partially staged file, dragging the unstaged copy stages the rest. Dragging the staged copy back removes all its staged changes and keeps the working file intact. To transfer less, use [[Commit panel#Stage a file, hunk or line|the diff controls]].
 

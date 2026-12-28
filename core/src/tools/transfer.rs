@@ -52,7 +52,7 @@ pub(super) fn review(
     state: &mut State,
 ) -> Result<String> {
     let routes = access.routes(repo)?;
-    let guard = Transfer::new(&repo.root, true)?;
+    let guard = crate::hooks::preview(|| Transfer::new(&repo.root, true))?;
     let (name, source) = names(repo, target)?;
     let out = access
         .command(repo, &routes, &guard)?
@@ -128,8 +128,11 @@ pub(super) fn publish(
     repo: &Repository,
     access: &Access,
     target: &Target,
-    state: &State,
+    plan: &Plan,
 ) -> Result<String> {
+    let guard = Transfer::new(&repo.root, true)?;
+    plan.recheck(repo)?;
+    let state = &plan.state;
     let (name, current) = names(repo, target)?;
     let (id, expect) = std::str::from_utf8(&state.payload)
         .map_err(Error::other)?
@@ -138,7 +141,6 @@ pub(super) fn publish(
     if current != id {
         return Err(stale());
     }
-    let guard = Transfer::new(&repo.root, true)?;
     let mut cmd = access.command(repo, state.routes.as_ref().ok_or_else(stale)?, &guard)?;
     let output = cmd
         .args([

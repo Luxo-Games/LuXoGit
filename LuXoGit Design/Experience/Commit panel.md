@@ -45,6 +45,7 @@ If the commit fails, stop before pushing. If the push fails, show the local comm
 
 Open the [partial staging example](../Prototype/LuXoGit.html#stage) or choose **More → Try partial staging…**. The first file contains two changes to the toolbar and its shortcuts. The documentation is already staged.
 
+- **Folder** — In the desktop app’s Tree view, choose **Stage folder** or **Unstage folder** to move the changes counted beside the folder, including those in collapsed subfolders. Click the folder name to expand or collapse it. Clear the path filter and save any conflict resolutions in the folder first.
 - **File** — Drag a filename into the opposite group. Drop anywhere inside the highlighted group, including an empty list. **Stage** and **Unstage** beside the filename do the same job. A whole-file action moves every remaining change in that direction.
 - **Hunk** — Choose **Stage hunk** in the header above a group of changes. In the staged diff, **Unstage hunk** returns that group to the working copy.
 - **Line** — Click a green addition or red removal. Enter or Space works on a focused line. The two halves of a replacement are independent. If you stage the addition alone, the original line remains in the staged version.
