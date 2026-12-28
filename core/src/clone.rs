@@ -218,6 +218,33 @@ pub fn clone_with_connection(
     progress: &Progress,
     connection: Option<&crate::hosting::Connection>,
 ) -> Result<PathBuf> {
+    clone_with_verified_hooks(source, parent, name, username, progress, connection)
+        .map(|result| result.path)
+}
+
+/// A published clone and the hook identities verified at its final location.
+pub struct CloneOutcome {
+    pub path: PathBuf,
+    verified: Vec<(crate::HookIdentity, crate::HookIdentity)>,
+}
+
+impl CloneOutcome {
+    pub fn verified_hook(&self, reviewed: &crate::HookIdentity) -> Option<&crate::HookIdentity> {
+        self.verified
+            .iter()
+            .find(|(old, _)| old == reviewed)
+            .map(|(_, new)| new)
+    }
+}
+
+pub fn clone_with_verified_hooks(
+    source: &str,
+    parent: &Path,
+    name: &str,
+    username: Option<&str>,
+    progress: &Progress,
+    connection: Option<&crate::hosting::Connection>,
+) -> Result<CloneOutcome> {
     let (protocol, _) = source_parts(source)?;
     let target = destination(parent, name)?;
     progress.check()?;
@@ -336,8 +363,17 @@ pub fn clone_with_connection(
             )?;
         }
     }
+    let before = crate::review::git_path(&checkout, &["--show-toplevel"])?;
+    let old_real = checkout.canonicalize()?;
     progress.check()?;
     vacant(&target)?;
     fs::rename(&checkout, &target)?;
-    Ok(target)
+    // A verification failure after publication must not turn a successful
+    // clone into a failed clone. Leave unverified hooks in Ask mode.
+    let verified =
+        crate::hooks::verified_after_move(&before, &old_real, &target).unwrap_or_default();
+    Ok(CloneOutcome {
+        path: target,
+        verified,
+    })
 }

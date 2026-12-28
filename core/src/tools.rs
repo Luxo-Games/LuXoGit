@@ -545,18 +545,47 @@ impl Plan {
         &self.state.summary
     }
 
+    fn recheck(&self, repo: &Repository) -> Result<()> {
+        repo.check_head()?;
+        if self.state != self.action.snapshot(repo)? {
+            return Err(stale());
+        }
+        Ok(())
+    }
+
     pub fn apply(self, repo: &Repository) -> Result<String> {
         use Action::*;
         let root = &repo.root;
         repo.check_head()?;
-        if self.root != *root
-            || self.branch != repo.branch
-            || self.head != repo.head
-            || self.state != self.action.snapshot(repo)?
-        {
+        if self.root != *root || self.branch != repo.branch || self.head != repo.head {
             return Err(stale());
         }
-        let guard = WriteGuard::new(root, "", "", &[])?;
+        // A permission prompt can stay open indefinitely. Prepare all hooks
+        // for the command before the final HEAD and reviewed-state checks.
+        let guard = match &self.action {
+            Export { path, .. } => {
+                self.recheck(repo)?;
+                fs::File::create_new(path)?.write_all(&self.state.payload)?;
+                return Ok(format!(
+                    "Exported {} bytes to {}",
+                    self.state.payload.len(),
+                    path.display()
+                ));
+            }
+            Publish { access, target } => return transfer::publish(repo, access, target, &self),
+            Sequence(sequence) => return sequence.execute(repo, &self),
+            AddWorktree { branch, .. } => {
+                let tip = commit(root, &format!("refs/heads/{branch}"))?;
+                WriteGuard::new(
+                    root,
+                    repo.head.as_deref().unwrap_or(&tip),
+                    &tip,
+                    &["post-checkout"],
+                )?
+            }
+            _ => WriteGuard::new(root, "", "", &[])?,
+        };
+        self.recheck(repo)?;
         let command = || guard.command(root);
         let id = || std::str::from_utf8(&self.state.payload).map_err(Error::other);
         match &self.action {
@@ -579,9 +608,6 @@ impl Plan {
                 &format!("refs/tags/{name}"),
                 id()?,
             ]))?,
-            Publish { access, target } => {
-                return transfer::publish(repo, access, target, &self.state);
-            }
             Identity(values) => {
                 for (key, value) in [
                     ("user.name", values.as_ref().map(|v| &v.0)),
@@ -595,29 +621,11 @@ impl Plan {
                 }
                 return identity(repo);
             }
-            AddWorktree { path, branch } => {
-                let tip = commit(root, &format!("refs/heads/{branch}"))?;
-                let guard = WriteGuard::new(
-                    root,
-                    repo.head.as_deref().unwrap_or(&tip),
-                    &tip,
-                    &["post-checkout"],
-                )?;
-                run(guard
-                    .command(root)
-                    .args(["worktree", "add", "--"])
-                    .arg(path)
-                    .arg(branch))?
-            }
+            AddWorktree { path, branch } => run(command()
+                .args(["worktree", "add", "--"])
+                .arg(path)
+                .arg(branch))?,
             RemoveWorktree(path) => run(command().args(["worktree", "remove", "--"]).arg(path))?,
-            Export { path, .. } => {
-                fs::File::create_new(path)?.write_all(&self.state.payload)?;
-                return Ok(format!(
-                    "Exported {} bytes to {}",
-                    self.state.payload.len(),
-                    path.display()
-                ));
-            }
             Apply(_) => run(command()
                 .args(["apply", "--whitespace=nowarn", "-"])
                 .stdin(patch_input(&self.state.payload)?))?,
@@ -634,7 +642,9 @@ impl Plan {
                     signature(repo, &id).unwrap_or_else(|e| e.to_string())
                 ));
             }
-            Sequence(sequence) => return sequence.execute(repo, &self.state),
+            Export { .. } | Publish { .. } | Sequence(_) => {
+                unreachable!("handled before the shared guard")
+            }
             Flow(flow) => return flow.execute(repo),
             External(tool) => return tool.execute(repo, &self.state),
             Hosted(access, action) => return action.execute(repo, access, &self.state),

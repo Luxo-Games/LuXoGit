@@ -80,6 +80,20 @@ impl Hook {
 }
 
 impl HookIdentity {
+    // Both the configured path and its resolved target must follow the move.
+    // Absolute hooks outside the worktree must stay exactly where they were.
+    fn relocated(&self, before: &Path, after: &Path, old_real: &Path, new_real: &Path) -> Self {
+        let moved = |path: &Path, from: &Path, to: &Path| {
+            path.strip_prefix(from)
+                .map_or_else(|_| path.to_owned(), |relative| to.join(relative))
+        };
+        Self {
+            path: moved(&self.path, before, after),
+            resolved: moved(&self.resolved, old_real, new_real),
+            digest: self.digest,
+        }
+    }
+
     pub(crate) fn execute(&self, root: &Path, old: &str, new: &str) -> Result<()> {
         if Hook::checkout(root)?.as_ref().map(|h| &h.identity) != Some(self) {
             return Err(Error::other(
@@ -116,6 +130,40 @@ struct Session {
 thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
     static PREVIEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Verify approvals against the newly published checkout. Missing, changed
+/// or redirected hooks receive no persistent approval, even with equal bytes.
+pub(crate) fn verified_after_move(
+    before: &Path,
+    old_real: &Path,
+    target: &Path,
+) -> Result<Vec<(HookIdentity, HookIdentity)>> {
+    let approved =
+        SESSION.with_borrow(|s| s.as_ref().map(|s| s.approved.clone()).unwrap_or_default());
+    if approved.is_empty() {
+        return Ok(Vec::new());
+    }
+    let after = git_path(target, &["--show-toplevel"])?;
+    let new_real = target.canonicalize()?;
+    if after.canonicalize()? != new_real {
+        return Ok(Vec::new());
+    }
+    let directory = Hook::directory(&after)?;
+    let mut verified = Vec::new();
+    for id in approved {
+        let Some(name) = id.path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let expected = id.relocated(before, &after, old_real, &new_real);
+        if expected.path == directory.join(name)
+            && let Some(hook) = Hook::read(expected.path.clone(), name)?
+            && hook.identity == expected
+        {
+            verified.push((id, hook.identity));
+        }
+    }
+    Ok(verified)
 }
 
 // Scoped to the calling worker. Never transfer an approval to a background
