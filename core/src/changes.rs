@@ -420,11 +420,37 @@ impl Repository {
     /// Stage or unstage the entire reviewed group in a single index
     /// transaction. An obstruction on any path leaves every entry intact.
     pub fn stage_group(&self, changes: &WorkingChanges, side: ChangeSide) -> Result<()> {
+        self.stage_matching(changes, side, |_| true)
+    }
+
+    /// Include only reviewed descendants on this side, even if a deleted
+    /// file and its replacement directory have the same name.
+    pub fn stage_folder(
+        &self,
+        changes: &WorkingChanges,
+        folder: &Path,
+        side: ChangeSide,
+    ) -> Result<()> {
+        if folder.as_os_str().is_empty() {
+            return Err(Error::other("Choose a folder in Changes."));
+        }
+        self.stage_matching(changes, side, |path| {
+            path.parent()
+                .is_some_and(|parent| parent.starts_with(folder))
+        })
+    }
+
+    fn stage_matching(
+        &self,
+        changes: &WorkingChanges,
+        side: ChangeSide,
+        include: impl Fn(&Path) -> bool,
+    ) -> Result<()> {
         self.check_head()?;
         let index = Index::new(&self.root, self.changes_guard(&[])?)?;
         self.check_changes(changes)?;
         let mut count = 0;
-        for file in &changes.files {
+        for file in changes.files.iter().filter(|file| include(&file.path)) {
             if match side {
                 ChangeSide::Staged => file.staged.is_some(),
                 ChangeSide::Unstaged => file.unstaged.is_some(),

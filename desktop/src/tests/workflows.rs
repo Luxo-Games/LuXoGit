@@ -208,6 +208,9 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     ui.wait("Save result");
     ui.click("Back to Changes");
     ui.wait("Staged   2");
+    ui.click("Stage folder");
+    assert!(ui.app.operation.is_none());
+    assert!(!run(&["ls-files", "-u"]).is_empty());
     ui.click("src");
     ui.frame(vec![]);
     assert!(!ui.labels.iter().any(|(t, _)| t == "targets.rs"));
