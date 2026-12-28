@@ -247,6 +247,8 @@ pub(crate) fn sections_with_hints(
     let w = ui.available_width();
     let columns = if w < 352.0 {
         labels.len().min(2)
+    } else if labels.len() == 7 {
+        4
     } else if labels.len() >= 5 && w < 86.0 * labels.len() as f32 {
         3
     } else {

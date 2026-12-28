@@ -9,6 +9,14 @@ on:
 permissions:
   contents: read
 
+env:
+  LUXOGIT_RELEASE_TAG: ${{ github.ref_name }}
+  LUXOGIT_RELEASE_CHANNEL: preview
+  LUXOGIT_REVISION: ${{ github.sha }}
+  LUXOGIT_UPDATE_BASE: ${{ vars.LUXOGIT_UPDATE_BASE }}
+  LUXOGIT_UPDATE_KEY: ${{ vars.LUXOGIT_UPDATE_KEY }}
+  LUXOGIT_UPDATE_NOTES: ${{ vars.LUXOGIT_UPDATE_NOTES }}
+
 jobs:
   windows:
     if: github.event.deleted == false
@@ -76,6 +84,7 @@ jobs:
       - name: Test the workspace and build Linux x86-64
         run: |
           cargo test --workspace --locked -- --test-threads=1
+          cargo test --locked -p luxogit publisher_and_client_agree_on_signed_bytes -- --ignored
           cargo build --release --locked -p luxogit
 
       - name: Package the Linux archive
@@ -116,3 +125,52 @@ jobs:
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
             --title "LuXoGit $GITHUB_REF_NAME" --generate-notes \
             --notes "Extract the whole archive. On Windows x64, check prerequisites with setup.cmd and open LuXoGit.exe. On Linux x86-64, use glibc 2.39+ and an OpenGL desktop. Run ./setup.sh and then ./luxogit. Both builds use Git 2.45+ on PATH. Pass --install to review missing packages or --accounts to check optional sign-in. Linux includes Git Credential Manager for that sign-in. These unsigned test builds change real files and Git history. Try the included SampleRepository first."
+
+  distribution:
+    needs: publish
+    if: vars.LUXOGIT_UPDATE_BASE != ''
+    runs-on: ubuntu-24.04
+    environment: updates
+    concurrency: luxogit-preview-feed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: portable-*
+          merge-multiple: true
+          path: target/distribution
+
+      - name: Sign the preview feed with approved release notes
+        env:
+          LUXOGIT_UPDATE_SIGNING_KEY: ${{ secrets.LUXOGIT_UPDATE_SIGNING_KEY }}
+        run: python3 -I tools/update-feed.py target/distribution "$GITHUB_REF_NAME"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-preview
+          path: |
+            target/distribution/*.zip
+            target/distribution/*.tar.gz
+            target/distribution/preview.json
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: Upload packages first and metadata last if HTTPS PUT is enabled
+        working-directory: target/distribution
+        env:
+          UPLOAD_TOKEN: ${{ secrets.LUXOGIT_UPLOAD_TOKEN }}
+        run: |
+          set -eu
+          if [ -z "$UPLOAD_TOKEN" ]; then
+            echo "Use the signed-preview artifact for manual distribution."
+            exit 0
+          fi
+          for name in "LuXoGit-${GITHUB_REF_NAME}-win64.zip" "LuXoGit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz" preview.json; do
+            status=$(printf 'Authorization: Bearer %s\n' "$UPLOAD_TOKEN" |
+              curl --disable --proto '=https' --globoff --silent --show-error --fail \
+                --max-time 300 --header @- --upload-file "$name" --output /dev/null \
+                --write-out '%{http_code}' "${LUXOGIT_UPDATE_BASE}${name}")
+            [[ "$status" == 2?? ]] || exit 1
+          done

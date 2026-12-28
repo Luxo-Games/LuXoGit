@@ -27,6 +27,8 @@ test -z "$(git -C SampleRepository status --porcelain)"
 
 unset WAYLAND_DISPLAY WAYLAND_SOCKET
 export XDG_CONFIG_HOME="$work/config" LIBGL_ALWAYS_SOFTWARE=1
+mkdir -p "$XDG_CONFIG_HOME/LuXoGit"
+printf '%s\n' '{"disabled":true}' > "$XDG_CONFIG_HOME/LuXoGit/updates.json"
 
 # Test the shipped GUI and its native libraries without a system GCM, a
 # keyring or a real login. Never let a credential response reach the log.

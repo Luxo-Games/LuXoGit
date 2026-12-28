@@ -495,9 +495,10 @@ impl App {
                 ui.image((self.logo.id(), vec2(34.0, 34.0)));
                 ui.add_space(7.0);
                 let compact = ui.available_width() < 500.0;
+                let reserve = if self.updates.notify() { 186.0 } else { 42.0 };
                 ScrollArea::horizontal()
                     .id_salt("tabs")
-                    .max_width((ui.available_width() - 42.0).max(0.0))
+                    .max_width((ui.available_width() - reserve).max(0.0))
                     .min_scrolled_height(HEIGHT)
                     .max_height(HEIGHT)
                     .show(ui, |ui| {
@@ -786,6 +787,12 @@ impl App {
                         settings = true;
                     }
                 });
+                if self.updates.notify() {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.add_space(9.0);
+                        self.update_button(ui);
+                    });
+                }
             })
             .response
             .rect;

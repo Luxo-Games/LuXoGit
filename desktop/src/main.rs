@@ -38,6 +38,7 @@ mod tabs;
 mod tests;
 mod theme;
 mod tools;
+mod updates;
 mod viewer;
 mod welcome;
 mod workspace;
@@ -109,6 +110,11 @@ fn main() -> DesktopResult {
             closed,
             resume,
             exit: Default::default(),
+            updates: if benchmark {
+                Default::default()
+            } else {
+                updates::Updates::load()
+            },
             active: 0,
             opening,
             operation: None,
@@ -177,6 +183,7 @@ struct App {
     closed: Vec<resume::Closed>,
     resume: resume::Resume,
     exit: exit::State,
+    updates: updates::Updates,
     active: usize,
     opening: Option<Opening>,
     operation: Option<operation::Operation>,
@@ -649,6 +656,7 @@ impl Client for App {
             self.error = Some(error);
         }
         self.poll(ctx);
+        self.updates.poll(ctx);
         self.show_tools(ctx);
         self.show_clone(ctx);
         self.account_dialog(ctx);
@@ -710,7 +718,19 @@ impl Client for App {
                 self.open(ctx, path);
             }
         }
-        if !self.tabs.is_empty() {
+        if self.tabs.is_empty() {
+            TopBottomPanel::top("welcome updates")
+                .frame(
+                    Frame::NONE
+                        .fill(CANVAS)
+                        .inner_margin(Margin::symmetric(12, 6)),
+                )
+                .show(ctx, |ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        self.update_button(ui);
+                    });
+                });
+        } else {
             TopBottomPanel::top("tabs")
                 .frame(Frame::NONE.fill(Color32::from_rgb(19, 22, 28)))
                 .show(ctx, |ui| {

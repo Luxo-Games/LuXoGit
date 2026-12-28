@@ -4,6 +4,14 @@ LuXoGit is a desktop client for Git. Follow branches through a commit graph, sta
 
 The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample data. The desktop client runs Git against real files and refs. Use a trusted checkout and try the [Folio merge](LuXoGit%20Design/Reference/The%20Folio%20merge.md) in a disposable repository first.
 
+## Check for desktop updates
+
+Open **Updates…** on the welcome screen or **+ → Settings → Updates** in a workspace. A configured Windows x64 or Linux x86-64 build checks a signed feed once a day while running. **Check for updates** works with daily checks off. Choose **Preview** for test builds or **Stable** for stable releases. Development builds and packages without a configured feed make no update requests.
+
+Select **Update available** to review the release notes and download size. **Later** pauses the reminder for a day. **Skip this version** hides that release until you undo the choice or a newer release arrives. **Download in browser** opens the archive for your platform. Use **Copy SHA-256** to compare the signed digest with the downloaded file. Extract into a fresh folder and quit the old app before launching the new one. LuXoGit never installs an update or restarts on its own.
+
+The checker uses system curl and sends no Git account or checkout details. Preferences and the signed response are stored in `updates.json` beside `session.json`. See [Desktop updates](LuXoGit%20Design/Engineering/Desktop%20updates.md) for distribution setup, signing and testing.
+
 ## Try a Windows pre-release
 
 Use Git 2.45 or newer on PATH. On the repository’s **Releases** page, download the **LuXoGit-v…-win64.zip** asset. Extract the entire ZIP into a new folder, launch `LuXoGit.exe` and open `SampleRepository` with **Ctrl+O**. Follow `README.txt` to try a merge. The sample has no remote. Rust is only needed to build from source.
