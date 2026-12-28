@@ -1,3 +1,5 @@
+mod support;
+
 use luxogit_core::{MergeStep, Repository, Revision};
 use std::{fs, path::Path, process::Command};
 
@@ -129,6 +131,31 @@ fn save_preserves_stages_and_reopens_after_staging() {
     assert!(repo.saved_resolutions().unwrap().is_empty());
     assert!(git(root, &["status", "--porcelain"]).is_empty());
     assert_eq!(git(root, &["rev-parse", "HEAD"]), target.id());
+}
+
+#[test]
+fn hook_merge_abort_preserves_resolution_edited_during_approval() {
+    let (dir, repo, source, target) = fixture(true);
+    let p = dir.path();
+    repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+    let stages = git(p, &["ls-files", "-u"]);
+    support::install_hook(p, "post-index-change", "exit 0");
+    let file = p.join("toolbar");
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "post-index-change");
+            fs::write(&file, "new resolution\n")
+        },
+        || repo.abort_merge(source.id()),
+    );
+    assert!(result.is_err());
+    assert_eq!(git(p, &["rev-parse", "MERGE_HEAD"]), source.id());
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), target.id());
+    assert_eq!(git(p, &["ls-files", "-u"]), stages);
+    assert_eq!(
+        fs::read_to_string(p.join("toolbar")).unwrap(),
+        "new resolution\n"
+    );
 }
 
 #[test]

@@ -268,3 +268,33 @@ fn pull_does_not_integrate_deleted_upstream_or_mismatched_ref() {
     assert_eq!(git(&local, &["rev-parse", "HEAD"]), repo.head.unwrap());
     assert!(git(&remote, &["for-each-ref"]).is_empty());
 }
+
+#[test]
+fn hook_push_receives_stdin_and_can_reject_publication() {
+    let (_fixture, local, remote) = setup();
+    let repo = Repository::open(&local).unwrap();
+    let route = Routes::read(&repo)
+        .unwrap()
+        .destination(&repo, "origin", "trunk", None)
+        .unwrap();
+    let hook = local.join(".git/hooks/pre-push");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, "#!/bin/sh\ncat > .git/push-input\nexit 1\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let (outcome, _) = luxogit_core::with_hook_permissions(
+        |h| {
+            assert_eq!(h.name, "pre-push");
+            Ok(())
+        },
+        || route.push(&repo),
+    );
+    assert!(outcome.is_err());
+    let input = fs::read_to_string(local.join(".git/push-input")).unwrap();
+    assert!(input.contains("refs/heads/trunk"));
+    assert!(input.contains(repo.head.as_ref().unwrap()));
+    assert!(git(&remote, &["for-each-ref"]).is_empty());
+}

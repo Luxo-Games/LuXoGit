@@ -1,4 +1,5 @@
 //! Switch to a local branch or an exact commit from the displayed snapshot.
+use crate::hooks::{Hook as CheckoutHook, HookDir};
 use crate::{
     Ref, RefKind, Repository, Revision,
     git::{git, lookup, run},
@@ -210,11 +211,10 @@ impl Repository {
     pub fn create_branch(&self, name: &str, at: &Revision) -> Result<()> {
         self.check_new_branch(name)?;
         self.check_head()?;
-        let head = self
-            .head
-            .as_deref()
-            .ok_or_else(|| Error::other("Create a first commit before branching."))?;
-        let guard = WriteGuard::new(&self.root, head, head, &[])?;
+        if self.head.is_none() {
+            return Err(Error::other("Create a first commit before branching."));
+        }
+        let guard = WriteGuard::only(&self.root, &["reference-transaction"])?;
         let (track, start) = self.branch_start(at)?;
         self.check_head()?;
         at.verify(&self.root)?;
@@ -233,6 +233,23 @@ impl Repository {
         &self,
         request: &Checkout,
         source: Option<&Revision>,
+    ) -> Result<()> {
+        self.switch_checked(request, source, None)
+    }
+
+    pub fn checkout_with_hook(
+        &self,
+        request: &Checkout,
+        authorize: &dyn Fn(CheckoutHook) -> Result<()>,
+    ) -> Result<()> {
+        self.switch_checked(request, None, Some(authorize))
+    }
+
+    fn switch_checked(
+        &self,
+        request: &Checkout,
+        source: Option<&Revision>,
+        authorize: Option<&dyn Fn(CheckoutHook) -> Result<()>>,
     ) -> Result<()> {
         let root = &self.root;
         let target = match request {
@@ -286,7 +303,28 @@ impl Repository {
             ));
         }
 
-        let guard = WriteGuard::new(root, head, target.id(), &["post-checkout"])?;
+        let approved = if let Some(authorize) = authorize
+            && let Some(hook) = CheckoutHook::checkout(root)?
+        {
+            let identity = hook.identity.clone();
+            authorize(hook)?;
+            if CheckoutHook::checkout(root)?.as_ref().map(|h| &h.identity) != Some(&identity) {
+                return Err(Error::other("Hook changed during review. Retry checkout."));
+            }
+            Some(identity)
+        } else {
+            None
+        };
+        let guard = WriteGuard::new(
+            root,
+            head,
+            target.id(),
+            if authorize.is_some() {
+                &[]
+            } else {
+                &["post-checkout"]
+            },
+        )?;
         let operations = active_operations(root)?;
         if !operations.is_empty() {
             return Err(Error::other(format!(
@@ -333,6 +371,11 @@ impl Repository {
                 "HEAD changed during checkout. Check the refreshed branch before continuing.",
             ));
         }
+        if let Some(identity) = approved {
+            identity.execute(root, head, target.id()).map_err(|e| {
+                Error::other(format!("Checkout completed. post-checkout failed: {e}"))
+            })?;
+        }
         Ok(())
     }
 
@@ -357,34 +400,32 @@ impl Repository {
     }
 }
 
-/// Only allow operations that don't depend on repository programs. Keep
-/// hooks disabled for the lifetime of the command even if configuration changes.
+/// Keep Git on the private allowlist even if repository settings change.
 pub(crate) struct WriteGuard {
     overrides: Vec<String>,
-    hooks: tempfile::TempDir,
+    hooks: HookDir,
 }
 
 impl WriteGuard {
     pub fn new(root: &Path, head: &str, tip: &str, hooks: &[&str]) -> Result<Self> {
-        let dir = git_path(root, &["--path-format=absolute", "--git-path", "hooks"])?;
-        for hook in ["post-index-change", "reference-transaction"]
-            .into_iter()
-            .chain(hooks.iter().copied())
-        {
-            if dir.join(hook).try_exists()? {
-                return Err(Error::other(format!(
-                    "This repository uses a {hook} hook. Review it and run this operation in Git outside LuXoGit."
-                )));
-            }
-        }
-        let overrides = filter_overrides(root)?;
-        if !overrides.is_empty() && head != tip {
+        let mut events = vec!["post-index-change", "reference-transaction"];
+        events.extend_from_slice(hooks);
+        let guard = Self::only(root, &events)?;
+        if !guard.overrides.is_empty() && head != tip {
             check_filters(root, head, tip)?;
         }
+        Ok(guard)
+    }
+
+    pub(crate) fn only(root: &Path, events: &[&str]) -> Result<Self> {
         Ok(Self {
-            overrides,
-            hooks: tempfile::tempdir()?,
+            hooks: HookDir::new(root, events)?,
+            overrides: filter_overrides(root)?,
         })
+    }
+
+    pub fn has_hook(&self, name: &str) -> bool {
+        self.hooks.path().join(name).is_file()
     }
 
     pub fn command(&self, root: &Path) -> std::process::Command {

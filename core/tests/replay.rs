@@ -1,5 +1,8 @@
-use luxogit_core::{ChangeSide::Unstaged, RebaseAction::*, Repository, Revision};
+mod support;
+
+use luxogit_core::{ChangeSide::Unstaged, RebaseAction::*, ReplayState, Repository, Revision};
 use std::{fs, path::Path, process::Command};
+use support::install_hook;
 
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
@@ -109,8 +112,7 @@ fn pull_rebase_rejects_retargeting_and_never_rewrites_the_upstream() {
     assert_eq!(git(p, &["branch", "--show-current"]), "feature/share");
 }
 
-#[test]
-fn stopped_pull_rebase_survives_reopen_and_allows_abort_after_upstream_moves() {
+fn paused_pull_rebase() -> (tempfile::TempDir, Repository, ReplayState) {
     let (dir, _, _, _) = fixture(true);
     let p = dir.path();
     let (repo, local, upstream) = track_main(p);
@@ -118,15 +120,115 @@ fn stopped_pull_rebase_survives_reopen_and_allows_abort_after_upstream_moves() {
     let paused = Repository::open(p).unwrap();
     let state = paused.replay_state().unwrap().unwrap();
     assert_eq!(state.onto, upstream.id());
-    git(p, &["update-ref", "refs/remotes/origin/trunk", local.id()]);
+    assert_eq!(state.original, local.id());
+    (dir, paused, state)
+}
+
+fn assert_paused(repo: &Repository, state: &ReplayState) {
+    assert_eq!(
+        git(&repo.root, &["rev-parse", "feature/share"]),
+        state.original
+    );
+    assert_eq!(repo.replay_state().unwrap().as_ref(), Some(state));
+}
+
+fn stage_resolution(p: &Path) {
+    fs::write(p.join("toolbar"), "Open\nSave\nPrint\nShare\n").unwrap();
+    git(p, &["add", "toolbar"]);
+}
+
+#[test]
+fn stopped_pull_rebase_survives_reopen_and_allows_abort_after_upstream_moves() {
+    let (dir, paused, state) = paused_pull_rebase();
+    let p = dir.path();
+    git(
+        p,
+        &["update-ref", "refs/remotes/origin/trunk", &state.original],
+    );
     assert!(paused.resume_rebase(&state, Skip).is_err());
+    assert_paused(&paused, &state);
     paused.resume_rebase(&state, Abort).unwrap();
-    assert_eq!(git(p, &["rev-parse", "HEAD"]), local.id());
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), state.original);
     assert_eq!(
         git(p, &["rev-parse", "refs/remotes/origin/trunk"]),
-        local.id()
+        state.original
     );
     assert!(git(p, &["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn hook_rebase_skip_preserves_edit_made_during_approval() {
+    let (dir, paused, state) = paused_pull_rebase();
+    let p = dir.path();
+    install_hook(p, "post-rewrite", "exit 0");
+    let file = p.join("share.rs");
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "post-rewrite");
+            fs::write(&file, "edited during approval\n")
+        },
+        || paused.resume_rebase(&state, Skip),
+    );
+    assert!(result.is_err());
+    assert_paused(&paused, &state);
+    assert_eq!(
+        fs::read_to_string(p.join("share.rs")).unwrap(),
+        "edited during approval\n"
+    );
+}
+
+#[test]
+fn hook_rebase_continue_preserves_file_staged_during_approval() {
+    let (dir, paused, state) = paused_pull_rebase();
+    let p = dir.path();
+    stage_resolution(p);
+    install_hook(p, "post-rewrite", "exit 0");
+    let root = p.to_owned();
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "post-rewrite");
+            fs::write(root.join("late.txt"), "unrelated\n")?;
+            git(&root, &["add", "late.txt"]);
+            Ok(())
+        },
+        || paused.resume_rebase(&state, Continue),
+    );
+    assert!(result.is_err());
+    assert_paused(&paused, &state);
+    assert_eq!(git(p, &["show", ":late.txt"]), "unrelated");
+    assert_eq!(git(p, &["show", ":toolbar"]), "Open\nSave\nPrint\nShare");
+}
+
+#[test]
+fn hook_rebase_rechecks_upstream_before_skip_and_continue() {
+    for action in [Skip, Continue] {
+        let (dir, paused, state) = paused_pull_rebase();
+        let p = dir.path();
+        if action == Continue {
+            stage_resolution(p);
+        }
+        install_hook(p, "post-rewrite", "exit 0");
+        let root = p.to_owned();
+        let moved = state.original.clone();
+        let (result, _) = luxogit_core::with_hook_permissions(
+            move |hook| {
+                assert_eq!(hook.name, "post-rewrite");
+                git(&root, &["update-ref", "refs/remotes/origin/trunk", &moved]);
+                Ok(())
+            },
+            || paused.resume_rebase(&state, action),
+        );
+        assert!(result.is_err());
+        assert_paused(&paused, &state);
+        assert_eq!(
+            git(p, &["rev-parse", "refs/remotes/origin/trunk"]),
+            state.original
+        );
+        let (abort, _) =
+            luxogit_core::with_hook_permissions(|_| Ok(()), || paused.resume_rebase(&state, Abort));
+        abort.unwrap();
+        assert_eq!(git(p, &["rev-parse", "HEAD"]), state.original);
+    }
 }
 
 #[test]
@@ -256,4 +358,60 @@ fn temporary_addition_cannot_overwrite_ignored_content() {
         .unwrap_err();
     assert!(error.to_string().contains("ignored"), "{error}");
     assert_eq!(fs::read_to_string(p.join("share.rs")).unwrap(), "local\n");
+}
+
+#[test]
+fn hook_rebase_preserves_ignored_upstream_file_created_during_approval() {
+    let (dir, _, _, _) = fixture(false);
+    let p = dir.path();
+    let file = p.join("incoming.cfg");
+    fs::write(&file, "upstream\n").unwrap();
+    git(p, &["add", "incoming.cfg"]);
+    git(p, &["commit", "-m", "Add upstream configuration"]);
+    let (repo, local, upstream) = track_main(p);
+    fs::write(p.join(".git/info/exclude"), "incoming.cfg\n").unwrap();
+    install_hook(p, "pre-rebase", "exit 0");
+
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "pre-rebase");
+            fs::write(&file, "local only\n")
+        },
+        || repo.start_rebase(&local, &upstream, Start),
+    );
+    let error = result.unwrap_err();
+    assert!(error.to_string().contains("ignored"), "{error}");
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), local.id());
+    assert_eq!(git(p, &["branch", "--show-current"]), "feature/share");
+    assert_eq!(
+        fs::read_to_string(p.join("incoming.cfg")).unwrap(),
+        "local only\n"
+    );
+}
+
+#[test]
+fn hook_rebase_veto_and_rewrite_mapping() {
+    let (dir, _, _, _) = fixture(false);
+    let p = dir.path();
+    let (repo, local, upstream) = track_main(p);
+    install_hook(p, "pre-rebase", "exit 1");
+    install_hook(
+        p,
+        "post-rewrite",
+        "echo \"$1\" > .git/rewrites\ncat >> .git/rewrites",
+    );
+    let apply = || repo.start_rebase(&local, &upstream, Start);
+    let (result, warnings) = luxogit_core::with_hook_permissions(|_| Ok(()), apply);
+    assert!(result.is_err());
+    assert!(warnings.iter().any(|w| w.contains("pre-rebase")));
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), local.id());
+    assert!(!p.join(".git/rewrites").exists());
+    install_hook(p, "pre-rebase", "exit 0");
+    let (result, warnings) = luxogit_core::with_hook_permissions(|_| Ok(()), apply);
+    result.unwrap();
+    assert!(warnings.is_empty());
+    let mappings = fs::read_to_string(p.join(".git/rewrites")).unwrap();
+    assert!(mappings.starts_with("rebase\n"));
+    assert!(mappings.contains(local.id()));
+    assert!(mappings.contains(&git(p, &["rev-parse", "HEAD"])));
 }

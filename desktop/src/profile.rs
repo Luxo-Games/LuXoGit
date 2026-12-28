@@ -152,6 +152,13 @@ pub struct Profile {
     pub pull_immediately: bool,
     pub push_immediately: bool,
     pub always_preview_merges: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(
+        default,
+        deserialize_with = "crate::hooks::deserialize",
+        alias = "checkout_hooks"
+    )]
+    pub git_hooks: crate::hooks::Policies,
     pub accounts: crate::accounts::Accounts,
     pub clone_parent: Option<PathBuf>,
     pub columns: Columns,
@@ -182,6 +189,7 @@ impl Default for Profile {
             pull_immediately: false,
             push_immediately: false,
             always_preview_merges: false,
+            git_hooks: Default::default(),
             accounts: Default::default(),
             clone_parent: None,
             columns: Columns::default(),

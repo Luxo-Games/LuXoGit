@@ -218,6 +218,33 @@ pub fn clone_with_connection(
     progress: &Progress,
     connection: Option<&crate::hosting::Connection>,
 ) -> Result<PathBuf> {
+    clone_with_verified_hooks(source, parent, name, username, progress, connection)
+        .map(|result| result.path)
+}
+
+/// A published clone and the hook identities verified at its final location.
+pub struct CloneOutcome {
+    pub path: PathBuf,
+    verified: Vec<(crate::HookIdentity, crate::HookIdentity)>,
+}
+
+impl CloneOutcome {
+    pub fn verified_hook(&self, reviewed: &crate::HookIdentity) -> Option<&crate::HookIdentity> {
+        self.verified
+            .iter()
+            .find(|(old, _)| old == reviewed)
+            .map(|(_, new)| new)
+    }
+}
+
+pub fn clone_with_verified_hooks(
+    source: &str,
+    parent: &Path,
+    name: &str,
+    username: Option<&str>,
+    progress: &Progress,
+    connection: Option<&crate::hosting::Connection>,
+) -> Result<CloneOutcome> {
     let (protocol, _) = source_parts(source)?;
     let target = destination(parent, name)?;
     progress.check()?;
@@ -230,6 +257,7 @@ pub fn clone_with_connection(
     let isolated = tempfile::tempdir()?;
     let empty = isolated.path().join("empty");
     fs::create_dir(&empty)?;
+    let transfer_hooks = crate::hooks::HookDir::for_clone(isolated.path())?;
     let base = || {
         let mut command = git(isolated.path());
         command
@@ -251,7 +279,10 @@ pub fn clone_with_connection(
                 "maintenance.auto=false",
             ])
             .arg("-c")
-            .arg(format!("core.hooksPath={}", empty.display()));
+            .arg(format!(
+                "core.hooksPath={}",
+                transfer_hooks.path().display()
+            ));
         command
     };
     let resolved = base()
@@ -308,16 +339,41 @@ pub fn clone_with_connection(
             "--stdin",
         ]))?)
         .map_err(Error::other)?;
-        let guard = WriteGuard::new(&checkout, empty_tree.trim(), &head, &["post-checkout"])?;
+        let guard = WriteGuard::new(&checkout, empty_tree.trim(), &head, &[])?;
         progress.execute(
             guard
                 .command(&checkout)
                 .args(["read-tree", "-m", "-u", &head]),
             "Could not prepare the checkout. Check permissions and Git filters.",
         )?;
+        // read-tree prepares the checkout without firing post-checkout.
+        let guard = WriteGuard::new(&checkout, &head, &head, &["post-checkout"])?;
+        if guard.has_hook("post-checkout") {
+            progress.execute(
+                guard.command(&checkout).args([
+                    "hook",
+                    "run",
+                    "post-checkout",
+                    "--",
+                    &"0".repeat(head.len()),
+                    &head,
+                    "1",
+                ]),
+                "The post-checkout hook failed. The destination was not published.",
+            )?;
+        }
     }
+    let before = crate::review::git_path(&checkout, &["--show-toplevel"])?;
+    let old_real = checkout.canonicalize()?;
     progress.check()?;
     vacant(&target)?;
     fs::rename(&checkout, &target)?;
-    Ok(target)
+    // A verification failure after publication must not turn a successful
+    // clone into a failed clone. Leave unverified hooks in Ask mode.
+    let verified =
+        crate::hooks::verified_after_move(&before, &old_real, &target).unwrap_or_default();
+    Ok(CloneOutcome {
+        path: target,
+        verified,
+    })
 }

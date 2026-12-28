@@ -9,7 +9,7 @@ use crate::{
 use eframe::egui::*;
 use luxogit_core::{
     Repository,
-    clone::{Progress, clone_with_connection, destination, suggested_name},
+    clone::{CloneOutcome, Progress, clone_with_verified_hooks, destination, suggested_name},
 };
 use std::{
     io::ErrorKind,
@@ -34,7 +34,9 @@ impl CloneView {
 }
 
 struct Transfer {
-    job: Job<PathBuf>,
+    job: Job<(CloneOutcome, Vec<String>)>,
+    hooks: crate::hooks::Dialog,
+    remembered: crate::hooks::Policies,
     progress: Arc<Progress>,
     account: Option<(String, String)>,
     target: PathBuf,
@@ -245,7 +247,22 @@ impl App {
         if let Some(result) = self.clone.running.as_ref().and_then(|op| op.job.poll()) {
             let mut op = self.clone.running.take().unwrap();
             match result {
-                Ok(checkout) => {
+                Ok((cloned, warnings)) => {
+                    if let Some(choices) = op.remembered.remove(&op.target) {
+                        for (name, policy) in choices {
+                            if let crate::hooks::Policy::Allow(id) = policy
+                                && let Some(verified) = cloned.verified_hook(&id)
+                            {
+                                self.settings
+                                    .view
+                                    .git_hooks
+                                    .entry(cloned.path.clone())
+                                    .or_default()
+                                    .insert(name, crate::hooks::Policy::Allow(verified.clone()));
+                            }
+                        }
+                    }
+                    let checkout = cloned.path;
                     if let Some((url, username)) = op.account.take() {
                         self.settings
                             .view
@@ -254,6 +271,9 @@ impl App {
                     }
                     self.clone.draft = None;
                     self.open(ctx, checkout);
+                    if !warnings.is_empty() {
+                        self.error = Some(warnings.join("\n"));
+                    }
                     return;
                 }
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {
@@ -283,6 +303,10 @@ impl App {
                 }
             },
         );
+        if let Some(transfer) = &mut self.clone.running {
+            // Staged hook paths must never reach the persistent profile.
+            transfer.hooks.show(ctx, &mut transfer.remembered);
+        }
         if close {
             if let Some(transfer) = &self.clone.running {
                 transfer.progress.cancel();
@@ -313,18 +337,26 @@ impl App {
                     .view
                     .accounts
                     .connection(&source, username.as_deref());
+                let (hooks, authorize) =
+                    crate::hooks::Dialog::new(ctx, &target, &self.settings.view.git_hooks);
                 let job = Job::spawn(ctx, move || {
-                    let path = clone_with_connection(
-                        &source,
-                        &parent,
-                        &name,
-                        username.as_deref(),
-                        &worker,
-                        connection.as_ref(),
-                    )?;
-                    Ok(Repository::open(&path)?.root)
+                    let (result, warnings) = luxogit_core::with_hook_permissions(authorize, || {
+                        clone_with_verified_hooks(
+                            &source,
+                            &parent,
+                            &name,
+                            username.as_deref(),
+                            &worker,
+                            connection.as_ref(),
+                        )
+                    });
+                    let mut cloned = result?;
+                    cloned.path = Repository::open(&cloned.path)?.root;
+                    Ok((cloned, warnings))
                 });
                 self.clone.running = Some(Transfer {
+                    hooks,
+                    remembered: Default::default(),
                     job,
                     progress,
                     account,

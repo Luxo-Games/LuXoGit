@@ -288,7 +288,7 @@ impl Repository {
         })
     }
 
-    fn check_changes(&self, seen: &WorkingChanges) -> Result<()> {
+    pub(crate) fn check_changes(&self, seen: &WorkingChanges) -> Result<()> {
         if self.working_changes()? != *seen {
             return Err(stale());
         }
@@ -296,6 +296,9 @@ impl Repository {
     }
 
     fn changes_guard(&self, hooks: &[&str]) -> Result<WriteGuard> {
+        if hooks.is_empty() {
+            return WriteGuard::only(&self.root, &["post-index-change"]);
+        }
         let head = self.head.as_deref().unwrap_or("HEAD");
         WriteGuard::new(&self.root, head, head, hooks)
     }
@@ -620,7 +623,6 @@ impl Repository {
             "prepare-commit-msg",
             "commit-msg",
             "post-commit",
-            "pre-merge-commit",
         ])?;
         let index = Index::new(root, guard)?;
         self.check_changes(changes)?;
@@ -668,6 +670,18 @@ impl Repository {
             return Err(Error::other(
                 "The commit parent changed. Review the refreshed history.",
             ));
+        }
+        // A commit hook can stage formatting edits in Git's private index.
+        if index.guard.has_hook("pre-commit")
+            || index.guard.has_hook("post-commit")
+            || index.guard.has_hook("commit-msg")
+            || index.guard.has_hook("prepare-commit-msg")
+        {
+            index.install().map_err(|e| {
+                Error::other(format!(
+                    "Commit completed but the updated index could not be installed. {e}"
+                ))
+            })?;
         }
         Ok(id)
     }

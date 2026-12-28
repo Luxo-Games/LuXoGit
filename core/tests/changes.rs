@@ -666,3 +666,144 @@ fn reset_modes_preserve_only_the_reviewed_layers_and_detect_obstructions() {
         assert_eq!(fs::read_to_string(p.join("keep")).unwrap(), "unrelated");
     }
 }
+
+fn hook(p: &Path, name: &str, body: &str) {
+    let file = p.join(".git/hooks").join(name);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn hook_commit_preflight_veto_message_and_post_failure() {
+    let dir = fixture();
+    let p = dir.path();
+    start(p, "root");
+    fs::write(p.join("added"), "file").unwrap();
+    git(p, &["add", "added"]);
+    let repo = Repository::open(p).unwrap();
+    let changes = repo.working_changes().unwrap();
+    let apply = || repo.commit_staged(&changes, "reviewed", "");
+    hook(p, "pre-commit", "echo called >> .git/log-hook\nexit 1");
+    hook(p, "commit-msg", "echo edited >> \"$1\"");
+    hook(p, "post-commit", "exit 1");
+    let (result, _) = luxogit_core::with_hook_permissions(
+        |h| {
+            if h.name == "commit-msg" {
+                Err(std::io::Error::other("blocked"))
+            } else {
+                Ok(())
+            }
+        },
+        apply,
+    );
+    assert_eq!(result.unwrap_err().to_string(), "blocked");
+    assert!(!p.join(".git/log-hook").exists());
+    let (result, warnings) = luxogit_core::with_hook_permissions(|_| Ok(()), apply);
+    assert!(result.is_err());
+    assert!(
+        warnings.iter().any(|w| w.contains("pre-commit")),
+        "{warnings:?}"
+    );
+    assert_eq!(
+        git(p, &["rev-parse", "HEAD"]),
+        repo.head.as_ref().unwrap().as_str()
+    );
+    hook(p, "pre-commit", "exit 0");
+    let (result, warnings) = luxogit_core::with_hook_permissions(|_| Ok(()), apply);
+    result.unwrap();
+    assert!(
+        warnings.iter().any(|w| w.contains("post-commit")),
+        "{warnings:?}"
+    );
+    assert!(git(p, &["log", "-1", "--format=%B"]).contains("edited"));
+}
+
+#[test]
+fn hook_changed_during_prompt_is_never_run() {
+    let dir = fixture();
+    let p = dir.path();
+    start(p, "root");
+    fs::write(p.join("added"), "file").unwrap();
+    git(p, &["add", "added"]);
+    let repo = Repository::open(p).unwrap();
+    let changes = repo.working_changes().unwrap();
+    hook(p, "pre-commit", "exit 0");
+    let path = p.to_owned();
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |_| {
+            hook(&path, "pre-commit", "echo unsafe > .git/ran");
+            Ok(())
+        },
+        || repo.commit_staged(&changes, "reviewed", ""),
+    );
+    assert!(result.is_err());
+    assert!(!p.join(".git/ran").exists());
+}
+
+#[test]
+fn hook_amend_checks_the_exact_message_and_reports_rewritten_ids() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "root");
+    hook(p, "commit-msg", "echo unreviewed >> \"$1\"");
+    hook(
+        p,
+        "post-rewrite",
+        "echo \"$1\" > .git/rewrite\ncat >> .git/rewrite",
+    );
+    let review = repo.review_tip(luxogit_core::TipEdit::Amend).unwrap();
+    let proposal = repo.plan_amendment(&review, "Corrected", false).unwrap();
+    let amend = || repo.amend_tip(&review, &proposal);
+    let (result, _) = luxogit_core::with_hook_permissions(|_| Ok(()), amend);
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("reviewed amendment")
+    );
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), review.old);
+    hook(p, "commit-msg", "exit 0");
+    let (result, warnings) = luxogit_core::with_hook_permissions(|_| Ok(()), amend);
+    result.unwrap();
+    assert!(warnings.is_empty());
+    assert_eq!(
+        fs::read_to_string(p.join(".git/rewrite")).unwrap(),
+        format!("amend\n{} {}\n", review.old, proposal.id())
+    );
+}
+
+#[test]
+fn hook_stage_uses_one_approval_and_passes_index_flags() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "base");
+    fs::write(p.join("toolbar"), "changed").unwrap();
+    let changes = repo.working_changes().unwrap();
+    hook(
+        p,
+        "post-index-change",
+        "echo \"$1 $2\" >> .git/index-events",
+    );
+    hook(p, "reference-transaction", "exit 1");
+    let (result, warnings) = luxogit_core::with_hook_permissions(
+        |h| {
+            assert_eq!(h.name, "post-index-change");
+            Ok(())
+        },
+        || repo.stage_group(&changes, Unstaged),
+    );
+    result.unwrap();
+    assert!(warnings.is_empty());
+    let events = fs::read_to_string(p.join(".git/index-events")).unwrap();
+    assert!(
+        events
+            .lines()
+            .any(|e| matches!(e, "0 0" | "1 0" | "0 1" | "1 1"))
+    );
+    assert_eq!(git(p, &["show", ":toolbar"]), "changed");
+}
