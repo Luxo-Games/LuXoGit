@@ -221,6 +221,7 @@ Fast-forwarding requires a clean index and worktree, including no untracked file
 ## Move the inspector
 
 - Choose **Layout → Beside** for a tall graph or **Layout → Below** for a wide diff. Drag the dividers to resize the graph, file list and patch. **Layout → Reset pane sizes** restores the responsive proportions for this repository while keeping the dock, sidebar visibility, file view and sort order. Small windows fold the sidebar and use the full workspace for details when neither split fits.
+- Folders start expanded in **Tree** view. Turn on **Layout → Collapse folders by default** to start with folders closed in Working Changes, commit details and comparisons for this worktree. Click a folder to toggle it. Filters temporarily open matching folders.
 - Filter by path or change status in **Tree** or **List**. **Expand files** gives the files and diff the whole workspace. Choose **History** or press **Esc** to return. Your commit, comparison parent, file, filters and diff position follow you between layouts.
 - **Right** enters details from the graph. Select a file to read its patch. In List, click **Path** or **Status** to sort and click again to reverse the order. **Left** returns from a file or patch to the graph. **Layout → Hide details** or **Esc** closes details. Reopen the same commit to resume reading.
 

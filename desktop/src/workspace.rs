@@ -1,6 +1,7 @@
 use crate::{history, session::Session, settings::Settings, theme::*};
 use eframe::egui::*;
 use serde::{Deserialize, Serialize};
+use std::{collections::HashSet, hash::Hash};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -86,6 +87,44 @@ impl FileOrder {
     }
 }
 
+/// Each file tree remembers only the folders toggled away from its worktree default.
+pub(crate) struct FolderState<K> {
+    default_collapsed: bool,
+    toggled: HashSet<K>,
+}
+
+impl<K> Default for FolderState<K> {
+    fn default() -> Self {
+        Self {
+            default_collapsed: false,
+            toggled: HashSet::new(),
+        }
+    }
+}
+
+impl<K: Eq + Hash> FolderState<K> {
+    pub fn set_default(&mut self, collapsed: bool) -> bool {
+        if self.default_collapsed == collapsed {
+            return false;
+        }
+        self.default_collapsed = collapsed;
+        self.toggled.clear();
+        true
+    }
+
+    pub fn is_collapsed(&self, key: &K) -> bool {
+        self.default_collapsed != self.toggled.contains(key)
+    }
+
+    pub fn set_collapsed(&mut self, key: K, collapsed: bool) {
+        if collapsed == self.default_collapsed {
+            self.toggled.remove(&key);
+        } else {
+            self.toggled.insert(key);
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
@@ -98,6 +137,7 @@ pub struct Preferences {
     pub files_width: f32,
     pub expanded_width: f32,
     pub tree: bool,
+    pub collapse_folders: bool,
     pub file_order: FileOrder,
     pub structural: bool,
 }
@@ -108,6 +148,7 @@ impl Preferences {
             dock: self.dock,
             sidebar: self.sidebar,
             tree: self.tree,
+            collapse_folders: self.collapse_folders,
             file_order: self.file_order,
             structural: self.structural,
             ..Self::default()
@@ -127,6 +168,7 @@ impl Default for Preferences {
             files_width: 330.0,
             expanded_width: 440.0,
             tree: true,
+            collapse_folders: false,
             file_order: FileOrder::default(),
             structural: false,
         }
@@ -219,6 +261,11 @@ pub fn menu(ui: &mut Ui, session: &mut Session) {
         }
     });
     ui.checkbox(&mut session.workspace.prefs.sidebar, "Repository sidebar");
+    ui.checkbox(
+        &mut session.workspace.prefs.collapse_folders,
+        "Collapse folders by default",
+    )
+    .on_hover_text("Applies to Tree view in Working Changes, commit details and comparisons for this worktree.");
     ui.separator();
 }
 
@@ -509,6 +556,7 @@ mod tests {
     fn legacy_preferences_start_in_path_order_and_status_ties_use_full_paths() {
         use std::path::Path;
         let old: Preferences = serde_json::from_str(r#"{"tree":false}"#).unwrap();
+        assert!(!old.collapse_folders);
         assert_eq!(old.file_order, FileOrder::default());
         assert!(!old.structural);
         let mut files = [
@@ -562,6 +610,7 @@ mod tests {
             sidebar_width: 240.0,
             sidebar: false,
             tree: false,
+            collapse_folders: true,
             structural: true,
             file_order: FileOrder {
                 column: Column::Status,

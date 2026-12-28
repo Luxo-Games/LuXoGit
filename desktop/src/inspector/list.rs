@@ -1,7 +1,7 @@
 //! The visible rows are a projection of immutable Git paths. Build it on
 //! filter, sort or folder changes, and paint only the viewport on scroll.
 use super::*;
-use crate::workspace::{Column, FileOrder};
+use crate::workspace::{Column, FileOrder, FolderState};
 use std::collections::HashMap;
 
 type Counts = HashMap<PathBuf, Option<[usize; 2]>>;
@@ -11,7 +11,7 @@ pub(super) struct ListState {
     counts: Option<io::Result<Counts>>,
     reading: Option<Job<Counts>>,
     searching: bool,
-    closed: HashSet<PathBuf>,
+    folders: FolderState<PathBuf>,
     key: Option<(String, Option<char>, bool, FileOrder)>,
     rows: Vec<Row>,
     visible: usize,
@@ -24,6 +24,7 @@ pub(super) struct List<'a> {
     pub conflicts: &'a HashSet<PathBuf>,
     pub selected: Option<usize>,
     pub tree: &'a mut bool,
+    pub collapse_folders: bool,
     pub order: &'a mut FileOrder,
     pub filter: &'a mut String,
     pub status: &'a mut Option<char>,
@@ -46,6 +47,7 @@ enum Row {
         name: String,
         depth: usize,
         count: usize,
+        open: bool,
     },
     File {
         index: usize,
@@ -120,7 +122,7 @@ impl List<'_> {
 }
 
 impl ListState {
-    fn project(&mut self, list: &List<'_>, reveal: bool) {
+    fn project(&mut self, list: &List<'_>) {
         let needle = list.filter.to_lowercase().replace('\\', "/");
         let files = list.files;
         let mut shown = files
@@ -134,18 +136,19 @@ impl ListState {
             // Path components keep a directory contiguous even when there
             // is also a deleted file at the same prefix.
             shown.sort_by(|&a, &b| files[a].path.cmp(&files[b].path));
-            if reveal && let Some(i) = list.selected {
+            // Reveal the selection when returning from List in the expanded layout.
+            // An automatic preview or a filter must leave folder choices alone.
+            let filtered = !needle.is_empty() || list.status.is_some();
+            if matches!(self.key, Some((_, _, false, _)))
+                && !filtered
+                && !list.collapse_folders
+                && let Some(i) = list.selected
+            {
                 for parent in files[i].path.ancestors().skip(1) {
-                    self.closed.remove(parent);
+                    self.folders.set_collapsed(parent.to_owned(), false);
                 }
             }
-            self.folder(
-                files,
-                &shown,
-                0,
-                0,
-                !needle.is_empty() || list.status.is_some(),
-            );
+            self.folder(files, &shown, 0, 0, filtered);
         } else {
             let counts = self.counts.as_ref().and_then(|r| r.as_ref().ok());
             let order = &*list.order;
@@ -206,12 +209,13 @@ impl ListState {
                 .map(|p| p.to_string_lossy())
                 .collect::<Vec<_>>()
                 .join("/");
-            let open = filtered || !self.closed.contains(&folder);
+            let open = filtered || !self.folders.is_collapsed(&folder);
             self.rows.push(Row::Folder {
                 path: folder,
                 name: title,
                 depth,
                 count: i - start,
+                open,
             });
             if open {
                 self.folder(files, &indices[start..i], depth + 1, common, filtered);
@@ -244,9 +248,10 @@ impl ListState {
                 420.0
             };
         let key = (list.filter.clone(), *list.status, *list.tree, *list.order);
-        let mut reset = self.key.as_ref() != Some(&key);
+        let mut reset =
+            self.folders.set_default(list.collapse_folders) || self.key.as_ref() != Some(&key);
         if reset {
-            self.project(list, true);
+            self.project(list);
             self.key = Some(key);
         }
         ui.spacing_mut().item_spacing = vec2(4.0, 0.0);
@@ -381,7 +386,7 @@ impl ListState {
         }
         let key = (list.filter.clone(), *list.status, *list.tree, *list.order);
         if self.key.as_ref() != Some(&key) {
-            self.project(list, true);
+            self.project(list);
             self.key = Some(key);
             reset = true;
             ui.ctx().request_repaint();
@@ -487,8 +492,8 @@ impl ListState {
                         name,
                         count,
                         depth,
+                        open,
                     } => {
-                        let open = filtered || !self.closed.contains(path);
                         let hit = ui.interact(r, list.id.with(path), Sense::click());
                         let p = ui.painter();
                         if hit.hovered() || hit.has_focus() {
@@ -498,7 +503,7 @@ impl ListState {
                         let y = r.center().y;
                         icons::paint(
                             ui,
-                            if open { "Down" } else { "Chevron" },
+                            if *open { "Down" } else { "Chevron" },
                             pos2(x + 11.0, y),
                             11.0,
                             MUTED,
@@ -526,7 +531,7 @@ impl ListState {
                             WidgetInfo::labeled(WidgetType::Button, true, path.to_string_lossy())
                         });
                         if hit.clicked() && !filtered {
-                            toggle = Some(path.clone());
+                            toggle = Some((path.clone(), *open));
                         }
                         hit.on_hover_cursor(CursorIcon::PointingHand)
                             .on_hover_text(path.to_string_lossy());
@@ -537,11 +542,9 @@ impl ListState {
                 }
             }
         });
-        if let Some(path) = toggle {
-            if !self.closed.remove(&path) {
-                self.closed.insert(path);
-            }
-            self.project(list, false);
+        if let Some((path, was_open)) = toggle {
+            self.folders.set_collapsed(path, was_open);
+            self.project(list);
             ui.ctx().request_repaint();
         }
         result
