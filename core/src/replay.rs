@@ -63,7 +63,7 @@ pub(crate) fn guard(root: &Path, head: &str, tip: &str) -> Result<WriteGuard> {
         ));
     }
     check_ignored(root, head, tip, &mut git(root))?;
-    WriteGuard::new(
+    let guard = WriteGuard::new(
         root,
         head,
         tip,
@@ -78,7 +78,10 @@ pub(crate) fn guard(root: &Path, head: &str, tip: &str) -> Result<WriteGuard> {
             "post-merge",
             "pre-merge-commit",
         ],
-    )
+    )?;
+    // An ignored file can appear at an incoming path while hook approval is pending.
+    check_ignored(root, head, tip, &mut git(root))?;
+    Ok(guard)
 }
 
 fn command(guard: &WriteGuard, root: &Path) -> Command {

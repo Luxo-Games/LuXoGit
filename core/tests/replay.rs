@@ -258,34 +258,64 @@ fn temporary_addition_cannot_overwrite_ignored_content() {
     assert_eq!(fs::read_to_string(p.join("share.rs")).unwrap(), "local\n");
 }
 
+fn install_hook(p: &Path, name: &str, body: &str) {
+    let file = p.join(".git/hooks").join(name);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
+#[test]
+fn hook_rebase_preserves_ignored_upstream_file_created_during_approval() {
+    let (dir, _, _, _) = fixture(false);
+    let p = dir.path();
+    let file = p.join("incoming.cfg");
+    fs::write(&file, "upstream\n").unwrap();
+    git(p, &["add", "incoming.cfg"]);
+    git(p, &["commit", "-m", "Add upstream configuration"]);
+    let (repo, local, upstream) = track_main(p);
+    fs::write(p.join(".git/info/exclude"), "incoming.cfg\n").unwrap();
+    install_hook(p, "pre-rebase", "exit 0");
+
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "pre-rebase");
+            fs::write(&file, "local only\n")
+        },
+        || repo.start_rebase(&local, &upstream, Start),
+    );
+    let error = result.unwrap_err();
+    assert!(error.to_string().contains("ignored"), "{error}");
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), local.id());
+    assert_eq!(git(p, &["branch", "--show-current"]), "feature/share");
+    assert_eq!(
+        fs::read_to_string(p.join("incoming.cfg")).unwrap(),
+        "local only\n"
+    );
+}
+
 #[test]
 fn hook_rebase_veto_and_rewrite_mapping() {
     let (dir, _, _, _) = fixture(false);
     let p = dir.path();
     let (repo, local, upstream) = track_main(p);
-    for (name, body) in [
-        ("pre-rebase", "exit 1"),
-        (
-            "post-rewrite",
-            "echo \"$1\" > .git/rewrites\ncat >> .git/rewrites",
-        ),
-    ] {
-        let file = p.join(".git/hooks").join(name);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
-        }
-    }
+    install_hook(p, "pre-rebase", "exit 1");
+    install_hook(
+        p,
+        "post-rewrite",
+        "echo \"$1\" > .git/rewrites\ncat >> .git/rewrites",
+    );
     let apply = || repo.start_rebase(&local, &upstream, Start);
     let (result, warnings) = luxogit_core::with_hook_permissions(|_| Ok(()), apply);
     assert!(result.is_err());
     assert!(warnings.iter().any(|w| w.contains("pre-rebase")));
     assert_eq!(git(p, &["rev-parse", "HEAD"]), local.id());
     assert!(!p.join(".git/rewrites").exists());
-    fs::write(p.join(".git/hooks/pre-rebase"), "#!/bin/sh\nexit 0\n").unwrap();
+    install_hook(p, "pre-rebase", "exit 0");
     let (result, warnings) = luxogit_core::with_hook_permissions(|_| Ok(()), apply);
     result.unwrap();
     assert!(warnings.is_empty());
