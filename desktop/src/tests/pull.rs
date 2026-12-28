@@ -13,7 +13,12 @@ fn output(ui: &BranchUi, args: &[&str]) -> String {
 // Publish from another local branch through an ordinary fetch mapping.
 // The differently named upstream makes the direction observable.
 fn pull(diverged: bool, preview: bool) -> (BranchUi, String, String) {
+    pull_with_options(diverged, preview, false)
+}
+
+fn pull_with_options(diverged: bool, preview: bool, immediate: bool) -> (BranchUi, String, String) {
     let mut ui = BranchUi::new();
+    ui.app.settings.view.pull_immediately = immediate;
     let before = output(&ui, &["rev-parse", "HEAD"]);
     output(&ui, &["config", "user.name", "Folio Tester"]);
     output(&ui, &["config", "user.email", "test@example.org"]);
@@ -48,6 +53,9 @@ fn pull(diverged: bool, preview: bool) -> (BranchUi, String, String) {
     }
     ui.click_icon("Pull");
     ui.wait_for_operation();
+    if immediate && !diverged && !preview {
+        return (ui, before, incoming);
+    }
     ui.wait("origin/trunk → main");
     ui.wait(if diverged {
         "1 incoming · 1 outgoing"
@@ -60,6 +68,21 @@ fn pull(diverged: bool, preview: bool) -> (BranchUi, String, String) {
         incoming
     );
     (ui, before, incoming)
+}
+
+#[test]
+fn immediate_pull_only_applies_clean_fast_forwards_without_preview() {
+    let (mut ui, before, incoming) = pull_with_options(false, false, true);
+    ui.wait(&format!(
+        "Fast-forwarded main   {} → {}",
+        &before[..8],
+        &incoming[..8]
+    ));
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), incoming);
+    let (mut ui, _, _) = pull_with_options(true, false, true);
+    ui.wait("Review rebase");
+    let (mut ui, _, _) = pull_with_options(false, true, true);
+    ui.wait("Review fast-forward");
 }
 
 #[test]

@@ -148,6 +148,8 @@ pub struct Profile {
     pub high_contrast: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub owner_images: crate::history::owners::Images,
+    pub fetch_immediately: bool,
+    pub pull_immediately: bool,
     pub always_preview_merges: bool,
     pub accounts: crate::accounts::Accounts,
     pub clone_parent: Option<PathBuf>,
@@ -175,6 +177,8 @@ impl Default for Profile {
             zoom: 100,
             high_contrast: false,
             owner_images: Default::default(),
+            fetch_immediately: false,
+            pull_immediately: false,
             always_preview_merges: false,
             accounts: Default::default(),
             clone_parent: None,
