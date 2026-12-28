@@ -15,7 +15,7 @@ pub(crate) fn modal(ctx: &Context, id: Id) -> Modal {
         .backdrop_color(Color32::from_rgba_unmultiplied(8, 14, 24, 122))
 }
 
-pub(super) fn style(ui: &mut Ui) {
+pub(crate) fn style(ui: &mut Ui) {
     let style = ui.style_mut();
     style.wrap_mode = Some(TextWrapMode::Wrap);
     style.spacing.item_spacing = vec2(8.0, 6.0);
@@ -32,19 +32,27 @@ pub(super) fn style(ui: &mut Ui) {
     style.visuals.widgets.inactive.corner_radius = 5.into();
 }
 
-pub(super) const ACCENT_BG: Color32 = Color32::from_rgb(32, 63, 62);
+pub(crate) const ACCENT_BG: Color32 = Color32::from_rgb(32, 63, 62);
 
 pub(super) fn account_header(ui: &mut Ui, title: &str, subtitle: &str) -> bool {
+    settings_header(ui, "Remote", title, subtitle)
+}
+
+pub(super) fn settings_header(ui: &mut Ui, icon: &str, title: &str, subtitle: &str) -> bool {
     let area = ui.ctx().content_rect().size();
     ui.set_width((area.x - 64.0).clamp(200.0, 546.0));
     ui.set_max_height((area.y - 64.0).max(204.0));
     style(ui);
+    header(ui, icon, title, subtitle)
+}
+
+pub(crate) fn header(ui: &mut Ui, icon: &str, title: &str, subtitle: &str) -> bool {
     let compact = ui.available_width() < 325.0;
     ui.horizontal(|ui| {
         if !compact {
             let (tile, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
             ui.painter().rect_filled(tile, 12, ACCENT_BG);
-            icons::paint(ui, "Remote", tile.center(), 27.0, TEAL);
+            icons::paint(ui, icon, tile.center(), 27.0, TEAL);
             ui.add_space(4.0);
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -67,11 +75,7 @@ pub(super) fn account_header(ui: &mut Ui, title: &str, subtitle: &str) -> bool {
 }
 
 // Keep the heading and actions reachable even in a short window.
-pub(super) fn account_body<R>(
-    ui: &mut Ui,
-    id: impl std::hash::Hash,
-    body: impl FnOnce(&mut Ui) -> R,
-) -> R {
+pub(crate) fn body<R>(ui: &mut Ui, id: impl std::hash::Hash, body: impl FnOnce(&mut Ui) -> R) -> R {
     ScrollArea::vertical()
         .id_salt(id)
         .max_height((ui.available_height() - 64.0).max(50.0))
@@ -102,12 +106,12 @@ pub(super) fn step<R>(ui: &mut Ui, number: u8, total: u8, body: impl FnOnce(&mut
     result
 }
 
-pub(super) fn step_heading(ui: &mut Ui, title: &str) {
+pub(crate) fn step_heading(ui: &mut Ui, title: &str) {
     ui.add(Label::new(RichText::new(title).font(bold(15.0)).color(INK)).wrap());
 }
 
 // Keep the control beside its label, or stack the pair on narrow screens.
-pub(super) fn pair(
+pub(crate) fn pair(
     ui: &mut Ui,
     min_width: f32,
     left: impl FnOnce(&mut Ui),
@@ -122,6 +126,70 @@ pub(super) fn pair(
             ui.with_layout(Layout::right_to_left(Align::Center), right);
         });
     }
+}
+
+pub(crate) fn panel<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
+    Frame::new()
+        .fill(PANEL)
+        .corner_radius(8)
+        .inner_margin(Margin::symmetric(12, 10))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            content(ui)
+        })
+        .inner
+}
+
+pub(crate) fn shortcut(ui: &mut Ui, keys: &str, description: &str) {
+    ui.horizontal_wrapped(|ui| {
+        Frame::new()
+            .fill(ACCENT_BG)
+            .corner_radius(4)
+            .inner_margin(Margin::symmetric(6, 3))
+            .show(ui, |ui| {
+                ui.label(RichText::new(keys).font(bold(12.0)).color(TEAL));
+            });
+        note(ui, description);
+    });
+}
+
+pub(crate) fn toggle(ui: &mut Ui, label: &str, value: &mut bool) {
+    let (row, mut hit) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::click());
+    if hit.clicked() {
+        *value = !*value;
+        hit.mark_changed();
+    }
+    hit.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, hit.enabled(), *value, label));
+    let p = ui.painter();
+    text(
+        p,
+        row.left(),
+        row.center().y,
+        (row.width() - 48.0).max(0.0),
+        label,
+        bold(14.0),
+        INK,
+    );
+    let track = Rect::from_center_size(row.right_center() - vec2(18.0, 0.0), vec2(36.0, 20.0));
+    p.rect_filled(
+        track,
+        10,
+        if *value {
+            TEAL
+        } else {
+            Color32::from_rgb(70, 81, 99)
+        },
+    );
+    let x = if *value { 8.0 } else { -8.0 };
+    p.circle_filled(
+        track.center() + vec2(x, 0.0),
+        7.0,
+        if *value { CANVAS } else { INK },
+    );
+    if hit.hovered() || hit.has_focus() {
+        p.rect_stroke(track.expand(2.0), 12, (1.0, MUTED), StrokeKind::Outside);
+    }
+    hit.on_hover_cursor(CursorIcon::PointingHand);
 }
 
 pub fn show(
@@ -167,9 +235,20 @@ pub fn show(
 }
 
 pub fn sections(ui: &mut Ui, selected: usize, labels: &[&str]) -> Option<usize> {
+    sections_with_hints(ui, selected, labels, &[])
+}
+
+pub(crate) fn sections_with_hints(
+    ui: &mut Ui,
+    selected: usize,
+    labels: &[&str],
+    hints: &[&str],
+) -> Option<usize> {
     let w = ui.available_width();
     let columns = if w < 352.0 {
         labels.len().min(2)
+    } else if w < 430.0 && labels.len() == 5 {
+        3
     } else {
         labels.len()
     };
@@ -187,13 +266,19 @@ pub fn sections(ui: &mut Ui, selected: usize, labels: &[&str]) -> Option<usize> 
         if i % columns == 0 {
             x = bar.left() + 3.0;
         }
-        let width = (w - 3.0) * weights.get(i).copied().unwrap_or(1.0 / columns as f32);
+        let count = columns.min(labels.len() - (i / columns) * columns);
+        let width = (w - 3.0) * weights.get(i).copied().unwrap_or(1.0 / count as f32);
         let y = bar.top() + 3.0 + 31.0 * (i / columns) as f32;
         let rect = Rect::from_min_size(pos2(x, y), vec2(width - 3.0, 28.0));
         x += width;
         let hit = ui.interact(rect, ui.id().with(("section", label)), Sense::click());
-        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, hit.enabled(), label));
         let active = selected == i;
+        hit.widget_info(|| {
+            WidgetInfo::selected(WidgetType::SelectableLabel, hit.enabled(), active, label)
+        });
+        if let Some(hint) = hints.get(i) {
+            hit.clone().on_hover_text(*hint);
+        }
         let p = ui.painter();
         if active {
             p.rect_filled(rect, 5, TEAL);
@@ -297,11 +382,22 @@ pub enum Reply {
     Cancel,
 }
 pub fn footer(ui: &mut Ui, label: &str, enabled: bool, cancel: bool) -> Reply {
+    footer_with(ui, label, enabled, cancel, |_| {})
+}
+
+pub(crate) fn footer_with(
+    ui: &mut Ui,
+    label: &str,
+    enabled: bool,
+    cancel: bool,
+    leading: impl FnOnce(&mut Ui),
+) -> Reply {
     ui.add_space(4.0);
     ui.separator();
     ui.add_space(1.0);
     ui.horizontal(|ui| {
         ui.set_height(33.0);
+        leading(ui);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let mut reply = Reply::Wait;
             if ui

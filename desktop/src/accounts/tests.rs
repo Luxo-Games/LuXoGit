@@ -39,6 +39,21 @@ fn press(ui: &mut BranchUi, label: &str) {
 }
 
 #[test]
+fn compact_settings_keep_navigation_and_actions_visible() {
+    let mut ui = preferences();
+    ui.size = vec2(760.0, 480.0);
+    ui.app.manage_accounts(false);
+    press(&mut ui, "Cloning");
+    ui.wait("Default parent folder");
+    press(&mut ui, "Merges");
+    press(&mut ui, "Always preview merges");
+    assert!(ui.app.settings.view.always_preview_merges);
+    press(&mut ui, "Accounts");
+    press(&mut ui, "Done");
+    assert!(!ui.app.accounts.open);
+}
+
+#[test]
 fn linked_accounts_fit_and_unlink_requires_confirmation() {
     let mut ui = preferences();
     ui.app.manage_accounts(false);

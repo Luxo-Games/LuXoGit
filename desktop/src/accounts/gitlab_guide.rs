@@ -38,7 +38,7 @@ impl GitLabMethod {
             if let Some(method) = self.tabs(ui) {
                 *self = method;
             }
-            sheet::account_body(ui, ("setup steps", *self == Self::Token), |ui| match self {
+            sheet::body(ui, ("setup steps", *self == Self::Token), |ui| match self {
                 Self::Browser => browser(ui, host),
                 Self::Token => token(ui, host),
             });

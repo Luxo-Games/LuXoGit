@@ -218,8 +218,11 @@ pub fn menu(ui: &mut Ui, session: &mut Session) {
             ui.close();
         }
     });
-    ui.checkbox(&mut session.workspace.prefs.sidebar, "Repository sidebar");
-    ui.separator();
+    crate::accounts::sheet::toggle(
+        ui,
+        "Repository sidebar",
+        &mut session.workspace.prefs.sidebar,
+    );
 }
 
 pub enum Side {

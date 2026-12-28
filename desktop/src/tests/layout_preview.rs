@@ -82,6 +82,71 @@ fn layout_rejects_bad_spacing_and_cancels_outside_the_popup() {
 }
 
 #[test]
+fn compact_column_editor_keeps_actions_visible_and_applies_only_accepted_order() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(760., 480.);
+    let before = ui.app.settings.view.columns.clone();
+    let mut moved = before.clone();
+    moved.move_to(0, 1);
+    assert_ne!(before, moved);
+    for action in ["Cancel", "Apply"] {
+        ui.app.settings.open_columns();
+        for _ in 0..3 {
+            ui.frame(vec![]);
+        }
+        let window = Rect::from_min_size(Pos2::ZERO, ui.size);
+        for label in ["Apply", "Cancel", "Reset columns", "↓"] {
+            assert!(window.contains(ui.wait(label)), "{label}");
+        }
+        ui.click("↓");
+        ui.frame(vec![]);
+        assert_eq!(ui.app.settings.view.columns, moved);
+        ui.click(action);
+        assert!(!ui.app.settings.editing());
+        assert_eq!(
+            &ui.app.settings.view.columns,
+            if action == "Cancel" { &before } else { &moved }
+        );
+    }
+}
+
+#[test]
+fn graph_format_controls_preview_but_cancel_restores_the_original() {
+    let mut ui = BranchUi::new();
+    let before = ui.app.settings.view.columns.clone();
+    ui.app.settings.open_columns();
+    for _ in 0..3 {
+        ui.frame(vec![]);
+    }
+    ui.click("Avatar only");
+    assert_eq!(
+        ui.app.settings.view.columns.author,
+        crate::profile::Author::Avatar
+    );
+    ui.click("Date and time");
+    assert_eq!(
+        ui.app.settings.view.columns.dates.mode,
+        crate::dates::Mode::Calendar
+    );
+    for _ in 0..3 {
+        ui.frame(vec![]);
+    }
+    ui.click("Pattern…");
+    ui.wait("Custom date and time");
+    ui.size = vec2(760., 480.);
+    for _ in 0..3 {
+        ui.frame(vec![]);
+    }
+    ui.click("Format help");
+    ui.wait("Day or weekday");
+    ui.click("Cancel");
+    ui.wait("Graph columns");
+    ui.click("Cancel");
+    assert_eq!(ui.app.settings.view.columns, before);
+    assert!(!ui.app.settings.editing());
+}
+
+#[test]
 fn layout_curve_arrows_preview_enter_or_click_keeps_and_escape_restores() {
     let mut ui = BranchUi::new();
     ui.click_icon("Layout");
