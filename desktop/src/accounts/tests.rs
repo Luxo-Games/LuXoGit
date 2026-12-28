@@ -100,10 +100,13 @@ fn gitlab_guide_preserves_account_fields_and_uses_the_selected_instance() {
     ui.frame(vec![Event::Text("demo-client".into())]);
     press(&mut ui, "Setup guide");
     ui.wait("Set up self-hosted GitLab");
-    ui.wait("read_user  read_repository  write_repository");
+    for scope in ["read_user", "read_repository", "write_repository"] {
+        ui.wait(scope);
+    }
     assert!(ui.opened_url.is_none());
     press(&mut ui, "Copy URI");
     assert_eq!(ui.copied.as_deref(), Some("http://127.0.0.1/"));
+    ui.wait("Copied!");
     press(&mut ui, "Open Applications");
     assert_eq!(
         ui.opened_url.take(),
@@ -128,7 +131,7 @@ fn gitlab_guide_preserves_account_fields_and_uses_the_selected_instance() {
     ui.wait("mila");
     ui.wait(host);
     press(&mut ui, "Token guide");
-    ui.wait("1. Create a token in GitLab");
+    ui.wait("Create a personal access token");
     ui.key(Key::Escape, Modifiers::NONE);
     ui.wait("demo-client");
     assert_eq!(ui.app.settings.view.accounts, accounts);
@@ -144,14 +147,14 @@ fn setup_help_works_before_entering_a_gitlab_url_without_opening_a_site() {
     press(&mut ui, "GitHub");
     press(&mut ui, "Self-hosted GitLab");
     press(&mut ui, "Setup guide");
-    ui.wait("1. Add LuXoGit in GitLab");
+    ui.wait("Add LuXoGit to GitLab");
     assert!(
         !ui.labels
             .iter()
             .any(|(label, _)| label == "Open Applications")
     );
     press(&mut ui, "Personal access token");
-    ui.wait("1. Create a token in GitLab");
+    ui.wait("Create a personal access token");
     assert!(
         !ui.labels
             .iter()
@@ -159,6 +162,24 @@ fn setup_help_works_before_entering_a_gitlab_url_without_opening_a_site() {
     );
     press(&mut ui, "Browser sign-in");
     press(&mut ui, "Back to sign-in");
+    ui.wait("Sign in with token…");
+    assert!(ui.opened_url.is_none());
+}
+
+#[test]
+fn compact_gitlab_guide_keeps_navigation_visible() {
+    let mut ui = preferences();
+    ui.app.manage_accounts(false);
+    press(&mut ui, "+ Add account");
+    press(&mut ui, "GitHub");
+    press(&mut ui, "Self-hosted GitLab");
+    press(&mut ui, "Setup guide");
+    ui.size = vec2(390.0, 420.0);
+    ui.wait("Edit profile → Access → Applications");
+    press(&mut ui, "Personal access token");
+    ui.wait("Edit profile → Access → Personal access tokens");
+    press(&mut ui, "Back to sign-in");
+    ui.size = vec2(1200.0, 722.0);
     ui.wait("Sign in with token…");
     assert!(ui.opened_url.is_none());
 }

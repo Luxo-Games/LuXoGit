@@ -15,6 +15,23 @@ pub(crate) fn modal(ctx: &Context, id: Id) -> Modal {
         .backdrop_color(Color32::from_rgba_unmultiplied(8, 14, 24, 122))
 }
 
+pub(super) fn style(ui: &mut Ui) {
+    let style = ui.style_mut();
+    style.wrap_mode = Some(TextWrapMode::Wrap);
+    style.spacing.item_spacing = vec2(8.0, 6.0);
+    style.spacing.button_padding = vec2(10.0, 6.0);
+    style.spacing.interact_size.y = 26.0;
+    style
+        .text_styles
+        .insert(TextStyle::Body, FontId::proportional(13.0));
+    style
+        .text_styles
+        .insert(TextStyle::Button, FontId::proportional(13.0));
+    style.visuals.extreme_bg_color = CANVAS;
+    style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(67, 78, 93));
+    style.visuals.widgets.inactive.corner_radius = 5.into();
+}
+
 pub fn show(
     ctx: &Context,
     key: &str,
@@ -29,21 +46,7 @@ pub fn show(
         // Area reuses its previous content height. Let the scroll region
         // grow again when changing pages or showing more linked accounts.
         ui.set_max_height((area.y - 64.0).max(162.0));
-        let style = ui.style_mut();
-        style.wrap_mode = Some(TextWrapMode::Wrap);
-        style.spacing.item_spacing = vec2(8.0, 6.0);
-        style.spacing.button_padding = vec2(10.0, 6.0);
-        style.spacing.interact_size.y = 26.0;
-        style
-            .text_styles
-            .insert(TextStyle::Body, FontId::proportional(13.0));
-        style
-            .text_styles
-            .insert(TextStyle::Button, FontId::proportional(13.0));
-        style.visuals.extreme_bg_color = CANVAS;
-        style.visuals.widgets.inactive.bg_stroke =
-            Stroke::new(1.0_f32, Color32::from_rgb(67, 78, 93));
-        style.visuals.widgets.inactive.corner_radius = 5.into();
+        style(ui);
         ui.label(RichText::new(kicker).font(bold(12.0)).color(TEAL));
         let closed = ui
             .horizontal(|ui| {
