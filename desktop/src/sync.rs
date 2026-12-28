@@ -578,6 +578,12 @@ impl Command {
         connection: Option<Connection>,
         next: Next,
     ) -> Self {
+        // The toolbar account may belong to a separate push remote. Local
+        // upstreams never use a hosted identity, even when one is selected.
+        let (account, connection) = match routes.remote(remote).and_then(Remote::host) {
+            Some(_) => (account, connection),
+            None => (None, None),
+        };
         Self(Box::new(Task::Fetch(
             routes.clone(),
             remote.to_owned(),
