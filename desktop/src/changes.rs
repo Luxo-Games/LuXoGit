@@ -34,6 +34,7 @@ type Snapshot = (Arc<WorkingChanges>, Vec<PathBuf>, Option<ReplayState>);
 pub enum Write {
     Edit(edit::Action),
     Group(Arc<WorkingChanges>, ChangeSide),
+    Folder(Arc<WorkingChanges>, FileKey),
     File(Arc<WorkingChanges>, FileKey),
     Partial(Arc<WorkingDiff>, StageSelection),
     Commit {
@@ -59,6 +60,8 @@ impl Write {
                     "Staging file…"
                 }
             }
+            Self::Folder(_, (_, Staged)) => "Unstaging folder…",
+            Self::Folder(_, (_, Unstaged)) => "Staging folder…",
             Self::Group(..) | Self::Partial(..) => "Updating index…",
             Self::Commit { route: Some(_), .. } => "Committing and pushing…",
             Self::Commit { .. } => "Committing…",
@@ -81,6 +84,7 @@ impl Write {
                 }
             }
             Self::Group(changes, side) => repo.stage_group(changes, *side),
+            Self::Folder(changes, (path, side)) => repo.stage_folder(changes, path, *side),
             Self::File(changes, (path, side)) => repo.stage_file(changes, path, *side),
             Self::Partial(diff, selection) => repo.stage_selection(diff, *selection),
             Self::Commit {
@@ -587,6 +591,16 @@ fn after_refresh(files: &[WorkingFile], (path, side): FileKey) -> Option<FileKey
         .map(|s| (path, s))
 }
 
+fn reveal_parents(folders: &mut FolderState<FileKey>, path: &Path, side: ChangeSide) {
+    for parent in path
+        .ancestors()
+        .skip(1)
+        .filter(|p| !p.as_os_str().is_empty())
+    {
+        folders.set_collapsed((parent.to_owned(), side), false);
+    }
+}
+
 fn other(side: ChangeSide) -> ChangeSide {
     if side == Staged { Unstaged } else { Staged }
 }
@@ -601,8 +615,12 @@ fn verb(side: ChangeSide) -> &'static str {
     if side == Staged { "Unstage" } else { "Stage" }
 }
 
-#[derive(Clone)]
-struct DragFile(PathBuf, FileKey);
+struct DragPath {
+    snapshot: Arc<WorkingChanges>,
+    key: FileKey,
+    folder: bool,
+}
+
 fn replay_controls(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChanges>) {
     let Some(state) = &session.changes.replay else {
         return;

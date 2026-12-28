@@ -64,6 +64,70 @@ fn staging_groups_preserves_work_and_refuses_a_late_addition() {
 }
 
 #[test]
+fn folder_staging_is_recursive_and_preserves_other_index_entries() {
+    let dir = fixture();
+    let p = dir.path();
+    fs::create_dir_all(p.join("src/ui")).unwrap();
+    fs::create_dir(p.join("src-old")).unwrap();
+    fs::write(p.join("src/removed"), "original\n").unwrap();
+    fs::write(p.join("src/ui/file"), "original\n").unwrap();
+    git(p, &["add", "src"]);
+    let repo = start(p, "original\n");
+    fs::remove_file(p.join("src/removed")).unwrap();
+    fs::write(p.join("src/new file"), "new\n").unwrap();
+    fs::write(p.join("src/ui/file"), "staged\n").unwrap();
+    fs::write(p.join("toolbar"), "staged\n").unwrap();
+    git(p, &["add", "src/ui/file", "toolbar"]);
+    fs::write(p.join("src/ui/file"), "working\n").unwrap();
+    fs::write(p.join("toolbar"), "working\n").unwrap();
+    fs::write(p.join("src-old/file"), "untracked\n").unwrap();
+
+    let folder = Path::new("src");
+    repo.stage_folder(&repo.working_changes().unwrap(), folder, Unstaged)
+        .unwrap();
+    assert_eq!(
+        git(p, &["diff", "--cached", "--name-only"]),
+        "src/new file\nsrc/removed\nsrc/ui/file\ntoolbar"
+    );
+    assert_eq!(git(p, &["show", ":src/ui/file"]), "working");
+    assert_eq!(git(p, &["show", ":toolbar"]), "staged");
+    repo.stage_folder(&repo.working_changes().unwrap(), folder, Staged)
+        .unwrap();
+    assert_eq!(git(p, &["diff", "--cached", "--name-only"]), "toolbar");
+    assert_eq!(git(p, &["show", ":toolbar"]), "staged");
+    assert_eq!(git(p, &["show", ":src/ui/file"]), "original");
+    assert_eq!(
+        fs::read_to_string(p.join("src/ui/file")).unwrap(),
+        "working\n"
+    );
+    assert_eq!(fs::read_to_string(p.join("src/new file")).unwrap(), "new\n");
+    assert!(!p.join("src/removed").exists());
+}
+
+#[test]
+fn folder_staging_rejects_stale_or_blocked_groups_without_partial_writes() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original\n");
+    fs::create_dir(p.join("src")).unwrap();
+    fs::write(p.join("src/first"), "ok\n").unwrap();
+    fs::write(p.join(".gitattributes"), "src/last filter=external\n").unwrap();
+    let seen = repo.working_changes().unwrap();
+    let folder = Path::new("src");
+    fs::write(p.join("src/last"), "blocked\n").unwrap();
+    assert!(repo.stage_folder(&seen, folder, Unstaged).is_err());
+    let current = repo.working_changes().unwrap();
+    let error = repo.stage_folder(&current, folder, Unstaged).unwrap_err();
+    assert!(error.to_string().contains("content filter"), "{error}");
+    assert_eq!(git(p, &["diff", "--cached", "--name-only"]), "");
+    assert!(
+        repo.stage_folder(&current, Path::new(""), Unstaged)
+            .is_err()
+    );
+    assert!(repo.stage_folder(&current, folder, Staged).is_err());
+}
+
+#[test]
 fn private_index_keeps_same_size_edits_with_a_matching_timestamp() {
     use std::time::{Duration, SystemTime};
 

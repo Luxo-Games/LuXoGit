@@ -14,6 +14,7 @@ mod diff_selection;
 mod direct3d;
 mod draft;
 mod exit;
+mod file_tree;
 mod find;
 mod folders;
 #[cfg(feature = "g4")]
