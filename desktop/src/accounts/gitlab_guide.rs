@@ -1,131 +1,59 @@
 //! Read-only setup help. Keep the account form alive while the user visits GitLab.
-use super::sheet;
-use crate::{icons, theme::*};
+use super::sheet::{self, ACCENT_BG, pair, step, step_heading as heading};
+use crate::theme::*;
 use eframe::egui::*;
 
 const REDIRECT: &str = "http://127.0.0.1/";
-const ACCENT_BG: Color32 = Color32::from_rgb(32, 63, 62);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Guide {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum GitLabMethod {
+    #[default]
     Browser,
     Token,
 }
 
-impl Guide {
+impl GitLabMethod {
+    pub(super) fn tabs(self, ui: &mut Ui) -> Option<Self> {
+        let labels = if ui.available_width() < 280.0 {
+            ["Browser", "Token"]
+        } else {
+            ["Browser sign-in", "Personal access token"]
+        };
+        sheet::sections(ui, usize::from(self == Self::Token), &labels)
+            .map(|index| [Self::Browser, Self::Token][index])
+    }
+
     // The host comes from the same validated instance URL as sign-in.
-    pub(super) fn show(self, ctx: &Context, host: Option<&str>) -> Option<Self> {
-        let area = ctx.content_rect().size();
-        let mut next = Some(self);
+    pub(super) fn guide(&mut self, ctx: &Context, host: Option<&str>) -> bool {
+        let mut closed = false;
         let modal = sheet::modal(ctx, Id::new("gitlab setup")).show(ctx, |ui| {
-            ui.set_width((area.x - 64.0).clamp(200.0, 546.0));
-            ui.set_max_height((area.y - 64.0).max(204.0));
-            sheet::style(ui);
-            if header(ui, host) {
-                next = None;
+            if sheet::account_header(
+                ui,
+                "Set up self-hosted GitLab",
+                host.unwrap_or("Add your GitLab URL for direct links."),
+            ) {
+                closed = true;
             }
             ui.add_space(8.0);
-            let labels = if ui.available_width() < 280.0 {
-                ["Browser", "Token"]
-            } else {
-                ["Browser sign-in", "Personal access token"]
-            };
-            if let Some(index) = sheet::sections(ui, usize::from(self == Self::Token), &labels) {
-                next = Some([Self::Browser, Self::Token][index]);
+            if let Some(method) = self.tabs(ui) {
+                *self = method;
             }
-
-            // Only the steps scroll, so switching methods and returning to the form stay in reach.
-            ScrollArea::vertical()
-                .id_salt(("setup steps", self == Self::Token))
-                .max_height((ui.available_height() - 64.0).max(50.0))
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    ui.add_space(4.0);
-                    match self {
-                        Self::Browser => browser(ui, host),
-                        Self::Token => token(ui, host),
-                    }
-                });
-            if sheet::footer(ui, "Back to sign-in", true, false) == sheet::Reply::Accept {
-                next = None;
-            }
-        });
-        if modal.should_close() { None } else { next }
-    }
-}
-
-fn header(ui: &mut Ui, host: Option<&str>) -> bool {
-    let compact = ui.available_width() < 325.0;
-    ui.horizontal(|ui| {
-        if !compact {
-            let (tile, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
-            ui.painter().rect_filled(tile, 12, ACCENT_BG);
-            icons::paint(ui, "Remote", tile.center(), 27.0, TEAL);
-            ui.add_space(4.0);
-        }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let close = icons::button(ui, "Close", "Close", false).clicked();
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(
-                    RichText::new("Set up self-hosted GitLab")
-                        .font(bold(if compact { 16.0 } else { 20.0 }))
-                        .color(INK),
-                );
-                if let Some(host) = host {
-                    ui.add(Label::new(RichText::new(host).color(MUTED)).truncate())
-                        .on_hover_text(host);
-                } else {
-                    sheet::note(ui, "Add your GitLab URL for direct links.");
-                }
+            sheet::account_body(ui, ("setup steps", *self == Self::Token), |ui| match self {
+                Self::Browser => browser(ui, host),
+                Self::Token => token(ui, host),
             });
-            close
-        })
-        .inner
-    })
-    .inner
-}
-
-fn step(ui: &mut Ui, number: u8, body: impl FnOnce(&mut Ui)) {
-    let row = ui.horizontal_top(|ui| {
-        let (marker, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
-        let center = marker.center();
-        ui.painter().circle_filled(center, 13.0, ACCENT_BG);
-        ui.painter()
-            .text(center, Align2::CENTER_CENTER, number, bold(14.0), TEAL);
-        ui.add_space(4.0);
-        ui.vertical(body);
-        center
-    });
-    if number < 3 {
-        ui.add_space(14.0);
-        let p = row.inner;
-        ui.painter()
-            .vline(p.x, p.y + 17.0..=ui.cursor().top() - 4.0, (1.0, LINE));
-    }
-}
-
-fn heading(ui: &mut Ui, title: &str) {
-    ui.add(Label::new(RichText::new(title).font(bold(15.0)).color(INK)).wrap());
-}
-
-// Keep the control beside its label, or stack the pair on narrow screens.
-fn pair(ui: &mut Ui, min_width: f32, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
-    if ui.available_width() < min_width {
-        ui.horizontal_wrapped(left);
-        right(ui);
-    } else {
-        ui.horizontal(|ui| {
-            left(ui);
-            ui.with_layout(Layout::right_to_left(Align::Center), right);
+            if sheet::footer(ui, "Back to sign-in", true, false) == sheet::Reply::Accept {
+                closed = true;
+            }
         });
+        !closed && !modal.should_close()
     }
 }
 
-fn start(ui: &mut Ui, host: Option<&str>, method: Guide) {
+fn start(ui: &mut Ui, host: Option<&str>, method: GitLabMethod) {
     let (title, page, path) = match method {
-        Guide::Browser => ("Add LuXoGit to GitLab", "applications", "Applications"),
-        Guide::Token => (
+        GitLabMethod::Browser => ("Add LuXoGit to GitLab", "applications", "Applications"),
+        GitLabMethod::Token => (
             "Create a personal access token",
             "personal_access_tokens",
             "Personal access tokens",
@@ -175,8 +103,8 @@ fn instruction(ui: &mut Ui, sentence: &str) {
 }
 
 fn browser(ui: &mut Ui, host: Option<&str>) {
-    step(ui, 1, |ui| {
-        start(ui, host, Guide::Browser);
+    step(ui, 1, 3, |ui| {
+        start(ui, host, GitLabMethod::Browser);
         ui.label("Already have your team’s Application ID? Skip to step 3.");
         instruction(
             ui,
@@ -187,7 +115,7 @@ fn browser(ui: &mut Ui, host: Option<&str>) {
             "Admins can register it for everyone under Admin → Applications → New application.",
         );
     });
-    step(ui, 2, |ui| {
+    step(ui, 2, 3, |ui| {
         heading(ui, "Set the redirect URI and permissions");
         ui.label(
             "Paste this address, including the final slash, so GitLab can return you to LuXoGit.",
@@ -197,13 +125,13 @@ fn browser(ui: &mut Ui, host: Option<&str>) {
             ui,
             "Leave **Confidential** and **Trusted** off. Select these three scopes.",
         );
-        permissions(ui, Guide::Browser);
+        permissions(ui, GitLabMethod::Browser);
     });
-    step(ui, 3, |ui| {
+    step(ui, 3, 3, |ui| {
         heading(ui, "Sign in with your Application ID");
         instruction(
             ui,
-            "Save the app. Paste its **Application ID** into LuXoGit and choose **Browser**.",
+            "Save the app. Paste its **Application ID** into LuXoGit and choose **Continue in browser**.",
         );
         sheet::note(
             ui,
@@ -213,20 +141,20 @@ fn browser(ui: &mut Ui, host: Option<&str>) {
 }
 
 fn token(ui: &mut Ui, host: Option<&str>) {
-    step(ui, 1, |ui| {
-        start(ui, host, Guide::Token);
+    step(ui, 1, 3, |ui| {
+        start(ui, host, GitLabMethod::Token);
         ui.label("Skip app registration and leave the Application ID blank.");
         instruction(
             ui,
             "Choose **Legacy token** if offered. Name it **LuXoGit** and set an expiry date.",
         );
     });
-    step(ui, 2, |ui| {
+    step(ui, 2, 3, |ui| {
         heading(ui, "Choose your permissions");
         ui.label("Select the first two scopes. Add the others only if you need them.");
-        permissions(ui, Guide::Token);
+        permissions(ui, GitLabMethod::Token);
     });
-    step(ui, 3, |ui| {
+    step(ui, 3, 3, |ui| {
         heading(ui, "Sign in with your token");
         ui.label("Generate and copy the token. Enter your GitLab URL and username in LuXoGit.");
         instruction(
@@ -275,8 +203,8 @@ fn redirect(ui: &mut Ui) {
         });
 }
 
-fn permissions(ui: &mut Ui, method: Guide) {
-    let token = method == Guide::Token;
+fn permissions(ui: &mut Ui, method: GitLabMethod) {
+    let token = method == GitLabMethod::Token;
     Frame::new()
         .fill(PANEL)
         .corner_radius(7)

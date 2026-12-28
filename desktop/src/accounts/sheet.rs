@@ -32,6 +32,98 @@ pub(super) fn style(ui: &mut Ui) {
     style.visuals.widgets.inactive.corner_radius = 5.into();
 }
 
+pub(super) const ACCENT_BG: Color32 = Color32::from_rgb(32, 63, 62);
+
+pub(super) fn account_header(ui: &mut Ui, title: &str, subtitle: &str) -> bool {
+    let area = ui.ctx().content_rect().size();
+    ui.set_width((area.x - 64.0).clamp(200.0, 546.0));
+    ui.set_max_height((area.y - 64.0).max(204.0));
+    style(ui);
+    let compact = ui.available_width() < 325.0;
+    ui.horizontal(|ui| {
+        if !compact {
+            let (tile, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+            ui.painter().rect_filled(tile, 12, ACCENT_BG);
+            icons::paint(ui, "Remote", tile.center(), 27.0, TEAL);
+            ui.add_space(4.0);
+        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let close = icons::button(ui, "Close", "Close", false).clicked();
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(
+                    RichText::new(title)
+                        .font(bold(if compact { 16.0 } else { 20.0 }))
+                        .color(INK),
+                );
+                ui.add(Label::new(RichText::new(subtitle).color(MUTED)).truncate())
+                    .on_hover_text(subtitle);
+            });
+            close
+        })
+        .inner
+    })
+    .inner
+}
+
+// Keep the heading and actions reachable even in a short window.
+pub(super) fn account_body<R>(
+    ui: &mut Ui,
+    id: impl std::hash::Hash,
+    body: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    ScrollArea::vertical()
+        .id_salt(id)
+        .max_height((ui.available_height() - 64.0).max(50.0))
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.add_space(4.0);
+            body(ui)
+        })
+        .inner
+}
+
+pub(super) fn step<R>(ui: &mut Ui, number: u8, total: u8, body: impl FnOnce(&mut Ui) -> R) -> R {
+    let row = ui.horizontal_top(|ui| {
+        let (marker, _) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::hover());
+        let center = marker.center();
+        ui.painter().circle_filled(center, 13.0, ACCENT_BG);
+        ui.painter()
+            .text(center, Align2::CENTER_CENTER, number, bold(14.0), TEAL);
+        ui.add_space(4.0);
+        (center, ui.vertical(body).inner)
+    });
+    let (p, result) = row.inner;
+    if number < total {
+        ui.add_space(14.0);
+        ui.painter()
+            .vline(p.x, p.y + 17.0..=ui.cursor().top() - 4.0, (1.0, LINE));
+    }
+    result
+}
+
+pub(super) fn step_heading(ui: &mut Ui, title: &str) {
+    ui.add(Label::new(RichText::new(title).font(bold(15.0)).color(INK)).wrap());
+}
+
+// Keep the control beside its label, or stack the pair on narrow screens.
+pub(super) fn pair(
+    ui: &mut Ui,
+    min_width: f32,
+    left: impl FnOnce(&mut Ui),
+    right: impl FnOnce(&mut Ui),
+) {
+    if ui.available_width() < min_width {
+        ui.horizontal_wrapped(left);
+        right(ui);
+    } else {
+        ui.horizontal(|ui| {
+            left(ui);
+            ui.with_layout(Layout::right_to_left(Align::Center), right);
+        });
+    }
+}
+
 pub fn show(
     ctx: &Context,
     key: &str,
