@@ -729,6 +729,7 @@ impl FileView {
             conflicts: &self.conflicts,
             selected: self.patch.as_ref().map(|p| p.index),
             tree: &mut prefs.tree,
+            collapse_folders: prefs.collapse_folders,
             order: &mut prefs.file_order,
             filter: &mut self.filter,
             status: &mut self.status,

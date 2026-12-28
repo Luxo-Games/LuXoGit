@@ -6,7 +6,7 @@ use crate::{
     resolve,
     settings::Settings,
     theme::*,
-    workspace::{Side, pane, split},
+    workspace::{FolderState, Side, pane, split},
 };
 use eframe::egui::*;
 use luxogit_core::{
@@ -200,7 +200,7 @@ pub struct Changes {
     replay: Option<ReplayState>,
     confirm_replay: Option<RebaseAction>,
     filter: String,
-    folded: std::collections::HashSet<FileKey>,
+    folders: FolderState<FileKey>,
     additions: usize,
     deletions: usize,
     layout: patch::Layout,
@@ -248,6 +248,7 @@ impl Changes {
         self.selection = view
             .path
             .map(|path| (path, if view.staged { Staged } else { Unstaged }));
+        self.reveal_file = self.selection.is_some();
     }
 
     pub fn reset_sizes(&mut self) {
@@ -431,11 +432,6 @@ impl Changes {
                         .focus_file
                         .take()
                         .and_then(|key| after_refresh(&status.files, key));
-                    if let Some((path, side)) = &self.focus_file
-                        && let Some(parent) = path.parent()
-                    {
-                        self.folded.remove(&(parent.to_owned(), *side));
-                    }
                 }
             }
         }
@@ -505,10 +501,8 @@ impl Changes {
         self.diff = None;
         self.diff_job = None;
         self.diff_error = None;
-        if let Some(parent) = key.0.parent() {
-            self.folded.remove(&(parent.to_owned(), key.1));
-        }
-        self.reveal_file = true;
+        // A refresh of the same patch should respect a manually closed folder.
+        self.reveal_file |= self.selection.as_ref() != Some(&key);
         self.selection = Some(key.clone());
         let Some(snapshot) = self.snapshot.clone() else {
             return;

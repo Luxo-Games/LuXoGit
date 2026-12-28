@@ -415,16 +415,12 @@ fn path_line(
 
 fn folder(ui: &mut Ui, changes: &mut Changes, path: &Path, side: ChangeSide) -> bool {
     let key = (path.to_path_buf(), side);
-    let mut collapsed = changes.filter.is_empty() && changes.folded.contains(&key);
+    let mut collapsed = changes.filter.is_empty() && changes.folders.is_collapsed(&key);
     let (_, r) = ui.allocate_space(vec2(ui.available_width(), 26.));
     let hit = ui.interact(r, ui.id().with(&key), Sense::click());
     if hit.clicked() && changes.filter.is_empty() {
         collapsed = !collapsed;
-        if collapsed {
-            changes.folded.insert(key);
-        } else {
-            changes.folded.remove(&key);
-        }
+        changes.folders.set_collapsed(key, collapsed);
     }
     if hit.gained_focus() {
         hit.scroll_to_me(None);
@@ -618,8 +614,24 @@ fn group(
 }
 
 fn groups(ui: &mut Ui, session: &mut Session, status: &Arc<WorkingChanges>) {
-    let filter = session.changes.filter.to_lowercase();
+    let changes = &mut session.changes;
+    let filter = changes.filter.to_lowercase();
     let prefs = &session.workspace.prefs;
+    let default_changed = changes.folders.set_default(prefs.collapse_folders);
+    if prefs.tree && filter.is_empty() {
+        // Focus follows a keyboard stage/unstage even without a selected patch.
+        let reveal = changes
+            .selection
+            .as_ref()
+            .filter(|_| changes.reveal_file && !default_changed);
+        for (path, side) in reveal.into_iter().chain(&changes.focus_file) {
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                changes
+                    .folders
+                    .set_collapsed((parent.to_owned(), *side), false);
+            }
+        }
+    }
     let files = [Unstaged, Staged].map(|side| {
         let mut files = status
             .files
