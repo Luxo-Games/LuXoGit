@@ -404,7 +404,7 @@ impl Repository {
 
     /// The caller confirms loss of resolution work for this specific merge.
     pub fn abort_merge(&self, incoming: &str) -> Result<()> {
-        self.check_head()?;
+        let changes = self.working_changes()?;
         let root = &self.root;
         let head = self
             .head
@@ -429,6 +429,7 @@ impl Repository {
         verify()?;
         let guard = WriteGuard::new(root, head, incoming, &["post-checkout"])?;
         verify()?;
+        self.check_changes(&changes)?;
         run(guard
             .command(root)
             .args(["-c", "rerere.enabled=false", "merge", "--abort"]))?;

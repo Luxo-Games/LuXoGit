@@ -288,7 +288,7 @@ impl Repository {
         })
     }
 
-    fn check_changes(&self, seen: &WorkingChanges) -> Result<()> {
+    pub(crate) fn check_changes(&self, seen: &WorkingChanges) -> Result<()> {
         if self.working_changes()? != *seen {
             return Err(stale());
         }

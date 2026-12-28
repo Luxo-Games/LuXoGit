@@ -322,19 +322,24 @@ impl Repository {
             _ => return Err(stale()),
         };
         let root = &self.root;
-        if self.replay_state()?.as_ref() != Some(state) {
-            return Err(stale());
-        }
-        if action != RebaseAction::Abort
-            && lookup(root, &["rev-parse", "--verify", "-q", &state.target])?.as_ref()
-                != Some(&state.onto)
-        {
-            return Err(Error::other(
-                "The reviewed base moved. Inspect this rebase in Git or abort it.",
-            ));
-        }
-        let guard = guard(root, &state.head, &state.original)?;
+        let verify = || -> Result<()> {
+            if self.replay_state()?.as_ref() != Some(state) {
+                return Err(stale());
+            }
+            // A fetch can move the target ref without changing the saved replay state.
+            if action != RebaseAction::Abort
+                && lookup(root, &["rev-parse", "--verify", "-q", &state.target])?.as_ref()
+                    != Some(&state.onto)
+            {
+                return Err(Error::other(
+                    "The reviewed base moved. Inspect this rebase in Git or abort it.",
+                ));
+            }
+            Ok(())
+        };
         let changes = self.working_changes()?;
+        verify()?;
+        let guard = guard(root, &state.head, &state.original)?;
         if changes.files.iter().any(|f| f.unstaged == Some('?')) {
             return Err(Error::other(
                 "Move untracked files before resuming the rebase.",
@@ -363,9 +368,8 @@ impl Repository {
                 }
             }
         }
-        if self.replay_state()?.as_ref() != Some(state) || self.working_changes()? != changes {
-            return Err(stale());
-        }
+        verify()?;
+        self.check_changes(&changes)?;
         observe(
             root,
             command(&guard, root).arg(option),
