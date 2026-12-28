@@ -1,6 +1,7 @@
 //! The visible rows are a projection of immutable Git paths. Build it on
 //! filter, sort or folder changes, and paint only the viewport on scroll.
 use super::*;
+use crate::file_tree::Folder;
 use crate::workspace::{Column, FileOrder};
 use std::collections::HashMap;
 
@@ -177,44 +178,23 @@ impl ListState {
         let mut i = 0;
         while i < indices.len() {
             let index = indices[i];
-            let path = &files[index].path;
-            let mut parts = path.iter().skip(level);
-            let name = parts.next();
-            if parts.next().is_none() || depth >= 32 {
+            let paths = indices[i..].iter().map(|&j| files[j].path.as_path());
+            let Some(folder) = Folder::first(paths, depth, level) else {
                 self.rows.push(Row::File { index, depth });
                 i += 1;
                 continue;
-            }
+            };
             let start = i;
-            i += 1;
-            while i < indices.len() && files[indices[i]].path.iter().nth(level) == name {
-                i += 1;
-            }
-            let last = &files[indices[i - 1]].path;
-            let common = path
-                .parent()
-                .unwrap()
-                .iter()
-                .zip(last.parent().unwrap().iter())
-                .take_while(|(a, b)| a == b)
-                .count();
-            let folder = path.iter().take(common).collect::<PathBuf>();
-            let title = path
-                .iter()
-                .skip(level)
-                .take(common - level)
-                .map(|p| p.to_string_lossy())
-                .collect::<Vec<_>>()
-                .join("/");
-            let open = filtered || !self.closed.contains(&folder);
+            i += folder.count;
+            let open = filtered || !self.closed.contains(&folder.path);
             self.rows.push(Row::Folder {
-                path: folder,
-                name: title,
+                path: folder.path,
+                name: folder.name,
                 depth,
-                count: i - start,
+                count: folder.count,
             });
             if open {
-                self.folder(files, &indices[start..i], depth + 1, common, filtered);
+                self.folder(files, &indices[start..i], depth + 1, folder.level, filtered);
             }
         }
     }

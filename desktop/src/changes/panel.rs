@@ -1,5 +1,5 @@
 use super::*;
-use crate::icons;
+use crate::{file_tree::Folder, icons};
 
 fn heading_width(ui: &Ui, value: &str, font: FontId) -> f32 {
     ui.painter()
@@ -224,7 +224,7 @@ fn path_line(
     status: &Arc<WorkingChanges>,
     side: ChangeSide,
     file: &WorkingFile,
-    nested: bool,
+    depth: usize,
 ) {
     let path = &file.path;
     let key = (path.clone(), side);
@@ -233,7 +233,7 @@ fn path_line(
     let selected = changes.selection.as_ref() == Some(&key);
     let unresolved = file.unmerged && !saved;
     let partial = file.staged.is_some() && file.unstaged.is_some();
-    let label = if nested {
+    let label = if depth > 0 {
         path.file_name().unwrap_or_default()
     } else {
         path.as_os_str()
@@ -276,7 +276,7 @@ fn path_line(
         p.rect_stroke(path_area, 4, (1., TEAL), StrokeKind::Inside);
     }
     let y = r.center().y;
-    let x = r.left() + if nested { 32. } else { 14. };
+    let x = r.left() + 14. + indent(depth, path_area.width());
     p.text(
         pos2(x, y),
         Align2::CENTER_CENTER,
@@ -326,7 +326,11 @@ fn path_line(
     );
     hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &tip));
     if !unresolved {
-        hit.dnd_set_drag_payload(DragFile(session.repo.root.clone(), key.clone()));
+        hit.dnd_set_drag_payload(DragPath {
+            snapshot: status.clone(),
+            key: key.clone(),
+            folder: false,
+        });
     }
     if hit.gained_focus() || (selected && changes.reveal_file) {
         hit.scroll_to_me(None);
@@ -413,15 +417,57 @@ fn path_line(
     }
 }
 
-fn folder(ui: &mut Ui, changes: &mut Changes, path: &Path, side: ChangeSide) -> bool {
-    let key = (path.to_path_buf(), side);
+fn indent(depth: usize, width: f32) -> f32 {
+    (depth as f32 * 18.).min((width - 110.).max(0.))
+}
+
+fn resolved(changes: &Changes, files: &[&WorkingFile]) -> bool {
+    files
+        .iter()
+        .all(|f| !f.unmerged || changes.saved.contains(&f.path))
+}
+
+fn folder_line(
+    ui: &mut Ui,
+    session: &mut Session,
+    status: &Arc<WorkingChanges>,
+    side: ChangeSide,
+    folder: &Folder,
+    files: &[&WorkingFile],
+    depth: usize,
+) -> bool {
+    let changes = &mut session.changes;
+    let key = (folder.path.clone(), side);
     let mut collapsed = changes.filter.is_empty() && changes.folded.contains(&key);
-    let (_, r) = ui.allocate_space(vec2(ui.available_width(), 26.));
-    let hit = ui.interact(r, ui.id().with(&key), Sense::click());
+    let (_, row) = ui.allocate_space(vec2(ui.available_width(), 26.));
+    let action = if side == Staged {
+        "Unstage folder"
+    } else {
+        "Stage folder"
+    };
+    let button = file_button(ui, row, action);
+    let r = Rect::from_min_max(row.min, pos2(button.left() - 4., row.bottom()));
+    let blocked = if !changes.filter.is_empty() {
+        Some("Clear the path filter to act on the whole folder")
+    } else if session.viewer.as_ref().is_some_and(|v| v.busy()) {
+        Some("Save or discard the open edits first")
+    } else if !resolved(changes, files) {
+        Some("Resolve and save all conflicts in this folder first")
+    } else {
+        None
+    };
+    let hit = ui.interact(r, ui.id().with("fold"), Sense::click_and_drag());
+    if blocked.is_none() {
+        hit.dnd_set_drag_payload(DragPath {
+            snapshot: status.clone(),
+            key: key.clone(),
+            folder: true,
+        });
+    }
     if hit.clicked() && changes.filter.is_empty() {
         collapsed = !collapsed;
         if collapsed {
-            changes.folded.insert(key);
+            changes.folded.insert(key.clone());
         } else {
             changes.folded.remove(&key);
         }
@@ -433,7 +479,7 @@ fn folder(ui: &mut Ui, changes: &mut Changes, path: &Path, side: ChangeSide) -> 
         WidgetInfo::labeled(
             WidgetType::Button,
             changes.filter.is_empty(),
-            path.display().to_string(),
+            folder.path.display().to_string(),
         )
     });
     let p = ui.painter();
@@ -444,7 +490,7 @@ fn folder(ui: &mut Ui, changes: &mut Changes, path: &Path, side: ChangeSide) -> 
         p.rect_stroke(r, 3, (1., TEAL), StrokeKind::Inside);
     }
     let y = r.center().y;
-    let origin = pos2(r.left() + 10., y);
+    let origin = pos2(r.left() + indent(depth, r.width()) + 10., y);
     icons::paint(
         ui,
         if collapsed { "Chevron" } else { "Down" },
@@ -453,17 +499,81 @@ fn folder(ui: &mut Ui, changes: &mut Changes, path: &Path, side: ChangeSide) -> 
         MUTED,
     );
     icons::paint(ui, "Folder", origin + vec2(19., 0.), 16., MUTED);
-    text(
-        p,
-        r.left() + 44.,
-        y,
-        r.width() - 48.,
-        &path.to_string_lossy(),
-        FontId::proportional(12.),
+    let count = folder.count.to_string();
+    let font = FontId::proportional(12.);
+    let count_width = heading_width(ui, &count, font.clone());
+    p.text(
+        r.right_center() - vec2(4., 0.),
+        Align2::RIGHT_CENTER,
+        count,
+        font.clone(),
         MUTED,
     );
-    hit.on_hover_text(path.display().to_string());
+    text(
+        p,
+        origin.x + 34.,
+        y,
+        r.right() - origin.x - 46. - count_width,
+        &folder.name,
+        font,
+        MUTED,
+    );
+    hit.on_hover_cursor(if blocked.is_none() {
+        CursorIcon::Grab
+    } else {
+        CursorIcon::Default
+    })
+    .on_hover_text(folder.path.display().to_string());
+    let mut actions = pane(ui, button, "folder action");
+    if blocked.is_some() {
+        actions.disable();
+    }
+    let ink = if side == Staged { TEXT } else { TEAL };
+    if outlined(&mut actions, button, action, ink)
+        .on_hover_text(format!(
+            "{action} {} including subfolders",
+            folder.path.display()
+        ))
+        .on_disabled_hover_text(blocked.unwrap_or_default())
+        .clicked()
+    {
+        session.branches.request = Some(Request::Changes(Box::new(Write::Folder(
+            status.clone(),
+            key,
+        ))));
+    }
     collapsed
+}
+
+fn tree_lines(
+    ui: &mut Ui,
+    session: &mut Session,
+    status: &Arc<WorkingChanges>,
+    side: ChangeSide,
+    mut files: &[&WorkingFile],
+    depth: usize,
+    level: usize,
+) {
+    while let Some(file) = files.first() {
+        let paths = files.iter().map(|f| f.path.as_path());
+        if let Some(folder) = Folder::first(paths, depth, level) {
+            let (children, rest) = files.split_at(folder.count);
+            let folded = ui
+                .push_id(("folder", &folder.path), |ui| {
+                    folder_line(ui, session, status, side, &folder, children, depth)
+                })
+                .inner;
+            if !folded {
+                tree_lines(ui, session, status, side, children, depth + 1, folder.level);
+            }
+            files = rest;
+        } else {
+            ui.push_id(&file.path, |ui| {
+                path_line(ui, session, status, side, file, depth)
+            });
+            files = &files[1..];
+        }
+    }
 }
 
 fn group(
@@ -476,9 +586,12 @@ fn group(
     let tree = session.workspace.prefs.tree;
     let r = ui.max_rect();
     let drop = ui.interact(r, ui.id().with("drop"), Sense::hover());
-    if let Some(payload) = DragAndDrop::payload::<DragFile>(ui.ctx())
-        && payload.0 == session.repo.root
-        && payload.1.1 != side
+    if let Some(payload) = DragAndDrop::payload::<DragPath>(ui.ctx())
+        // A refresh or a tab switch invalidates the reviewed set of files.
+        && Arc::ptr_eq(&payload.snapshot, status)
+        && payload.key.1 != side
+        && (!payload.folder || (tree && session.changes.filter.is_empty()))
+        && !session.viewer.as_ref().is_some_and(|v| v.busy())
     {
         let over = drop.contains_pointer();
         let (bg, line) = if over {
@@ -492,11 +605,13 @@ fn group(
         ui.painter().rect_filled(r, 0, bg);
         ui.painter()
             .rect_stroke(r, 0, (if over { 2. } else { 1. }, line), StrokeKind::Inside);
-        if drop.dnd_release_payload::<DragFile>().is_some() {
-            session.branches.request = Some(Request::Changes(Box::new(Write::File(
-                status.clone(),
-                payload.1.clone(),
-            ))));
+        if drop.dnd_release_payload::<DragPath>().is_some() {
+            let write = if payload.folder {
+                Write::Folder(status.clone(), payload.key.clone())
+            } else {
+                Write::File(status.clone(), payload.key.clone())
+            };
+            session.branches.request = Some(Request::Changes(Box::new(write)));
         }
     }
     let header = if r.height() < 99. { 31. } else { 42. };
@@ -516,9 +631,7 @@ fn group(
             let clear = session.changes.filter.is_empty();
             if !files.is_empty()
                 && clear
-                && files
-                    .iter()
-                    .all(|f| !f.unmerged || session.changes.saved.contains(&f.path))
+                && resolved(&session.changes, files)
                 && ui
                     .add_enabled(
                         !session.viewer.as_ref().is_some_and(|v| v.busy()),
@@ -583,18 +696,12 @@ fn group(
                 ui.add_space(6.);
                 ui.label(RichText::new(msg).size(12.).color(MUTED));
             }
-            let mut previous = None;
-            let mut folded = false;
-            for file in files {
-                let parent = file.path.parent().unwrap_or(Path::new(""));
-                let nested = tree && !parent.as_os_str().is_empty();
-                if previous != Some(parent) {
-                    folded = nested && folder(ui, &mut session.changes, parent, side);
-                }
-                previous = Some(parent);
-                if !folded {
+            if tree {
+                tree_lines(ui, session, status, side, files, 0, 0);
+            } else {
+                for file in files {
                     ui.push_id(&file.path, |ui| {
-                        path_line(ui, session, status, side, file, nested)
+                        path_line(ui, session, status, side, file, 0)
                     });
                 }
             }
@@ -631,7 +738,7 @@ fn groups(ui: &mut Ui, session: &mut Session, status: &Arc<WorkingChanges>) {
             })
             .collect::<Vec<_>>();
         if prefs.tree {
-            files.sort_by_key(|file| file.path.parent());
+            files.sort_by_key(|file| &file.path);
         } else {
             files.sort_by(|a, b| {
                 prefs.file_order.compare(
@@ -790,8 +897,15 @@ mod tests {
         let output = ctx.run(RawInput::default(), |ctx| {
             CentralPanel::default().show(ctx, |ui| {
                 buttons.clear();
-                for label in ["Stage", "Unstage", "Resolve"] {
-                    let (_, row) = ui.allocate_space(vec2(252., 32.));
+                for label in [
+                    "Stage",
+                    "Unstage",
+                    "Resolve",
+                    "Stage folder",
+                    "Unstage folder",
+                ] {
+                    let height = if label.ends_with("folder") { 26. } else { 32. };
+                    let (_, row) = ui.allocate_space(vec2(252., height));
                     let button = file_button(ui, row, label);
                     buttons.push((label, outlined(ui, button, label, TEAL).rect));
                 }

@@ -32,6 +32,96 @@ fn assert_idle(ui: &BranchUi) {
 }
 
 #[test]
+fn tree_stages_a_collapsed_parent_and_unstages_a_single_subfolder() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 1000.;
+    let dir = ui._dir.path();
+    for path in ["app/one", "app/two", "app-old"] {
+        std::fs::create_dir_all(dir.join(path)).unwrap();
+        std::fs::write(dir.join(path).join("item.txt"), path).unwrap();
+    }
+    std::fs::write(dir.join("toolbar.toml"), "Already staged\n").unwrap();
+    output(&ui, &["add", "toolbar.toml"]);
+    ui.app.tabs[0] = Session::open(dir.into()).unwrap();
+    ui.click("4 files · 1 staged");
+    ui.wait("one");
+    ui.wait("two");
+    ui.click("app");
+    ui.frame(vec![]);
+    assert_idle(&ui);
+    assert!(!ui.labels.iter().any(|(t, _)| t == "one" || t == "two"));
+    ui.click("Stage folder");
+    ui.wait_for_operation();
+    ui.wait("Staged   3");
+    assert_eq!(
+        output(&ui, &["diff", "--cached", "--name-only"]),
+        "app/one/item.txt\napp/two/item.txt\ntoolbar.toml"
+    );
+
+    let row = ui.wait("two");
+    let action = ui
+        .labels
+        .iter()
+        .find(|(t, pos)| t == "Unstage folder" && (pos.y - row.y).abs() < 2.)
+        .unwrap()
+        .1;
+    ui.click_at(action);
+    ui.wait_for_operation();
+    ui.wait("app/one");
+    assert_eq!(
+        output(&ui, &["diff", "--cached", "--name-only"]),
+        "app/one/item.txt\ntoolbar.toml"
+    );
+    assert_eq!(
+        std::fs::read_to_string(ui._dir.path().join("app/two/item.txt")).unwrap(),
+        "app/two"
+    );
+}
+
+#[test]
+fn tree_folder_drag_moves_the_reviewed_files_in_both_directions() {
+    let mut ui = BranchUi::new();
+    let dir = ui._dir.path();
+    std::fs::create_dir_all(dir.join("src/nested")).unwrap();
+    for path in ["src/direct", "src/nested/file"] {
+        std::fs::write(dir.join(path), "new\n").unwrap();
+    }
+    ui.app.tabs[0] = Session::open(dir.into()).unwrap();
+    ui.click("2 files · 0 staged");
+    for (action, expected) in [("stage", "src/direct\nsrc/nested/file"), ("unstage", "")] {
+        let from = ui.wait("src");
+        let to = ui.wait(&format!("Drop files here to {action}"));
+        ui.pointer(from, true);
+        ui.frame(vec![Event::PointerMoved(to)]);
+        ui.pointer(to, false);
+        ui.wait_for_operation();
+        assert_eq!(output(&ui, &["diff", "--cached", "--name-only"]), expected);
+    }
+}
+
+#[test]
+fn tree_folder_actions_cannot_move_files_hidden_by_a_filter() {
+    let mut ui = BranchUi::new();
+    let dir = ui._dir.path();
+    std::fs::create_dir(dir.join("data")).unwrap();
+    for n in 0..7 {
+        std::fs::write(dir.join(format!("data/item{n}")), "new\n").unwrap();
+    }
+    ui.app.tabs[0] = Session::open(dir.into()).unwrap();
+    ui.click("7 files · 0 staged");
+    ui.click_icon("Filter");
+    ui.click("Filter paths");
+    ui.frame(vec![Event::Text("item2".into())]);
+    ui.wait("Unstaged   1");
+    ui.click("Stage folder");
+    assert_idle(&ui);
+    assert_eq!(output(&ui, &["diff", "--cached", "--name-only"]), "");
+    ui.click_icon("List");
+    ui.wait("data/item2");
+    assert!(!ui.labels.iter().any(|(t, _)| t == "Stage folder"));
+}
+
+#[test]
 fn space_moves_only_the_focused_file_and_ignores_repeats_after_refresh() {
     let mut ui = BranchUi::new();
     let dir = ui._dir.path();

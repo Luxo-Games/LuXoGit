@@ -34,6 +34,7 @@ type Snapshot = (Arc<WorkingChanges>, Vec<PathBuf>, Option<ReplayState>);
 pub enum Write {
     Edit(edit::Action),
     Group(Arc<WorkingChanges>, ChangeSide),
+    Folder(Arc<WorkingChanges>, FileKey),
     File(Arc<WorkingChanges>, FileKey),
     Partial(Arc<WorkingDiff>, StageSelection),
     Commit {
@@ -59,6 +60,8 @@ impl Write {
                     "Staging file…"
                 }
             }
+            Self::Folder(_, (_, Staged)) => "Unstaging folder…",
+            Self::Folder(_, (_, Unstaged)) => "Staging folder…",
             Self::Group(..) | Self::Partial(..) => "Updating index…",
             Self::Commit { route: Some(_), .. } => "Committing and pushing…",
             Self::Commit { .. } => "Committing…",
@@ -81,6 +84,7 @@ impl Write {
                 }
             }
             Self::Group(changes, side) => repo.stage_group(changes, *side),
+            Self::Folder(changes, (path, side)) => repo.stage_folder(changes, path, *side),
             Self::File(changes, (path, side)) => repo.stage_file(changes, path, *side),
             Self::Partial(diff, selection) => repo.stage_selection(diff, *selection),
             Self::Commit {
@@ -431,10 +435,8 @@ impl Changes {
                         .focus_file
                         .take()
                         .and_then(|key| after_refresh(&status.files, key));
-                    if let Some((path, side)) = &self.focus_file
-                        && let Some(parent) = path.parent()
-                    {
-                        self.folded.remove(&(parent.to_owned(), *side));
+                    if let Some((path, side)) = &self.focus_file {
+                        reveal_parents(&mut self.folded, path, *side);
                     }
                 }
             }
@@ -505,9 +507,7 @@ impl Changes {
         self.diff = None;
         self.diff_job = None;
         self.diff_error = None;
-        if let Some(parent) = key.0.parent() {
-            self.folded.remove(&(parent.to_owned(), key.1));
-        }
+        reveal_parents(&mut self.folded, &key.0, key.1);
         self.reveal_file = true;
         self.selection = Some(key.clone());
         let Some(snapshot) = self.snapshot.clone() else {
@@ -593,6 +593,12 @@ fn after_refresh(files: &[WorkingFile], (path, side): FileKey) -> Option<FileKey
         .map(|s| (path, s))
 }
 
+fn reveal_parents(folded: &mut std::collections::HashSet<FileKey>, path: &Path, side: ChangeSide) {
+    for parent in path.ancestors().skip(1) {
+        folded.remove(&(parent.to_owned(), side));
+    }
+}
+
 fn other(side: ChangeSide) -> ChangeSide {
     if side == Staged { Unstaged } else { Staged }
 }
@@ -607,8 +613,12 @@ fn verb(side: ChangeSide) -> &'static str {
     if side == Staged { "Unstage" } else { "Stage" }
 }
 
-#[derive(Clone)]
-struct DragFile(PathBuf, FileKey);
+struct DragPath {
+    snapshot: Arc<WorkingChanges>,
+    key: FileKey,
+    folder: bool,
+}
+
 fn replay_controls(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChanges>) {
     let Some(state) = &session.changes.replay else {
         return;
