@@ -165,6 +165,12 @@ impl Terminal {
 }
 
 impl Workbench {
+    pub fn has_terminal_session(&self) -> bool {
+        self.terminals
+            .values()
+            .any(|term| term.child.is_some() || !term.input.is_empty())
+    }
+
     pub fn terminal_open(&self, s: &Session) -> bool {
         self.terminals.get(&s.repo.root).is_some_and(|t| t.open)
     }

@@ -1,0 +1,53 @@
+name: Check desktop updates
+on:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/check-updater.yml'
+      - 'desktop/src/updates.rs'
+      - 'desktop/src/updates/**'
+      - 'desktop/src/exit.rs'
+      - 'desktop/src/resume.rs'
+      - 'desktop/src/tests/updates.rs'
+      - 'tools/test-update-startup.py'
+
+permissions:
+  contents: read
+
+jobs:
+  updater:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      LUXOGIT_RELEASE_TAG: v0.1.0-alpha.10
+      LUXOGIT_RELEASE_CHANNEL: preview
+      LUXOGIT_UPDATE_BASE: https://updates.example.org/luxogit/
+      LUXOGIT_UPDATE_KEY: 11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=
+      LUXOGIT_REVISION: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev libgl1-mesa-dri \
+            libglx-mesa0 libegl1 libegl-mesa0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 \
+            xvfb xauth fonts-dejavu-core
+      - name: Test installation, rollback, session recovery and quit guards
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: cargo test --locked -p luxogit -- --test-threads=1 updates tests::restart tests::exit
+      - run: cargo build --locked -p luxogit
+      - if: runner.os == 'Windows'
+        run: python tools/test-update-startup.py target/debug/luxogit.exe
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a python3 tools/test-update-startup.py target/debug/luxogit

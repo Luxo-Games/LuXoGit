@@ -1,6 +1,11 @@
 //! Application-wide update checks. Never use a repository's remote or account.
 mod feed;
+mod launcher;
+mod package;
 mod panel;
+mod restart;
+mod transfer;
+pub(super) use launcher::PROBE;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -51,12 +56,33 @@ pub(super) struct Updates {
     pending: Option<Job<String>>,
     error: Option<String>,
     storage_error: Option<String>,
+    runtime: Option<launcher::Runtime>,
+    transfer: Option<transfer::Transfer>,
+    staged: Option<launcher::Staged>,
+    restart_requested: bool,
+    trial: Option<launcher::Trial>,
+    retry: bool,
 }
 
 impl Updates {
-    pub fn load() -> Self {
+    pub fn load(probe: bool) -> io::Result<Option<Self>> {
         let path = profile::path().map(|p| p.with_file_name("updates.json"));
-        Self::open(Feed::configured(), path, Utc::now().timestamp())
+        let feed = Feed::configured();
+        let runtime = match (&path, &feed) {
+            (Some(path), Some(feed)) => {
+                match launcher::Runtime::start(path.parent().unwrap(), &feed.installed, probe) {
+                    Ok(None) => return Ok(None),
+                    Ok(runtime) => runtime,
+                    Err(e) if probe || e.kind() == io::ErrorKind::WouldBlock => return Err(e),
+                    Err(_) => None, // Read-only profile. Keep the manual download available.
+                }
+            }
+            _ if probe => return Err(io::Error::other("Missing profile or update configuration.")),
+            _ => None,
+        };
+        let mut updates = Self::open(feed, path, Utc::now().timestamp());
+        updates.runtime = runtime;
+        Ok(Some(updates))
     }
 
     fn open(feed: Option<Feed>, file: Option<PathBuf>, now: i64) -> Self {
@@ -109,6 +135,9 @@ impl Updates {
     fn select(&mut self, channel: Channel) {
         // Dropping the receiver also discards late results for the old channel.
         self.pending = None;
+        self.transfer = None;
+        self.staged = None;
+        self.retry = false;
         self.error = None;
         self.release = None;
         self.prefs = Preferences {
@@ -152,7 +181,7 @@ impl Updates {
         let Some(feed) = self.feed.clone() else {
             return;
         };
-        if self.pending.is_some() {
+        if self.pending.is_some() || self.transfer.is_some() || self.staged.is_some() {
             return;
         }
         let channel = self.channel();
@@ -196,12 +225,62 @@ impl Updates {
             .map_or(0, |t| (DAY - now.saturating_sub(t)).max(0))
     }
 
+    fn download(&mut self, ctx: &Context) {
+        if let (Some(runtime), Some(release), Some(feed)) =
+            (&self.runtime, self.available(), &self.feed)
+            && self.pending.is_none()
+            && self.transfer.is_none()
+            && self.staged.is_none()
+        {
+            self.transfer = Some(transfer::Transfer::start(
+                ctx,
+                feed.clone(),
+                self.channel(),
+                release.clone(),
+                &runtime.root,
+            ));
+            self.error = None;
+            ctx.request_repaint();
+        }
+    }
+
+    fn poll_download(&mut self, ctx: &Context) {
+        let Some(transfer) = &self.transfer else {
+            return;
+        };
+        let Some(result) = transfer.job.poll() else {
+            ctx.request_repaint_after(Duration::from_millis(100));
+            return;
+        };
+        let cancelled = transfer
+            .progress
+            .cancelled
+            .load(std::sync::atomic::Ordering::Relaxed);
+        self.transfer = None;
+        if !cancelled {
+            match result {
+                Ok(staged) if self.available() == Some(&staged.release) => {
+                    self.staged = Some(staged);
+                    self.retry = false;
+                }
+                Ok(_) => self.error = Some("Update information changed. Check again.".into()),
+                Err(e) => {
+                    self.error = Some(e.to_string());
+                    self.retry = true;
+                }
+            }
+        }
+    }
+
     pub fn poll(&mut self, ctx: &Context) {
         if self.feed.is_none() {
             return;
         }
         let now = Utc::now().timestamp();
+        self.poll_download(ctx);
         if self.release.as_ref().is_some_and(|r| r.expires <= now) {
+            self.transfer = None;
+            self.staged = None;
             self.release = None;
             self.error = Some("Update information expired. Check again.".into());
         }
@@ -219,7 +298,11 @@ impl Updates {
         if let Some(release) = &self.release {
             wake(release.expires);
         }
-        if !self.prefs.disabled && self.pending.is_none() {
+        if !self.prefs.disabled
+            && self.pending.is_none()
+            && self.transfer.is_none()
+            && self.staged.is_none()
+        {
             let delay = self.delay(now);
             if delay == 0 {
                 self.check(ctx, now);

@@ -5,13 +5,22 @@ tags:
 ---
 # Desktop updates
 
-Milestone A covers discovery and manual downloads for Windows x64 and Linux x86-64. The user chooses when to download, quit and launch the new copy. Existing builds need one manual upgrade to a configured version. Installation, restart and rollback belong to Milestone B.
+Milestone A covers discovery and manual downloads for Windows x64 and Linux x86-64. Milestone B adds verified staging and a separate **Install and restart** action. Builds through v0.1.0-alpha.7 need one manual upgrade to a configured build with Milestone B.
+
+## Installation and recovery
+
+- **Download update** refreshes the signed channel and requires the same reviewed release. A worker downloads the platform archive with system curl, caps its size at 128 MiB, checks its length and SHA-256, then verifies the signed release again. Cancellation and retry leave the active version alone. An uninstalled download lasts for this app session.
+- The original portable executable stays at the same path. It selects a per-user folder under `versions/<hash of original executable path>/` beside `session.json`. Moving that original executable changes the installation identity. No administrator access, writable package directory or helper service is needed. Use **Download in browser** if profile storage is read-only, execution is blocked or a package exceeds the limits.
+- Extraction allows only the Windows executable or the Linux executable and matching seven files in `libexec/gcm`. Each version gets a fresh folder. The extractor rejects links, unexpected files, incompatible executable headers and packages declaring more than 384 MiB of expanded content. It skips setup scripts, documentation and the sample. User repositories, OS credentials and settings stay outside the replacement path.
+- **Install and restart** rechecks the signed selection, excludes other updater-aware windows using profile locks, and checks the ordinary quit guards. Unsaved drafts, hidden shells, restore errors and unsuccessful settings or session saves block restart. Older versions without these locks must be closed manually.
+- The current process checks staged file hashes and starts the candidate with no repository argument. During its trial the candidate only restores tabs and displays progress. It must report the same version, profile, update preferences, tab order, active tab and recently closed roots. Only a digest is exchanged. A crash, mismatch or 120-second timeout leaves the original window and settings in place. The candidate cannot edit them during the trial.
+- The original process commits the version selection by atomically replacing `current.json` and then exits. On a normal launch the original executable checks each runtime file against the stored digests before forwarding command-line arguments. If the selected files are missing, changed or cannot start, it tries the previous version and then the original executable. The version store is trusted local application data. Old version folders are retained. The installer does not migrate profile schemas or replay Git operations.
 
 ## Distribution from a private repository
 
 Keep the source repository and its GitHub Releases private. The [tag workflow](../../.github/workflows/portable-prerelease.yml) also produces a signed distribution when configured. LuXoGit uses a public R2 bucket. Other distributors can use a static HTTPS directory. The client must be able to read the JSON directly without redirects or authentication. The app never sends checkout paths, GitHub tokens or saved Git credentials.
 
-A configured build fetches only `preview.json` or `stable.json` with system curl. On Linux this is `/usr/bin/curl`. On Windows it is `System32\curl.exe`. The client checks the signature over the exact payload bytes with the embedded Ed25519 public key. It checks the channel, schema, version and expiry before offering the matching archive. It constructs the download URL from the built-in directory, version and platform. Release notes are plain text. The archive digest is available for manual comparison. The app does not read or execute the downloaded file.
+Automatic checks fetch only `preview.json` or `stable.json` with system curl. On Linux this is `/usr/bin/curl`. On Windows it is `System32\curl.exe`. The client checks the signature over the exact payload bytes with the embedded Ed25519 public key. It checks the channel, schema, version and expiry before offering the matching archive. It constructs the download URL from the built-in directory, version and platform. Release notes are plain text. The archive digest is available for manual comparison.
 
 ## Configure a release
 
@@ -61,6 +70,9 @@ The tag workflow always publishes to Preview, including tags without a suffix. S
 For local release builds set `LUXOGIT_RELEASE_TAG` and `LUXOGIT_REVISION` to the tag and full 40-character commit ID before building. Use the same public settings as CI. Reserve the private key for the signing step. Local development builds work without these inputs.
 
 ## Acceptance checks
+
+- The [updater workflow](../../.github/workflows/check-updater.yml) runs the recovery tests and launches a disposable desktop profile on each OS. Run `cargo test --locked -p luxogit -- --test-threads=1 updates tests::restart tests::exit` locally. For the desktop smoke test, build a configured binary and run `python3 tools/test-update-startup.py <executable>` in a graphical session. The test uses temporary repositories and a synthetic account.
+- For offline package validation set `LUXOGIT_PACKAGE_DIR` to a directory with both archives and their signed Preview feed, configure the build with the corresponding public key, then run `cargo test --locked -p luxogit extract_published_packages -- --ignored`. To exercise a live configured Preview feed and the native download worker use `cargo test --locked -p luxogit download_preview_without_installing -- --ignored`. Neither test starts downloaded code.
 
 - With daily checks enabled, launch a previous configured build. From the welcome screen, verify **Update available** opens the correct version and notes. Repeat with a checkout open. Check that the reminder never interrupts editing.
 - Select **Later** and restart. The reminder stays hidden for 24 hours. **Skip this version** suppresses only that release. Both choices can be undone in **Settings → Updates**.

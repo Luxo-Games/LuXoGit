@@ -88,6 +88,7 @@ struct Snapshot {
 #[derive(Default)]
 pub(super) struct Resume {
     file: Option<PathBuf>,
+    incomplete: bool,
     window: Window,
     // Load the active worktree first, then prepend its left neighbors and
     // append its right neighbors. Keep pending paths until each read finishes
@@ -111,6 +112,7 @@ impl Resume {
             Ok(saved) => saved,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return (resume, vec![], None),
             Err(e) => {
+                resume.incomplete = true;
                 return (
                     resume,
                     vec![],
@@ -179,6 +181,10 @@ impl Resume {
 
     pub fn restoring(&self) -> bool {
         self.next().is_some()
+    }
+
+    pub fn can_restart(&self) -> bool {
+        self.file.is_some() && !self.incomplete && !self.restoring()
     }
 
     pub fn cancel(&mut self) {
@@ -302,6 +308,7 @@ impl App {
                     }
                 }
                 Err(error) => {
+                    self.resume.incomplete = true;
                     let message = self
                         .error
                         .get_or_insert_with(|| "Couldn't restore every tab.".into());

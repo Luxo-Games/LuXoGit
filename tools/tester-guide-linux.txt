@@ -22,13 +22,16 @@ backend for your desktop. You do not need Rust.
 5. Save the result, stage the file and finish the merge. Select the new
    commit in the graph and inspect both parents.
 
-To try again or update, quit the app and unpack into a fresh directory.
+To try again, quit the app and unpack into a fresh directory.
 Keep your earlier sample if you want to keep its changes.
 
 Use Updates on the welcome screen or + > Settings > Updates to check
 your build. Configured builds use /usr/bin/curl to check daily.
-Choose Download in browser, then Copy SHA-256 and compare with
-sha256sum on the archive. No installation runs automatically.
+Choose Download update, then Install and restart when ready. Save edits,
+finish operations and end terminal sessions first. Keep launching ./luxogit
+in the original folder. For a manual update choose Download in browser,
+compare Copy SHA-256 with sha256sum, extract into a fresh directory and
+quit the old app before opening the new one.
 
 Run ./luxogit without a folder argument to resume your tabs. LuXoGit
 saves the open folders, tab order and active tab to session.json under

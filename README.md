@@ -8,7 +8,13 @@ The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample da
 
 Open **Updates…** on the welcome screen or **+ → Settings → Updates** in a workspace. A configured Windows x64 or Linux x86-64 build checks a signed feed once a day while running. **Check for updates** works with daily checks off. Choose **Preview** for test builds or **Stable** for stable releases. Development builds and packages without a configured feed make no update requests.
 
-Select **Update available** to review the release notes and download size. **Later** pauses the reminder for a day. **Skip this version** hides that release until you undo the choice or a newer release arrives. **Download in browser** opens the archive for your platform. Use **Copy SHA-256** to compare the signed digest with the downloaded file. Extract into a fresh folder and quit the old app before launching the new one. LuXoGit never installs an update or restarts on its own.
+Select **Update available** to review the release notes and size. **Later** pauses the reminder for a day. **Skip this version** hides that release until you undo the choice or a newer release arrives.
+
+1. Select **Download update**. You can cancel, retry or discard the verified download. Keep working until you're ready to restart.
+2. Finish Git operations and unsaved edits, including drafts in recently closed tabs. Use **End session** in each terminal, even hidden ones. Close other LuXoGit windows.
+3. Choose **Install and restart**. The old window stays open until the new version has restored the same settings, accounts and tabs. If it fails, keep working in the original window. Keep using the same shortcut. Your repositories, sample edits, staged files and OS credentials stay in place.
+
+For builds through v0.1.0-alpha.7, or when in-app installation is unavailable, choose **Download in browser**. Compare the archive with **Copy SHA-256**, extract into a fresh folder and quit the old app before launching the new one.
 
 The checker uses system curl and sends no Git account or checkout details. Preferences and the signed response are stored in `updates.json` beside `session.json`. See [Desktop updates](LuXoGit%20Design/Engineering/Desktop%20updates.md) for distribution setup, signing and testing.
 
@@ -18,7 +24,7 @@ Use Git 2.45 or newer on PATH. On the repository’s **Releases** page, download
 
 If the ZIP includes `setup.cmd`, double-click it to check Git. From PowerShell in the extracted folder, use `.\setup.cmd --install` to review an interactive [Git for Windows](https://git-scm.com/install/windows) install or upgrade via WinGet. Reopen the terminal after installation. Use `.\setup.cmd --accounts` to check optional sign-in. If GCM is missing, rerun the Git for Windows installer and select [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/install.md#windows).
 
-These Windows x64 test builds are unsigned. The adjacent `.zip.sha256` file contains the ZIP checksum. Include the build ID from `CHANGELOG.txt` in bug reports. To update, quit the app and extract the next ZIP into a new folder. Settings and saved tabs are shared across builds under `%LOCALAPPDATA%\LuXoGit`.
+These Windows x64 test builds are unsigned. The adjacent `.zip.sha256` file contains the ZIP checksum. Include the build ID from **Settings → Updates** in bug reports. Settings and saved tabs are shared across builds under `%LOCALAPPDATA%\LuXoGit`.
 
 ## Run on Windows
 

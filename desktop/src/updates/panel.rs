@@ -37,7 +37,7 @@ impl Updates {
                     let checking = self.pending.is_some();
                     if ui
                         .add_enabled(
-                            !checking,
+                            !checking && self.transfer.is_none() && self.staged.is_none(),
                             Button::new(if checking {
                                 "Checking…"
                             } else {
@@ -55,7 +55,7 @@ impl Updates {
                 if let Some(message) = &self.error {
                     ui.colored_label(AMBER, message);
                 }
-                if let Some(release) = self.available() {
+                if let Some(release) = self.available().cloned() {
                     let v = release.version.clone();
                     let (asset, name) = release.archive(cfg!(windows));
                     let url = format!("{}{name}", self.feed.as_ref().unwrap().base);
@@ -73,8 +73,65 @@ impl Updates {
                         ),
                     );
                     ui.add(Label::new(&release.notes).wrap().selectable(true));
+                    if let Some(transfer) = &self.transfer {
+                        use std::sync::atomic::Ordering::Relaxed;
+                        let bytes = transfer.progress.received.load(Relaxed);
+                        let label = if transfer.progress.cancelled.load(Relaxed) {
+                            "Cancelling…".into()
+                        } else if bytes == asset.bytes {
+                            "Verifying and preparing files…".into()
+                        } else {
+                            format!(
+                                "{:.1} of {:.1} MiB",
+                                bytes as f64 / 1048576.,
+                                asset.bytes as f64 / 1048576.
+                            )
+                        };
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                ProgressBar::new(bytes as f32 / asset.bytes as f32)
+                                    .desired_width((ui.available_width() - 90.).max(60.))
+                                    .text(label),
+                            );
+                            if ui.button("Cancel").clicked() {
+                                transfer.progress.cancel();
+                            }
+                        });
+                    } else if self.staged.is_some() {
+                        sheet::note(
+                            ui,
+                            "Verified. LuXoGit will reopen your saved tabs. Finish drafts and end terminal sessions first.",
+                        );
+                        ui.horizontal_wrapped(|ui| {
+                            if primary(ui, "Install and restart").clicked() {
+                                self.restart_requested = true;
+                                ui.ctx().request_repaint();
+                            }
+                            if ui.button("Discard download").clicked() {
+                                self.staged = None;
+                                self.error = None;
+                            }
+                        });
+                    }
                     ui.horizontal_wrapped(|ui| {
-                        if primary(ui, "Download in browser")
+                        if self.runtime.is_some()
+                            && self.transfer.is_none()
+                            && self.staged.is_none()
+                            && self.pending.is_none()
+                            && primary(
+                                ui,
+                                if self.retry {
+                                    "Retry download"
+                                } else {
+                                    "Download update"
+                                },
+                            )
+                            .clicked()
+                        {
+                            self.download(ui.ctx());
+                        }
+                        if ui
+                            .button("Download in browser")
                             .on_hover_text(&url)
                             .clicked()
                         {
@@ -90,7 +147,7 @@ impl Updates {
                     });
                     sheet::note(
                         ui,
-                        "Extract the archive into a new folder. Quit LuXoGit before opening the new version.",
+                        "For a manual update, extract into a new folder. Quit LuXoGit before opening the new version.",
                     );
                     ui.horizontal_wrapped(|ui| {
                         if skipped || snoozed {
@@ -121,6 +178,8 @@ impl Updates {
                             self.save();
                             close = true;
                         } else if ui.button("Skip this version").clicked() {
+                            self.transfer = None;
+                            self.staged = None;
                             self.prefs.skipped = Some(v);
                             self.save();
                             close = true;

@@ -120,6 +120,53 @@ impl App {
         }
     }
 
+    fn quit_busy(&self) -> bool {
+        self.operation.is_some()
+            || self.tools.running()
+            || self.clone.transferring()
+            || self
+                .tabs
+                .iter()
+                .chain(self.closed.iter().filter_map(|tab| match tab {
+                    Closed::Live(tab) => Some(tab.as_ref()),
+                    Closed::Saved(_) => None,
+                }))
+                .any(|session| {
+                    session.changes.exporting()
+                        || session.changes.editor.as_ref().is_some_and(|e| e.saving())
+                        || session.viewer.as_ref().is_some_and(|v| v.saving())
+                })
+    }
+
+    // Updates never take the ordinary quit sheet's discard paths.
+    pub(super) fn check_restart(&self) -> std::io::Result<()> {
+        use std::io::Error;
+        if self.exit != State::Idle
+            || self.quit_busy()
+            || self.opening.is_some()
+            || self.resume.restoring()
+            || self.settings.editing()
+            || self.tools.busy()
+            || self.clone.busy()
+        {
+            return Err(Error::other(
+                "Finish the current operation or edit before restarting.",
+            ));
+        }
+        if self.tools.has_terminal_session() {
+            return Err(Error::other(
+                "Use End session in each terminal, including hidden ones, before restarting.",
+            ));
+        }
+        if let Some(row) = self.drafts().first() {
+            return Err(Error::other(format!(
+                "Resolve unsaved work in {} before restarting. {}",
+                row.title, row.detail
+            )));
+        }
+        Ok(())
+    }
+
     /// Intercept the request before workspace shortcuts, modal Esc handlers,
     /// or the welcome screen can consume input intended for the quit sheet.
     pub(super) fn handle_quit(&mut self, ctx: &Context) -> bool {
@@ -159,15 +206,7 @@ impl App {
         if !requested && self.exit == State::Idle {
             return false;
         }
-        if self.operation.is_some()
-            || self.tools.running()
-            || self.clone.transferring()
-            || self.tabs.iter().any(|session| {
-                session.changes.exporting()
-                    || session.changes.editor.as_ref().is_some_and(|e| e.saving())
-                    || session.viewer.as_ref().is_some_and(|v| v.saving())
-            })
-        {
+        if self.quit_busy() {
             // Continue polling the job. A later close must check its result.
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.error = Some(
