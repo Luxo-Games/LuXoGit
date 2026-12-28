@@ -42,7 +42,7 @@ tags:
 | D29 | Drag repository tabs to reorder them. | Keep the active repository selected. Support Shift+Left and Shift+Right in [[Workspace layouts#Repository tabs]]. |
 | D30 | Double-click a file to open the full text over history or the diff. | The [[History and files#File viewer]] edits the working copy and preserves committed and staged snapshots. |
 | D31 | Show the remote and branch directly on Push. | One click pushes to a clear, configured [[Top toolbar#Push destination]]. Ask first if the destination is missing, ambiguous or clipped. Preserve normal rejection handling. |
-| D32 | Put Working Changes above the checked-out commit. | Open the [[Commit panel#Working Changes]] on the right. Keep the graph visible until the user selects a file, including while staging whole files and writing the message. |
+| D32 | Put Working Changes above the checked-out commit. D40 supersedes this placement. | Open the [[Commit panel#Working Changes]] on the right. Keep the graph visible until the user selects a file, including while staging whole files and writing the message. |
 | D33 | Offer Commit and Commit & Push on a split button. | Default to local commits. Show the full destination in the [[Commit panel]] before publishing. Retain the local commit if the push fails. |
 | D34 | Support cloning directly from a URL. | Accept HTTPS and SSH in [[Workspace layouts#Open or clone a repository]]. Keep the address field available independently of [[Hosting accounts]]. |
 | D35 | Manage multiple accounts per provider in Settings. | Group [[Hosting accounts]] by host. Offer an account picker for each clone and keep separate defaults for different GitLab instances. |
@@ -50,6 +50,7 @@ tags:
 | D37 | Choose a hosting account per repository and show it before pushing. | Put the [[Hosting accounts#Repository account]] beside Push and in Commit & Push. Recheck the selection if the account becomes unavailable. |
 | D38 | 2026-12-27 · Run a verified clean merge from the named Merge action. | The product owner clarified D27. Skip the mandatory preview for a clean fast-forward or ordinary two-parent merge into the checked-out target. Keep Shift for one preview and **Always preview merges** in Settings. Conflicts and uncertainty still open [[Merge preview]]. See M1–M3 in [[Acceptance scenarios]]. |
 | D39 | 2026-12-27 · Offer the existing checkout for a branch in use. | The product owner requested a new tab from the [[Checkout]] warning. Identify the path, recheck the branch, then open or focus its tab. Keep the original checkout intact. See T4 in [[Acceptance scenarios]]. |
+| D40 | 2026-12-29 · Show Working Changes first and include stashes in [[History and files]]. | The product owner treats uncommitted edits as the latest event. A dashed line identifies their checkout. Each stash connects to its base with dots matching its icon. See S12 in [[Acceptance scenarios]]. |
 
 ## Proposed defaults
 

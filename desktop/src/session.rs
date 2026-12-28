@@ -18,6 +18,8 @@ use crate::{
 };
 
 const PAGE_SIZE: usize = 256;
+mod timeline;
+use timeline::{GraphRows, Pending, StashRow};
 
 /// Replacing a job drops its receiver. A late result can only reach the
 /// repository, selection or file that requested it.
@@ -55,6 +57,10 @@ impl<T: Send + 'static> Job<T> {
 struct Reader {
     history: History,
     layout: Layout,
+    pending: Pending,
+    commits: usize,
+    inserted: usize,
+    warning: Option<String>,
 }
 
 pub struct Entry {
@@ -66,21 +72,27 @@ pub struct Entry {
 /// Keep completed pages in place. A long jump can append hundreds of
 /// pages without copying the entire history or allocating a second copy.
 #[derive(Default)]
-pub struct Entries(Vec<Box<[Entry]>>);
+pub struct Entries {
+    chunks: Vec<Box<[Entry]>>,
+    stashes: Vec<StashRow>,
+    // Each span covers the outgoing edges of one stash, in graph slots
+    // before inserting the optional Working Changes row.
+    stash_spans: HashMap<usize, Vec<std::ops::Range<usize>>>,
+}
 
 impl Entries {
     pub fn len(&self) -> usize {
-        self.0
+        self.chunks
             .last()
-            .map_or(0, |last| (self.0.len() - 1) * PAGE_SIZE + last.len())
+            .map_or(0, |last| (self.chunks.len() - 1) * PAGE_SIZE + last.len())
     }
 
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.chunks.is_empty()
     }
 
     pub fn get(&self, index: usize) -> Option<&Entry> {
-        self.0.get(index / PAGE_SIZE)?.get(index % PAGE_SIZE)
+        self.chunks.get(index / PAGE_SIZE)?.get(index % PAGE_SIZE)
     }
 }
 
@@ -94,6 +106,8 @@ impl std::ops::Index<usize> for Entries {
 
 struct Page {
     chunks: Vec<Box<[Entry]>>,
+    stashes: Vec<StashRow>,
+    warning: Option<String>,
     more: Option<Reader>,
 }
 
@@ -132,14 +146,43 @@ enum Jump {
 }
 
 impl Reader {
+    fn new(repo: &Repository, scope: Option<&str>) -> io::Result<Self> {
+        let mut warning = None;
+        let stashes = repo.stashes().unwrap_or_else(|e| {
+            warning = Some(format!("Could not show stashes in history. {e}"));
+            Vec::new()
+        });
+        Ok(Self {
+            history: repo.graph_history(scope, &stashes)?,
+            layout: Layout::with_head(repo.head.clone()),
+            pending: Pending::new(stashes, scope.is_some()),
+            commits: 0,
+            inserted: 0,
+            warning,
+        })
+    }
+
     fn page(mut self, limit: usize) -> io::Result<Page> {
         debug_assert!(limit.is_multiple_of(PAGE_SIZE));
         let commits = self.history.next_page(limit)?;
         let more = commits.len() == limit;
         let count = commits.len().div_ceil(PAGE_SIZE);
+        let mut stashes = Vec::new();
         let mut entries = commits.into_iter().map(|commit| {
-            let row = self.layout.push(&commit.id, &commit.parents);
             let timestamp = chrono::DateTime::parse_from_rfc3339(&commit.committed).ok();
+            let time = timestamp.map_or(i64::MAX, |t| t.timestamp());
+            self.pending.before(&commit.id, time, |index, saved| {
+                stashes.push(StashRow::new(
+                    index,
+                    saved,
+                    &mut self.layout,
+                    self.commits,
+                    self.commits + self.inserted,
+                ));
+                self.inserted += 1;
+            });
+            let row = self.layout.push(&commit.id, &commit.parents);
+            self.commits += 1;
             Entry {
                 commit,
                 timestamp,
@@ -151,6 +194,8 @@ impl Reader {
             .collect();
         Ok(Page {
             chunks,
+            stashes,
+            warning: self.warning.take(),
             more: more.then_some(self),
         })
     }
@@ -160,25 +205,6 @@ struct ScopeLoad {
     page: Job<Page>,
     branch: Option<String>,
     jump: Option<(String, Jump)>,
-}
-
-/// Git and the lane layout index commits only. The scroll area has one
-/// extra row immediately before HEAD while the checkout has pending work.
-#[derive(Clone, Copy)]
-pub struct GraphRows {
-    pub changes: Option<usize>,
-}
-
-impl GraphRows {
-    pub fn visual(self, commit: usize) -> usize {
-        commit + usize::from(self.changes.is_some_and(|i| commit >= i))
-    }
-
-    /// The inserted row and HEAD both map to the HEAD index, so a
-    /// half-open range maps to exactly the commits it contains.
-    pub fn commit(self, visual: usize) -> usize {
-        visual - usize::from(self.changes.is_some_and(|i| visual > i))
-    }
 }
 
 pub struct Session {
@@ -191,7 +217,7 @@ pub struct Session {
     pub branches: Branches,
     pub repo: Arc<Repository>,
     pub entries: Entries,
-    head_row: Option<usize>,
+    pub head_row: Option<usize>,
     pub tips: HashMap<String, Vec<usize>>,
     pub lane_count: usize,
     pub selected: Option<usize>,
@@ -214,10 +240,7 @@ impl Session {
     }
 
     pub fn from_repo(repo: Repository) -> io::Result<Self> {
-        let reader = Reader {
-            history: repo.history()?,
-            layout: Layout::with_head(repo.head.clone()),
-        };
+        let reader = Reader::new(&repo, None)?;
         let mut tips = HashMap::<_, Vec<usize>>::new();
         for (i, r) in repo.refs.iter().enumerate() {
             tips.entry(r.tip.clone()).or_default().push(i);
@@ -243,7 +266,7 @@ impl Session {
             reader: None,
             loading: None,
             seeking: None,
-            scroll_to: Some(0),
+            scroll_to: None,
             top: 0.0,
             warning: None,
             missing: None,
@@ -253,34 +276,65 @@ impl Session {
     }
 
     fn append(&mut self, page: Page) {
+        if page.warning.is_some() {
+            self.warning = page.warning;
+        }
+        let mut stashes = page.stashes.iter().peekable();
+        let mut slot = self.entries.len() + self.entries.stashes.len();
         for (offset, entry) in page.chunks.iter().flatten().enumerate() {
+            while let Some(stash) = stashes.next_if(|s| s.slot == slot) {
+                let lane = stash.entry.row.lane;
+                self.lane_count = self.lane_count.max(lane + 1);
+                self.entries
+                    .stash_spans
+                    .entry(lane)
+                    .or_default()
+                    .push(slot..usize::MAX);
+                slot += 1;
+            }
             if self.repo.head.as_ref() == Some(&entry.commit.id) {
                 self.head_row = Some(self.entries.len() + offset);
             }
             let row = &entry.row;
+            // A base can inherit the stash lane or absorb it from the side.
+            // Close the span before that lane is reused for a real parent.
+            if !self.entries.stash_spans.is_empty() {
+                for lane in std::iter::once(&row.lane).chain(&row.joins) {
+                    if let Some(span) = self
+                        .entries
+                        .stash_spans
+                        .get_mut(lane)
+                        .and_then(|v| v.last_mut())
+                        && span.end == usize::MAX
+                    {
+                        span.end = slot;
+                    }
+                }
+            }
+            slot += 1;
             self.lane_count = self.lane_count.max(row.lane + 1);
             if let Some(last) = row.parents.iter().max() {
                 self.lane_count = self.lane_count.max(last + 1);
             }
         }
         debug_assert!(self.entries.len().is_multiple_of(PAGE_SIZE));
-        self.entries.0.extend(page.chunks);
+        self.entries.chunks.extend(page.chunks);
+        self.entries.stashes.extend(page.stashes);
         self.reader = page.more;
     }
 
-    pub fn graph_rows(&self) -> GraphRows {
-        GraphRows {
-            changes: self.head_row.filter(|_| self.changes.has_row()),
-        }
+    pub fn has_changes_row(&self) -> bool {
+        self.changes.has_row()
+            && (self.head_row.is_some()
+                || (self.find.scope.is_none() && (self.more() || self.repo.head.is_none())))
+    }
+
+    pub fn graph_rows(&self) -> GraphRows<'_> {
+        self.entries.graph_rows(self.has_changes_row())
     }
 
     pub fn top_commit(&self) -> usize {
         self.graph_rows().commit(self.top as usize)
-    }
-
-    fn remove_changes_row(&mut self) {
-        self.top -= (self.top as usize - self.top_commit()) as f32;
-        self.head_row = None;
     }
 
     pub fn more(&self) -> bool {
@@ -358,20 +412,7 @@ impl Session {
         let repo = self.repo.clone();
         let name = branch.clone();
         let page = Job::spawn(ctx, move || {
-            let history = repo.history_for(name.as_deref())?;
-            let reserved = match name {
-                Some(name) => repo
-                    .refs
-                    .iter()
-                    .find(|r| r.name == name)
-                    .map(|r| r.tip.clone()),
-                None => repo.head.clone(),
-            };
-            Reader {
-                history,
-                layout: Layout::with_head(reserved),
-            }
-            .page(PAGE_SIZE)
+            Reader::new(&repo, name.as_deref())?.page(PAGE_SIZE)
         });
         self.scope_load = Some(ScopeLoad { page, branch, jump });
     }
@@ -544,12 +585,9 @@ impl Session {
                     self.selected = position.selected.then_some(index);
                     self.scroll_to = None;
                     self.top = (index as f32 - position.rows_above).max(0.0);
-                    if self
-                        .graph_rows()
-                        .changes
-                        .is_some_and(|gap| self.top as usize > gap)
-                    {
-                        self.top += 1.0;
+                    let first = self.top as usize;
+                    if first > 0 {
+                        self.top += (self.graph_rows().visual(first) - first) as f32;
                     }
                 }
             }
@@ -573,16 +611,11 @@ impl Session {
     }
 
     pub fn poll(&mut self, ctx: &Context) {
-        let old_gap = self.graph_rows().changes;
+        let had_changes = self.has_changes_row();
         self.changes.poll(ctx, &self.repo);
         // Status loads independently of history. Keep a scrolled viewport
         // anchored when a newly discovered changes row appears above it.
-        if old_gap.is_none()
-            && self
-                .graph_rows()
-                .changes
-                .is_some_and(|gap| self.top as usize > gap)
-        {
+        if !had_changes && self.has_changes_row() && self.top >= 1. {
             self.top += 1.0;
         }
         if let Some(result) = self.scope_load.as_ref().and_then(|load| load.page.poll()) {
@@ -634,7 +667,10 @@ impl Session {
     // Closing a tab must release its Git history process. Keep only the page
     // containing the selected row for restore, and the per-worktree drafts.
     pub fn suspend(&mut self) {
-        self.remove_changes_row();
+        self.top -= (self.top as usize - self.top_commit()) as f32;
+        self.head_row = None;
+        self.entries.stashes.clear();
+        self.entries.stash_spans.clear();
         self.find.close();
         if let Some(load) = self.scope_load.take()
             && matches!(load.jump, Some((_, Jump::Restore { .. })))
@@ -646,9 +682,9 @@ impl Session {
         self.loading = None;
         let index = self.selected.unwrap_or(self.top as usize);
         let page = index / PAGE_SIZE;
-        if page < self.entries.0.len() {
-            let entries = self.entries.0.swap_remove(page);
-            self.entries.0 = vec![entries];
+        if page < self.entries.chunks.len() {
+            let entries = self.entries.chunks.swap_remove(page);
+            self.entries.chunks = vec![entries];
             self.selected = self.selected.map(|i| i % PAGE_SIZE);
             self.top -= (page * PAGE_SIZE) as f32;
         }

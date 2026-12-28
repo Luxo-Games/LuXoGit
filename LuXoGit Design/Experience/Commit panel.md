@@ -8,7 +8,7 @@ tags:
 
 ## Working Changes
 
-In the [Folio mockup](../Prototype/LuXoGit.html), select **Working Changes** above `main`. The commit panel opens on the right, with the graph still visible and no file selected. **Changes** in the sidebar opens the same panel. Narrow windows stack the panel below the graph.
+In the [Folio mockup](../Prototype/LuXoGit.html), select **Working Changes** at the top of history. The commit panel opens on the right, with the graph still visible and no file selected. **Changes** in the sidebar opens the same panel. Narrow windows stack the panel below the graph.
 
 ![[Working Changes.png]]
 

@@ -1,7 +1,7 @@
 //! Stash previews pin the checkout, changed paths and complete stash order.
 //! Apply by immutable object ID. Removing a reflog entry is a separate step.
 use crate::{
-    Repository, WorkingChanges,
+    Commit, Repository, WorkingChanges,
     checkout::WriteGuard,
     git::{diagnostic, git, lookup, run},
     inspect::path,
@@ -17,8 +17,7 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub message: String,
-    id: String,
-    parents: Vec<String>,
+    commit: Commit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,7 +43,12 @@ fn valid(id: &str) -> bool {
 }
 
 fn list(root: &Path) -> Result<Vec<Entry>> {
-    let output = run(git(root).args(["stash", "list", "--format=%H%x00%P%x00%gs", "-z"]))?;
+    let output = run(git(root).args([
+        "stash",
+        "list",
+        "--format=%H%x00%P%x00%gs%x00%an%x00%aI%x00%cn%x00%cI%x00%s",
+        "-z",
+    ]))?;
     let fields = String::from_utf8_lossy(&output);
     let mut fields = fields.split_terminator('\0');
     let mut entries = vec![];
@@ -61,10 +65,18 @@ fn list(root: &Path) -> Result<Vec<Entry>> {
                 "Unsupported stash entry. Inspect the stash list in Git.",
             ));
         }
+        let mut field = || fields.next().map(str::to_owned).ok_or_else(stale);
         entries.push(Entry {
-            id: id.into(),
             message,
-            parents,
+            commit: Commit {
+                id: id.into(),
+                parents,
+                author: field()?,
+                authored: field()?,
+                committer: field()?,
+                committed: field()?,
+                subject: field()?,
+            },
         });
     }
     Ok(entries)
@@ -86,7 +98,7 @@ impl Repository {
         let retained = match fs::symlink_metadata(&file) {
             Ok(meta) if meta.is_file() && meta.len() <= 66 => {
                 let id = fs::read_to_string(file)?.trim().to_owned();
-                entries.iter().any(|e| e.id == id).then_some(id)
+                entries.iter().any(|e| e.id() == id).then_some(id)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             _ => return Err(Error::other("Unexpected Git stash recovery file.")),
@@ -105,13 +117,21 @@ fn paths(bytes: &[u8]) -> impl Iterator<Item = Result<PathBuf>> {
 
 impl Entry {
     pub fn id(&self) -> &str {
-        &self.id
+        &self.commit.id
+    }
+
+    pub fn base(&self) -> &str {
+        &self.commit.parents[0]
+    }
+
+    pub fn into_commit(self) -> Commit {
+        self.commit
     }
 
     pub fn files(&self, repo: &Repository) -> Result<Vec<PathBuf>> {
         let mut files = BTreeSet::new();
         // Include index-only edits, even when the working file matched HEAD.
-        for tip in [&self.id, &self.parents[1]] {
+        for tip in [self.id(), &self.commit.parents[1]] {
             let raw = run(git(&repo.root).args([
                 "diff-tree",
                 "-r",
@@ -120,7 +140,7 @@ impl Entry {
                 "--no-textconv",
                 "--name-only",
                 "-z",
-                &self.parents[0],
+                self.base(),
                 tip,
                 "--",
             ]))?;
@@ -128,7 +148,7 @@ impl Entry {
                 files.insert(file?);
             }
         }
-        if let Some(tree) = self.parents.get(2) {
+        if let Some(tree) = self.commit.parents.get(2) {
             let raw =
                 run(git(&repo.root).args(["ls-tree", "-r", "--name-only", "-z", tree, "--"]))?;
             for file in paths(&raw) {

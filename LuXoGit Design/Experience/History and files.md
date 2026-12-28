@@ -12,9 +12,11 @@ Select a commit to inspect one change. Right-click it for [[Checkout|checkout op
 
 ## A stable place to read
 
-When local edits exist, an amber **Working Changes** row sits immediately above the checked-out tip. Its plus marker and dashed connector distinguish it from a commit. Select the row or focus it and press **Enter** to open the [[Commit panel#Working Changes|commit panel]] beside the graph.
+When local edits exist, an amber **Working Changes** row comes first in history. A dashed line runs down the left lane from the plus sign to the checked-out commit, even when other branches have newer commits. Select the row or focus it and press **Enter** to open the [[Commit panel#Working Changes|commit panel]] beside the graph.
 
-Count each changed path once. A partially staged path contributes one file to the total and one to the staged count. After a partial commit the row follows the new tip and shows the remaining files. It disappears when the index and working tree are clean.
+Count each changed path once. A partially staged path contributes one file to the total and one to the staged count. After a partial commit the row stays first and its line follows the new tip. It disappears when the index and working tree are clean.
+
+Each saved stash has a purple **stash@{n}** label and a tray icon. Follow the purple dotted line to the commit it was based on. **All branches** places stashes by save time. Filtering to one branch shows only stashes based on its history, just above the corresponding commits. Select a stash to review its files before applying, popping or deleting it.
 
 Open in [[Workspace layouts#Browse history|History]] with the full graph beside the sidebar. Selecting a commit opens the inspector on the right. It lists changed files until you choose one to read. The [[Workspace layouts#Below the graph|bottom inspector]] gives the diff more width. Closing details returns focus to the same commit.
 

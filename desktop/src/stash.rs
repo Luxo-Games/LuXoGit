@@ -87,6 +87,11 @@ impl StashView {
         })));
     }
 
+    pub fn review_entry(&mut self, ctx: &Context, repo: &Arc<Repository>, id: String) {
+        self.load(ctx, repo, true);
+        self.pinned = Some(id);
+    }
+
     pub fn sidebar(&mut self, ui: &mut Ui, repo: &Arc<Repository>) {
         let listing = self.listing.get_or_insert_with(|| {
             let repo = repo.clone();
@@ -141,8 +146,7 @@ impl StashView {
             }
         }
         if let Some(id) = clicked {
-            self.load(ui.ctx(), repo, true);
-            self.pinned = Some(id);
+            self.review_entry(ui.ctx(), repo, id);
         }
     }
 
@@ -198,7 +202,7 @@ impl StashView {
             let Some(review) = self.review.as_mut().and_then(|r| r.show(ui)).cloned() else {
                 return;
             };
-            // The reflog may have moved since the sidebar was drawn. Never
+            // The reflog may have moved since the list was drawn. Never
             // substitute the newest stash for the one the user selected.
             if let Some(id) = self.pinned.as_deref() {
                 let mut matches = review

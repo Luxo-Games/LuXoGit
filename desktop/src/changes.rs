@@ -529,7 +529,7 @@ impl Changes {
             .as_ref()
             .is_some_and(|s| !s.files.is_empty() || self.paused)
     }
-    pub fn row(&mut self, ui: &mut Ui, width: f32, height: f32, lane: f32, text_x: f32) {
+    pub fn row(&mut self, ui: &mut Ui, id: Id, width: f32, height: f32, lane: f32, text_x: f32) {
         let Some((total, staged)) = self.counts() else {
             return;
         };
@@ -537,10 +537,11 @@ impl Changes {
             return;
         }
         let (_, r) = ui.allocate_space(vec2(width, height));
-        let hit = ui.interact(r, ui.id().with("working changes"), Sense::click());
+        let hit = ui.interact(r, id, Sense::click());
         if std::mem::take(&mut self.focus_row) {
             hit.request_focus();
         }
+        history::lock_graph_arrows(&hit);
         let ink = if self.paused() { CORAL } else { AMBER };
         let p = ui.painter();
         if self.open || hit.hovered() || hit.has_focus() {
@@ -553,7 +554,6 @@ impl Changes {
         let center = pos2(lane, y);
         p.circle_stroke(center, 6.3, (1.6, ink));
         crate::icons::draw(p, "Plus", center, 12., ink);
-        p.vline(lane, y + 7.5..=r.bottom(), (1.3, ink));
         let counts = format!(
             "{total} file{} · {staged} staged",
             if total == 1 { "" } else { "s" }

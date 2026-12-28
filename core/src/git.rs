@@ -35,7 +35,7 @@ pub struct Repository {
     pub refs: Vec<Ref>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Commit {
     pub id: String,
     pub parents: Vec<String>,
@@ -202,13 +202,24 @@ impl Repository {
     /// The scope is a full local branch name from this snapshot. Pin its
     /// observed commit just like the unfiltered history walk.
     pub fn history_for(&self, scope: Option<&str>) -> Result<History> {
-        self.filtered_history(scope, &Default::default())
+        self.filtered_history(scope, &Default::default(), &[])
+    }
+
+    /// Keep a stash's base reachable even after its original branch was
+    /// deleted. Never walk the stash's index or untracked-file snapshots.
+    pub fn graph_history(
+        &self,
+        scope: Option<&str>,
+        stashes: &[crate::stash::Entry],
+    ) -> Result<History> {
+        self.filtered_history(scope, &Default::default(), stashes)
     }
 
     fn filtered_history(
         &self,
         scope: Option<&str>,
         filter: &crate::explore::Filters,
+        stashes: &[crate::stash::Entry],
     ) -> Result<History> {
         let mut command = git(&self.root);
         command.arg("log");
@@ -223,7 +234,13 @@ impl Repository {
             writeln!(tips, "{}", branch.tip)?;
         } else {
             let mut seen = HashSet::new();
-            for tip in self.head.iter().chain(self.refs.iter().map(|r| &r.tip)) {
+            for tip in self
+                .head
+                .iter()
+                .map(String::as_str)
+                .chain(self.refs.iter().map(|r| r.tip.as_str()))
+                .chain(stashes.iter().map(|s| s.base()))
+            {
                 if seen.insert(tip) {
                     writeln!(tips, "{tip}")?;
                 }
@@ -292,7 +309,7 @@ impl Repository {
             .filter(|r| r.short().to_lowercase().contains(&query))
             .map(|r| r.tip.as_str())
             .collect();
-        let mut history = self.filtered_history(scope, filter)?;
+        let mut history = self.filtered_history(scope, filter, &[])?;
         loop {
             let mut page = history.next_page(512)?;
             let last = page.len() < 512;
