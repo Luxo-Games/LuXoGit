@@ -1,6 +1,40 @@
 use super::*;
 use tools::{OpenRequest, REQUESTS_PER_PAGE};
 
+#[cfg(not(test))]
+pub(super) use luxogit_core::tools::Access as Provider;
+
+// Keep drafts for the lifetime of the tools form, including when its
+// current page, repository account or selected request changes.
+#[derive(Default)]
+pub(super) struct Comments(Vec<(Access, u64, String)>);
+
+impl Comments {
+    pub(super) fn edit(&mut self, ui: &mut Ui, account: &Access, number: u64) -> &str {
+        let index = self
+            .0
+            .iter()
+            .position(|(access, id, _)| access == account && *id == number)
+            .unwrap_or(self.0.len());
+        let id = ui.make_persistent_id(("request comment", index));
+        if index == self.0.len() {
+            self.0.push((account.clone(), number, String::new()));
+            // egui remembers undo stacks after a window closes.
+            text_edit::TextEditState::default().store(ui.ctx(), id);
+        }
+        let message = &mut self.0[index].2;
+        ui.label(RichText::new("Review comment").size(12.).color(MUTED));
+        ui.add(
+            TextEdit::multiline(message)
+                .id(id)
+                .desired_width(f32::INFINITY)
+                .desired_rows(3)
+                .font(TextStyle::Monospace),
+        );
+        message
+    }
+}
+
 /// Owned by one worktree's form. Changing the remote or account drops the
 /// old job's receiver before the next poll, even if its result is ready.
 #[derive(Default)]
@@ -30,7 +64,7 @@ impl Browser {
         self.page = page;
         self.result = None;
         self.job = Some(Job::spawn(ui.ctx(), move || {
-            access.open_requests(&repo, page)
+            Provider::open_requests(&access, &repo, page)
         }));
     }
 
@@ -125,6 +159,43 @@ impl Browser {
             }
         }
         selected
+    }
+}
+
+// The desktop tests exercise real jobs and UI events without using a
+// credential manager or network. Core tests cover both provider APIs.
+#[cfg(test)]
+pub(super) struct Provider;
+#[cfg(test)]
+impl Provider {
+    fn open_requests(access: &Access, _: &Repository, page: u32) -> io::Result<Vec<OpenRequest>> {
+        assert_eq!(access.endpoint, "https://git.example/studio/Folio.git");
+        let numbers = match page {
+            1 => 1..=REQUESTS_PER_PAGE,
+            2 => 21..=21,
+            _ => panic!("unexpected page {page}"),
+        };
+        Ok(numbers
+            .map(|n| OpenRequest {
+                number: n as u64,
+                title: format!("Change {n}"),
+                author: "dev".into(),
+                source: "work".into(),
+                target: "main".into(),
+            })
+            .collect())
+    }
+
+    pub(super) fn inspect_request(
+        access: &Access,
+        _: &Repository,
+        number: u64,
+    ) -> io::Result<String> {
+        assert_eq!(access.endpoint, "https://git.example/studio/Folio.git");
+        Ok(format!(
+            "+diff for {} #{number}",
+            access.user.as_deref().unwrap()
+        ))
     }
 }
 
