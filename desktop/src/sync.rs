@@ -105,9 +105,18 @@ impl SyncView {
         if routes.as_ref().is_ok_and(|new| self.routes() == Some(new)) {
             return;
         }
-        // A changed or invalid route snapshot invalidates previously approved
-        // destinations. Keep the history reader and the rest of the tab intact.
-        *self = Self::with_route_reader(&self.repo, move |_| routes);
+        // Catch-up can beat the original route counts. Invalidate a pending
+        // approval on the first mismatch, even if another read supersedes it
+        // before poll. The current profile must still match in set_account.
+        let restore = self.restore.take().filter(|saved| {
+            routes
+                .as_ref()
+                .is_ok_and(|new| saved.matches(&self.repo, new))
+        });
+        *self = Self {
+            restore,
+            ..Self::with_route_reader(&self.repo, move |_| routes)
+        };
     }
 
     fn with_route_reader(
@@ -1183,6 +1192,72 @@ pub fn dialogs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn catch_up_during_route_loading_rechecks_the_destination_and_account() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let endpoint = "https://git.example/team/notes.git";
+        assert!(
+            crate::tests::git(dir.path())
+                .args(["remote", "add", "origin", endpoint])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let repo = Arc::new(Repository::open(dir.path()).unwrap());
+        let ctx = Context::default();
+        let finish = |sync: &mut SyncView| {
+            let (loaded, send) = sync.job.as_mut().unwrap().hold_result();
+            assert!(send.send(Ok(loaded)).is_ok());
+            sync.poll(&ctx);
+            assert!(!sync.loading_routes() && !sync.is_commit_push());
+        };
+        let bind = |sync: &mut SyncView, id| {
+            let login = Connection::from_profile("https://git.example", "sam", id).unwrap();
+            sync.set_account(Some("sam".into()), true, Some(login));
+        };
+        let mut original = SyncView::new(&repo);
+        finish(&mut original);
+        bind(&mut original, 7);
+        let routes = original.routes().unwrap().clone();
+        let destination = routes
+            .destination(&repo, "origin", "topic", original.account.clone())
+            .unwrap()
+            .with_connection(original.connection.as_ref());
+        original.commit = Some(destination.clone());
+        let delayed = |latest| {
+            let mut sync = SyncView::new(&repo);
+            sync.restore(&original);
+            let (old, send) = sync.job.as_mut().unwrap().hold_result();
+            sync.catch_up(latest);
+            assert!(send.send(Ok(old)).is_err());
+            sync
+        };
+        let mut unchanged = delayed(Ok(routes.clone()));
+        finish(&mut unchanged);
+        bind(&mut unchanged, 7);
+        assert_eq!(unchanged.commit_route(), Some(destination));
+
+        let mut replaced = delayed(Ok(routes.clone()));
+        finish(&mut replaced);
+        bind(&mut replaced, 8);
+        assert!(!replaced.is_commit_push());
+        bind(&mut replaced, 7);
+        assert!(!replaced.is_commit_push());
+
+        let mut removed = routes.clone();
+        removed.remotes.clear();
+        removed.preferred = None;
+        for latest in [Ok(removed), Err(io::Error::other("Unreadable routes"))] {
+            let mut changed = delayed(latest);
+            // A second catch-up can arrive before the first result is polled.
+            changed.catch_up(Ok(routes.clone()));
+            finish(&mut changed);
+            bind(&mut changed, 7);
+            assert!(!changed.is_commit_push());
+        }
+    }
 
     #[test]
     fn toolbar_request_shortcut_requires_confirmed_publication() {
