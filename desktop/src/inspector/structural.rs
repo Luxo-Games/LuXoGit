@@ -101,7 +101,18 @@ impl Preview {
                 layout.show(ui, id, &mut self.position, change);
                 return true;
             }
-            Some(Read::Ready(Err(e))) => notice(ui, &format!("Unified · {e}"), AMBER),
+            Some(Read::Ready(Err(e))) => {
+                if e.get_ref().is_some_and(|inner| {
+                    inner.is::<luxogit_core::structural::DifftasticUnavailable>()
+                }) {
+                    ui.horizontal_wrapped(|ui| {
+                        crate::setup::button(ui);
+                        notice(ui, &format!("Unified · {e}"), AMBER);
+                    });
+                } else {
+                    notice(ui, &format!("Unified · {e}"), AMBER);
+                }
+            }
             _ => notice(ui, "Unified · Loading structural comparison…", TEAL),
         }
         false

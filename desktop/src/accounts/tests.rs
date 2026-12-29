@@ -39,6 +39,30 @@ fn press(ui: &mut BranchUi, label: &str) {
 }
 
 #[test]
+fn setup_shortcut_stays_out_of_account_and_project_validation() {
+    let mut ui = preferences();
+    ui.app.manage_accounts(false);
+    press(&mut ui, "+ Add account");
+    press(&mut ui, "alex");
+    ui.frame(vec![Event::Text("alex".into())]);
+    ui.app.accounts.failed_sign_in("Sign-in was cancelled.");
+    ui.wait("Sign-in was cancelled.");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "Check dependencies"));
+    ui.app
+        .accounts
+        .failed_sign_in(luxogit_core::dependency::MANAGER);
+    ui.wait("Check dependencies");
+    ui.wait("alex");
+    press(&mut ui, "Cancel");
+    press(&mut ui, "Done");
+    ui.app.start_clone();
+    press(&mut ui, "GitLab.com");
+    press(&mut ui, "Add project");
+    ui.wait("Enter a project with its full namespace.");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "Check dependencies"));
+}
+
+#[test]
 fn compact_settings_keep_navigation_and_actions_visible() {
     let mut ui = preferences();
     ui.size = vec2(760.0, 480.0);

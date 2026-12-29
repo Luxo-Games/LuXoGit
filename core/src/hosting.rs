@@ -167,9 +167,7 @@ fn manager_command(isolated: &Path, install: Option<&Path>) -> Result<Command> {
         if bundle.try_exists()? {
             let helper = bundle.join("git-credential-manager");
             if !helper.is_file() {
-                return Err(Error::other(
-                    "Git Credential Manager is missing. Extract the complete LuXoGit archive.",
-                ));
+                return Err(Error::other(crate::dependency::MANAGER));
             }
             return Ok(crate::git::git_process(helper));
         }
@@ -237,10 +235,12 @@ fn manager(
     #[cfg(target_os = "linux")]
     cmd.env("GCM_CREDENTIAL_STORE", "secretservice");
     pipe(&mut cmd, input.as_bytes()).map_err(|e| {
-        if cfg!(target_os = "linux")
-            && matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied)
-        {
-            Error::other("Could not start Git Credential Manager. Extract the full archive and check executable permissions.")
+        if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied) {
+            if cmd.get_program() == "git" {
+                crate::dependency::launch_error(e)
+            } else {
+                Error::other(crate::dependency::MANAGER_START)
+            }
         } else if interactive {
             Error::other("Sign-in was cancelled or failed. Check Git Credential Manager and the provider settings.")
         } else {
@@ -359,8 +359,11 @@ fn curl(dir: &Path, url: &str) -> Command {
 
 fn response(cmd: &mut Command, input: &[u8], allow_created: bool) -> Result<Vec<u8>> {
     let mut data = pipe(cmd, input).map_err(|e| {
-        if e.kind() == io::ErrorKind::NotFound {
-            Error::other("Install curl to use provider sign-in.")
+        if matches!(
+            e.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+        ) {
+            Error::other(crate::dependency::CURL)
         } else {
             failed()
         }

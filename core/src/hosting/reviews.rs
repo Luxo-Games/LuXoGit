@@ -56,7 +56,10 @@ impl Project {
     fn call(&self, path: &str, method: &str, body: Option<Value>) -> Result<Value> {
         let header = format!("Authorization: Bearer {}\n", self.access.password);
         let url = format!("{}{path}", self.endpoint);
-        let bytes = api_request(&url, header.as_bytes(), method, body.as_ref()).map_err(|_| {
+        let bytes = api_request(&url, header.as_bytes(), method, body.as_ref()).map_err(|error| {
+            if crate::dependency::diagnosed(&error.to_string()) {
+                return error;
+            }
             Error::other(
                 "Provider request failed or was not confirmed. Check the project, permissions and current server state.",
             )

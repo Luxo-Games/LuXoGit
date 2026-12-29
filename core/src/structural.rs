@@ -18,6 +18,17 @@ pub fn check_difftastic() -> Result<std::path::PathBuf> {
 }
 
 #[derive(Debug)]
+pub struct DifftasticUnavailable(Error);
+
+impl std::fmt::Display for DifftasticUnavailable {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(out)
+    }
+}
+
+impl std::error::Error for DifftasticUnavailable {}
+
+#[derive(Debug)]
 pub struct Line {
     pub number: usize,
     pub text: String,
@@ -41,7 +52,13 @@ impl Diff {
         if !matches!(file.status, 'M' | 'R') {
             return Err(Error::other("This change needs the Git patch."));
         }
-        let tool = process::executable(cancel)?;
+        let tool = process::executable(cancel).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::Interrupted {
+                error
+            } else {
+                Error::other(DifftasticUnavailable(error))
+            }
+        })?;
         let [before, after] = self.texts(repo, file)?;
         let json = process::compare(&tool, &file.path, &before, &after, cancel)?;
         parse(&before, &after, &json)

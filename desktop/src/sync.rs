@@ -1074,7 +1074,8 @@ pub fn dialogs(
             endpoint(ui, route.remote());
             route_line(ui, &route.label());
             ui.colored_label(AMBER, message);
-            crate::setup::button(ui);
+            // Commit & Push prefixes the provider error with the local commit receipt.
+            crate::setup::for_error(ui, message.lines().last().unwrap_or_default());
             sheet::note(
                 ui,
                 "Local commits remain in history. Fetch the latest remote changes and compare both tips before retrying.",

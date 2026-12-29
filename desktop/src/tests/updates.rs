@@ -98,6 +98,7 @@ fn updates_keep_accounts_tabs_and_git_changes_when_staged_files_disappear() {
     assert!(!file.exists());
     press(&mut ui, "Install and restart");
     ui.wait("Couldn’t restart. Staged files changed. Download again.");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "Check dependencies"));
     assert!(ui.app.exit == crate::exit::State::Idle);
     let restored = crate::profile::Profile::load(&graph).unwrap();
     assert_eq!(restored, ui.app.settings.view);

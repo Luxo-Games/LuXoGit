@@ -30,6 +30,7 @@ pub use review::{
     StepStatus,
 };
 pub mod clone;
+pub mod dependency;
 pub mod file;
 pub mod stash;
 pub mod structural;
