@@ -442,6 +442,10 @@ fn published_request_follows_push_destination_and_requires_confirmation() {
 #[test]
 fn browse_open_requests_pages_and_keeps_comments_with_their_request_and_account() {
     let mut ui = BranchUi::new();
+    // Reopening the list moves the focused editor below a nested scroll
+    // area. Finish that scroll before pressing the first request again.
+    ui.ctx
+        .style_mut(|style| style.scroll_animation = style::ScrollAnimation::none());
     ui.size = vec2(1280., 1120.);
     let root = ui.app.tabs[0].repo.root.clone();
     let endpoint = "https://git.example/studio/Folio.git";

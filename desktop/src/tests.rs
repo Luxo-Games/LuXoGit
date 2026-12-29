@@ -367,11 +367,19 @@ impl BranchUi {
             .shapes
             .iter()
             .filter_map(|s| match &s.shape {
-                // Right-aligned galleys extend left of their anchor.
-                Shape::Text(t) => Some((
-                    t.galley.text().to_owned(),
-                    t.pos + t.galley.rect.center().to_vec2(),
-                )),
+                Shape::Text(t) => {
+                    // A scrolled row can have its text center behind the
+                    // pager. Aim at the visible part, keeping the anchor
+                    // offset for right-aligned galleys.
+                    let rect = t.galley.rect.translate(t.pos.to_vec2());
+                    let visible = rect.intersect(s.clip_rect);
+                    let point = if visible.is_positive() && !visible.contains(rect.center()) {
+                        visible.center()
+                    } else {
+                        rect.center()
+                    };
+                    Some((t.galley.text().to_owned(), point))
+                }
                 _ => None,
             })
             .collect();
