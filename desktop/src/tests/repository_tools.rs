@@ -469,6 +469,9 @@ fn browse_open_requests_pages_and_keeps_comments_with_their_request_and_account(
         press(ui, "Repository tools…");
         press(ui, "Integrations");
         press(ui, "Pull / merge requests");
+        // The asynchronous remote picker replaces a one-line note and
+        // moves the mode buttons. Wait for the intended route before aiming.
+        ui.wait(endpoint);
         press(ui, "Inspect and review");
         ui.wait("Browse open requests");
     };
