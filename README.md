@@ -249,6 +249,7 @@ See the [desktop roadmap and verification notes](LuXoGit%20Design/Product/Deskto
 - Choose **Checkout commit…** or double-click a tag to see the snapshot and its short ID. Confirm with **Checkout commit** to enter detached HEAD. **Esc** cancels before switching.
 - To keep working on a branch, choose **New branch here…**, enter a local name and select **Create and switch**. Clear **Checkout after creation** to create the branch and remain on the current one.
 - While detached, new commits belong to no branch. Use **Create branch here** in the toolbar to keep them before switching away. Double-click a local branch to return to it.
+- Before removing a detached worktree, make sure a branch or tag still reaches its tip.
 
 ## Compare branches and review a merge
 

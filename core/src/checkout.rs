@@ -106,6 +106,27 @@ impl std::fmt::Display for WorktreeInUse {
 
 impl std::error::Error for WorktreeInUse {}
 
+/// A detached worktree's own HEAD and reflog disappear when it is removed.
+/// Require a branch or tag that will retain the commit independently.
+pub(crate) fn retaining_reference(root: &Path, head: &str) -> Result<String> {
+    let refs = run(git(root).args([
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname)",
+        "--contains",
+        head,
+        "refs/heads",
+        "refs/remotes",
+        "refs/tags",
+    ]))?;
+    if refs.is_empty() {
+        return Err(Error::other(
+            "Create a branch for the detached commit before leaving it.",
+        ));
+    }
+    Ok(String::from_utf8_lossy(&refs).trim_end().to_owned())
+}
+
 #[derive(Clone, Debug)]
 pub enum Checkout {
     Branch(Ref),
@@ -298,23 +319,8 @@ impl Repository {
             return Ok(());
         }
         // Attaching a new branch at a detached tip preserves that tip.
-        if self.branch.is_none()
-            && head != target.id()
-            && run(git(root).args([
-                "for-each-ref",
-                "--count=1",
-                "--format=%(refname)",
-                "--contains",
-                head,
-                "refs/heads",
-                "refs/remotes",
-                "refs/tags",
-            ]))?
-            .is_empty()
-        {
-            return Err(Error::other(
-                "Create a branch for the detached commit before leaving it.",
-            ));
+        if self.branch.is_none() && head != target.id() {
+            retaining_reference(root, head)?;
         }
 
         let approved = if let Some(authorize) = authorize
