@@ -260,6 +260,72 @@ fn selected_untracked_and_literal_paths_never_include_ignored_or_other_files() {
 }
 
 #[test]
+fn selective_save_protects_assume_unchanged_files() {
+    hidden_edit(&["--assume-unchanged"], "h");
+}
+
+#[test]
+fn selective_save_protects_skip_worktree_files() {
+    hidden_edit(&["--skip-worktree"], "S");
+}
+
+#[test]
+fn selective_save_protects_files_with_both_flags() {
+    hidden_edit(&["--skip-worktree", "--assume-unchanged"], "s");
+}
+
+fn hidden_edit(flags: &[&str], tag: &str) {
+    let dir = fixture();
+    let p = dir.path();
+    let name = "feature[1].txt";
+    let file = p.join(name);
+    fs::write(&file, "base").unwrap();
+    git(p, &["add", "."]);
+    let repo = start(p, "original");
+    fs::write(&file, "staged").unwrap();
+    git(p, &["add", "--", name]);
+    for flag in flags {
+        git(p, &["update-index", flag, "--", name]);
+    }
+    fs::write(&file, "hidden working edit").unwrap();
+    fs::write(p.join("toolbar"), "other edit").unwrap();
+    let review = repo.stash_review().unwrap();
+    let hidden = review
+        .changes
+        .files
+        .iter()
+        .find(|f| f.path == Path::new(name))
+        .unwrap();
+    assert_eq!((hidden.staged, hidden.unstaged), (Some('M'), None));
+    let before = fs::read(p.join(".git/index")).unwrap();
+    let result = review.save_selected(&repo, "", &[name.into()]);
+    assert_eq!(fs::read_to_string(&file).unwrap(), "hidden working edit");
+    let reason = result.unwrap_err().to_string();
+    assert!(
+        reason.contains(name) && flags.iter().all(|flag| reason.contains(&flag[2..])),
+        "{reason}"
+    );
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), before);
+    assert!(repo.stashes().unwrap().is_empty());
+
+    // The same flagged entry must not prevent an independent selective save.
+    review
+        .save_selected(&repo, "", &["toolbar".into()])
+        .unwrap();
+    assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "original");
+    assert_eq!(fs::read_to_string(file).unwrap(), "hidden working edit");
+    assert_eq!(git(p, &["show", &format!(":{name}")]), "staged");
+    assert!(
+        git(p, &["ls-files", "-v"])
+            .lines()
+            .any(|line| line == format!("{tag} {name}"))
+    );
+    for tree in ["stash", "stash^2"] {
+        assert_eq!(git(p, &["show", &format!("{tree}:{name}")]), "base");
+    }
+}
+
+#[test]
 fn stale_same_size_edit_and_replaced_deletion_do_not_create_stashes() {
     let dir = fixture();
     let p = dir.path();
