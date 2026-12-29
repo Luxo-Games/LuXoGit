@@ -17,7 +17,7 @@ pub enum Sequence {
     Reset,
 }
 
-const MARKER: &str = "luxogit-sequence";
+pub(crate) const MARKER: &str = "luxogit-sequence";
 const MAX_REBASE_COMMITS: usize = 256;
 
 pub fn todo(repo: &Repository, base: &str) -> Result<String> {
@@ -269,7 +269,22 @@ impl Sequence {
                 let status = progress(repo, rebase)?;
                 let marker = fs::read_to_string(directory(repo, rebase)?.join(MARKER))?;
                 state.payload = marker.into_bytes();
-                state.changes = Some(repo.working_changes()?);
+                let changes = repo.working_changes()?;
+                if matches!(self, Resume { abort: false, .. }) {
+                    // Re-editing a staged result leaves an ordinary unstaged
+                    // change. Git can otherwise continue with the older bytes.
+                    let saved = repo.saved_resolutions()?;
+                    if saved.iter().any(|path| {
+                        changes
+                            .file_status(path)
+                            .is_some_and(|file| file.unstaged.is_some())
+                    }) {
+                        return Err(invalid(
+                            "Resolve and stage all saved results before continuing.",
+                        ));
+                    }
+                }
+                state.changes = Some(changes);
                 let action = match self {
                     Resume { abort: true, .. } => {
                         "Abort and restore the original checkout. Resolution edits and staged changes may be lost.".into()

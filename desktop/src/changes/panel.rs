@@ -953,7 +953,7 @@ fn group(
             }
             if side == Staged {
                 for path in &session.changes.saved {
-                    if !status.files.iter().any(|f| f.path == *path)
+                    if status.file_status(path).is_none()
                         && ui
                             .add_enabled(
                                 !session.viewer.as_ref().is_some_and(|v| v.busy()),

@@ -1,5 +1,5 @@
 use luxogit_core::{
-    Repository,
+    ChangeSide, Repository, ResolutionSource,
     tools::{self, Access, Action, Flow, Sequence, Target},
 };
 use std::{fs, path::Path, process::Command};
@@ -844,6 +844,76 @@ fn reword_stop_can_amend_and_continue_or_abort() {
     assert_eq!(git(&p, &["log", "--format=%s"]), "two\nupdated\nhello");
 }
 
+fn review_paused_result(p: &Path, source: ResolutionSource, keep_current: bool) {
+    let path = Path::new("readme");
+    let repo = Repository::open(p).unwrap();
+    let editor = repo.resolution(path).unwrap();
+    let draft = if keep_current {
+        &editor.current
+    } else {
+        "resolved\n"
+    };
+    repo.save_resolution(&editor, draft).unwrap();
+    let changes = repo.working_changes().unwrap();
+    assert_eq!(changes.resolution_source, Some(source));
+    assert_eq!(repo.reviewed_resolutions(&changes).unwrap().pending, [path]);
+    repo.stage_file(&changes, path, ChangeSide::Unstaged)
+        .unwrap();
+
+    let reopened = Repository::open(p).unwrap();
+    let changes = reopened.working_changes().unwrap();
+    assert_eq!(changes.resolution_source, Some(source));
+    assert_eq!(changes.files.len(), usize::from(!keep_current));
+    let reviewed = reopened.reviewed_resolutions(&changes).unwrap();
+    assert_eq!(reviewed.saved, [path]);
+    assert!(reviewed.pending.is_empty());
+    let saved = reopened.resolution(path).unwrap();
+    assert!(editor.base.is_some());
+    assert_eq!(saved.base, editor.base);
+    assert_eq!(saved.current, editor.current);
+    assert_eq!(saved.incoming, editor.incoming);
+    assert_eq!(saved.draft, draft);
+
+    let resume = Action::Sequence(Sequence::Resume {
+        rebase: source == ResolutionSource::InteractiveRebase,
+        abort: false,
+    });
+    let stale = resume.clone().review(&reopened).unwrap();
+    reopened.save_resolution(&saved, "revised\n").unwrap();
+    let changes = reopened.working_changes().unwrap();
+    assert_eq!(
+        reopened.reviewed_resolutions(&changes).unwrap().pending,
+        [path]
+    );
+    assert!(stale.apply(&reopened).is_err());
+    assert!(resume.review(&reopened).is_err());
+    assert_eq!(git(p, &["show", ":readme"]), draft.trim_end());
+    reopened
+        .stage_file(&changes, path, ChangeSide::Unstaged)
+        .unwrap();
+    let reviewed = reopened
+        .reviewed_resolutions(&reopened.working_changes().unwrap())
+        .unwrap();
+    assert_eq!(reviewed.saved, [path]);
+    assert!(reviewed.pending.is_empty());
+}
+
+fn finish_paused_sequence(p: &Path, rebase: bool, abort: bool) {
+    let dir = if rebase { "rebase-merge" } else { "sequencer" };
+    let records = p.join(".git").join(dir).join("LUXOGIT_RESOLUTIONS");
+    assert!(records.is_file());
+    apply(
+        &Repository::open(p).unwrap(),
+        Action::Sequence(Sequence::Resume { rebase, abort }),
+    );
+    assert!(!records.exists());
+    let repo = Repository::open(p).unwrap();
+    assert!(repo.working_changes().unwrap().resolution_source.is_none());
+    assert!(repo.saved_resolutions().unwrap().is_empty());
+    assert!(repo.resolution(Path::new("readme")).is_err());
+    assert_eq!(git(p, &["status", "--short"]), "");
+}
+
 #[test]
 fn cherry_pick_sequence_stops_on_second_and_can_abort_or_continue() {
     let tmp = tempfile::tempdir().unwrap();
@@ -865,32 +935,82 @@ fn cherry_pick_sequence_stops_on_second_and_can_abort_or_continue() {
             result.contains("first") && result.contains("Paused"),
             "{result}"
         );
-        if !abort {
-            let paused = Repository::open(&p).unwrap();
-            let path = Path::new("readme");
-            let editor = paused.resolution(path).unwrap();
-            paused.save_resolution(&editor, "resolved\n").unwrap();
-            paused
-                .stage_file(
-                    &paused.working_changes().unwrap(),
-                    path,
-                    luxogit_core::ChangeSide::Unstaged,
-                )
-                .unwrap();
-        }
-        apply(
-            &Repository::open(&p).unwrap(),
-            Action::Sequence(Sequence::Resume {
-                rebase: false,
-                abort,
-            }),
-        );
+        review_paused_result(&p, ResolutionSource::CherryPickSequence, abort);
+        finish_paused_sequence(&p, false, abort);
         if abort {
             assert_eq!(git(&p, &["rev-parse", "HEAD"]), initial);
         }
     }
     assert!(p.join("a").exists() && p.join("c").exists());
-    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "resolved\n");
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "revised\n");
+}
+
+#[test]
+fn interactive_rebase_reopens_staged_results_until_continue_or_abort() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    let a = change(&p, "readme", "first");
+    let b = change(&p, "readme", "second");
+    let c = change(&p, "notes", "tail");
+    for abort in [true, false] {
+        let result = apply(
+            &Repository::open(&p).unwrap(),
+            Action::Sequence(Sequence::Interactive {
+                base: base.clone(),
+                todo: format!("drop {a}\npick {b}\npick {c}"),
+            }),
+        );
+        assert!(result.contains("Paused"), "{result}");
+        review_paused_result(&p, ResolutionSource::InteractiveRebase, abort);
+        finish_paused_sequence(&p, true, abort);
+        if abort {
+            assert_eq!(git(&p, &["rev-parse", "HEAD"]), c);
+        }
+    }
+    assert_eq!(git(&p, &["log", "--format=%s"]), "tail\nsecond\nhello");
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "revised\n");
+}
+
+#[test]
+fn external_cherry_pick_sequence_does_not_offer_resolution_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "topic"]);
+    let a = change(&p, "readme", "conflict");
+    let b = change(&p, "notes", "tail");
+    git(&p, &["switch", "main"]);
+    change(&p, "readme", "ours");
+    let pick = Command::new("git")
+        .arg("-C")
+        .arg(&p)
+        .args(["cherry-pick", &a, &b])
+        .output()
+        .unwrap();
+    assert_eq!(pick.status.code(), Some(1));
+    let initial = git(&p, &["ls-files", "-u"]);
+    assert!(!initial.is_empty());
+    let repo = Repository::open(&p).unwrap();
+    let changes = repo.working_changes().unwrap();
+    assert!(changes.resolution_source.is_none());
+    assert!(
+        repo.reviewed_resolutions(&changes)
+            .unwrap()
+            .saved
+            .is_empty()
+    );
+    assert!(repo.resolution(Path::new("readme")).is_err());
+    assert!(repo.file_conflict(Path::new("readme")).is_err());
+    assert!(
+        Action::Sequence(Sequence::Resume {
+            rebase: false,
+            abort: false
+        })
+        .review(&repo)
+        .is_err()
+    );
+    assert_eq!(git(&p, &["ls-files", "-u"]), initial);
 }
 
 #[test]
