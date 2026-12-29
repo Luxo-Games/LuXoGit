@@ -10,8 +10,9 @@ impl Fixture {
         f
     }
 
-    fn git(&self, args: &[&str]) -> String {
-        let result = Command::new("git")
+    fn command(&self) -> Command {
+        let mut command = Command::new("git");
+        command
             .current_dir(self.0.path())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env(
@@ -25,10 +26,12 @@ impl Fixture {
                 "user.email=folio@example.org",
                 "-c",
                 "core.autocrlf=false",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
+            ]);
+        command
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let result = self.command().args(args).output().unwrap();
         assert!(
             result.status.success(),
             "{}",
@@ -49,6 +52,208 @@ impl Fixture {
 
     fn repo(&self) -> Repository {
         Repository::open(self.0.path()).unwrap()
+    }
+}
+
+#[test]
+fn history_search_includes_only_reachable_stash_bases_once() {
+    let f = Fixture::new();
+    f.write("file", "base\n");
+    f.commit("Root");
+    f.git(&["switch", "--detach"]);
+    f.write("file", "detached\n");
+    let base = f.commit("Stash-only base");
+    f.write("file", "saved\n");
+    f.write("extra", "untracked\n");
+    f.git(&["stash", "push", "-u"]);
+    f.git(&["switch", "main"]);
+    let repo = f.repo();
+    let graph = repo.graph_history(None, &repo.stashes().unwrap()).unwrap();
+    let hits = |repo: &Repository, scope: Option<&str>, query: &str| {
+        let mut ids = Vec::new();
+        repo.search_history(scope, query, |page| {
+            ids.extend(page.into_iter().map(|row| row.id));
+            true
+        })
+        .unwrap();
+        ids
+    };
+    for query in [&base[..], "Stash-only base"] {
+        assert_eq!(hits(&repo, None, query), [base.as_str()]);
+        assert!(hits(&repo, Some("refs/heads/main"), query).is_empty());
+    }
+    for snapshot in ["stash", "stash^2", "stash^3"] {
+        let id = f.git(&["rev-parse", snapshot]);
+        assert!(hits(&repo, None, &id).is_empty());
+    }
+    f.git(&["branch", "also-reachable", &base]);
+    assert_eq!(hits(&f.repo(), None, &base), [base.as_str()]);
+    f.git(&["branch", "-D", "also-reachable"]);
+    f.git(&["stash", "drop"]);
+    let mut pinned = Vec::new();
+    repo.search_graph(graph.tips(), &base, &Filters::default(), |page| {
+        pinned.extend(page.into_iter().map(|row| row.id));
+        true
+    })
+    .unwrap();
+    assert_eq!(pinned, [base.as_str()]);
+    assert!(hits(&f.repo(), None, &base).is_empty());
+}
+
+#[test]
+fn file_history_and_patches_exclude_former_directory_contents() {
+    let f = Fixture::new();
+    let name = "nested [1]";
+    let file = Path::new(name);
+    fs::create_dir(f.0.path().join(file)).unwrap();
+    f.write("nested [1]/a", [0, 1, 2]);
+    f.write("nested [1]/b", "unrelated text\n");
+    f.commit("Directory");
+    f.git(&["mv", name, "old"]);
+    f.write(name, "single file\n");
+    let added = f.commit("File");
+    f.git(&["rm", name]);
+    f.git(&["mv", "old", name]);
+    f.git(&["add", "-A"]);
+    let output = tempfile::tempdir().unwrap();
+    let patch = output.path().join("single.patch");
+    let export = |commit| luxogit_core::tools::Action::Export {
+        path: patch.clone(),
+        commit,
+        file: name.into(),
+    };
+    assert!(export(None).review(&f.repo()).is_err());
+    let removed = f.commit("Directory again");
+    let repo = f.repo();
+    for (id, status, line) in [
+        (&added, 'A', "+single file"),
+        (&removed, 'D', "-single file"),
+    ] {
+        let (diff, change) = repo.file_diff(id, file).unwrap();
+        assert_eq!(change.status, status);
+        let (text, size) = diff.inspect_patch(&repo, &change).unwrap();
+        assert_eq!(size, None);
+        assert!(text.contains(line));
+        assert_eq!(text.matches("diff --git ").count(), 1);
+        assert_eq!(text, diff.patch(&repo, &change).unwrap());
+        assert!(export(Some(id.clone())).review(&repo).is_err());
+    }
+    assert!(!patch.exists());
+    let at_add = repo.file_history(&added, file).unwrap();
+    assert_eq!(at_add.len(), 1);
+    assert_eq!(at_add[0].id, added);
+    let history = repo.file_history(&removed, file).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].id, removed);
+    assert_eq!(history[1].id, added);
+    assert!(history.iter().all(|r| r.change.path == file));
+}
+
+#[test]
+fn simultaneous_renames_do_not_leak_a_second_path_or_lose_the_original_name() {
+    let f = Fixture::new();
+    fs::create_dir(f.0.path().join("b")).unwrap();
+    f.write("a", "file\n");
+    f.write("b/inner", "child\n");
+    let first = f.commit("Root");
+    f.git(&["mv", "a", "temp"]);
+    f.git(&["mv", "b", "a"]);
+    f.git(&["mv", "temp", "b"]);
+    let swap = f.commit("Swap");
+    let repo = f.repo();
+    let file = Path::new("b");
+    let history = repo.file_history(&swap, file).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].change.from.as_deref(), Some(Path::new("a")));
+    assert_eq!(history[1].id, first);
+    let (diff, change) = repo.file_diff(&swap, file).unwrap();
+    let patch = diff.patch(&repo, &change).unwrap();
+    assert!(patch.contains("rename from a") && patch.contains("rename to b"));
+    assert!(!patch.contains("inner"));
+
+    let output = tempfile::tempdir().unwrap();
+    let patch = output.path().join("single.patch");
+    let export = |id, file: &str| luxogit_core::tools::Action::Export {
+        path: patch.clone(),
+        commit: Some(id),
+        file: file.into(),
+    };
+    assert!(export(swap, "a/inner").review(&repo).is_err());
+    assert!(!patch.exists());
+    export(first, "./b/inner")
+        .review(&repo)
+        .unwrap()
+        .apply(&repo)
+        .unwrap();
+    let data = fs::read_to_string(patch).unwrap();
+    assert!(data.starts_with("diff --git a/b/inner b/b/inner"));
+    assert_eq!(data.matches("diff --git ").count(), 1);
+    assert!(!data.contains('\0'));
+}
+
+#[test]
+fn identical_child_content_does_not_turn_an_addition_into_a_rename() {
+    let f = Fixture::new();
+    fs::create_dir(f.0.path().join("foo")).unwrap();
+    f.write("foo/a", "duplicate\n");
+    f.commit("Root");
+    f.git(&["mv", "foo", "b"]);
+    f.write("foo", "duplicate\n");
+    let tip = f.commit("Replace");
+    let repo = f.repo();
+    let file = Path::new("foo");
+    let history = repo.file_history(&tip, file).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].change.status, 'A');
+    let (diff, change) = repo.file_diff(&tip, file).unwrap();
+    assert!(diff.patch(&repo, &change).unwrap().contains("+duplicate"));
+}
+
+#[test]
+fn merge_resolution_appears_once_in_history_and_patch_search() {
+    let f = Fixture::new();
+    f.write("readme", "base\n");
+    f.commit("Base");
+    f.git(&["branch", "topic"]);
+    f.write("readme", "main version\n");
+    let main = f.commit("Main");
+    f.git(&["switch", "topic"]);
+    f.write("readme", "discarded topic line\n");
+    let topic = f.commit("Topic");
+    let merge = f
+        .command()
+        .args(["merge", "--no-commit", "main"])
+        .output()
+        .unwrap();
+    assert_eq!(merge.status.code(), Some(1));
+    f.write("readme", "unique resolution\n");
+    let tip = f.commit("Resolve");
+    let repo = f.repo();
+    let file = Path::new("readme");
+    let history = repo.file_history(&tip, file).unwrap();
+    assert_eq!(history.iter().filter(|r| r.id == tip).count(), 1);
+    let (diff, change) = repo.file_diff(&tip, file).unwrap();
+    let patch = diff.patch(&repo, &change).unwrap();
+    assert!(patch.contains("+unique resolution") && patch.contains("-discarded topic line"));
+    for path in [None, Some(file.to_owned())] {
+        for (needle, expected) in [
+            ("unique resolution", vec![&tip]),
+            ("discarded topic line", vec![&tip, &topic]),
+            ("main version", vec![&main]),
+        ] {
+            let filter = Filters {
+                path: path.clone(),
+                patch: needle.into(),
+                ..Default::default()
+            };
+            let mut ids = Vec::new();
+            repo.search_filtered(None, "", &filter, |page| {
+                ids.extend(page.into_iter().map(|row| row.id));
+                true
+            })
+            .unwrap();
+            assert_eq!(ids.iter().collect::<Vec<_>>(), expected, "{filter:?}");
+        }
     }
 }
 
