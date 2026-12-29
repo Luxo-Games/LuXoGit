@@ -1,5 +1,5 @@
 //! Only the foreground worktree needs a recursive OS watch. Install it off
-//! the UI thread, then catch up once to cover registration and inactive tabs.
+//! the UI thread, catching up when registration missed part of the snapshot.
 use crate::{
     App, Job, Session,
     changes::{Changes, Snapshot},
@@ -10,8 +10,8 @@ use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     fs,
     io::{self, Read},
-    path::Path,
-    sync::{Arc, Mutex},
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -27,7 +27,7 @@ enum Change {
     Reinstall,
 }
 
-fn classify(path: &Path, git: &Path, common: &Path) -> Option<Change> {
+fn classify(path: &Path, git: &Path, common: &Path, kind: EventKind) -> Option<Change> {
     let relative = path
         .strip_prefix(git)
         .or_else(|_| path.strip_prefix(common));
@@ -39,6 +39,14 @@ fn classify(path: &Path, git: &Path, common: &Path) -> Option<Change> {
     }
     let first = relative.iter().next()?.to_str()?;
     match first {
+        // Windows may report a directory metadata change on the first Git
+        // status. Keep events for the files inside info and for directory moves.
+        "info"
+            if relative == Path::new("info")
+                && matches!(kind, EventKind::Modify(notify::event::ModifyKind::Any)) =>
+        {
+            None
+        }
         "config" | "config.worktree" | "shallow" => Some(Change::Reload),
         "logs" if relative == Path::new("logs/refs/stash") => Some(Change::Reload),
         "refs" | "HEAD" | "packed-refs" | "reftable" => {
@@ -57,22 +65,27 @@ fn classify(path: &Path, git: &Path, common: &Path) -> Option<Change> {
 }
 
 #[derive(Clone, Default)]
-struct Pending(Arc<Mutex<Option<(Instant, Change)>>>);
+struct Pending {
+    events: Arc<Mutex<Option<(Instant, Change)>>>,
+    context: Arc<OnceLock<Context>>,
+}
 
 impl Pending {
-    fn signal(&self, ctx: &Context, change: Change) {
+    fn signal(&self, change: Change) {
         let first = {
-            let mut slot = self.0.lock().unwrap();
+            let mut slot = self.events.lock().unwrap();
             let combined = slot.map_or(change, |(_, old)| old.max(change));
             slot.replace((Instant::now(), combined)).is_none()
         };
-        if first {
+        // Startup can register before the renderer has a Context. The first
+        // poll always drains events buffered before it attaches.
+        if first && let Some(ctx) = self.context.get() {
             ctx.request_repaint_after(SETTLE);
         }
     }
 
     fn take(&self, ctx: &Context) -> Option<Change> {
-        let mut slot = self.0.lock().unwrap();
+        let mut slot = self.events.lock().unwrap();
         let (since, change) = (*slot)?;
         if let Some(wait) = SETTLE.checked_sub(since.elapsed()) {
             drop(slot);
@@ -84,11 +97,14 @@ impl Pending {
     }
 }
 
-fn listen(repo: &Repository, ctx: Context, pending: Pending) -> io::Result<RecommendedWatcher> {
-    let git = repo.git_directory()?;
-    let common = repo.common_directory()?;
-    let mut roots = vec![repo.root.clone()];
-    let checkout = repo.root.clone();
+fn listen(
+    checkout: PathBuf,
+    git: PathBuf,
+    common: PathBuf,
+    pending: Pending,
+) -> io::Result<RecommendedWatcher> {
+    let mut roots = vec![checkout.clone()];
+    let parent = checkout.parent().map(Path::to_owned);
     for dir in [&common, &git] {
         if !roots.iter().any(|root| dir.starts_with(root)) {
             roots.push(dir.clone());
@@ -115,7 +131,7 @@ fn listen(repo: &Repository, ctx: Context, pending: Pending) -> io::Result<Recom
                             || p.starts_with(&git)
                             || p.starts_with(&common)
                         {
-                            classify(p, &git, &common)
+                            classify(p, &git, &common, e.kind)
                         } else {
                             None
                         }
@@ -123,7 +139,7 @@ fn listen(repo: &Repository, ctx: Context, pending: Pending) -> io::Result<Recom
                     .max(),
             };
             if let Some(change) = change {
-                pending.signal(&ctx, change);
+                pending.signal(change);
             }
         },
         Config::default().with_follow_symlinks(false),
@@ -136,8 +152,8 @@ fn listen(repo: &Repository, ctx: Context, pending: Pending) -> io::Result<Recom
     }
     // On Windows a handle inside a checkout may miss a rename of the
     // checkout itself. Ignore all sibling events on the parent watch.
-    if let Some(parent) = repo.root.parent() {
-        let _ = watcher.watch(parent, RecursiveMode::NonRecursive);
+    if let Some(parent) = parent {
+        let _ = watcher.watch(&parent, RecursiveMode::NonRecursive);
     }
     Ok(watcher)
 }
@@ -262,6 +278,91 @@ impl Update {
     }
 }
 
+/// Start only for a foreground open. The Opening owns the receiver so cancelling
+/// it releases even a completed watch without waiting for Git to finish.
+pub(super) struct Initial {
+    installing: Job<RecommendedWatcher>,
+    pending: Pending,
+    root: PathBuf,
+    ready: Arc<OnceLock<()>>,
+    covered: Arc<OnceLock<bool>>,
+}
+
+impl Initial {
+    pub(super) fn start(path: &Path) -> Self {
+        Self::register(path, || Ok(()))
+    }
+
+    fn register(path: &Path, begin: impl FnOnce() -> io::Result<()> + Send + 'static) -> Self {
+        let root = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        let checkout = root.clone();
+        let ready = Arc::new(OnceLock::new());
+        let installed = ready.clone();
+        let pending = Pending::default();
+        let events = pending.clone();
+        let installing = Job::start(None, move || {
+            begin()?;
+            // Linked and redirected checkouts also need the common Git
+            // directory. Let the usual registration resolve those via Git.
+            let git = checkout.join(".git");
+            if !git.symlink_metadata()?.is_dir() || git.join("commondir").try_exists()? {
+                return Err(io::Error::other("Git directory discovery required."));
+            }
+            let watcher = listen(checkout, git.clone(), git, events)?;
+            let _ = installed.set(());
+            Ok(watcher)
+        });
+        Self {
+            installing,
+            pending,
+            root,
+            ready,
+            covered: Default::default(),
+        }
+    }
+
+    pub(super) fn before_refs(&self) -> impl FnOnce(&Path) + Send + 'static {
+        let ready = self.ready.clone();
+        let covered = self.covered.clone();
+        let expected = self.root.clone();
+        move |root| {
+            let _ = covered.set(root == expected && ready.get().is_some());
+        }
+    }
+
+    pub(super) fn attach(self, ctx: &Context, repo: &Arc<Repository>) -> Option<Watch> {
+        if self.root != repo.root {
+            return None;
+        }
+        let watcher = self.installing.poll()?.ok()?;
+        if self.covered.get() != Some(&true) {
+            self.pending.signal(Change::CatchUp);
+        }
+        Some(Watch::start(ctx, repo, self.pending, Some(watcher), None))
+    }
+
+    #[cfg(test)]
+    pub(super) fn paused(path: &Path) -> (Self, std::sync::mpsc::Sender<()>) {
+        let (send, receive) = std::sync::mpsc::channel();
+        let initial = Self::register(path, move || {
+            receive.recv_timeout(RETRY).map_err(io::Error::other)
+        });
+        (initial, send)
+    }
+
+    #[cfg(test)]
+    pub(super) fn finish(&mut self, fail: bool) -> std::sync::Weak<OnceLock<Context>> {
+        let (watcher, send) = self.installing.hold_result();
+        let result = if fail {
+            Err(io::Error::other("Simulated watcher failure"))
+        } else {
+            Ok(watcher)
+        };
+        assert!(send.send(result).is_ok());
+        Arc::downgrade(&self.pending.context)
+    }
+}
+
 pub(super) struct Watch {
     repo: Arc<Repository>,
     pub(super) error: Option<String>,
@@ -270,27 +371,51 @@ pub(super) struct Watch {
     watcher: Option<RecommendedWatcher>,
     retry: Option<Instant>,
     read: Option<(Change, Job<Update>)>,
+    #[cfg(test)]
+    pub(super) scans: usize,
 }
 
 impl Watch {
     #[cfg(test)]
     pub(super) fn caught_up(&self) -> bool {
-        self.watcher.is_some() && self.read.is_none() && self.pending.0.lock().unwrap().is_none()
+        self.watcher.is_some()
+            && self.read.is_none()
+            && self.pending.events.lock().unwrap().is_none()
     }
 
     fn new(ctx: &Context, repo: &Arc<Repository>) -> Self {
         let pending = Pending::default();
         let signal = pending.clone();
-        let root = repo.clone();
-        let wake = ctx.clone();
+        let snapshot = repo.clone();
+        let installing = Job::spawn(ctx, move || {
+            listen(
+                snapshot.root.clone(),
+                snapshot.git_directory()?,
+                snapshot.common_directory()?,
+                signal,
+            )
+        });
+        Self::start(ctx, repo, pending, None, Some(installing))
+    }
+
+    fn start(
+        ctx: &Context,
+        repo: &Arc<Repository>,
+        pending: Pending,
+        watcher: Option<RecommendedWatcher>,
+        installing: Option<Job<RecommendedWatcher>>,
+    ) -> Self {
+        let _ = pending.context.set(ctx.clone());
         Self {
             repo: repo.clone(),
             error: None,
             pending,
-            installing: Some(Job::spawn(ctx, move || listen(&root, wake, signal))),
-            watcher: None,
+            installing,
+            watcher,
             retry: None,
             read: None,
+            #[cfg(test)]
+            scans: 0,
         }
     }
 
@@ -304,7 +429,7 @@ impl Watch {
         if let Some(result) = self.installing.as_ref().and_then(Job::poll) {
             self.installing = None;
             self.watcher = result.ok();
-            self.pending.signal(ctx, Change::CatchUp);
+            self.pending.signal(Change::CatchUp);
             if self.watcher.is_none() {
                 self.retry = Some(Instant::now());
             }
@@ -342,8 +467,8 @@ impl Watch {
             let (change, _) = self.read.take().unwrap();
             // An older read must never retarget the current diff while
             // another burst is settling. Include its scope in the next read.
-            if self.pending.0.lock().unwrap().is_some() {
-                self.pending.signal(ctx, change);
+            if self.pending.events.lock().unwrap().is_some() {
+                self.pending.signal(change);
             } else {
                 match result {
                     Ok(update) => {
@@ -377,6 +502,10 @@ impl Watch {
         let previous = tab.repo.clone();
         let stash_version = tab.stash_version;
         let review = tab.changes.review();
+        #[cfg(test)]
+        {
+            self.scans += 1;
+        }
         self.read = Some((
             change,
             Job::spawn(ctx, move || {
