@@ -192,6 +192,7 @@ impl Form {
         self.output.clear();
         self.error.clear();
         self.permissions = None;
+        self.requests = Default::default();
         self.file.clone_from(&self.selected_file);
         self.commit.clone_from(&self.selected);
         self.branch.clone_from(&self.selected_branch);
@@ -804,13 +805,43 @@ impl Form {
                         ));
                     }
                 } else {
-                    field(ui, "Request number", &mut self.detail);
+                    let account = access(session, &profile.accounts, &self.remote);
+                    if self.requests.bind(account.as_ref().ok()) {
+                        self.detail.clear();
+                        self.output.clear();
+                        self.error.clear();
+                    }
+                    let selected = match account {
+                        Ok(access) if access.connection.is_some() => {
+                            self.requests.show(ui, session, &access)
+                        }
+                        Ok(_) => {
+                            sheet::note(ui, "Connect a verified HTTPS account to browse requests.");
+                            None
+                        }
+                        Err(error) => {
+                            sheet::note(ui, &error.to_string());
+                            None
+                        }
+                    };
+                    if let Some(number) = selected {
+                        self.detail = number.to_string();
+                    }
+                    ui.label(RichText::new("Request number").size(12.).color(MUTED));
+                    if ui
+                        .add(TextEdit::singleline(&mut self.detail).desired_width(f32::INFINITY))
+                        .changed()
+                    {
+                        self.output.clear();
+                        self.error.clear();
+                    }
                     let number = self.detail.parse::<u64>().ok().filter(|n| *n > 0)?;
-                    if ui.button("Load request and diff").clicked() {
+                    if ui.button("Load request and diff").clicked() || selected.is_some() {
                         let access = self.account(session, profile)?;
                         self.task(ui, session, move |r| {
                             access.inspect_request(r, number).map(Loaded::Text)
                         });
+                        return None;
                     }
                     multi(ui, "Review comment", &mut self.message, 3);
                     if action(ui, "Preview review comment") {

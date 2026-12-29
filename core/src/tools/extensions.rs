@@ -26,9 +26,18 @@ impl Access {
         Project::new(connection, &self.endpoint, self.user.as_deref())
     }
 
+    pub fn open_requests(&self, repo: &Repository, page: u32) -> Result<Vec<OpenRequest>> {
+        self.routes(repo)?;
+        let requests = self.project()?.open_requests(page)?;
+        self.routes(repo)?;
+        Ok(requests)
+    }
+
     pub fn inspect_request(&self, repo: &Repository, number: u64) -> Result<String> {
         self.routes(repo)?;
-        Ok(self.project()?.inspect(number)?.0)
+        let diff = self.project()?.inspect(number)?.0;
+        self.routes(repo)?;
+        Ok(diff)
     }
 
     pub fn rules(&self, repo: &Repository, branch: &str) -> Result<(String, bool)> {
