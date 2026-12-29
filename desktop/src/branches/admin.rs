@@ -90,8 +90,8 @@ impl Command {
                 );
             }
             Write::Bulk(target, selected, skipped) => {
-                for r in selected {
-                    match repo.delete_branch(r, target) {
+                for (r, result) in selected.iter().zip(repo.delete_branches(selected, target)) {
+                    match result {
                         Ok(()) => record(format!("Deleted {}", r.short()), Some(r.tip.clone())),
                         Err(e) => record(format!("Skipped {} · {e}", r.short()), None),
                     }
