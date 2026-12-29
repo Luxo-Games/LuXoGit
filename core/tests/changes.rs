@@ -304,6 +304,61 @@ fn apply(repo: &Repository, side: ChangeSide, prefix: &str) {
 }
 
 #[test]
+fn partial_staging_matches_git_add_for_crlf_and_text_attributes() {
+    let context = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+    for (attr, eol) in [
+        ("", "\r\n"),
+        ("", "\n"),
+        ("text eol=crlf", "\n"),
+        ("-text", "\r\n"),
+    ] {
+        let dir = fixture();
+        let p = dir.path();
+        if !attr.is_empty() {
+            fs::write(p.join(".gitattributes"), format!("toolbar {attr}\n")).unwrap();
+            git(p, &["add", ".gitattributes"]);
+        }
+        let before = format!("start\n{context}end\n");
+        let repo = start(p, &before.replace('\n', eol));
+        git(p, &["config", "core.autocrlf", "true"]);
+        let path = p.join("toolbar");
+        let working = format!("changed\n{context}end\n").replace('\n', "\r\n");
+        fs::write(&path, &working).unwrap();
+        git(p, &["add", "toolbar"]);
+        let expected = git(p, &["rev-parse", ":toolbar"]);
+        git(p, &["restore", "--staged", "--", "toolbar"]);
+        let index = fs::read(p.join(".git/index")).unwrap();
+        let view = diff(&repo, Unstaged);
+        assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+        repo.stage_selection(&view, view.lines[0].selection.unwrap())
+            .unwrap();
+        assert_eq!(git(p, &["rev-parse", ":toolbar"]), expected);
+        assert_eq!(git(p, &["status", "--short"]), "M  toolbar");
+        assert_eq!(fs::read_to_string(&path).unwrap(), working);
+
+        git(p, &["restore", "--staged", "--", "toolbar"]);
+        let working = format!("added\nstart\n{context}updated\n").replace('\n', "\r\n");
+        fs::write(&path, &working).unwrap();
+        apply(&repo, Unstaged, "+added");
+        let staged = Command::new("git")
+            .arg("-C")
+            .arg(p)
+            .args(["cat-file", "blob", ":toolbar"])
+            .output()
+            .unwrap();
+        assert!(staged.status.success());
+        assert_eq!(
+            staged.stdout,
+            format!("added\n{before}").replace('\n', eol).as_bytes()
+        );
+        let remaining = diff(&repo, Unstaged);
+        assert!(remaining.lines.iter().any(|line| line.text == "+updated"));
+        assert!(!remaining.lines.iter().any(|line| line.text == "+added"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), working);
+    }
+}
+
+#[test]
 fn replacement_halves_and_hunks_round_trip() {
     let dir = fixture();
     let p = dir.path();
