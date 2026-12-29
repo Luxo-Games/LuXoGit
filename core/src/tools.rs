@@ -306,8 +306,16 @@ fn removal(repo: &Repository, path: &Path) -> Result<String> {
             path.display()
         )));
     }
+    let retained = match &child.branch {
+        Some(_) => "The branch stays in the repository.".to_owned(),
+        None => {
+            let head = child.head.as_deref().ok_or_else(stale)?;
+            let name = crate::checkout::retaining_reference(&child.root, head)?;
+            format!("The detached commit remains reachable from {name}.")
+        }
+    };
     Ok(format!(
-        "Remove the clean linked checkout and its folder\n{}\n{} at {}\nThe branch stays in the repository.",
+        "Remove the clean linked checkout and its folder\n{}\n{} at {}\n{retained}",
         child.root.display(),
         child.branch.as_deref().unwrap_or("Detached HEAD"),
         child.head.as_deref().unwrap_or("unborn")

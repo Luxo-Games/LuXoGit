@@ -67,6 +67,53 @@ fn reference_hook(repo: &Repository) {
 }
 
 #[test]
+fn removing_a_detached_worktree_requires_a_retained_commit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = init(&tmp.path().join("repo"));
+    let other = tmp.path().join("linked");
+    git(
+        &repo.root,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            other.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let tip = change(&other, "readme", "unreferenced");
+    let action = Action::RemoveWorktree(other.clone());
+    let registered = tools::worktrees(&repo).unwrap();
+    let reflog = git(&other, &["reflog", "--format=%H %gs"]);
+    let check = || {
+        assert_eq!(tools::worktrees(&repo).unwrap(), registered);
+        assert_eq!(git(&other, &["rev-parse", "HEAD"]), tip);
+        assert_eq!(git(&other, &["reflog", "--format=%H %gs"]), reflog);
+        assert_eq!(
+            fs::read_to_string(other.join("readme")).unwrap(),
+            "unreferenced\n"
+        );
+    };
+    let error = action.clone().review(&repo).err().unwrap();
+    assert!(error.to_string().contains("Create a branch"), "{error}");
+    check();
+    git(&repo.root, &["branch", "keep", &tip]);
+    let reviewed = action.clone().review(&repo).unwrap();
+    assert!(reviewed.summary().contains("refs/heads/keep"));
+    git(&repo.root, &["update-ref", "-d", "refs/heads/keep", &tip]);
+    let error = reviewed.apply(&repo).unwrap_err();
+    assert!(error.to_string().contains("Create a branch"), "{error}");
+    check();
+    git(&repo.root, &["tag", "retained", &tip]);
+    let reviewed = action.review(&repo).unwrap();
+    assert!(reviewed.summary().contains("refs/tags/retained"));
+    assert!(!reviewed.summary().contains("The branch stays"));
+    reviewed.apply(&repo).unwrap();
+    assert!(!other.exists());
+    assert_eq!(git(&repo.root, &["rev-parse", "refs/tags/retained"]), tip);
+}
+
+#[test]
 fn hook_review_preserves_ignored_file_created_while_approving_worktree_removal() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = init(&tmp.path().join("repo"));
