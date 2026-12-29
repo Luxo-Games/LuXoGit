@@ -263,7 +263,7 @@ fn parse_status(
 }
 
 fn working_hash(root: &Path, path: &Path) -> Result<[u8; 32]> {
-    crate::file::checked(root, path, false)?.ok_or_else(stale)?;
+    crate::file::check_status_file(root, path)?;
     work::file_hash(&root.join(path))
 }
 

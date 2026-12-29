@@ -61,6 +61,22 @@ fn text(bytes: Vec<u8>) -> Result<String> {
 // Reject directory links and junctions too. Creating a missing version is
 // explicit and never recreates a path inside .git or through a symlink.
 pub(crate) fn checked(root: &Path, path: &Path, create: bool) -> Result<Option<fs::Metadata>> {
+    // Keep the editor's portable path rules, including when a missing
+    // version could later be created from a historical snapshot.
+    if path.as_os_str().as_encoded_bytes().contains(&b':') {
+        return Err(invalid());
+    }
+    regular_path(root, path, create)
+}
+
+/// A literal path reported by Git can contain a colon on Unix. This
+/// read-only check never creates a directory or authorizes an editor write.
+pub(crate) fn check_status_file(root: &Path, path: &Path) -> Result<()> {
+    regular_path(root, path, false)?.ok_or_else(invalid)?;
+    Ok(())
+}
+
+fn regular_path(root: &Path, path: &Path, create: bool) -> Result<Option<fs::Metadata>> {
     if path.as_os_str().is_empty() {
         return Err(invalid());
     }
@@ -70,11 +86,14 @@ pub(crate) fn checked(root: &Path, path: &Path, create: bool) -> Result<Option<f
         let Component::Normal(name) = part else {
             return Err(invalid());
         };
-        if name.eq_ignore_ascii_case(".git") || name.to_string_lossy().contains(':') {
+        if name.eq_ignore_ascii_case(".git") {
             return Err(invalid());
         }
         #[cfg(windows)]
-        if name.to_string_lossy().ends_with([' ', '.']) || name.eq_ignore_ascii_case("git~1") {
+        if name.to_string_lossy().contains(':')
+            || name.to_string_lossy().ends_with([' ', '.'])
+            || name.eq_ignore_ascii_case("git~1")
+        {
             return Err(invalid());
         }
         full.push(name);

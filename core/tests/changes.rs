@@ -255,6 +255,38 @@ fn selection_stages_a_literal_name_and_a_deletion_without_the_replacement_direct
     assert_eq!(fs::read(p.join("-a 1")).unwrap(), b"unselected");
 }
 
+#[cfg(unix)]
+#[test]
+fn reviewing_a_literal_unix_name_never_expands_a_pathspec_or_hides_a_replacement() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original");
+    let literal = Path::new(":(glob)*");
+    let path = p.join(literal);
+    fs::write(&path, "before").unwrap();
+    fs::write(p.join("another"), "outside the selection").unwrap();
+    let seen = repo.working_changes().unwrap();
+    let stamp = path.metadata().unwrap().modified().unwrap();
+    fs::write(&path, "after!").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    assert!(repo.stage_file(&seen, literal, Unstaged).is_err());
+    assert_eq!(git(p, &["ls-files"]), "toolbar");
+    repo.stage_files(
+        &repo.working_changes().unwrap(),
+        Unstaged,
+        &[literal.to_owned()],
+    )
+    .unwrap();
+    assert_eq!(git(p, &["ls-files"]), ":(glob)*\ntoolbar");
+    assert_eq!(git(p, &["show", "::(glob)*"]), "after!");
+    assert_eq!(git(p, &["ls-files", "--others"]), "another");
+}
+
 #[test]
 fn private_index_keeps_same_size_edits_with_a_matching_timestamp() {
     use std::time::{Duration, SystemTime};
