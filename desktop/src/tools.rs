@@ -83,6 +83,7 @@ impl Preview {
 
 pub struct Write {
     input: Option<Preview>,
+    pub graph_picks: bool,
     pub output: String,
 }
 impl Write {
@@ -111,6 +112,7 @@ enum Loaded {
 #[derive(Default)]
 struct Form {
     create: bool,
+    graph_picks: bool,
     page: Page,
     part: usize,
     tab: usize,
@@ -255,6 +257,7 @@ impl Workbench {
         let form = self.form.as_mut()?;
         match result {
             Ok(msg) => {
+                form.graph_picks = false;
                 form.output = if msg.is_empty() {
                     "Completed.".into()
                 } else {
@@ -293,6 +296,16 @@ fn access(session: &Session, accounts: &Accounts, remote: &str) -> io::Result<Ac
 
 impl App {
     pub(super) fn show_tools(&mut self, ctx: &Context) {
+        if let Some(session) = self.tabs.get_mut(self.active)
+            && std::mem::take(&mut session.branches.picks.requested)
+        {
+            self.tools.open(session);
+            if let Some(form) = &mut self.tools.form {
+                form.tab = 1;
+                form.page = Picks;
+                form.graph_picks = true;
+            }
+        }
         let Some(mut form) = self.tools.form.take() else {
             return;
         };
@@ -319,8 +332,8 @@ impl App {
                 }
             }
         }
-        let session = self.tabs.get(self.active);
-        if !form.create && session.is_none_or(|s| s.repo.root != form.root) {
+        let session = self.tabs.get_mut(self.active);
+        if !form.create && session.as_ref().is_none_or(|s| s.repo.root != form.root) {
             return;
         }
         let writing = self.operation.is_some();
@@ -390,7 +403,13 @@ impl App {
                     if form.create {
                         form.create_fields(ui);
                     } else if let Some(session) = session {
-                        form.show(ui, session, &mut self.settings.view, &mut self.tools.due);
+                        if form.graph_picks {
+                            if let Some(sequence) = session.branches.picks.show(ui, &session.repo) {
+                                form.review(ui, session, Action::Sequence(sequence));
+                            }
+                        } else {
+                            form.show(ui, session, &mut self.settings.view, &mut self.tools.due);
+                        }
                     }
                     if !form.error.is_empty() {
                         ui.colored_label(CORAL, &form.error);
@@ -418,6 +437,7 @@ impl App {
                     ctx,
                     Request::Tool(Box::new(Write {
                         input: Some(input),
+                        graph_picks: form.graph_picks,
                         output: String::new(),
                     })),
                 );
@@ -513,8 +533,7 @@ fn output(ui: &mut Ui, value: &str, height: f32) {
                 .auto_shrink([false, true])
                 .show_rows(ui, row_height, lines.len(), |ui, range| {
                     for line in &lines[range] {
-                        ui.add_sized(
-                            [0., row_height],
+                        ui.add(
                             Label::new(RichText::new(*line).monospace().size(12.).color(TEXT))
                                 .extend()
                                 .selectable(true),

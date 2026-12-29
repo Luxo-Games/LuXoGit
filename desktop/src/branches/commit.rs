@@ -23,6 +23,8 @@ pub(super) struct Menu {
     fresh: bool,
     name: String,
     checkout: bool,
+    merge: bool,
+    queued: usize,
 }
 
 enum Action {
@@ -30,6 +32,8 @@ enum Action {
     Switch(Checkout),
     CreateOnly,
     CherryPick(Ref),
+    AddPick,
+    EditPicks,
     Revert,
     Reset,
     Compare(String),
@@ -53,6 +57,8 @@ impl Branches {
             Page::Actions,
         );
         menu.anchor = anchor;
+        menu.merge = commit.parents.len() > 1;
+        menu.queued = self.picks.len();
         menu.locals = repo
             .refs
             .iter()
@@ -97,7 +103,7 @@ impl Branches {
             let pos = visuals::place(
                 ctx.content_rect(),
                 Rect::from_min_size(anchor, Vec2::ZERO),
-                vec2(372.0, 449.0),
+                vec2(372.0, 517.0),
             );
             modal = modal.area(
                 Area::new(id)
@@ -136,6 +142,10 @@ impl Branches {
                     };
                     self.review = Some(ReviewView::new(ctx, repo, pair, Mode::CherryPick));
                 }
+                Some(Action::AddPick) => {
+                    self.picks.add(repo, menu.at.id(), menu.subject, menu.merge)
+                }
+                Some(Action::EditPicks) => self.picks.requested = true,
                 Some(Action::Revert) => self.review_revert(ctx, repo, menu.at.id()),
                 Some(Action::Reset) => {
                     use luxogit_core::{ResetMode, TipEdit};
@@ -178,6 +188,8 @@ impl Menu {
             fresh: true,
             name: String::new(),
             checkout: true,
+            merge: false,
+            queued: 0,
         }
     }
 
@@ -308,6 +320,23 @@ impl Menu {
             choice = Some(Action::CherryPick(branch.clone()));
         }
         let local = repo.branch.is_some() && repo.head.is_some();
+        if item(ui, "Add to cherry-pick sequence", Icon::Commit, local)
+            .on_hover_text("Collect commits for this tab in replay order")
+            .clicked()
+        {
+            choice = Some(Action::AddPick);
+        }
+        if self.queued > 0
+            && item(
+                ui,
+                &format!("Edit cherry-pick sequence ({})", self.queued),
+                Icon::Commit,
+                true,
+            )
+            .clicked()
+        {
+            choice = Some(Action::EditPicks);
+        }
         if item(ui, "Revert commit…", Icon::Commit, local)
             .on_hover_text("Review the inverse patch in a new commit on the current branch")
             .clicked()

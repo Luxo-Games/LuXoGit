@@ -166,7 +166,7 @@ impl Form {
         let repo = Arc::clone(&session.repo);
         self.job = Some(Job::spawn(ui.ctx(), move || job(&repo)));
     }
-    fn review(&mut self, ui: &Ui, session: &Session, op: Action) {
+    pub(super) fn review(&mut self, ui: &Ui, session: &Session, op: Action) {
         self.open_after = match &op {
             Action::AddWorktree { path, .. } => Some(path.clone()),
             _ => None,
@@ -517,6 +517,16 @@ impl Form {
                         }
                     }
                     0 => {
+                        let queued = session.branches.picks.len();
+                        if queued > 0
+                            && ui
+                                .button(format!("Edit cherry-pick sequence ({queued})"))
+                                .clicked()
+                        {
+                            self.graph_picks = true;
+                            self.error.clear();
+                            return;
+                        }
                         multi(
                             ui,
                             "Commit IDs in replay order, one per line",

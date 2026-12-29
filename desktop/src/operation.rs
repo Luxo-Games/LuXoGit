@@ -227,8 +227,11 @@ impl Completed {
                 | Request::Transplant(_, _, true)
         ) && self.result.is_ok();
         match self.request {
-            Request::Tool(_) => {
+            Request::Tool(tool) => {
                 fresh.restore(ctx, tab);
+                if tool.graph_picks && self.result.is_ok() {
+                    fresh.branches.picks = Default::default();
+                }
                 *tab = self.session;
                 return;
             }

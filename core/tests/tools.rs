@@ -773,3 +773,52 @@ fn flow_preview_and_bisect_return_to_the_selected_branch() {
     );
     assert_eq!(git(&p, &["branch", "--show-current"]), "main");
 }
+
+#[test]
+fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "topic"]);
+    let a = change(&p, "a", "first");
+    change(&p, "ignored", "skip");
+    let b = change(&p, "b", "second");
+    git(&p, &["switch", "-c", "combined", "main"]);
+    git(&p, &["merge", "--no-ff", "-m", "combined", "topic"]);
+    let merge = git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["switch", "main"]);
+    let repo = Repository::open(&p).unwrap();
+    let sequence = |ids| Action::Sequence(Sequence::CherryPick(ids));
+    for ids in [
+        vec![a.clone()],
+        vec![a.clone(), a.clone()],
+        vec![a.clone(), merge],
+        vec![a.clone(); Sequence::MAX_PICKS + 1],
+    ] {
+        assert!(sequence(ids).review(&repo).is_err());
+    }
+    let review = || sequence(vec![b.clone(), a.clone()]).review(&repo).unwrap();
+    let plan = review();
+    let summary = plan.summary();
+    assert!(summary.contains("onto main at"));
+    assert!(
+        summary.ends_with(&format!("{b} second\n{a} first\n")),
+        "{summary}"
+    );
+    git(&p, &["switch", "-c", "also-main"]);
+    assert!(plan.apply(&repo).is_err());
+    assert_eq!(
+        git(&p, &["rev-parse", "HEAD"]),
+        repo.head.as_deref().unwrap()
+    );
+    assert_eq!(git(&p, &["status", "--short"]), "");
+    git(&p, &["switch", "main"]);
+    review().apply(&repo).unwrap();
+    assert_eq!(
+        git(&p, &["log", "--reverse", "--format=%s"]),
+        "hello\nsecond\nfirst"
+    );
+    assert_eq!(fs::read_to_string(p.join("a")).unwrap(), "first\n");
+    assert_eq!(fs::read_to_string(p.join("b")).unwrap(), "second\n");
+    assert!(!p.join("ignored").exists());
+}

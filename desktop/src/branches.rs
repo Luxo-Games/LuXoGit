@@ -1,6 +1,7 @@
 //! Per-worktree branch interactions. A drop can only open a menu or comparison.
 pub(crate) mod admin;
 mod commit;
+mod picks;
 pub(crate) mod quick;
 pub(crate) mod visuals;
 
@@ -127,6 +128,7 @@ enum Choice {
 
 #[derive(Default)]
 pub struct Branches {
+    pub(crate) picks: picks::Picks,
     admin: Option<admin::Dialog>,
     click: Option<LabelClick>,
     pub request: Option<Request>,
