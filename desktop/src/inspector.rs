@@ -63,6 +63,7 @@ pub struct Inspector {
 }
 
 pub struct FileView {
+    find: crate::document_find::Find,
     repo: Arc<Repository>,
     range: Diff,
     conflicts: HashSet<PathBuf>,
@@ -80,6 +81,14 @@ pub struct FileView {
 }
 
 impl Inspector {
+    pub(crate) fn search(&mut self) -> &mut crate::document_find::Find {
+        &mut self.view.find
+    }
+
+    pub(crate) fn search_shortcuts(&mut self, ctx: &Context, viewer: bool) {
+        self.view.search_shortcuts(ctx, viewer);
+    }
+
     #[cfg(feature = "g4")]
     pub fn loaded_for(&self, id: &str) -> bool {
         self.commit.id == id && matches!(self.view.files, Read::Ready(Ok(_)))
@@ -183,9 +192,12 @@ impl Inspector {
                 ui,
                 &files[patch.index],
                 id.with("diff"),
-                true,
-                false,
-                structural,
+                PatchOptions {
+                    expanded: true,
+                    can_open: false,
+                    structural,
+                    find: &mut self.view.find,
+                },
             );
         } else {
             ui.spinner();
@@ -556,8 +568,18 @@ impl Inspector {
     }
 }
 impl FileView {
+    pub(crate) fn search_shortcuts(&mut self, ctx: &Context, viewer: bool) {
+        let Some(patch) = &self.patch else { return };
+        let focused = ctx.memory(|m| m.focused());
+        let active = viewer
+            || focused
+                .is_some_and(|f| patch_focus(self.id().with("diff"), f) || patch.file_id == f);
+        self.find.shortcuts(ctx, active);
+    }
+
     pub fn new(ctx: &Context, repo: Arc<Repository>, range: Diff) -> Self {
         Self {
+            find: Default::default(),
             files: Self::load(ctx, repo.clone(), range.clone()),
             repo,
             range,
@@ -808,9 +830,12 @@ impl FileView {
                     &mut diff_ui,
                     change,
                     id.with("diff"),
-                    view == View::Files && !beside,
-                    self.is_commit,
-                    &mut prefs.structural,
+                    PatchOptions {
+                        expanded: view == View::Files && !beside,
+                        can_open: self.is_commit,
+                        structural: &mut prefs.structural,
+                        find: &mut self.find,
+                    },
                 ) {
                     self.open_file = Some(patch.index);
                 }

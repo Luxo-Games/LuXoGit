@@ -64,6 +64,7 @@ impl Preview {
         change: &Change,
         patch: &PatchLines,
         active: bool,
+        find: &mut crate::document_find::Find,
     ) -> bool {
         if !active {
             if matches!(self.data, Some(Read::Loading(_) | Read::Ready(Err(_)))) {
@@ -98,7 +99,7 @@ impl Preview {
         }
         match &mut self.data {
             Some(Read::Ready(Ok(layout))) => {
-                layout.show(ui, id, &mut self.position, change);
+                layout.show(ui, id, &mut self.position, change, find);
                 return true;
             }
             Some(Read::Ready(Err(e))) => notice(ui, &format!("Unified · {e}"), AMBER),
@@ -160,7 +161,14 @@ impl Layout {
         }
     }
 
-    fn show(&mut self, ui: &mut Ui, id: Id, position: &mut DiffPosition, file: &Change) {
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        id: Id,
+        position: &mut DiffPosition,
+        file: &Change,
+        find: &mut crate::document_find::Find,
+    ) {
         let width = ui.available_width();
         let split = width >= 640.;
         let count = if split {
@@ -174,6 +182,31 @@ impl Layout {
         let column = if split { (width / 2.).floor() } else { width };
         let overflow = (gutter + self.columns as f32 * glyph + 18. - column).max(0.);
         let content = vec2(width + overflow, HEIGHT * count as f32);
+        let columns = if split { 2 } else { 1 };
+        let line = |index: usize| {
+            let (i, side) = if split {
+                (index / 2, index % 2)
+            } else {
+                self.inline[index]
+            };
+            self.diff.rows[i][side]
+                .as_ref()
+                .map_or("", |line| line.text.as_str())
+        };
+        let key = id.with(("structural", &file.path, split));
+        if let Some(hit) = find.bar(ui, key, "Find in diff", (0..count * columns).map(line)) {
+            let prefix = line(hit.row).chars().take(hit.start).collect::<String>();
+            let x = ui
+                .painter()
+                .layout_no_wrap(prefix, font.clone(), TEXT)
+                .size()
+                .x;
+            position.0 = vec2(
+                x - (column - gutter) * 0.4,
+                (hit.row / columns) as f32 * HEIGHT - (ui.available_height() - 24.) * 0.4,
+            )
+            .max(Vec2::ZERO);
+        }
         let language = &self.diff.language;
         let (bar, hit) = ui.allocate_exact_size(vec2(width, 24.), Sense::hover());
         let p = ui.painter();
@@ -225,74 +258,69 @@ impl Layout {
             "{before}\n+ After · {}\nDifftastic highlights syntax changes only. Choose Unified to include formatting.",
             file.path.display()
         ));
-        position.scroll(
-            ui,
-            id,
-            id.with(("structural", &file.path, split)),
-            content,
-            |ui, area, viewport| {
-                // In split mode each revision has its own text selection.
-                let columns = if split {
-                    &mut self.selections[..2]
+        position.scroll(ui, id, key, content, |ui, area, viewport| {
+            // In split mode each revision has its own text selection.
+            let columns = if split {
+                &mut self.selections[..2]
+            } else {
+                &mut self.selections[2..]
+            };
+            for (col, selection) in columns.iter_mut().enumerate() {
+                let x = area.left() + col as f32 * column;
+                let bounds = area.with_min_x(x).with_max_x(x + column);
+                selection.begin(
+                    ui,
+                    bounds,
+                    id.with(("selection", col as i32)),
+                    count,
+                    |index| {
+                        let (i, side) = if split {
+                            (index, col)
+                        } else {
+                            self.inline[index]
+                        };
+                        self.diff.rows[i][side]
+                            .as_ref()
+                            .map(|line| line.text.as_str())
+                    },
+                );
+            }
+            let top = ui.min_rect().min;
+            let start = (viewport.top() / HEIGHT).floor() as usize;
+            let end = ((viewport.bottom() / HEIGHT).ceil() as usize).min(count);
+            let p = ui.painter();
+            for index in start..end {
+                let (i, first) = if split {
+                    (index, 0)
                 } else {
-                    &mut self.selections[2..]
+                    self.inline[index]
                 };
+                let pair = &self.diff.rows[i];
+                let y = top.y + index as f32 * HEIGHT;
+                if pair.iter().all(Option::is_none) {
+                    let r = Rect::from_min_size(pos2(area.left(), y), vec2(width, HEIGHT));
+                    p.rect_filled(r, 0, TOOLBAR);
+                    p.text(r.center(), Align2::CENTER_CENTER, "···", bold(14.), MUTED);
+                    continue;
+                }
                 for (col, selection) in columns.iter_mut().enumerate() {
+                    let side = first + col;
                     let x = area.left() + col as f32 * column;
-                    let bounds = area.with_min_x(x).with_max_x(x + column);
-                    selection.begin(
-                        ui,
-                        bounds,
-                        id.with(("selection", col as i32)),
-                        count,
-                        |index| {
-                            let (i, side) = if split {
-                                (index, col)
-                            } else {
-                                self.inline[index]
-                            };
-                            self.diff.rows[i][side]
-                                .as_ref()
-                                .map(|line| line.text.as_str())
-                        },
-                    );
-                }
-                let top = ui.min_rect().min;
-                let start = (viewport.top() / HEIGHT).floor() as usize;
-                let end = ((viewport.bottom() / HEIGHT).ceil() as usize).min(count);
-                let p = ui.painter();
-                for index in start..end {
-                    let (i, first) = if split {
-                        (index, 0)
-                    } else {
-                        self.inline[index]
-                    };
-                    let pair = &self.diff.rows[i];
-                    let y = top.y + index as f32 * HEIGHT;
-                    if pair.iter().all(Option::is_none) {
-                        let r = Rect::from_min_size(pos2(area.left(), y), vec2(width, HEIGHT));
-                        p.rect_filled(r, 0, TOOLBAR);
-                        p.text(r.center(), Align2::CENTER_CENTER, "···", bold(14.), MUTED);
-                        continue;
-                    }
-                    for (col, selection) in columns.iter_mut().enumerate() {
-                        let side = first + col;
-                        let x = area.left() + col as f32 * column;
-                        let rect = Rect::from_min_size(pos2(x, y), vec2(column, HEIGHT));
-                        if let Some(line) = &pair[side] {
-                            let (pos, galley) =
-                                paint(p, rect, line, side, gutter, viewport.left(), &font);
-                            let p = p.with_clip_rect(rect.with_min_x(x + gutter + 1.));
-                            selection.paint(&p, index, 0, rect, pos, &galley);
-                            p.galley(pos, galley, TEXT);
-                        }
+                    let rect = Rect::from_min_size(pos2(x, y), vec2(column, HEIGHT));
+                    if let Some(line) = &pair[side] {
+                        let (pos, galley) =
+                            paint(p, rect, line, side, gutter, viewport.left(), &font);
+                        let p = p.with_clip_rect(rect.with_min_x(x + gutter + 1.));
+                        find.paint(&p, index * if split { 2 } else { 1 } + col, 0, pos, &galley);
+                        selection.paint(&p, index, 0, rect, pos, &galley);
+                        p.galley(pos, galley, TEXT);
                     }
                 }
-                if split {
-                    p.vline(area.left() + column, area.y_range(), (1., LINE));
-                }
-            },
-        );
+            }
+            if split {
+                p.vline(area.left() + column, area.y_range(), (1., LINE));
+            }
+        });
     }
 }
 
@@ -383,7 +411,13 @@ fn drag_copies_only_the_selected_revision_in_split_mode() {
             },
             |ctx| {
                 CentralPanel::default().show(ctx, |ui| {
-                    layout.show(ui, Id::new("test patch"), &mut position, &file)
+                    layout.show(
+                        ui,
+                        Id::new("test patch"),
+                        &mut position,
+                        &file,
+                        &mut Default::default(),
+                    )
                 });
             },
         )

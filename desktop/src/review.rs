@@ -54,6 +54,12 @@ pub struct ReviewView {
 }
 
 impl ReviewView {
+    pub(crate) fn search_shortcuts(&mut self, ctx: &Context) {
+        if let Some((_, files)) = &mut self.files {
+            files.search_shortcuts(ctx, false);
+        }
+    }
+
     pub fn recheck_in(&mut self, ctx: &Context, repo: &Arc<Repository>) {
         // Keep the selected comparison and pinned tips. The target's own
         // index, working files and merge checks decide what can run there.

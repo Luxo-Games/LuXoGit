@@ -12,6 +12,7 @@ mod dates;
 mod diff_selection;
 #[cfg(windows)]
 mod direct3d;
+mod document_find;
 mod draft;
 mod exit;
 mod file_tree;
@@ -729,6 +730,18 @@ impl Client for App {
                 .tabs
                 .get(self.active)
                 .is_some_and(|s| s.changes.exporting());
+        // A dirty viewer blocks repository shortcuts but its draft is searchable.
+        if !working
+            && !saving
+            && !self.clone.busy()
+            && !self.accounts.open
+            && !self.settings.editing()
+            && !Popup::is_any_open(ctx)
+            && ctx.memory(|m| m.top_modal_layer().is_none())
+            && let Some(session) = self.tabs.get_mut(self.active)
+        {
+            session.document_shortcuts(ctx);
+        }
         if !working && !editing && !self.clone.busy() && !self.accounts.open {
             if let Some(session) = self.tabs.get_mut(self.active)
                 && let Some(id) = session.branches.single_click(ctx)
