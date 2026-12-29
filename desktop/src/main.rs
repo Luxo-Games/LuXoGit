@@ -178,13 +178,23 @@ enum OpenMode {
 struct Opening {
     job: Job<Session>,
     mode: OpenMode,
+    initial: Option<watch::Initial>,
 }
 
 impl Opening {
     fn read(ctx: Option<Context>, path: PathBuf) -> Self {
+        let initial = watch::Initial::start(&path);
+        Self::foreground(ctx, path, initial)
+    }
+
+    fn foreground(ctx: Option<Context>, path: PathBuf, initial: watch::Initial) -> Self {
+        let before_refs = initial.before_refs();
         Self {
-            job: Job::start(ctx, move || Session::open(path)),
+            job: Job::start(ctx, move || {
+                Session::from_repo(Repository::open_with_root(&path, before_refs)?)
+            }),
             mode: OpenMode::Focus,
+            initial: Some(initial),
         }
     }
 
@@ -192,6 +202,7 @@ impl Opening {
         Self {
             job: Job::spawn(ctx, move || Session::from_repo(target.open()?)),
             mode,
+            initial: None,
         }
     }
 }
@@ -230,6 +241,7 @@ impl App {
         self.opening = Some(Opening {
             job: Job::spawn(ctx, move || resume::open_saved(root)),
             mode: OpenMode::Refresh(tab.repo.clone()),
+            initial: None,
         });
     }
 
@@ -242,7 +254,8 @@ impl App {
     fn poll(&mut self, ctx: &Context) {
         self.finish_operation(ctx);
         if let Some(result) = self.opening.as_ref().and_then(|opening| opening.job.poll()) {
-            match (self.opening.take().unwrap().mode, result) {
+            let Opening { mode, initial, .. } = self.opening.take().unwrap();
+            match (mode, result) {
                 (OpenMode::Refresh(original), result) => {
                     // A tab can move or close during the read. A new session at
                     // the same path must never receive this result or error.
@@ -262,6 +275,7 @@ impl App {
                 }
                 (_, Err(e)) => self.error = Some(e.to_string()),
                 (mode, Ok(mut session)) => {
+                    let opened = session.repo.clone();
                     if let OpenMode::MergePreview(origin) = &mode {
                         // Transfer only after a successful, revalidated open. On
                         // cancellation or failure the original preview stays put.
@@ -300,6 +314,13 @@ impl App {
                         self.active = self.tabs.len();
                         self.tabs.push(session);
                         self.save_tab_change();
+                    }
+                    // An open may have focused an existing tab, whose snapshot
+                    // predates the new watcher even if the checkout path matches.
+                    if Arc::ptr_eq(&self.tabs[self.active].repo, &opened)
+                        && let Some(initial) = initial
+                    {
+                        self.watch = initial.attach(ctx, &opened);
                     }
                 }
             }

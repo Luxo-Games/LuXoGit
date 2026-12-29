@@ -362,6 +362,7 @@ impl App {
         self.opening = Some(Opening {
             job: Job::spawn(ctx, move || resume::open_saved(path)),
             mode: crate::OpenMode::Focus,
+            initial: None,
         });
     }
 

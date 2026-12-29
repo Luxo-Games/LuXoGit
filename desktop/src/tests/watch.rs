@@ -1,4 +1,5 @@
 use super::*;
+use crate::watch::Initial;
 use std::fs;
 
 fn external(root: &Path, args: &[&str]) {
@@ -65,6 +66,141 @@ fn graph_stashes(tab: &Session) -> Vec<(usize, String)> {
         .filter_map(|row| rows.stash(row))
         .map(|stash| (stash.index, stash.entry.commit.id.clone()))
         .collect()
+}
+
+fn open_first(
+    ui: &mut BranchUi,
+    initial: Initial,
+) -> (Session, std::sync::mpsc::Sender<std::io::Result<Session>>) {
+    let root = ui.app.tabs.pop().unwrap().repo.root.clone();
+    let mut opening = Opening::foreground(None, root, initial);
+    let result = opening.job.hold_result();
+    ui.app.opening = Some(opening);
+    result
+}
+
+fn released(live: std::sync::Weak<std::sync::OnceLock<Context>>) {
+    // Platform watcher threads finish asynchronously after the handle drops.
+    let start = Instant::now();
+    while live.upgrade().is_some() {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn foreground_open_covered_before_refs_avoids_a_second_scan() {
+    let mut ui = BranchUi::new();
+    let mut initial = Initial::start(ui._dir.path());
+    let live = initial.finish(false);
+    let (session, release) = open_first(&mut ui, initial);
+    let original = session.repo.clone();
+    assert!(release.send(Ok(session)).is_ok());
+    caught_up(&mut ui);
+    assert!(live.upgrade().is_some());
+    assert_eq!(ui.app.watch.as_ref().unwrap().scans, 0);
+    assert_eq!(ui.app.tabs[0].changes.counts(), Some((0, 0)));
+    assert!(Arc::ptr_eq(&original, &ui.app.tabs[0].repo));
+
+    // Directory metadata noise on Windows must not mask child file edits.
+    fs::write(original.root.join("scratch.txt"), "local").unwrap();
+    until(&mut ui, |tab| tab.changes.counts() == Some((1, 0)));
+    fs::write(original.root.join(".git/info/exclude"), "/scratch.txt\n").unwrap();
+    until(&mut ui, |tab| tab.changes.counts() == Some((0, 0)));
+
+    ui.app.remove_tab(0);
+    ui.frame(vec![]);
+    assert!(ui.app.watch.is_none());
+    released(live);
+}
+
+#[test]
+fn cancelled_foreground_open_releases_its_watch_while_git_result_is_held() {
+    let mut ui = BranchUi::new();
+    let mut initial = Initial::start(ui._dir.path());
+    let live = initial.finish(false);
+    let (session, release) = open_first(&mut ui, initial);
+    assert!(live.upgrade().is_some());
+    ui.app.opening = None;
+    assert!(release.send(Ok(session)).is_err());
+    released(live);
+}
+
+fn edit_during_open(root: &Path) {
+    external(root, &["switch", "-qc", "during-open"]);
+    for edit in 1..=12 {
+        fs::write(root.join("toolbar.toml"), format!("edit {edit}\n")).unwrap();
+        if edit == 6 {
+            external(root, &["add", "toolbar.toml"]);
+        }
+    }
+}
+
+fn verify_open_edits(ui: &mut BranchUi) {
+    until(ui, |tab| {
+        tab.changes.counts() == Some((1, 1))
+            && tab.repo.branch.as_deref() == Some("refs/heads/during-open")
+            && tab.repo.refs.iter().any(|r| r.short() == "during-open")
+    });
+    caught_up(ui);
+    assert_eq!(ui.app.watch.as_ref().unwrap().scans, 1);
+    ui.click("1 file · 1 staged");
+    ui.click("toolbar.toml");
+    ui.wait("+edit 12");
+    ui.wait("-edit 6");
+}
+
+#[test]
+fn foreground_open_buffers_events_before_the_first_ui_frame() {
+    let mut ui = BranchUi::new();
+    let mut initial = Initial::start(ui._dir.path());
+    let live = initial.finish(false);
+    let (session, release) = open_first(&mut ui, initial);
+    edit_during_open(&session.repo.root);
+    assert!(release.send(Ok(session)).is_ok());
+    verify_open_edits(&mut ui);
+    assert!(live.upgrade().is_some());
+}
+
+#[test]
+fn late_or_failed_registration_catches_changes_before_installation() {
+    for fail in [false, true] {
+        let mut ui = BranchUi::new();
+        let (initial, register) = Initial::paused(ui._dir.path());
+        let (session, release) = open_first(&mut ui, initial);
+        edit_during_open(&session.repo.root);
+        register.send(()).unwrap();
+        let live = ui
+            .app
+            .opening
+            .as_mut()
+            .unwrap()
+            .initial
+            .as_mut()
+            .unwrap()
+            .finish(fail);
+        assert!(release.send(Ok(session)).is_ok());
+        verify_open_edits(&mut ui);
+        assert_eq!(live.upgrade().is_some(), !fail);
+    }
+}
+
+#[test]
+fn opening_a_known_checkout_keeps_the_watch_for_the_existing_snapshot() {
+    let mut ui = BranchUi::new();
+    caught_up(&mut ui);
+    let original = ui.app.tabs[0].repo.clone();
+    let mut initial = Initial::start(&original.root);
+    let live = initial.finish(false);
+    let mut opening = Opening::foreground(None, original.root.clone(), initial);
+    let (session, release) = opening.job.hold_result();
+    ui.app.opening = Some(opening);
+    assert!(release.send(Ok(session)).is_ok());
+    ui.frame(vec![]);
+    assert!(Arc::ptr_eq(&original, &ui.app.tabs[0].repo));
+    released(live);
+    fs::write(original.root.join("edit"), "retained").unwrap();
+    until(&mut ui, |tab| tab.changes.counts() == Some((1, 0)));
 }
 
 #[test]
@@ -213,12 +349,16 @@ fn linked_registration_catches_shared_stashes_and_per_worktree_included_routes()
         ],
     );
     external(&root, &["config", "extensions.worktreeConfig", "true"]);
-    ui.app.tabs.push(Session::open(linked.clone()).unwrap());
+    let mut opening = Opening::read(None, linked.clone());
+    let (session, release) = opening.job.hold_result();
+    ui.app.opening = Some(opening);
 
     // The linked snapshot already exists, but its first watch hasn't started.
     fs::write(root.join("toolbar.toml"), "shared").unwrap();
     external(&root, &["stash", "push", "-q", "-m", "Shared"]);
-    activate(&mut ui, 1);
+    assert!(release.send(Ok(session)).is_ok());
+    ui.frame(vec![]);
+    assert_eq!(ui.app.active, 1);
     caught_up(&mut ui);
     assert_eq!(graph_stashes(&ui.app.tabs[1]).len(), 1);
     assert_eq!(ui.app.tabs[1].sync.remote_endpoint("origin"), None);
