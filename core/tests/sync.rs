@@ -66,6 +66,82 @@ fn publish(local: &Path) -> String {
 }
 
 #[test]
+fn first_push_rechecks_edited_upstreams_and_preserves_local_tracking() {
+    for late in [Some("main"), Some("origin/main"), None] {
+        let (_fixture, local, remote) = setup();
+        git(&local, &["push", "origin", "main"]);
+        git(&local, &["switch", "-c", "feature", "--no-track", "main"]);
+        git(&local, &["config", "branch.feature.pushRemote", "origin"]);
+        let repo = Repository::open(&local).unwrap();
+        let review = || {
+            Routes::read(&repo)
+                .unwrap()
+                .destination(&repo, "origin", "feature", None)
+                .unwrap()
+        };
+        let upstream = || git(&local, &["rev-parse", "--symbolic-full-name", "@{u}"]);
+        let route = review();
+        assert_eq!(Routes::read(&repo).unwrap().tracking_label(), None);
+        if let Some(target) = late {
+            git(&local, &["branch", "--set-upstream-to", target]);
+            let before = upstream();
+            let expected = if target == "main" {
+                "local branch main"
+            } else {
+                target
+            };
+            assert_eq!(
+                Routes::read(&repo).unwrap().tracking_label().as_deref(),
+                Some(expected)
+            );
+            assert!(
+                route
+                    .push(&repo)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("review")
+            );
+            assert_eq!(upstream(), before);
+            assert_eq!(
+                git(&remote, &["for-each-ref", "--format=%(refname)"]),
+                "refs/heads/main"
+            );
+            review().push(&repo).unwrap();
+            assert_eq!(upstream(), before);
+        } else {
+            route.push(&repo).unwrap();
+            assert_eq!(upstream(), "refs/remotes/origin/feature");
+        }
+        assert_eq!(git(&remote, &["rev-parse", "feature"]), repo.head.unwrap());
+    }
+}
+
+#[test]
+fn first_push_rechecks_tracking_after_the_transfer_before_setting_it() {
+    let (_fixture, local, remote) = setup();
+    git(&local, &["branch", "keep"]);
+    git(&local, &["config", "branch.main.pushRemote", "origin"]);
+    let repo = Repository::open(&local).unwrap();
+    let route = Routes::read(&repo)
+        .unwrap()
+        .destination(&repo, "origin", "trunk", None)
+        .unwrap();
+    // Simulate another client editing tracking after the final pre-send check.
+    install_push_hook(
+        &local,
+        "#!/bin/sh\ngit branch --set-upstream-to keep main\n",
+    );
+    let (result, _) = luxogit_core::with_hook_permissions(|_| Ok(()), || route.push(&repo));
+    let message = result.unwrap_err().to_string();
+    assert!(message.contains("Could not set the upstream"), "{message}");
+    assert_eq!(
+        git(&local, &["rev-parse", "--symbolic-full-name", "@{u}"]),
+        "refs/heads/keep"
+    );
+    assert_eq!(git(&remote, &["rev-parse", "trunk"]), repo.head.unwrap());
+}
+
+#[test]
 fn first_push_sets_renamed_upstream_and_sends_only_reviewed_tip() {
     let (_fixture, local, remote) = setup();
     git(&local, &["branch", "feature"]);
@@ -269,6 +345,17 @@ fn pull_does_not_integrate_deleted_upstream_or_mismatched_ref() {
     assert!(git(&remote, &["for-each-ref"]).is_empty());
 }
 
+fn install_push_hook(local: &Path, script: &str) {
+    let hook = local.join(".git/hooks/pre-push");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::write(&hook, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+}
+
 #[test]
 fn hook_push_receives_stdin_and_can_reject_publication() {
     let (_fixture, local, remote) = setup();
@@ -277,14 +364,7 @@ fn hook_push_receives_stdin_and_can_reject_publication() {
         .unwrap()
         .destination(&repo, "origin", "trunk", None)
         .unwrap();
-    let hook = local.join(".git/hooks/pre-push");
-    fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    fs::write(&hook, "#!/bin/sh\ncat > .git/push-input\nexit 1\n").unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(hook, fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    install_push_hook(&local, "#!/bin/sh\ncat > .git/push-input\nexit 1\n");
     let (outcome, _) = luxogit_core::with_hook_permissions(
         |h| {
             assert_eq!(h.name, "pre-push");
