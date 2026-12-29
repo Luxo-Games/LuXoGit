@@ -55,12 +55,30 @@ impl Search {
     }
 }
 
+// A history search belongs to one live session. Drop the rendered hits and
+// worker on close. A fresh reader checks the saved commit against today's tips.
+struct Position {
+    id: String,
+    screen_y: f32,
+}
+
+#[derive(Default)]
+struct LastSearch {
+    query: String,
+    filters: filters::Fields,
+    position: Option<Position>,
+}
+
 #[derive(Default)]
 struct Dialog {
     branches: bool,
     query: String,
     focus: bool,
     cursor: usize,
+    position: Option<Position>,
+    restoring: bool,
+    scanned: usize,
+    queued_step: isize,
     accept: bool,
     next: Option<Instant>,
     search: Option<Search>,
@@ -146,9 +164,13 @@ impl Dialog {
             if viewer.show(ui, session) {
                 self.reflog = None;
                 self.focus = true;
+                self.restoring = self.position.is_some();
+                self.scanned = 0;
+                self.queued_step = 0;
             }
             return None;
         }
+        let mut clear = false;
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(22.), Sense::hover());
             crate::icons::paint(
@@ -169,6 +191,10 @@ impl Dialog {
             );
             if !self.branches {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    clear = ui
+                        .button("Clear search")
+                        .on_hover_text("Clear the query, filters and current match")
+                        .clicked();
                     ui.add(
                         Label::new(RichText::new(session.find.title()).size(12.).color(MUTED))
                             .truncate(),
@@ -176,9 +202,16 @@ impl Dialog {
                 });
             }
         });
+        if clear {
+            *self = Self {
+                focus: true,
+                ..Default::default()
+            };
+        }
         let enter = ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
         let input = ui.add(
             TextEdit::singleline(&mut self.query)
+                .id_salt(("query", self.branches))
                 .margin(Margin::symmetric(10, 8))
                 .hint_text(if self.branches {
                     "Filter local branches"
@@ -193,8 +226,22 @@ impl Dialog {
             return None;
         }
         let fresh = input.changed() || self.focus || changed;
+        if input.changed() || changed {
+            self.restoring = false;
+            self.position = None;
+            self.scanned = 0;
+            self.queued_step = 0;
+        }
         if self.focus {
             input.request_focus();
+            if !self.query.is_empty() {
+                let mut state = TextEdit::load_state(&ctx, input.id).unwrap_or_default();
+                state.cursor.set_char_range(Some(text::CCursorRange::two(
+                    text::CCursor::new(0),
+                    text::CCursor::new(self.query.chars().count()),
+                )));
+                state.store(&ctx, input.id);
+            }
             self.focus = false;
         }
         if fresh {
@@ -205,7 +252,7 @@ impl Dialog {
             self.error = None;
             self.next = Some(
                 Instant::now()
-                    + if self.branches {
+                    + if self.branches || self.restoring {
                         Duration::ZERO
                     } else if self.filters.active() {
                         Duration::from_millis(450)
@@ -214,7 +261,7 @@ impl Dialog {
                     },
             );
         }
-        self.accept |= enter;
+        self.accept |= enter && !clear;
         self.poll(&ctx, session);
         let initial = !self.branches && self.query.trim().is_empty() && !self.filters.active();
         let len = if initial {
@@ -223,8 +270,34 @@ impl Dialog {
             self.hits.len()
         };
         let waiting = !initial && (self.search.is_some() || self.next.is_some());
+        let row_height = 28. + ui.spacing().item_spacing.y;
+        let mut offset = fresh.then_some(0.);
+        if self.restoring
+            && let Some(previous) = &self.position
+        {
+            let found = (self.scanned..len).find(|&i| {
+                if initial {
+                    session.entries[i].commit.id == previous.id
+                } else {
+                    self.hits[i].id == previous.id
+                }
+            });
+            self.scanned = len;
+            if let Some(i) = found {
+                self.cursor = i;
+                offset = Some((i as f32 * row_height - previous.screen_y).max(0.));
+                self.restoring = false;
+            } else if initial && session.more() {
+                session.load_more(&ctx);
+            }
+        }
+        let locating = waiting || (initial && session.more());
         if let Some(error) = &self.error {
             ui.colored_label(AMBER, error);
+        } else if self.restoring && !locating {
+            self.accept = false;
+            self.queued_step = 0;
+            ui.colored_label(AMBER, "The previous result is no longer in these matches.");
         } else if waiting {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -238,9 +311,13 @@ impl Dialog {
             });
             self.accept = false;
         } else if !initial && !self.branches {
-            ui.label(format!("{len} matches"));
+            ui.label(if len == 1 {
+                "1 match".to_owned()
+            } else {
+                format!("{len} matches")
+            });
         }
-        let moved = ui.input_mut(|i| {
+        let mut moved = ui.input_mut(|i| {
             if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
                 1
             } else if i.consume_key(Modifiers::NONE, Key::ArrowUp) {
@@ -249,23 +326,36 @@ impl Dialog {
                 0
             }
         });
-        self.cursor = self
-            .cursor
-            .saturating_add_signed(moved)
-            .min(len.saturating_sub(1));
+        if self.restoring && locating {
+            self.queued_step += moved;
+            moved = 0;
+        } else if self.restoring && moved != 0 && len > 0 {
+            // Only an explicit navigation gesture can replace a missing result.
+            self.restoring = false;
+            self.cursor = if moved < 0 { len - 1 } else { 0 };
+        } else if !self.restoring {
+            moved += std::mem::take(&mut self.queued_step);
+            self.cursor = self
+                .cursor
+                .saturating_add_signed(moved)
+                .min(len.saturating_sub(1));
+        }
         let mut pick = None;
         let mut more = false;
+        // A centered modal can inherit a tiny viewport while the search is
+        // pending. Lay out the first results at full height, still shrinking
+        // for short lists, so a restored row is immediately visible.
+        let height = (ctx.content_rect().height() - if self.filters.open { 360. } else { 250. })
+            .clamp(60.0, 352.0);
         let mut area = ScrollArea::vertical()
-            .id_salt("find results")
-            .max_height(
-                (ctx.content_rect().height() - if self.filters.open { 360. } else { 250. })
-                    .clamp(60.0, 352.0),
-            )
+            .id_salt(("find results", self.branches))
+            .min_scrolled_height(height)
+            .max_height(height)
             .auto_shrink([false, true]);
-        if fresh {
-            area = area.vertical_scroll_offset(0.0);
+        if let Some(offset) = offset {
+            area = area.vertical_scroll_offset(offset);
         }
-        area.show_rows(ui, 28.0, len, |ui, range| {
+        let scrolled = area.show_rows(ui, 28.0, len, |ui, range| {
             more = initial && range.end + 20 >= len;
             if moved != 0 && !range.contains(&self.cursor) {
                 let idx = self.cursor as f32 - range.start as f32;
@@ -286,9 +376,10 @@ impl Dialog {
                 let (r, response) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::click());
                 response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &hit.title));
-                if i == self.cursor || response.hovered() {
+                let selected = !self.restoring && i == self.cursor;
+                if selected || response.hovered() {
                     ui.painter()
-                        .rect_filled(r, 4, if self.cursor == i { SELECTED } else { LINE });
+                        .rect_filled(r, 4, if selected { SELECTED } else { LINE });
                 }
                 if self.branches {
                     crate::icons::paint(
@@ -323,7 +414,7 @@ impl Dialog {
                         70.,
                         id,
                         FontId::monospace(13.),
-                        if i == self.cursor { TEAL } else { MUTED },
+                        if selected { TEAL } else { MUTED },
                     );
                     text(
                         ui.painter(),
@@ -339,6 +430,9 @@ impl Dialog {
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text(&hit.detail);
                 if response.clicked() {
+                    self.cursor = i;
+                    self.restoring = false;
+                    self.queued_step = 0;
                     pick = Some(hit.id.clone());
                 }
                 if moved != 0 && i == self.cursor {
@@ -349,12 +443,21 @@ impl Dialog {
         if more {
             session.load_more(&ctx);
         }
-        if self.accept && len > 0 {
-            pick = Some(if initial {
-                session.entries[self.cursor].commit.id.clone()
+        if !self.restoring && len > 0 {
+            let id = if initial {
+                &session.entries[self.cursor].commit.id
             } else {
-                self.hits[self.cursor].id.clone()
-            });
+                &self.hits[self.cursor].id
+            };
+            if !self.branches {
+                self.position = Some(Position {
+                    id: id.clone(),
+                    screen_y: self.cursor as f32 * row_height - scrolled.state.offset.y,
+                });
+            }
+            if self.accept {
+                pick = Some(id.clone());
+            }
         }
         pick
     }
@@ -366,6 +469,7 @@ pub struct Find {
     pub trail: std::collections::VecDeque<crate::session::Location>,
     pub back_requested: bool,
     dialog: Option<Dialog>,
+    last: LastSearch,
     browser: Option<Box<crate::inspector::Browser>>,
 }
 
@@ -375,7 +479,12 @@ impl Find {
     }
 
     pub fn open(&mut self) {
+        let previous = std::mem::take(&mut self.last);
         self.dialog = Some(Dialog {
+            query: previous.query,
+            filters: previous.filters,
+            restoring: previous.position.is_some(),
+            position: previous.position,
             focus: true,
             ..Default::default()
         });
@@ -391,8 +500,26 @@ impl Find {
     }
 
     pub fn close(&mut self) {
-        self.dialog = None;
+        if let Some(dialog) = self.dialog.take() {
+            self.remember(dialog);
+        }
         self.browser = None;
+    }
+
+    fn remember(&mut self, dialog: Dialog) {
+        if !dialog.branches {
+            self.last = LastSearch {
+                query: dialog.query,
+                filters: dialog.filters,
+                position: dialog.position,
+            };
+        }
+    }
+
+    pub(crate) fn restore(&mut self, previous: &mut Self) {
+        previous.close();
+        self.trail = std::mem::take(&mut previous.trail);
+        self.last = std::mem::take(&mut previous.last);
     }
 
     fn title(&self) -> &str {
@@ -509,6 +636,7 @@ pub fn dialogs(ctx: &Context, session: &mut Session) {
         });
     let close = response.should_close() || response.inner.1;
     if close {
+        session.find.remember(dialog);
         return;
     }
     if let Some(id) = response.inner.0 {
@@ -516,6 +644,7 @@ pub fn dialogs(ctx: &Context, session: &mut Session) {
         if dialog.branches {
             session.choose_scope(ctx, (!id.is_empty()).then_some(id));
         } else {
+            session.find.remember(dialog);
             session.follow(ctx, id);
         }
     } else {

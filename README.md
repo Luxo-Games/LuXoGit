@@ -125,7 +125,9 @@ LuXoGit keeps `session.json` under `%LOCALAPPDATA%\LuXoGit` on Windows and `$XDG
 
 ## Browse history
 
-- Use **Find** or **Ctrl+F** to search subjects, branches, authors and commit IDs. Choose **All branches** in the graph header to limit the walk to a local branch or restore the full graph. Changing the history scope leaves the checkout in place.
+- Use **Find** in the toolbar or press **Ctrl+F** in the graph to search subjects, branches, authors and commit IDs. Choose **All branches** in the graph header to limit the walk to a local branch or restore the full graph. Changing the history scope leaves the checkout in place.
+- Reopen **Find** to resume the last search in this worktree. LuXoGit keeps the query, filters and position in memory for the session. It checks the selected commit against the current history and warns if the match is gone. Press **Down** and **Enter** to inspect the next match or choose **Clear search** to start over.
+- With a text diff or file focused, **Ctrl+F** searches the displayed lines for literal, case-sensitive text. This includes unsaved edits in **Full file**. Press **Enter** for the next match or **Shift+Enter** for the previous one. **Esc** returns to the document and keeps your edits.
 - Click a branch or tag to find its tip. During a long jump, choose **Cancel jump**, press **Esc** or select another commit to stop the jump. The green checkmark stays on the checked-out branch. Click the branch in the toolbar to return to HEAD.
 - Click a row, or use **Up**, **Down** and **Enter** to inspect a commit. **Esc** closes the inspector.
 - Choose a parent to compare a merge against it. The inspector previews the first file. Select another path to see its patch, or expand the file list to compare addition and deletion counts. Use the **Tree** and **List** icons to switch views without losing the comparison.

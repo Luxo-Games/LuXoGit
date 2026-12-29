@@ -236,7 +236,7 @@ fn graph_cherry_pick_sequence_uses_search_keyboard_reordering_and_explicit_revie
     ui.key(Key::F, Modifiers::COMMAND);
     ui.wait("Find in history");
     ui.frame(vec![Event::Text("Beta".into())]);
-    ui.wait("1 matches");
+    ui.wait("1 match");
     ui.key(Key::Enter, Modifiers::NONE);
     let tab = &ui.app.tabs[0];
     let row = tab.selected.unwrap();
