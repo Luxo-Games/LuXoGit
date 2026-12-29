@@ -300,9 +300,20 @@ impl Changes {
         self.split = None;
     }
 
-    pub fn restore(&mut self, old: &mut Self, before: &Repository, after: &Repository) {
+    pub fn restore(
+        &mut self,
+        old: &mut Self,
+        before: &Repository,
+        after: &Repository,
+        created: Option<&str>,
+    ) {
         *self = std::mem::take(old);
-        if before.branch != after.branch || (before.branch.is_none() && before.head != after.head) {
+        // A commit on detached HEAD moves the tip without switching checkouts.
+        // Only the exact commit just written by this operation can explain it.
+        let own_commit = created.is_some() && created == after.head.as_deref();
+        if before.branch != after.branch
+            || (before.branch.is_none() && before.head != after.head && !own_commit)
+        {
             self.change_checkout(before, after);
         }
         self.enter_conflict = false;

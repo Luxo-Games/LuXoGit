@@ -312,7 +312,11 @@ impl Completed {
                 return;
             }
             Request::Changes(op) => {
-                fresh.restore(ctx, tab);
+                let created = match &*op {
+                    crate::changes::Write::Commit { created, .. } => created.as_deref(),
+                    _ => None,
+                };
+                fresh.restore_after_write(ctx, tab, created);
                 if self.result.is_ok()
                     && matches!(&*op, crate::changes::Write::Edit(_))
                     && fresh.repo.head != tab.repo.head
@@ -462,7 +466,9 @@ impl Completed {
             }
             fresh.find.restore(&mut tab.find);
             fresh.branches.picks = std::mem::take(&mut tab.branches.picks);
-            fresh.changes.restore(&mut tab.changes, &tab.repo, repo);
+            fresh
+                .changes
+                .restore(&mut tab.changes, &tab.repo, repo, None);
             fresh.changes.open = false;
             fresh.workspace.prefs = tab.workspace.prefs.clone();
             fresh.seek(

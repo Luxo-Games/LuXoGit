@@ -544,12 +544,21 @@ impl Session {
     }
 
     pub fn restore(&mut self, ctx: &Context, previous: &mut Self) {
+        self.restore_after_write(ctx, previous, None);
+    }
+
+    pub(crate) fn restore_after_write(
+        &mut self,
+        ctx: &Context,
+        previous: &mut Self,
+        created: Option<&str>,
+    ) {
         self.viewer = previous.viewer.take();
         self.branches.picks = std::mem::take(&mut previous.branches.picks);
         self.find.restore(&mut previous.find);
         let location = previous.location();
         self.changes
-            .restore(&mut previous.changes, &previous.repo, &self.repo);
+            .restore(&mut previous.changes, &previous.repo, &self.repo, created);
         self.sync.restore(&previous.sync);
         self.workspace = std::mem::take(&mut previous.workspace);
         self.visible_rows = previous.visible_rows;

@@ -371,6 +371,39 @@ fn in_app_checkout_and_detaching_at_the_same_commit_start_empty() {
 }
 
 #[test]
+fn committing_on_detached_head_does_not_set_aside_the_submitted_message() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let run = |args: &[&str]| {
+        let out = git(&root).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    run(&["config", "user.name", "Folio Tester"]);
+    run(&["config", "user.email", "folio@example.org"]);
+    run(&["config", "commit.gpgsign", "false"]);
+    run(&["switch", "-q", "--detach", "HEAD"]);
+    fs::write(root.join("new"), "staged").unwrap();
+    run(&["add", "new"]);
+    let original = run(&["rev-parse", "HEAD"]);
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    message(&mut ui, "Detached commit", "Only once");
+    ui.key(Key::Enter, Modifiers::COMMAND);
+    ui.wait_for_operation();
+    assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
+    assert_ne!(run(&["rev-parse", "HEAD"]), original);
+    assert!(run(&["log", "-1", "--format=%B"]).starts_with(b"Detached commit\n\nOnly once"));
+    let tab = &ui.app.tabs[0];
+    assert!(tab.repo.branch.is_none());
+    assert!(!tab.changes.has_commit_draft());
+    assert!(!ui.close_cancelled());
+}
+
+#[test]
 fn crash_recovery_reviews_original_branch_before_replacing_new_text() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("session.json");
