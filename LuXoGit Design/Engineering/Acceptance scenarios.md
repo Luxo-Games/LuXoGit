@@ -117,6 +117,7 @@ These checks cover the [[Branch management]] menu. Start with a disposable copy 
 | S10 | Choose Commit & Push on a branch tracking a differently named remote branch. Narrow the window, change branches and then detach the checkout. | The entire actual destination stays readable. Changing branches resets the choice. A detached checkout permits a local commit and explains why publishing is disabled. |
 | S11 | Choose Commit & Push and change the selected account. Repeat after unlinking it from another tab. | The menu and button show the account before submission. A change resets the draft to Commit and keeps the message and staged files. Saving a replacement never initiates a push. |
 | S12 | Check out an older commit, save two stashes and edit another file. Scroll down to the checkout, then return to the top. | Working Changes has its own first row. The dashed line ends at the checked-out commit. Purple dots match each stash icon and stop at its original base. Selecting either stash opens the correct saved files without applying them. |
+| S13 | Save two stashes on an older checkout. Leave the worktree clean, then edit a file and refresh. | Only the newest stash based on the checked-out commit uses the first lane when clean. A solid line connects each stash label to its icon. Purple dots run straight down from the first icon to the checked-out commit. After the edit, Working Changes gets the first lane and the stashes keep their original bases. |
 
 ## Repository tabs
 

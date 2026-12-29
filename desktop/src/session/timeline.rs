@@ -6,6 +6,7 @@ use luxogit_core::{Commit, graph::Layout, stash};
 use std::{
     cmp::Reverse,
     collections::{BTreeMap, HashMap},
+    ops::Range,
 };
 
 type StashKey = (Reverse<i64>, usize);
@@ -173,6 +174,7 @@ impl Session {
 pub struct GraphRows<'a> {
     pub changes: bool,
     entries: &'a Entries,
+    head_stash: Option<(usize, &'a Range<usize>)>,
 }
 
 impl Entries {
@@ -180,11 +182,42 @@ impl Entries {
         GraphRows {
             changes,
             entries: self,
+            head_stash: self
+                .head_stash
+                .filter(|_| !changes)
+                .map(|(lane, index)| (lane, &self.stash_spans[&lane][index])),
         }
     }
 }
 
 impl<'a> GraphRows<'a> {
+    /// Status arrives independently of Git history. Project the stash into
+    /// the reserved HEAD lane only while that lane is free. Close its old
+    /// gap for the duration of the edge, including across page boundaries.
+    pub fn lane(self, visual: usize, lane: usize) -> usize {
+        if let Some((source, span)) = self.head_stash
+            && span.contains(&visual)
+        {
+            if lane == source {
+                return 0;
+            }
+            return lane - usize::from(lane > source);
+        }
+        lane
+    }
+
+    /// Edge lookup uses the original lane numbers. Include any lane that
+    /// moves into view, even when the stash started outside the viewport.
+    pub fn source_lanes(self, mut visible: Range<usize>) -> Range<usize> {
+        if let Some((source, _)) = self.head_stash {
+            visible.end += 1;
+            if visible.start == 0 {
+                visible.end = visible.end.max(source + 1);
+            }
+        }
+        visible
+    }
+
     pub fn visual(self, commit: usize) -> usize {
         commit
             + usize::from(self.changes)

@@ -16,7 +16,7 @@ When local edits exist, an amber **Working Changes** row comes first in history.
 
 Count each changed path once. A partially staged path contributes one file to the total and one to the staged count. After a partial commit the row stays first and its line follows the new tip. It disappears when the index and working tree are clean.
 
-Each saved stash has a purple **stash@{n}** label and a tray icon. Follow the purple dotted line to the commit it was based on. **All branches** places stashes by save time. Filtering to one branch shows only stashes based on its history, just above the corresponding commits. Select a stash to review its files before applying, popping or deleting it.
+A thin solid line connects each purple **stash@{n}** label to its tray icon. Follow the purple dotted line to the commit it was based on. With a clean working tree, the newest stash based on the checked-out commit uses the first lane. Its dots run straight down to that commit. Local edits return the first lane to **Working Changes**. **All branches** places stashes by save time. Filtering to one branch shows only stashes based on its history, just above the corresponding commits. Select a stash to review its files before applying, popping or deleting it.
 
 Open in [[Workspace layouts#Browse history|History]] with the full graph beside the sidebar. Selecting a commit opens the inspector on the right. It lists changed files until you choose one to read. The [[Workspace layouts#Below the graph|bottom inspector]] gives the diff more width. Closing details returns focus to the same commit.
 

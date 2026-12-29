@@ -103,6 +103,61 @@ fn working_row_above_newer_tip_and_stashes_opens_and_returns_to_the_top() {
 }
 
 #[test]
+fn clean_checkout_draws_the_matching_stash_straight_down_to_head() {
+    let mut ui = BranchUi::new();
+    let dir = ui._dir.path();
+    run(dir, &["switch", "-qc", "older", "main~1"]);
+    save(dir, "Local draft");
+    ui.app.tabs[0] = Session::open(dir.to_owned()).unwrap();
+    let stash = ui.wait("stash@{0}");
+    let head = ui.wait("Start");
+    let frame = ui.ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, ui.size)),
+            ..Default::default()
+        },
+        |ctx| ui.app.update(ctx, 0.),
+    );
+    let tab = &ui.app.tabs[0];
+    let rows = tab.graph_rows();
+    let source = rows.stash(0).unwrap().entry.row.lane;
+    assert!(rows.source_lanes(0..1).contains(&source));
+    assert_eq!(rows.lane(0, source), 0);
+    assert_eq!(rows.lane(1, tab.entries[0].row.lane), 1);
+    let mut dots = Vec::new();
+    let mut checkout = None;
+    for shape in &frame.shapes {
+        if let Shape::Circle(circle) = &shape.shape {
+            if circle.fill == lanes::STASH && circle.radius > 1. {
+                dots.push(circle.center);
+            } else if circle.stroke.color == GREEN && (circle.center.y - head.y).abs() < 2. {
+                checkout = Some(circle.center);
+            }
+        }
+    }
+    let checkout = checkout.unwrap();
+    assert!(frame.shapes.iter().any(|s| matches!(&s.shape,
+        Shape::LineSegment { points: [a, b], stroke }
+        if stroke.color == lanes::STASH.gamma_multiply(0.55)
+            && (a.y - stash.y).abs() < 2. && a.y == b.y && a.x < b.x && b.x == checkout.x - 8.
+    )));
+    assert!(dots.len() > 10);
+    assert!(
+        dots.iter()
+            .all(|p| p.x == checkout.x && p.y >= stash.y - 2. && p.y < checkout.y)
+    );
+
+    // A status-only refresh must give the first lane back without reloading history.
+    std::fs::write(ui._dir.path().join("toolbar.toml"), "unfinished").unwrap();
+    let tab = &mut ui.app.tabs[0];
+    tab.changes.refresh(&ui.ctx, &tab.repo);
+    ui.wait("Working Changes");
+    let rows = ui.app.tabs[0].graph_rows();
+    assert_eq!(rows.lane(1, source), source);
+    assert_ne!(source, 0);
+}
+
+#[test]
 fn timeline_reviews_the_clicked_object_even_after_stash_numbers_change() {
     let mut ui = BranchUi::new();
     save(ui._dir.path(), "First");
@@ -119,6 +174,8 @@ fn timeline_reviews_the_clicked_object_even_after_stash_numbers_change() {
     assert_eq!(rows.visual(0), 2);
     let first_lane = rows.stash(0).unwrap().entry.row.lane;
     let second_lane = rows.stash(1).unwrap().entry.row.lane;
+    assert_eq!(rows.lane(0, first_lane), 0);
+    assert_ne!(rows.lane(1, second_lane), 0);
     assert!(rows.stash_edge(0, first_lane));
     assert!(!rows.stash_edge(0, second_lane));
     assert!(rows.stash_edge(1, first_lane) && rows.stash_edge(1, second_lane));
@@ -140,7 +197,9 @@ fn stash_base_survives_branch_deletion_but_does_not_leak_into_a_filtered_branch(
     let mut tab = Session::open(dir.to_owned()).unwrap();
     let rows = tab.graph_rows();
     assert_eq!(tab.entries.len(), 3);
-    let base = &rows.stash(0).unwrap().entry.commit.parents[0];
+    let stash = rows.stash(0).unwrap();
+    assert_ne!(rows.lane(0, stash.entry.row.lane), 0);
+    let base = &stash.entry.commit.parents[0];
     assert!((0..tab.entries.len()).any(|i| &tab.entries[i].commit.id == base));
     tab.choose_scope(&ui.ctx, Some("refs/heads/main".into()));
     wait_for_page(&mut tab, &ui.ctx);
@@ -178,6 +237,7 @@ fn distant_head_and_dated_stash_keep_real_commit_pages_intact() {
     assert_eq!(tab.graph_rows().visual(256), 258);
     let long_lane = tab.graph_rows().stash(1).unwrap().entry.row.lane;
     assert!(tab.graph_rows().stash_edge(257, long_lane));
+    assert_eq!(tab.entries.graph_rows(false).lane(256, long_lane), 0);
     tab.load_more(&ctx);
     wait_for_page(&mut tab, &ctx);
     let rows = tab.graph_rows();
@@ -197,6 +257,10 @@ fn distant_head_and_dated_stash_keep_real_commit_pages_intact() {
     assert!(rows.stash_edge(258, lane));
     assert!(rows.stash_edge(258, long_lane));
     assert!(!rows.stash_edge(rows.visual(tab.head_row.unwrap()), long_lane));
+    let clean = tab.entries.graph_rows(false);
+    let base = clean.visual(tab.head_row.unwrap());
+    assert_eq!(clean.lane(base - 1, long_lane), 0);
+    assert_eq!(clean.lane(base, long_lane), long_lane);
     assert!(!rows.stash_edge(rows.visual(tab.head_row.unwrap()), lane));
     assert_eq!(tab.entries[tab.head_row.unwrap()].row.lane, 0);
     for i in 0..=tab.entries.len() {

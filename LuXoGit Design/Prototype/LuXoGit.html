@@ -2173,12 +2173,15 @@
     const pending=keep.has(headId())?[headId()]:[],out=[];
     const reserve=id=>{let i=pending.indexOf(null);if(i<0)i=pending.length;pending[i]=id;return i};
     const saved=stashes.map((s,i)=>({...s,index:i})).filter(s=>keep.has(s.base));
+    let headLaneFree=changeSet().files.length===0;
     for(const node of commits){
       if(!keep.has(node.id))continue;
       for(const s of saved){
         if(s.placed||!(s.base===node.id||(!scope&&s.time>=node.time)))continue;
         s.placed=true;
-        out.push({id:"stash-"+s.index,lane:reserve(s.base),stash:s});
+        const atHead=headLaneFree&&s.base===headId();
+        if(atHead)headLaneFree=false;
+        out.push({id:"stash-"+s.index,lane:atHead?0:reserve(s.base),stash:s});
       }
       let laneNo=pending.indexOf(node.id);
       if(laneNo<0)laneNo=reserve(node.id);
@@ -2239,7 +2242,8 @@
       if(r.stash){
         const s=r.stash,q=nodes.get(s.base),label="stash@{"+s.index+"}";
         const mid=q.y-h/2,ink="#c0a0ff";
-        pieces.push('<path d="M2 '+y+' H'+(x-8)+' M'+x+' '+y+' V'+(q.y-h)+' C'+x+' '+mid+' '+q.x+' '+mid+' '+q.x+' '+q.y+'" fill="none" stroke="'+ink+'" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="0.1 4.9"/>');
+        pieces.push('<path d="M2 '+y+' H'+(x-8)+'" stroke="'+ink+'" stroke-opacity=".55"/>');
+        pieces.push('<path d="M'+x+' '+y+' V'+(q.y-h)+' C'+x+' '+mid+' '+q.x+' '+mid+' '+q.x+' '+q.y+'" fill="none" stroke="'+ink+'" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="0.1 4.9"/>');
         dots.push('<circle cx="'+x+'" cy="'+y+'" r="7" fill="var(--surface)"/><use href="#ic-Stash" x="'+(x-8)+'" y="'+(y-8)+'" width="16" height="16" color="'+ink+'"/>');
         const title="On "+s.on+": "+s.msg;
         html.push('<div role="listitem" class="stash-row">'+btn("stashpick:"+s.index,'<span class="stash-label">'+label+'</span><span class="truncate">'+esc(title)+'</span>',"",label+" · "+title+" · "+s.base)+'</div>');

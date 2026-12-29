@@ -51,6 +51,7 @@ tags:
 | D38 | 2026-12-27 · Run a verified clean merge from the named Merge action. | The product owner clarified D27. Skip the mandatory preview for a clean fast-forward or ordinary two-parent merge into the checked-out target. Keep Shift for one preview and **Always preview merges** in Settings. Conflicts and uncertainty still open [[Merge preview]]. See M1–M3 in [[Acceptance scenarios]]. |
 | D39 | 2026-12-27 · Offer the existing checkout for a branch in use. | The product owner requested a new tab from the [[Checkout]] warning. Identify the path, recheck the branch, then open or focus its tab. Keep the original checkout intact. See T4 in [[Acceptance scenarios]]. |
 | D40 | 2026-12-29 · Show Working Changes first and include stashes in [[History and files]]. | The product owner treats uncommitted edits as the latest event. A dashed line identifies their checkout. Each stash connects to its base with dots matching its icon. See S12 in [[Acceptance scenarios]]. |
+| D41 | 2026-12-29 · Use the free checkout lane for the latest stash based on HEAD. | The product owner requested a straight dotted connection when the working tree is clean. Keep other stashes on their own lanes in [[History and files]]. See S13 in [[Acceptance scenarios]]. |
 
 ## Proposed defaults
 

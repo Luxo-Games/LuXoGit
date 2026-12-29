@@ -78,6 +78,8 @@ pub struct Entries {
     // Each span covers the outgoing edges of one stash, in graph slots
     // before inserting the optional Working Changes row.
     stash_spans: HashMap<usize, Vec<std::ops::Range<usize>>>,
+    // Lane and span index of the newest stash based on the checkout.
+    head_stash: Option<(usize, usize)>,
 }
 
 impl Entries {
@@ -285,11 +287,13 @@ impl Session {
             while let Some(stash) = stashes.next_if(|s| s.slot == slot) {
                 let lane = stash.entry.row.lane;
                 self.lane_count = self.lane_count.max(lane + 1);
-                self.entries
-                    .stash_spans
-                    .entry(lane)
-                    .or_default()
-                    .push(slot..usize::MAX);
+                let spans = self.entries.stash_spans.entry(lane).or_default();
+                if self.entries.head_stash.is_none()
+                    && stash.entry.commit.parents.first() == self.repo.head.as_ref()
+                {
+                    self.entries.head_stash = Some((lane, spans.len()));
+                }
+                spans.push(slot..usize::MAX);
                 slot += 1;
             }
             if self.repo.head.as_ref() == Some(&entry.commit.id) {
@@ -671,6 +675,7 @@ impl Session {
         self.head_row = None;
         self.entries.stashes.clear();
         self.entries.stash_spans.clear();
+        self.entries.head_stash = None;
         self.find.close();
         if let Some(load) = self.scope_load.take()
             && matches!(load.jump, Some((_, Jump::Restore { .. })))

@@ -120,8 +120,13 @@ pub fn draw(
     let clip = p.clip_rect().expand(9.0);
     let visible = ((clip.left() - origin.x) / view.lane).floor() as usize
         ..((clip.right() - origin.x) / view.lane).ceil() as usize + 1;
+    let source_lanes = rows.source_lanes(visible.clone());
     let pos = |i: usize, lane: usize| {
-        origin + vec2(view.lane * lane as f32, height * (i as f32 - first as f32))
+        origin
+            + vec2(
+                view.lane * rows.lane(i, lane) as f32,
+                height * (i as f32 - first as f32),
+            )
     };
     // Lane zero is reserved for HEAD. Clip before dashing so even an
     // unloaded or distant checkout costs only the visible rows to paint.
@@ -152,7 +157,7 @@ pub fn draw(
         let Some(entry) = rows.entry(i) else { continue };
         let row = &entry.row;
         let next = rows.entry(i + 1).map(|entry| &entry.row);
-        edges(row, next, visible.clone(), |from, to, lane, outer| {
+        edges(row, next, source_lanes.clone(), |from, to, lane, outer| {
             let edge = bend(
                 view.curve,
                 pos(i, from),
@@ -171,7 +176,7 @@ pub fn draw(
     for i in range {
         let Some(entry) = rows.entry(i) else { continue };
         let row = &entry.row;
-        if !visible.contains(&row.lane) {
+        if !visible.contains(&rows.lane(i, row.lane)) {
             continue;
         }
         let center = pos(i, row.lane);

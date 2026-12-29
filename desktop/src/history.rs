@@ -425,7 +425,7 @@ struct Labels {
 
 fn labels(
     first_lane: f32,
-    lane_gap: f32,
+    node_x: f32,
     p: &Painter,
     rect: Rect,
     session: &Session,
@@ -443,7 +443,6 @@ fn labels(
     }
     let y = rect.center().y;
     let mut x = first_lane - 17.0;
-    let node_x = first_lane + entry.row.lane as f32 * lane_gap;
     let lane = lanes::color(entry.row.lane);
     let color = if head {
         if detached { AMBER } else { GREEN }
@@ -650,6 +649,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                         ui.next_widget_position().y + height / 2.0,
                     );
                     let rows = session.entries.graph_rows(session.has_changes_row());
+                    let node_x = |item, lane| columns.first_lane + rows.lane(item, lane) as f32 * settings.view.lane;
                     for item in range.clone() {
                         if rows.changes && item == 0 {
                             session.changes.row(ui, session.working_id(), width, height, columns.first_lane, columns.first_lane + extent + 16.);
@@ -670,8 +670,8 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                             }
                             let y = rect.center().y;
                             let x = columns.first_lane - 17.;
-                            let node = columns.first_lane + entry.row.lane as f32 * settings.view.lane;
-                            p.extend(Shape::dotted_line(&[pos2(x + 2., y), pos2(node - 8., y)], lanes::STASH, 5., 1.));
+                            let node = node_x(item, entry.row.lane);
+                            p.hline(x..=node - 8., y, (1., lanes::STASH.gamma_multiply(0.55)));
                             let badge = p.text(pos2(x - 7., y), Align2::RIGHT_CENTER, label, bold(13.), lanes::STASH);
                             p.rect_filled(badge.expand2(vec2(7., 2.)), 4, lanes::STASH.gamma_multiply(0.12));
                             columns.paint(p, rect, entry, &settings.view.columns, now, false);
@@ -700,7 +700,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                         }
                         let pill = labels(
                             columns.first_lane,
-                            settings.view.lane,
+                            node_x(item, entry.row.lane),
                             p,
                             rect,
                             session,
