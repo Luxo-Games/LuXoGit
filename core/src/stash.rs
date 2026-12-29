@@ -1,7 +1,7 @@
 //! Stash previews pin the checkout, changed paths and complete stash order.
 //! Apply by immutable object ID. Removing a reflog entry is a separate step.
 use crate::{
-    Commit, Repository, WorkingChanges,
+    Change, Commit, Diff, Repository, WorkingChanges,
     checkout::WriteGuard,
     git::{diagnostic, git, lookup, run},
     inspect::path,
@@ -33,6 +33,19 @@ pub enum Action {
     Apply,
     Pop,
     Drop,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Staged,
+    Unstaged,
+    Untracked,
+}
+
+pub struct SavedPatch {
+    pub part: Part,
+    pub status: char,
+    pub text: Result<String>,
 }
 
 fn stale() -> Error {
@@ -146,6 +159,81 @@ impl Entry {
 
     pub fn into_commit(self) -> Commit {
         self.commit
+    }
+
+    /// Keep all comparisons pinned to this stash object, even after a new
+    /// stash or commit changes the checkout and reflog numbering.
+    pub fn preview(&self, repo: &Repository, file: &Path) -> Result<Vec<SavedPatch>> {
+        let index = &self.commit.parents[1];
+        let mut patches = vec![];
+        let mut read = |part, range: Diff, status| {
+            let change = Change {
+                status,
+                path: file.to_owned(),
+                from: None,
+            };
+            let text = range
+                .inspect_patch(repo, &change)
+                .and_then(|(text, binary)| {
+                    if let Some(bytes) = binary {
+                        Err(Error::other(format!(
+                            "Binary file · {bytes} bytes. No text preview."
+                        )))
+                    } else {
+                        Ok(text)
+                    }
+                });
+            patches.push(SavedPatch { part, status, text });
+        };
+        for (part, base, tip) in [
+            (Part::Staged, self.base(), index.as_str()),
+            (Part::Unstaged, index.as_str(), self.id()),
+        ] {
+            let raw = run(git(&repo.root)
+                .args([
+                    "diff-tree",
+                    "-r",
+                    "--no-renames",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--name-status",
+                    "-z",
+                    base,
+                    tip,
+                    "--",
+                ])
+                .arg(file))?;
+            let mut fields = raw.split(|&byte| byte == 0).filter(|s| !s.is_empty());
+            while let Some(status) = fields.next() {
+                let name = path(fields.next().ok_or_else(stale)?)?;
+                if name == file {
+                    read(
+                        part,
+                        Diff::between(base, tip),
+                        char::from(*status.first().ok_or_else(stale)?),
+                    );
+                }
+            }
+        }
+        if let Some(extra) = self.commit.parents.get(2) {
+            let raw = run(git(&repo.root)
+                .args(["ls-tree", "-r", "--name-only", "-z", extra, "--"])
+                .arg(file))?;
+            if paths(&raw).any(|p| p.as_deref().is_ok_and(|p| p == file)) {
+                read(
+                    Part::Untracked,
+                    Diff {
+                        base: None,
+                        tip: extra.clone(),
+                    },
+                    'A',
+                );
+            }
+        }
+        if patches.is_empty() {
+            return Err(stale());
+        }
+        Ok(patches)
     }
 
     pub fn files(&self, repo: &Repository) -> Result<Vec<PathBuf>> {

@@ -223,7 +223,8 @@ fn timeline_reviews_the_clicked_object_even_after_stash_numbers_change() {
     assert!(rows.stash_edge(1, first_lane) && rows.stash_edge(1, second_lane));
     save(ui._dir.path(), "Third");
     ui.click_at(first);
-    ui.wait("First.txt");
+    ui.click("First.txt");
+    ui.wait("+First");
     ui.key(Key::Escape, Modifiers::NONE);
     assert_eq!(ui.app.tabs[0].repo.stashes().unwrap().len(), 3);
 }
@@ -350,4 +351,28 @@ fn stash_review_can_keep_a_tracked_file_and_choose_one_untracked_path() {
     for name in ["toolbar.toml", "leave.txt"] {
         assert_eq!(std::fs::read_to_string(root.join(name)).unwrap(), name);
     }
+}
+
+#[test]
+fn pop_picker_previews_the_older_stash_even_when_restore_is_blocked() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 960.;
+    let root = ui._dir.path().to_owned();
+    for edit in ["first", "newer"] {
+        std::fs::write(root.join("toolbar.toml"), format!("{edit}\n")).unwrap();
+        run(&root, &["stash", "push", "-m", "Similar"]);
+    }
+    std::fs::write(root.join("toolbar.toml"), "local\n").unwrap();
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    let before = ui.app.tabs[0].repo.stash_review().unwrap();
+    ui.click("Pop");
+    ui.wait("toolbar.toml");
+    ui.key(Key::ArrowDown, Modifiers::NONE);
+    ui.click("toolbar.toml");
+    ui.wait("Unstaged · Index → Working copy · Modified");
+    ui.wait("+first");
+    ui.click("Delete stash…");
+    ui.wait("+first");
+    ui.click("Cancel");
+    assert_eq!(before, ui.app.tabs[0].repo.stash_review().unwrap());
 }

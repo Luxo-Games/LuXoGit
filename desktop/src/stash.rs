@@ -4,7 +4,7 @@ use crate::{Job, Session, accounts::sheet, icons, inspector::Read, theme::*};
 use eframe::egui::*;
 use luxogit_core::{
     Repository,
-    stash::{Action, Entry, Review},
+    stash::{Action, Entry, Part, Review, SavedPatch},
 };
 use std::{io, path::PathBuf, sync::Arc};
 
@@ -75,6 +75,7 @@ pub struct StashView {
     choices: Option<Vec<bool>>,
     selected: usize,
     paths: Option<Read<Vec<PathBuf>>>,
+    patch: Option<PatchView>,
     confirm: bool,
 }
 
@@ -90,6 +91,7 @@ impl StashView {
         self.choices = None;
         self.selected = 0;
         self.paths = None;
+        self.patch = None;
         self.confirm = false;
         let repo = repo.clone();
         self.review = Some(Read::Loading(Job::spawn(ctx, move || {
@@ -267,6 +269,7 @@ impl StashView {
         if dismissed || command.is_some() {
             self.review = None;
             self.paths = None;
+            self.patch = None;
         }
         command
     }
@@ -380,6 +383,7 @@ impl StashView {
         if self.selected != index {
             self.selected = index;
             self.paths = None;
+            self.patch = None;
             self.confirm = false;
         }
     }
@@ -452,11 +456,39 @@ impl StashView {
         ScrollArea::vertical()
             .id_salt(("paths", entry.id()))
             .max_height(116.)
-            .show_rows(ui, 19., files.len(), |ui, range| {
+            .show_rows(ui, 26., files.len(), |ui, range| {
                 for file in &files[range] {
-                    path(ui, file);
+                    let name = file.display().to_string();
+                    let selected = self.patch.as_ref().is_some_and(|p| p.path == *file);
+                    if ui
+                        .add(
+                            Button::selectable(
+                                selected,
+                                RichText::new(&name).monospace().size(12.),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(format!("Preview saved changes to {name}"))
+                        .clicked()
+                    {
+                        self.confirm = false;
+                        let repo = repo.clone();
+                        let entry = entry.clone();
+                        let path = file.clone();
+                        self.patch = Some(PatchView {
+                            path: file.clone(),
+                            rows: Read::Loading(Job::spawn(ui.ctx(), move || {
+                                entry.preview(&repo, &path).map(patch_rows)
+                            })),
+                        });
+                    }
                 }
             });
+        if let Some(patch) = &mut self.patch {
+            patch.show(ui, entry.id());
+        } else {
+            sheet::note(ui, "Select a file to preview the saved patch.");
+        }
         ui.add_space(5.);
         let retained = review.retained.as_deref() == Some(entry.id());
         let clean = review.changes.files.is_empty();
@@ -543,10 +575,69 @@ impl StashView {
     }
 }
 
-fn path(ui: &mut Ui, file: &std::path::Path) {
-    let name = file.display().to_string();
-    ui.add(Label::new(RichText::new(&name).monospace().size(12.).color(TEXT)).truncate())
-        .on_hover_text(name);
+struct PatchView {
+    path: PathBuf,
+    rows: Read<Vec<(Color32, String)>>,
+}
+
+impl PatchView {
+    fn show(&mut self, ui: &mut Ui, id: &str) {
+        let Some(rows) = self.rows.show(ui) else {
+            return;
+        };
+        Frame::new()
+            .fill(CANVAS)
+            .inner_margin(6)
+            .corner_radius(4)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.;
+                ScrollArea::both()
+                    .id_salt(("stash patch", id, &self.path))
+                    .max_height(172.)
+                    .auto_shrink([false, true])
+                    .show_rows(ui, 17., rows.len(), |ui, range| {
+                        for (color, line) in &rows[range] {
+                            ui.add(
+                                Label::new(RichText::new(line).monospace().size(12.).color(*color))
+                                    .extend(),
+                            );
+                        }
+                    });
+            });
+    }
+}
+
+fn patch_rows(patches: Vec<SavedPatch>) -> Vec<(Color32, String)> {
+    let mut rows = vec![];
+    for patch in patches {
+        let side = match patch.part {
+            Part::Staged => "Staged · Base → Index",
+            Part::Unstaged => "Unstaged · Index → Working copy",
+            Part::Untracked => "Untracked",
+        };
+        let status = match patch.status {
+            'A' => "Added",
+            'D' => "Deleted",
+            _ => "Modified",
+        };
+        rows.push((INK, format!("{side} · {status}")));
+        match patch.text {
+            Err(error) => rows.push((AMBER, error.to_string())),
+            Ok(text) => {
+                for line in text.lines() {
+                    let color = match line.as_bytes().first() {
+                        Some(b'+') => GREEN,
+                        Some(b'-') => CORAL,
+                        Some(b'@') => BLUE,
+                        Some(b' ') => TEXT,
+                        _ => MUTED,
+                    };
+                    rows.push((color, line.to_owned()));
+                }
+            }
+        }
+    }
+    rows
 }
 
 // Git prefixes reflog subjects with the original branch for built-in stash
