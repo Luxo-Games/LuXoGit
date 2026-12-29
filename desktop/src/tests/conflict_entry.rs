@@ -244,3 +244,167 @@ fn chooser_defers_to_external_resolution_for_an_unknown_working_copy() {
     ui.wait("Resolve");
     assert_eq!(std::fs::read(&file).unwrap(), b"another editor");
 }
+
+fn competing_renames() -> BranchUi {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let run = |args: &[&str]| assert!(git(&root).args(args).status().unwrap().success());
+    for (field, value) in [
+        ("user.name", "Test"),
+        ("user.email", "test@example.org"),
+        ("commit.gpgsign", "false"),
+        ("core.autocrlf", "false"),
+    ] {
+        run(&["config", field, value]);
+    }
+    std::fs::write(root.join("notes.txt"), "shared text for both sides\n").unwrap();
+    run(&["add", "notes.txt"]);
+    run(&["commit", "-qm", "Notes"]);
+    for (branch, name) in [("topic", "manual.txt"), ("main", "guide.txt")] {
+        if branch == "topic" {
+            run(&["switch", "-qc", branch]);
+        } else {
+            run(&["switch", "-q", branch]);
+        }
+        run(&["mv", "notes.txt", name]);
+        std::fs::write(
+            root.join(name),
+            format!("shared text for both sides\n{branch}\n"),
+        )
+        .unwrap();
+        run(&["commit", "-qam", branch]);
+    }
+    assert_eq!(
+        git(&root)
+            .args(["merge", "topic"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(1)
+    );
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.app.tabs[0].changes.open_conflict();
+    ui.wait("Competing renames");
+    ui
+}
+
+#[test]
+fn competing_rename_reviews_one_group_cancels_then_stages_the_chosen_path() {
+    let mut ui = competing_renames();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let index = || {
+        git(&root)
+            .args(["ls-files", "--stage", "-z"])
+            .output()
+            .unwrap()
+            .stdout
+    };
+    let before = index();
+    let paths = ["guide.txt", "manual.txt"];
+    let files = || paths.map(|p| std::fs::read(root.join(p)).unwrap());
+    let original = files();
+    ui.wait("Original · notes.txt");
+    ui.wait("guide.txt");
+    ui.wait("manual.txt");
+    ui.wait("2 · main");
+    ui.wait("2 · topic");
+    ui.click("Incoming path");
+    ui.click("Current contents");
+    ui.click("Review removals…");
+    ui.wait("Keep · manual.txt");
+    ui.wait("From · guide.txt");
+    ui.wait("Remove · guide.txt");
+    ui.wait("Keep the original path absent · notes.txt");
+    ui.click("Cancel");
+    ui.click("Back to Changes");
+    ui.wait("Unstaged   1");
+    assert_eq!(files(), original);
+    assert_eq!(index(), before);
+    ui.click("Resolve");
+    ui.click("Incoming path");
+    ui.click("Current contents");
+    ui.click("Review removals…");
+    ui.click("Save result");
+    ui.wait("Edit result");
+    ui.wait("Unstaged   1");
+    assert_eq!(index(), before);
+    assert!(!root.join("guide.txt").exists());
+    assert_eq!(
+        std::fs::read(root.join("manual.txt")).unwrap(),
+        b"shared text for both sides\nmain\n"
+    );
+    ui.click("Stage");
+    ui.wait("Unstaged   0");
+    assert!(
+        git(&root)
+            .args(["ls-files", "-u"])
+            .output()
+            .unwrap()
+            .stdout
+            .is_empty()
+    );
+    ui.click("Finish merge");
+    ui.wait_for_operation();
+    assert!(!root.join(".git/MERGE_HEAD").exists());
+    assert_eq!(
+        git(&root)
+            .args(["show", "HEAD:manual.txt"])
+            .output()
+            .unwrap()
+            .stdout,
+        b"shared text for both sides\nmain\n"
+    );
+}
+
+#[test]
+fn competing_rename_can_keep_the_current_path_and_finish_the_merge() {
+    let mut ui = competing_renames();
+    let root = ui.app.tabs[0].repo.root.clone();
+    ui.size = vec2(760., 480.);
+    ui.click("Current path");
+    ui.click("Incoming contents");
+    ui.click("Review removals…");
+    ui.wait("Keep · guide.txt");
+    ui.wait("Remove · manual.txt");
+    ui.click("Save result");
+    ui.wait("Edit result");
+    assert!(!root.join("manual.txt").exists());
+    ui.click("Stage");
+    ui.wait("Unstaged   0");
+    ui.click("Finish merge");
+    ui.wait_for_operation();
+    assert_eq!(
+        git(&root)
+            .args(["show", "HEAD:guide.txt"])
+            .output()
+            .unwrap()
+            .stdout,
+        b"shared text for both sides\ntopic\n"
+    );
+    assert!(!root.join(".git/MERGE_HEAD").exists());
+}
+
+#[test]
+fn competing_rename_detects_an_external_edit_and_offers_fresh_review() {
+    let mut ui = competing_renames();
+    let root = ui.app.tabs[0].repo.root.clone();
+    ui.click("Current path");
+    ui.click("Incoming contents");
+    ui.click("Review removals…");
+    ui.wait("Keep · guide.txt");
+    ui.wait("Remove · manual.txt");
+    std::fs::write(root.join("guide.txt"), b"outside changes").unwrap();
+    ui.click("Save result");
+    ui.click("Start fresh review");
+    ui.click("Copy details");
+    let details = ui.copied.as_deref().unwrap();
+    for path in ["notes.txt", "guide.txt", "manual.txt"] {
+        assert!(details.contains(path));
+    }
+    assert_eq!(
+        std::fs::read(root.join("guide.txt")).unwrap(),
+        b"outside changes"
+    );
+    assert!(root.join("manual.txt").exists());
+}

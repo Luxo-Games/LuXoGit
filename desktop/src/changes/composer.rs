@@ -406,8 +406,7 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
         .commit_blocker()
         .map(|message| {
             if status
-                .files
-                .iter()
+                .reviews(&session.changes.saved)
                 .any(|f| f.unmerged && !session.changes.saved.contains(&f.path))
             {
                 "Resolve all conflicts first.".into()
