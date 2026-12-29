@@ -1,8 +1,10 @@
 //! Exact whole-file resolutions. A missing input is not the same as a
 //! zero-byte blob, and an unmerged entry alone cannot prove a deletion.
 use super::*;
+use std::io::ErrorKind;
 
 pub(super) const FILE_LIMIT: u64 = 8 * 1024 * 1024;
+const IMAGE_PREVIEW_LIMIT: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ConflictChoice {
@@ -20,19 +22,103 @@ pub struct FileConflict {
     identity: String,
     index: Vec<u8>,
     inputs: [String; 3],
-    versions: [Option<Vec<u8>>; 2],
-    disk: Option<Vec<u8>>,
+    sizes: [Option<u64>; 2],
+    disk: Option<String>,
     saved: Option<String>,
 }
 
 impl FileConflict {
-    pub fn version(&self, choice: ConflictChoice) -> Option<(&str, &[u8])> {
+    /// Return the pinned object ID and byte length. Only deletion returns None.
+    pub fn version(&self, choice: ConflictChoice) -> Option<(&str, u64)> {
         let i = usize::from(choice == ConflictChoice::Incoming);
-        Some((&self.inputs[i + 1], self.versions[i].as_deref()?))
+        Some((&self.inputs[i + 1], self.sizes[i]?))
     }
 
     pub fn matches_disk(&self, choice: ConflictChoice) -> bool {
-        self.version(choice).map(|(_, data)| data) == self.disk.as_deref()
+        self.version(choice).map(|(id, _)| id) == self.disk.as_deref()
+    }
+
+    pub fn image_path(path: &Path) -> bool {
+        path.extension().is_some_and(|ext| {
+            ["png", "jpg", "jpeg"]
+                .iter()
+                .any(|kind| ext.eq_ignore_ascii_case(kind))
+        })
+    }
+
+    /// Read one bounded display copy on a worker. Neither a rejected preview
+    /// nor a dropped texture changes which blob Save and Export will use.
+    pub fn preview_bytes(&self, choice: ConflictChoice) -> Result<Vec<u8>> {
+        let (id, size) = self.version(choice).ok_or_else(invalid)?;
+        if size > IMAGE_PREVIEW_LIMIT {
+            return Err(Error::new(
+                ErrorKind::FileTooLarge,
+                "Image exceeds the 32 MiB preview limit.",
+            ));
+        }
+        run(git(&self.root).args(["cat-file", "blob", id]))
+    }
+
+    // Let Git stream directly to the unpublished file. Check both length and
+    // raw object identity before that file can become an export or a result.
+    fn write_version(&self, choice: ConflictChoice, file: &NamedTempFile) -> Result<()> {
+        let (id, size) = self.version(choice).ok_or_else(invalid)?;
+        run(git(&self.root)
+            .args(["cat-file", "blob", id])
+            .stdout(file.as_file().try_clone()?))?;
+        // Git for Windows cannot always open a canonical export path. Pass
+        // an independent handle at offset zero, as for the clean check.
+        let copied = run(git(&self.root)
+            .args(["hash-object", "--no-filters", "--stdin"])
+            .stdin(file.reopen()?))?;
+        if file.as_file().metadata()?.len() != size || copied.trim_ascii() != id.as_bytes() {
+            return Err(Error::other(
+                "The copied bytes differ from the selected Git version.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn export_version(&self, choice: ConflictChoice, destination: &Path) -> Result<()> {
+        let parent = destination
+            .parent()
+            .ok_or_else(|| Error::other("Choose a destination folder."))?
+            .canonicalize()?;
+        let name = destination
+            .file_name()
+            .filter(|s| !s.eq_ignore_ascii_case(".git") && !s.to_string_lossy().contains(':'))
+            .ok_or_else(|| Error::other("Choose a new file name."))?;
+        if parent.starts_with(self.root.canonicalize()?)
+            || parent.iter().any(|part| part.eq_ignore_ascii_case(".git"))
+        {
+            return Err(Error::other("Choose a new file outside this checkout."));
+        }
+        let target = parent.join(name);
+        let exists = || {
+            Error::new(
+                ErrorKind::AlreadyExists,
+                "That file already exists. Choose a new name.",
+            )
+        };
+        if target.try_exists()? {
+            return Err(exists());
+        }
+        let file = NamedTempFile::new_in(&parent)?;
+        self.write_version(choice, &file)?;
+        file.as_file().sync_all()?;
+        if parent.canonicalize()? != parent {
+            return Err(Error::other(
+                "The destination folder changed. Choose it again.",
+            ));
+        }
+        file.persist_noclobber(target).map_err(|error| {
+            if error.error.kind() == ErrorKind::AlreadyExists {
+                exists()
+            } else {
+                error.error
+            }
+        })?;
+        Ok(())
     }
 
     pub fn base(&self) -> Option<&str> {
@@ -120,10 +206,10 @@ pub(super) fn verify_paths(
     Ok(())
 }
 
-pub(super) fn read_disk(root: &Path, path: &Path) -> Result<Option<Vec<u8>>> {
+fn disk_path(root: &Path, path: &Path, allow_large: bool) -> Result<Option<PathBuf>> {
     let (full, meta) = checked_path(root, path)?;
     let Some(meta) = meta else { return Ok(None) };
-    if meta.len() > FILE_LIMIT {
+    if !allow_large && meta.len() > FILE_LIMIT {
         return Err(Error::other(
             "Whole-file choices support regular files up to 8 MiB.",
         ));
@@ -135,7 +221,17 @@ pub(super) fn read_disk(root: &Path, path: &Path) -> Result<Option<Vec<u8>>> {
             return Err(ambiguous());
         }
     }
-    Ok(Some(fs::read(full)?))
+    Ok(Some(full))
+}
+
+pub(super) fn read_disk(root: &Path, path: &Path) -> Result<Option<Vec<u8>>> {
+    disk_path(root, path, false)?.map(fs::read).transpose()
+}
+
+fn disk_id(root: &Path, path: &Path) -> Result<Option<String>> {
+    disk_path(root, path, FileConflict::image_path(path))?
+        .map(|full| hash(root, &full))
+        .transpose()
 }
 
 pub(super) fn attributes(root: &Path, path: &Path) -> Result<()> {
@@ -220,28 +316,28 @@ impl Repository {
         }
         verify_paths(self, operation, &tip, path, &ids)?;
         attributes(root, path)?;
-        let read = |side: &str, id: &str| {
-            (!id.is_empty())
-                .then(|| blob_bytes(root, id, FILE_LIMIT))
-                .transpose()
-                .map_err(|error| {
-                    if error.kind() == std::io::ErrorKind::FileTooLarge {
-                        Error::new(error.kind(), format!("{side} preview unavailable. This version exceeds the 8 MiB whole-file limit. Resolve it externally."))
-                    } else {
-                        error
-                    }
-                })
+        let size = |side: &str, id: &str| {
+            if id.is_empty() {
+                return Ok(None);
+            }
+            let size = blob_size(root, id)?;
+            if size > FILE_LIMIT && !FileConflict::image_path(path) {
+                return Err(Error::new(
+                    ErrorKind::FileTooLarge,
+                    format!(
+                        "{side} preview unavailable. This version exceeds the 8 MiB whole-file limit. Resolve it externally."
+                    ),
+                ));
+            }
+            Ok(Some(size))
         };
-        let versions = [read("Current", &ids[1])?, read("Incoming", &ids[2])?];
-        let disk = read_disk(root, path)?;
+        let sizes = [size("Current", &ids[1])?, size("Incoming", &ids[2])?];
+        let disk = disk_id(root, path)?;
         if let Some(record) = &saved {
-            if !self.resolution_saved(path)? {
+            if record.hash.strip_prefix('=') != disk.as_deref() || !self.resolution_saved(path)? {
                 return Err(changed());
             }
-            if record.hash == "-" && disk.is_some() {
-                return Err(changed());
-            }
-        } else if disk.is_none() || !versions.contains(&disk) {
+        } else if disk.as_ref().is_none_or(|id| !ids[1..].contains(id)) {
             return Err(changed());
         }
         let (current_name, incoming_name) = self.conflict_labels(operation, &tip)?;
@@ -254,7 +350,7 @@ impl Repository {
             identity,
             index,
             inputs: ids,
-            versions,
+            sizes,
             disk,
             saved: saved.map(|r| r.hash),
         })
@@ -267,14 +363,16 @@ impl Repository {
             return Err(invalid());
         }
         let dir = git_path(root, &["--absolute-git-dir"])?;
+        // A concurrent git add must never pick up the partially written
+        // temporary file. Recheck the reviewed state after the copy too.
         let (_index, _lock) = crate::changes::lock_index(root)?;
         let (full, meta) = checked_path(root, path)?;
         let version = input.version(side);
         let change = !input.matches_disk(side);
         let mut replacement = None;
-        if change && let Some((_, data)) = version {
-            let mut file = NamedTempFile::new_in(full.parent().ok_or_else(invalid)?)?;
-            file.write_all(data)?;
+        if change && version.is_some() {
+            let file = NamedTempFile::new_in(full.parent().ok_or_else(invalid)?)?;
+            input.write_version(side, &file)?;
             if let Some(meta) = meta {
                 file.as_file().set_permissions(meta.permissions())?;
             }
@@ -310,7 +408,7 @@ impl Repository {
                 .map_or(full.as_path(), |file| file.path());
             verify_clean(root, path, source, id)?;
         }
-        if read_disk(root, path)? != input.disk {
+        if disk_id(root, path)? != input.disk {
             return Err(changed());
         }
         // Retaining the source IDs lets a saved deletion be reopened before

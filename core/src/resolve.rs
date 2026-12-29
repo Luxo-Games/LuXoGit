@@ -233,14 +233,16 @@ fn blob(root: &Path, id: &str) -> Result<String> {
     text(blob_bytes(root, id, LIMIT)?)
 }
 
-fn blob_bytes(root: &Path, id: &str, limit: u64) -> Result<Vec<u8>> {
+fn blob_size(root: &Path, id: &str) -> Result<u64> {
     let size = run(git(root).args(["cat-file", "-s", id]))?;
-    if String::from_utf8_lossy(&size)
+    String::from_utf8_lossy(&size)
         .trim()
         .parse::<u64>()
-        .map_err(Error::other)?
-        > limit
-    {
+        .map_err(Error::other)
+}
+
+fn blob_bytes(root: &Path, id: &str, limit: u64) -> Result<Vec<u8>> {
+    if blob_size(root, id)? > limit {
         return Err(Error::new(
             std::io::ErrorKind::FileTooLarge,
             "This file exceeds the editor size limit. Resolve it externally.",

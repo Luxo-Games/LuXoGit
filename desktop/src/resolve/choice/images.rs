@@ -1,5 +1,5 @@
 //! Decode only for display. Selection, export and save always read the
-//! original FileConflict bytes, even if a preview fails or is still loading.
+//! pinned Git blob, even if a preview fails or is still loading.
 use super::*;
 use crate::inspector::images;
 
@@ -19,8 +19,15 @@ impl Comparison {
         let job = Job::spawn(ctx, move || {
             Ok(
                 [ConflictChoice::Current, ConflictChoice::Incoming].map(|side| {
-                    let (_, bytes) = input.version(side).ok_or("file deleted")?;
-                    images::preview(&textures, bytes)
+                    input.version(side).ok_or("file deleted")?;
+                    let bytes = input.preview_bytes(side).map_err(|error| {
+                        if error.kind() == std::io::ErrorKind::FileTooLarge {
+                            "encoded image exceeds 32 MiB"
+                        } else {
+                            "could not read Git version"
+                        }
+                    })?;
+                    images::preview(&textures, &bytes)
                 }),
             )
         });

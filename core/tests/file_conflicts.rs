@@ -38,6 +38,16 @@ fn conflict(
     theirs: Option<&[u8]>,
     rename: bool,
 ) -> (tempfile::TempDir, Repository) {
+    conflict_at(FILE, base, ours, theirs, rename)
+}
+
+fn conflict_at(
+    name: &str,
+    base: Option<&[u8]>,
+    ours: Option<&[u8]>,
+    theirs: Option<&[u8]>,
+    rename: bool,
+) -> (tempfile::TempDir, Repository) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     git(root, &["init", "-b", "main"]);
@@ -49,7 +59,7 @@ fn conflict(
     ] {
         git(root, &["config", field, value]);
     }
-    let file = root.join(FILE);
+    let file = root.join(name);
     if let Some(data) = base {
         fs::write(&file, data).unwrap();
     }
@@ -62,11 +72,11 @@ fn conflict(
             git(root, &["switch", "-q", branch]);
         }
         if branch == "main" && rename {
-            git(root, &["mv", FILE, "renamed.bin"]);
+            git(root, &["mv", name, "renamed.bin"]);
         } else if let Some(data) = bytes {
             fs::write(&file, data).unwrap();
         } else {
-            git(root, &["rm", "--", FILE]);
+            git(root, &["rm", "--", name]);
         }
         git(root, &["add", "."]);
         git(root, &["commit", "-qm", branch]);
@@ -86,8 +96,8 @@ fn binary_and_both_added_preserve_exact_source_bytes_and_stage_only_on_request()
         assert!(repo.resolution(path).is_err());
         let source = repo.file_conflict(path).unwrap();
         assert_eq!(source.base().is_some(), base.is_some());
-        assert_eq!(source.version(Current).unwrap().1, OURS);
-        assert_eq!(source.version(Incoming).unwrap().1, THEIRS);
+        assert_eq!(source.preview_bytes(Current).unwrap(), OURS);
+        assert_eq!(source.preview_bytes(Incoming).unwrap(), THEIRS);
         assert!(
             repo.stage_file(&repo.working_changes().unwrap(), path, Unstaged)
                 .is_err()
@@ -104,12 +114,77 @@ fn binary_and_both_added_preserve_exact_source_bytes_and_stage_only_on_request()
         assert_eq!(
             repo.file_conflict(path)
                 .unwrap()
-                .version(Current)
-                .unwrap()
-                .1,
+                .preview_bytes(Current)
+                .unwrap(),
             OURS
         );
     }
+}
+
+#[test]
+fn large_image_choices_stream_without_a_preview_and_recheck_disk_and_index() {
+    let name = "large photo.JpG";
+    let path = Path::new(name);
+    let mut ours = vec![0; 8 * 1024 * 1024 + 1];
+    ours[..OURS.len()].copy_from_slice(OURS);
+    let mut theirs = vec![0; 32 * 1024 * 1024 + 1];
+    theirs[..THEIRS.len()].copy_from_slice(THEIRS);
+    let (dir, repo) = conflict_at(name, Some(OLD), Some(&ours), Some(&theirs), false);
+    let root = dir.path();
+    let file = root.join(path);
+    let index = git(root, &["ls-files", "-u", "-z"]);
+    let source = repo.file_conflict(path).unwrap();
+    assert!(source.matches_disk(Current));
+    assert_eq!(source.version(Incoming).unwrap().1, theirs.len() as u64);
+    assert_eq!(
+        source.preview_bytes(Incoming).unwrap_err().kind(),
+        std::io::ErrorKind::FileTooLarge
+    );
+    let outside = tempfile::tempdir().unwrap();
+    let target = outside.path().join("version.copy");
+    source.export_version(Incoming, &target).unwrap();
+    assert_eq!(
+        source.export_version(Current, &target).unwrap_err().kind(),
+        std::io::ErrorKind::AlreadyExists
+    );
+    assert_eq!(fs::read(&target).unwrap(), theirs);
+    let inside = root.join("version.copy");
+    assert!(source.export_version(Current, &inside).is_err());
+    assert!(!inside.exists());
+    assert_eq!(fs::read(&file).unwrap(), ours);
+    assert_eq!(git(root, &["ls-files", "-u", "-z"]), index);
+
+    // A same-size edit after review must survive a failed save.
+    *ours.last_mut().unwrap() = 1;
+    fs::write(&file, &ours).unwrap();
+    assert!(repo.save_file_conflict(&source, Incoming).is_err());
+    assert_eq!(fs::read(&file).unwrap(), ours);
+    assert!(!repo.resolution_saved(path).unwrap());
+    *ours.last_mut().unwrap() = 0;
+    fs::write(&file, &ours).unwrap();
+    repo.save_file_conflict(&source, Incoming).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), theirs);
+    assert_eq!(git(root, &["ls-files", "-u", "-z"]), index);
+    let reopened = repo.file_conflict(path).unwrap();
+    assert!(reopened.matches_disk(Incoming));
+    repo.stage_file(&repo.working_changes().unwrap(), path, Unstaged)
+        .unwrap();
+    assert!(git(root, &["ls-files", "-u"]).is_empty());
+    assert_eq!(
+        git(root, &["rev-parse", &format!(":{name}")]).trim_ascii(),
+        source.version(Incoming).unwrap().0.as_bytes()
+    );
+    assert!(repo.save_file_conflict(&reopened, Current).is_err());
+    assert_eq!(fs::read(&file).unwrap(), theirs);
+}
+
+#[test]
+fn large_nonimage_versions_still_require_external_resolution() {
+    let large = vec![0; 8 * 1024 * 1024 + 1];
+    let (_dir, repo) = conflict(Some(OLD), Some(OURS), Some(&large), false);
+    let error = repo.file_conflict(Path::new(FILE)).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::FileTooLarge);
+    assert!(error.to_string().contains("Incoming"));
 }
 
 #[test]
