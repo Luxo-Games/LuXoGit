@@ -232,6 +232,7 @@ See the [desktop roadmap and verification notes](LuXoGit%20Design/Product/Deskto
 ## Check out a commit
 
 - Right-click a graph row or focus it and press **Shift+F10**. The menu follows that row even if you’re inspecting a different commit. Choose a local branch by name to switch to it, **Compare with HEAD** to review changes, or **Copy commit ID** for the full ID.
+- Choose **New branch in worktree…** on a graph row or branch label to leave this checkout and its edits in place. Enter a new branch name, choose the parent folder and adjust the suggested subfolder. Review the starting commit and destination before creating the checkout. The new tab opens on that commit. Closing the tab leaves the worktree on disk.
 - Choose **Checkout commit…** or double-click a tag to see the snapshot and its short ID. Confirm with **Checkout commit** to enter detached HEAD. **Esc** cancels before switching.
 - To keep working on a branch, choose **New branch here…**, enter a local name and select **Create and switch**. Clear **Checkout after creation** to create the branch and remain on the current one.
 - While detached, new commits belong to no branch. Use **Create branch here** in the toolbar to keep them before switching away. Double-click a local branch to return to it.
@@ -240,6 +241,7 @@ See the [desktop roadmap and verification notes](LuXoGit%20Design/Product/Deskto
 
 - Drag a branch label in the graph or sidebar onto another local branch. You can also drop it on the checked-out branch in the toolbar. Right-click a label, press **Shift+F10** with it focused, or use **More** to pick an operation and both refs. **Esc** cancels a drag, dismisses the menu or returns from a review to history.
 - Dragging `feature/share` onto `main` makes `feature/share` the source and `main` the target. **Compare branches** shows the patch from the target tip to the source tip. **Swap sides** reverses the comparison. **Commits** lists the commits unique to each side. Select one to inspect it in history.
+- For two local branches, choose **Mark reviewed** on each file you finish. **Unreviewed only** hides marked files. Use **Mark unreviewed** to undo one mark or **Clear marks** to reset that comparison. Progress stays in this worktree’s local preferences and follows the exact tips, direction and range. Opening a patch alone leaves the count unchanged.
 - Choose **Merge feature/share into main** to apply a clean fast-forward or two-parent merge immediately when `main` is checked out in this tab. Conflicts, an uncertain forecast, a blocked checkout or an inactive target open the preview. Hold **Shift** when choosing Merge for a one-time preview. Enable **Settings → Merges → Always preview merges** to review every merge.
 - If another worktree has `main` checked out, choose **Review in main’s worktree**. LuXoGit opens or focuses that tab, carries over the preview and rechecks both branch tips and the target’s local changes. Your original checkout stays in place. Choose **Fast-forward main** or **Start merge** there to confirm.
 - In the preview, **Incoming files** compares the common ancestor with `feature/share`. **Target changes** compares it with `main`. These views require a single verified merge base. Select a file in either view to read its patch.
@@ -274,6 +276,7 @@ Fast-forwarding requires a clean index and worktree, including no untracked file
 
 - Choose **Squash merge** after dropping a branch on a local target. Review the combined changes and message in Changes before **Create squash commit**. The resulting commit has one parent.
 - Drag a commit row to a local branch or choose **Cherry-pick** from its context menu. Select the comparison parent for a merge commit. Confirming a clean cherry-pick creates the commit immediately. For conflicts, save and stage the results before continuing. Pending squash merges and conflicted cherry-picks also offer an abort action.
+- For a sequence, focus a graph row, press **Shift+F10** and choose **Add to cherry-pick sequence**. Close the list to collect more commits in this tab. Choose **Edit cherry-pick sequence** to remove or reorder entries. Review 2–256 distinct non-merge commits in replay order and check the destination before starting. If the branch or its tip changes, return to that destination or clear the sequence. Manual ID entry remains available in Repository tools.
 
 ## Review and run a rebase
 
