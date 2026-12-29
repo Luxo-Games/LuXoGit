@@ -929,6 +929,15 @@ impl App {
 
     pub(super) fn remove_tab(&mut self, i: usize) {
         let mut closed = self.tabs.remove(i);
+        // Drop its receiver now so an explicit Reopen need not wait for F5.
+        if let Some(Opening {
+            mode: crate::OpenMode::Refresh(original),
+            ..
+        }) = &self.opening
+            && std::sync::Arc::ptr_eq(&closed.repo, original)
+        {
+            self.opening = None;
+        }
         self.tools.closed(&closed.repo.root);
         closed.suspend();
         self.closed.push(resume::Closed::Live(Box::new(closed)));

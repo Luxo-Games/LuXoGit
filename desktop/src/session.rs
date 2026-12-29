@@ -52,6 +52,17 @@ impl<T: Send + 'static> Job<T> {
             Err(mpsc::TryRecvError::Disconnected) => Some(Err(io::Error::other("Reader stopped."))),
         }
     }
+
+    // Let a test deliver a real read after a precise sequence of UI events.
+    #[cfg(test)]
+    pub(super) fn hold_result(&mut self) -> (T, mpsc::Sender<io::Result<T>>) {
+        let (send, receiver) = mpsc::channel();
+        let read = std::mem::replace(&mut self.0, receiver);
+        let result = read
+            .recv_timeout(std::time::Duration::from_secs(15))
+            .unwrap();
+        (result.unwrap(), send)
+    }
 }
 
 struct Reader {
