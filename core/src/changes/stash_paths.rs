@@ -50,12 +50,15 @@ impl Review {
     pub fn save_selected(&self, repo: &Repository, message: &str, paths: &[PathBuf]) -> Result<()> {
         let root = &repo.root;
         let head = repo.head.as_deref().ok_or_else(stale)?;
-        let selected = paths.iter().map(|p| p.as_os_str()).collect::<BTreeSet<_>>();
+        let selected = paths
+            .iter()
+            .map(|p| p.as_os_str().as_encoded_bytes())
+            .collect::<BTreeSet<_>>();
         let files = self
             .changes
             .files
             .iter()
-            .filter(|f| selected.contains(f.path.as_os_str()))
+            .filter(|f| selected.contains(f.path.as_os_str().as_encoded_bytes()))
             .collect::<Vec<_>>();
         if files.is_empty() || files.len() != paths.len() {
             return Err(Error::other("Choose distinct changed files to stash."));
@@ -68,6 +71,23 @@ impl Review {
         }
         let index = Index::new(root, guard)?;
         repo.check_changes(&self.changes)?;
+        // Status may report a staged edit but hide newer working bytes. Check
+        // the locked index before we build a stash or force a checkout.
+        for record in run(index.command(root).args(["ls-files", "-v", "-z"]))?.split(|&b| b == 0) {
+            let flag = match record.first() {
+                Some(b'h') => "assume-unchanged",
+                Some(b'S') => "skip-worktree",
+                Some(b's') => "assume-unchanged and skip-worktree",
+                _ => continue,
+            };
+            let name = record.get(2..).ok_or_else(stale)?;
+            if selected.contains(name) {
+                return Err(Error::other(format!(
+                    "Git can hide edits to {}. Clear {flag} in Git and review the file again before stashing it.",
+                    path(name)?.display()
+                )));
+            }
+        }
         let paths = self
             .changes
             .files
