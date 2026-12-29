@@ -330,6 +330,8 @@ To package locally, run `cargo build --release --locked` and then `pwsh -File to
 
 ### Performance checks
 
+The [desktop feature benchmarks](LuXoGit%20Design/Engineering/Feature%20benchmarks.md) cover local Git operations, desktop interactions, simulated GitHub and GitLab responses, graph performance and update trials. Use the [coverage index and measurements](tools/benchmarks/2026-12-29/README.md) to find a workflow and repeat the test.
+
 The [100,000-commit benchmark](LuXoGit%20Design/Engineering/Large%20history%20benchmark.md) includes the G4 test results and instructions for measuring first paint, scrolling, selection and memory on Windows.
 
 The [wide graph benchmark](LuXoGit%20Design/Engineering/Wide%20graph%20benchmark.md) repeats G4 with 256 simultaneous branches and an empty-window startup control. Use [`$luxogit-stress-test`](tools/skills/luxogit-stress-test/SKILL.md) in Codex to repeat both workloads or compare builds. To install it on another machine, copy `tools/skills/luxogit-stress-test` into your Codex skills directory.

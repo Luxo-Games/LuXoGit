@@ -71,7 +71,7 @@ class Runner(unittest.TestCase):
         flags = measure.steps.cargo_targets(actions)
         self.assertIn("--lib", flags)
         self.assertIn("--bin", flags)
-        self.assertEqual(flags.count("--test"), 2)
+        self.assertEqual(flags.count("--test"), 6)
         focused = measure.steps.selected(["crash_recovery_reviews"])
         self.assertEqual(measure.steps.cargo_targets(focused), ["--bin", "luxogit"])
 

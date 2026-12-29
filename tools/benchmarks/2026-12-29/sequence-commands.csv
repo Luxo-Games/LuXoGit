@@ -1,0 +1,13 @@
+metric,selected_total,main_total,increases,decreases,selected_commands,main_commands
+bisect_good_apply_ms,23,26,rev-parse=2 symbolic-ref=1,,bisect=2 config=4 diff-tree=2 for-each-ref=1 log=1 ls-files=1 rev-parse=8 show=1 status=1 symbolic-ref=2,bisect=2 config=4 diff-tree=2 for-each-ref=1 log=1 ls-files=1 rev-parse=10 show=1 status=1 symbolic-ref=3
+bisect_good_review_ms,10,10,,,bisect=1 for-each-ref=1 ls-files=1 rev-parse=5 status=1 symbolic-ref=1,bisect=1 for-each-ref=1 ls-files=1 rev-parse=5 status=1 symbolic-ref=1
+bisect_reset_apply_ms,22,25,rev-parse=2 symbolic-ref=1,,bisect=2 checkout=1 config=4 diff-tree=3 log=1 ls-files=1 rev-parse=7 status=1 symbolic-ref=2,bisect=2 checkout=1 config=4 diff-tree=3 log=1 ls-files=1 rev-parse=9 status=1 symbolic-ref=3
+bisect_reset_review_ms,9,9,,,bisect=1 diff-tree=1 ls-files=1 rev-parse=4 status=1 symbolic-ref=1,bisect=1 diff-tree=1 ls-files=1 rev-parse=4 status=1 symbolic-ref=1
+bisect_start_apply_ms,25,31,config=1 rev-parse=3 status=1 symbolic-ref=1,,bisect=1 checkout=1 config=5 diff-tree=4 log=1 ls-files=1 merge-base=1 rev-parse=8 status=1 symbolic-ref=2,bisect=1 checkout=1 config=6 diff-tree=4 log=1 ls-files=1 merge-base=1 rev-parse=11 status=2 symbolic-ref=3
+bisect_start_review_ms,10,10,,,config=1 ls-files=1 merge-base=1 rev-parse=5 status=1 symbolic-ref=1,config=1 ls-files=1 merge-base=1 rev-parse=5 status=1 symbolic-ref=1
+flow_finish_apply_ms,104,104,,,check-ref-format=4 config=16 diff-tree=2 for-each-ref=6 ls-files=2 merge=1 merge-base=3 read-tree=2 rev-list=1 rev-parse=48 status=4 switch=1 symbolic-ref=12 update-index=2,check-ref-format=4 config=16 diff-tree=2 for-each-ref=6 ls-files=2 merge=1 merge-base=3 read-tree=2 rev-list=1 rev-parse=48 status=4 switch=1 symbolic-ref=12 update-index=2
+flow_finish_review_ms,10,10,,,check-ref-format=2 config=1 rev-parse=5 status=1 symbolic-ref=1,check-ref-format=2 config=1 rev-parse=5 status=1 symbolic-ref=1
+flow_start_apply_ms,34,34,,,check-ref-format=3 config=5 for-each-ref=1 rev-parse=18 status=1 switch=1 symbolic-ref=5,check-ref-format=3 config=5 for-each-ref=1 rev-parse=18 status=1 switch=1 symbolic-ref=5
+flow_start_review_ms,9,9,,,check-ref-format=2 config=1 rev-parse=4 status=1 symbolic-ref=1,check-ref-format=2 config=1 rev-parse=4 status=1 symbolic-ref=1
+interactive_rebase_apply_ms,34,40,config=1 rev-parse=3 status=1 symbolic-ref=1,,config=5 diff-tree=6 log=3 merge-base=1 notes=1 rebase=1 rev-list=2 rev-parse=11 status=1 symbolic-ref=3,config=6 diff-tree=6 log=3 merge-base=1 notes=1 rebase=1 rev-list=2 rev-parse=14 status=2 symbolic-ref=4
+interactive_rebase_review_ms,15,15,,,config=1 log=1 merge-base=1 rev-list=2 rev-parse=7 status=1 symbolic-ref=2,config=1 log=1 merge-base=1 rev-list=2 rev-parse=7 status=1 symbolic-ref=2
