@@ -308,13 +308,16 @@ impl Changes {
         created: Option<&str>,
     ) {
         *self = std::mem::take(old);
+        // Undo moves HEAD on the same branch. Retain the original context
+        // even when the draft has not yet been saved.
+        self.record_context(before);
         // A commit on detached HEAD moves the tip without switching checkouts.
         // Only the exact commit just written by this operation can explain it.
         let own_commit = created.is_some() && created == after.head.as_deref();
         if before.branch != after.branch
             || (before.branch.is_none() && before.head != after.head && !own_commit)
         {
-            self.change_checkout(before, after);
+            self.change_checkout(after);
         }
         self.enter_conflict = false;
         self.confirm_abort = false;
@@ -353,13 +356,8 @@ impl Changes {
             return;
         }
 
-        // Preserve the ordinary draft across a paused operation, even if its
-        // generated message changes more than once before finishing.
-        if self.parents.is_empty() && self.source.is_none() {
-            self.paused_message = std::mem::take(&mut self.message);
-        }
+        self.pause_message();
         self.source = status.transplant_source.clone();
-        self.recovery.flush_soon();
         self.parents = status.merge_parents.clone();
         let mut lines = status.merge_message.lines();
         self.message = CommitMessage {
