@@ -178,6 +178,20 @@ impl Repository {
     /// Carry each historical name through to snapshot and patch reads.
     pub fn file_history(&self, id: &str, file: &Path) -> Result<Vec<FileRevision>> {
         object_id(id.as_bytes())?;
+        let mut result = Vec::new();
+        let mut next = Some((id.to_owned(), file.to_owned()));
+        while let Some((start, name)) = next {
+            next = self.follow_file(&start, &name, &mut result)?;
+        }
+        Ok(result)
+    }
+
+    fn follow_file(
+        &self,
+        id: &str,
+        file: &Path,
+        result: &mut Vec<FileRevision>,
+    ) -> Result<Option<(String, PathBuf)>> {
         let data = run(git(&self.root)
             .args([
                 "log",
@@ -191,32 +205,66 @@ impl Repository {
                 "--no-notes",
                 "--no-show-signature",
                 "--encoding=UTF-8",
-                "--format=%H%x00%an%x00%cI%x00%s",
+                "--format=%x00%H%x00%an%x00%cI%x00%s",
                 id,
                 "--",
             ])
             .arg(file))?;
-        let mut records = fields(&data);
-        let mut result = Vec::new();
-        while let Some(oid) = records.next() {
+        let mut records = fields(&data).peekable();
+        let mut selected = file.to_owned();
+        while let Some(boundary) = records.next() {
+            if !boundary.is_empty() {
+                return Err(malformed());
+            }
             let mut next = || records.next().ok_or_else(malformed);
-            let id = object_id(oid)?;
+            let id = object_id(next()?)?;
             let author = display(next()?);
             let date = display(next()?);
             let subject = display(next()?);
-            let status = next()?
-                .strip_prefix(b"\n")
-                .and_then(|s| s.first())
-                .copied()
-                .ok_or_else(malformed)?;
-            let from = matches!(status, b'R' | b'C')
-                .then(|| path(next()?))
-                .transpose()?;
-            let change = Change {
-                status: char::from(status),
-                path: path(next()?)?,
-                from,
-            };
+            // The empty field before each header delimits a variable number
+            // of status records. A former directory may contribute many.
+            let mut matching = None;
+            let mut multiple = false;
+            while let Some(raw) = records.next_if(|s| !s.is_empty()) {
+                let status = *raw.trim_ascii_start().first().ok_or_else(malformed)?;
+                let mut name = || path(records.next().ok_or_else(malformed)?);
+                let from = matches!(status, b'R' | b'C').then(&mut name).transpose()?;
+                let path = name()?;
+                if path.as_os_str() == selected.as_os_str() {
+                    matching = Some(Change {
+                        status: char::from(status),
+                        path,
+                        from,
+                    });
+                } else {
+                    multiple = true;
+                }
+            }
+            let Some(mut change) = matching else { continue };
+            // --follow can miss a rename when the old directory also
+            // changed, or pair a former child with a same-content file.
+            // Use the full comparison for those ambiguous transitions.
+            let mut resume = None;
+            if (multiple && change.status == 'A')
+                || change
+                    .from
+                    .as_ref()
+                    .is_some_and(|p| p.starts_with(&selected) || selected.starts_with(p))
+            {
+                let (diff, full) = self.file_diff(&id, &selected)?;
+                if full.from != change.from {
+                    resume = diff.base.map(|parent| {
+                        (
+                            parent,
+                            full.from.clone().unwrap_or_else(|| selected.clone()),
+                        )
+                    });
+                }
+                change = full;
+            }
+            if let Some(old) = &change.from {
+                selected.clone_from(old);
+            }
             result.push(FileRevision {
                 id,
                 author,
@@ -224,8 +272,11 @@ impl Repository {
                 subject,
                 change,
             });
+            if resume.is_some() {
+                return Ok(resume);
+            }
         }
-        Ok(result)
+        Ok(None)
     }
 
     /// A path-limited history walk can simplify parents. Always recover the

@@ -316,18 +316,23 @@ fn removal(repo: &Repository, path: &Path) -> Result<String> {
 
 fn patch(repo: &Repository, revision: Option<&str>, file: &str) -> Result<Vec<u8>> {
     let mut cmd = git(&repo.root);
-    if let Some(rev) = revision {
-        let id = commit(&repo.root, rev)?;
+    let revision = revision.map(|rev| commit(&repo.root, rev)).transpose()?;
+    if let Some(id) = &revision {
         cmd.args([
             "show",
             "--format=",
             "--first-parent",
             "--no-show-signature",
             "--no-notes",
-            &id,
+            id,
         ]);
     } else {
         cmd.args(["diff", "--cached"]);
+    }
+    if !file.is_empty() {
+        // Check the paths of the very patch we will write. A pathspec
+        // may include former directory children even with literal paths.
+        cmd.args(["--numstat", "-z", "-p", "--no-renames"]);
     }
     cmd.args([
         "--binary",
@@ -341,7 +346,51 @@ fn patch(repo: &Repository, revision: Option<&str>, file: &str) -> Result<Vec<u8
     if !file.is_empty() {
         cmd.arg(file);
     }
-    let bytes = run(&mut cmd)?;
+    let mut bytes = run(&mut cmd)?;
+    if !file.is_empty() && !bytes.is_empty() {
+        let dependency = || {
+            invalid(
+                "This file depends on other paths. Review the full patch to export a file/directory replacement.",
+            )
+        };
+        // A single numstat row ends with NUL followed by the extra NUL
+        // separating it from the patch. A second row is outside scope.
+        let end = bytes.iter().position(|&b| b == 0).ok_or_else(stale)?;
+        let name = bytes[..end].splitn(3, |&b| b == b'\t').nth(2);
+        let name = crate::inspect::path(name.ok_or_else(stale)?)?;
+        let selected = Path::new(file);
+        if name != selected.strip_prefix(".").unwrap_or(selected) || bytes.get(end + 1) != Some(&0)
+        {
+            return Err(dependency());
+        }
+        bytes.drain(..end + 2);
+        // Adding a child alone cannot replace a file at an ancestor path.
+        // The child's pathspec omits the required deletion of that file.
+        let parents = name
+            .ancestors()
+            .skip(1)
+            .filter(|p| !p.as_os_str().is_empty());
+        if parents.clone().next().is_some() {
+            let base = match revision {
+                Some(id) => lookup(
+                    &repo.root,
+                    &["rev-parse", "-q", "--verify", &format!("{id}^1")],
+                )?,
+                None => repo.head.clone(),
+            };
+            if let Some(base) = base {
+                let entries = run(git(&repo.root)
+                    .args(["ls-tree", "-z", &base, "--"])
+                    .args(parents))?;
+                if entries
+                    .split(|&b| b == 0)
+                    .any(|e| !e.is_empty() && !e.starts_with(b"040000 "))
+                {
+                    return Err(dependency());
+                }
+            }
+        }
+    }
     if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
         return Err(invalid("Choose a nonempty change up to 8 MiB."));
     }

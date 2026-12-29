@@ -80,8 +80,11 @@ impl Diff {
         Ok(Self::between(base, &commit.id))
     }
 
-    fn comparison(&self, repo: &Repository, options: &[&str]) -> Command {
+    fn comparison(&self, repo: &Repository, options: &[&str], file: Option<&Change>) -> Command {
         let mut cmd = git(&repo.root);
+        if file.is_some() {
+            cmd.arg("--no-literal-pathspecs");
+        }
         cmd.args([
             "diff-tree",
             "-r",
@@ -95,16 +98,43 @@ impl Diff {
         if self.base.is_none() {
             cmd.arg("--root");
         }
+        if let Some(change) = file {
+            if change.status == 'R' {
+                cmd.arg("--diff-filter=R");
+            } else {
+                cmd.arg("--no-renames");
+            }
+        }
         cmd.args(options)
             .arg("--end-of-options")
             .args(&self.base)
             .arg(&self.tip)
             .arg("--");
+        if let Some(change) = file {
+            // Even a literal path includes its children on the side where
+            // it was a directory. Exclude those children unless the rename
+            // itself moves a file into or out of that directory.
+            let paths = change.from.iter().chain([&change.path]);
+            for path in paths.clone() {
+                let mut include = std::ffi::OsString::from(":(top,literal)");
+                include.push(path);
+                cmd.arg(include);
+                if !paths
+                    .clone()
+                    .any(|other| other != path && other.starts_with(path))
+                {
+                    let mut exclude = std::ffi::OsString::from(":(top,exclude,literal)");
+                    exclude.push(path);
+                    exclude.push("/");
+                    cmd.arg(exclude);
+                }
+            }
+        }
         cmd
     }
 
     pub fn changes(&self, repo: &Repository) -> Result<Vec<Change>> {
-        let bytes = run(&mut self.comparison(repo, &["--name-status", "-z"]))?;
+        let bytes = run(&mut self.comparison(repo, &["--name-status", "-z"], None))?;
         Self::parse_changes(&bytes, &AtomicBool::new(false))
     }
 
@@ -113,7 +143,10 @@ impl Diff {
         repo: &Repository,
         cancel: &AtomicBool,
     ) -> Result<Vec<Change>> {
-        let bytes = read::run(&mut self.comparison(repo, &["--name-status", "-z"]), cancel)?;
+        let bytes = read::run(
+            &mut self.comparison(repo, &["--name-status", "-z"], None),
+            cancel,
+        )?;
         Self::parse_changes(&bytes, cancel)
     }
 
@@ -152,7 +185,10 @@ impl Diff {
         repo: &Repository,
         cancel: &AtomicBool,
     ) -> Result<HashMap<PathBuf, Option<[usize; 2]>>> {
-        let bytes = read::run(&mut self.comparison(repo, &["--numstat", "-z"]), cancel)?;
+        let bytes = read::run(
+            &mut self.comparison(repo, &["--numstat", "-z"], None),
+            cancel,
+        )?;
         let mut fields = bytes.split(|&b| b == 0);
         let mut counts = HashMap::new();
         let bad = || Error::other("Incomplete Git line counts.");
@@ -197,8 +233,7 @@ impl Diff {
         file: &Change,
         cancel: &AtomicBool,
     ) -> Result<(String, Option<u64>)> {
-        let mut cmd = self.comparison(repo, &["--numstat", "-p"]);
-        cmd.args(&file.from).arg(&file.path);
+        let mut cmd = self.comparison(repo, &["--numstat", "-p"], Some(file));
         let mut data = read::preview(&mut cmd, "patch", cancel)?;
         let Some((stats, _)) = data.split_once("\n\n") else {
             return Ok((data, None));
@@ -231,8 +266,7 @@ impl Diff {
     }
 
     pub fn patch(&self, repo: &Repository, file: &Change) -> Result<String> {
-        let mut cmd = self.comparison(repo, &["-p"]);
-        cmd.args(&file.from).arg(&file.path);
+        let mut cmd = self.comparison(repo, &["-p"], Some(file));
         read::preview(&mut cmd, "patch", &AtomicBool::new(false))
     }
 }
