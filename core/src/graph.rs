@@ -3,13 +3,13 @@
 //! lane targets the same parent. This keeps both sides of a fork traceable.
 
 use smallvec::SmallVec;
-use std::{collections::HashMap, sync::Arc};
+use std::{collections::HashMap, ops::Range, sync::Arc};
 
 #[derive(Default)]
 pub struct Layout {
     targets: HashMap<String, SmallVec<[usize; 1]>>,
     occupied: Vec<bool>,
-    incoming: Arc<[usize]>,
+    incoming: Arc<Incoming>,
     reserved_head: Option<String>,
 }
 
@@ -17,11 +17,54 @@ pub struct Layout {
 pub struct Row {
     pub lane: usize,
     /// Sorted active lanes above this commit, shared until occupancy changes.
-    pub incoming: Arc<[usize]>,
+    pub incoming: Arc<Incoming>,
     /// Additional lanes that terminate at this node from the side.
     pub joins: SmallVec<[usize; 1]>,
     /// Destinations at the bottom of the row in Git parent order.
     pub parents: SmallVec<[usize; 1]>,
+}
+
+/// Growing a fan of tips (including stashes) normally fills consecutive
+/// lanes. Keep just the endpoints instead of a copy of every prefix.
+#[derive(Debug, PartialEq)]
+pub enum Incoming {
+    Dense(Range<usize>),
+    Sparse(Box<[usize]>),
+}
+
+impl Default for Incoming {
+    fn default() -> Self {
+        Self::Dense(0..0)
+    }
+}
+
+impl Incoming {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Dense(range) => range.len(),
+            Self::Sparse(lanes) => lanes.len(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Only traverse lanes in the requested horizontal viewport.
+    pub fn within(&self, visible: Range<usize>) -> impl Iterator<Item = usize> + '_ {
+        let (range, slice): (_, &[usize]) = match self {
+            Self::Dense(range) => (
+                range.start.max(visible.start)..range.end.min(visible.end),
+                &[],
+            ),
+            Self::Sparse(lanes) => {
+                let first = lanes.partition_point(|&i| i < visible.start);
+                let last = lanes.partition_point(|&i| i < visible.end);
+                (0..0, &lanes[first..last])
+            }
+        };
+        range.chain(slice.iter().copied())
+    }
 }
 
 impl Layout {
@@ -35,13 +78,17 @@ impl Layout {
         }
     }
 
-    fn free_lane(&mut self) -> usize {
+    fn free_lane(&mut self, active: usize) -> usize {
         let start = usize::from(self.reserved_head.is_some());
-        if let Some(i) = self.occupied[start..].iter().position(|used| !used) {
-            start + i
-        } else {
+        if self.occupied.len() == start + active {
             self.occupied.push(false);
             self.occupied.len() - 1
+        } else {
+            start
+                + self.occupied[start..]
+                    .iter()
+                    .position(|used| !used)
+                    .unwrap()
         }
     }
 
@@ -50,6 +97,7 @@ impl Layout {
         // not match their lane order when an earlier lane has been reused.
         let mut joins = self.targets.remove(id).unwrap_or_default();
         joins.sort_unstable();
+        let active = self.incoming.len() - joins.len();
         for &lane in &joins {
             self.occupied[lane] = false;
         }
@@ -59,15 +107,20 @@ impl Layout {
             self.reserved_head = None;
             0
         } else if joins.is_empty() {
-            self.free_lane()
+            self.free_lane(active)
         } else {
             joins.remove(0)
         };
+        let after = active + parents.len();
         let parents = parents
             .iter()
             .enumerate()
             .map(|(index, id)| {
-                let dest = if index == 0 { lane } else { self.free_lane() };
+                let dest = if index == 0 {
+                    lane
+                } else {
+                    self.free_lane(active + index)
+                };
                 self.occupied[dest] = true;
                 self.targets.entry(id.clone()).or_default().push(dest);
                 dest
@@ -80,12 +133,17 @@ impl Layout {
             while self.occupied.len() > min && self.occupied.last() == Some(&false) {
                 self.occupied.pop();
             }
-            self.incoming = self
-                .occupied
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &used)| used.then_some(i))
-                .collect();
+            self.incoming = Arc::new(if self.occupied.len() == min + after {
+                Incoming::Dense(min..self.occupied.len())
+            } else {
+                Incoming::Sparse(
+                    self.occupied
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, &used)| used.then_some(i))
+                        .collect(),
+                )
+            });
         }
         Row {
             lane,
@@ -106,7 +164,7 @@ mod tests {
         assert_eq!(graph.push("newer", &["head".into()]).lane, 1);
         let head = graph.push("head", &["root".into()]);
         assert_eq!(head.lane, 0);
-        assert_eq!(&*head.incoming, [1]);
+        assert!(head.incoming.within(0..usize::MAX).eq([1]));
         assert_eq!(head.joins.as_slice(), [1]);
         assert_eq!(head.parents.as_slice(), [0]);
     }
@@ -118,7 +176,7 @@ mod tests {
         assert_eq!(merge.parents.as_slice(), [0, 1]);
         let right = graph.push("right", &["base".into()]);
         assert_eq!(right.lane, 1);
-        assert_eq!(&*right.incoming, [0, 1]);
+        assert!(right.incoming.within(0..usize::MAX).eq([0, 1]));
         let left = graph.push("left", &["base".into()]);
         assert_eq!(left.lane, 0);
         assert_eq!(left.parents.as_slice(), [0]);
@@ -142,7 +200,8 @@ mod tests {
         assert_eq!(graph.push("b", &[]).lane, 1);
         assert_eq!(graph.push("e", &[]).lane, 1);
         let c = graph.push("c", &[]);
-        assert_eq!(&*c.incoming, [0, 2, 3]);
+        assert!(c.incoming.within(0..usize::MAX).eq([0, 2, 3]));
+        assert!(c.incoming.within(1..3).eq([2]));
         assert_eq!(c.joins.as_slice(), [3]);
         assert_eq!(graph.push("a", &[]).lane, 0);
         assert!(graph.targets.is_empty());
@@ -156,7 +215,8 @@ mod tests {
         let merge = graph.push("merge", &tips);
         assert_eq!(merge.parents.as_slice(), lanes);
         let active = graph.incoming.clone();
-        assert_eq!(&*active, lanes);
+        assert!(active.within(0..usize::MAX).eq(lanes.iter().copied()));
+        assert!(active.within(101..104).eq(101..104));
         for i in (0..256).rev() {
             let row = graph.push(&tips[i], &["base".into()]);
             assert_eq!(row.lane, i);
