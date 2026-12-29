@@ -298,15 +298,20 @@ fn hidden_edit(flags: &[&str], tag: &str) {
         .unwrap();
     assert_eq!((hidden.staged, hidden.unstaged), (Some('M'), None));
     let before = fs::read(p.join(".git/index")).unwrap();
-    let result = review.save_selected(&repo, "", &[name.into()]);
-    assert_eq!(fs::read_to_string(&file).unwrap(), "hidden working edit");
-    let reason = result.unwrap_err().to_string();
-    assert!(
-        reason.contains(name) && flags.iter().all(|flag| reason.contains(&flag[2..])),
-        "{reason}"
-    );
-    assert_eq!(fs::read(p.join(".git/index")).unwrap(), before);
-    assert!(repo.stashes().unwrap().is_empty());
+    for mode in [None, Some(false), Some(true)] {
+        let result = match mode {
+            None => review.save_selected(&repo, "", &[name.into()]),
+            Some(include_untracked) => review.save(&repo, "", include_untracked),
+        };
+        assert_eq!(fs::read_to_string(&file).unwrap(), "hidden working edit");
+        let reason = result.unwrap_err().to_string();
+        assert!(
+            reason.contains(name) && flags.iter().all(|flag| reason.contains(&flag[2..])),
+            "{reason}"
+        );
+        assert_eq!(fs::read(p.join(".git/index")).unwrap(), before);
+        assert!(repo.stashes().unwrap().is_empty());
+    }
 
     // The same flagged entry must not prevent an independent selective save.
     review

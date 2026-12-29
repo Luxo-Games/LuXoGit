@@ -12,6 +12,7 @@ use std::{
     fs,
     io::{Error, Result, Seek, Write},
     path::{Path, PathBuf},
+    process::Command,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -267,6 +268,27 @@ impl Entry {
     }
 }
 
+// Git can report a staged edit but hide newer working bytes. Even stash
+// push can publish an incomplete entry before its cleanup refuses to run.
+pub(crate) fn check_stash_flags(cmd: &mut Command, selected: &BTreeSet<&[u8]>) -> Result<()> {
+    for record in run(cmd.args(["ls-files", "-v", "-z"]))?.split(|&b| b == 0) {
+        let flag = match record.first() {
+            Some(b'h') => "assume-unchanged",
+            Some(b'S') => "skip-worktree",
+            Some(b's') => "assume-unchanged and skip-worktree",
+            _ => continue,
+        };
+        let name = record.get(2..).ok_or_else(stale)?;
+        if selected.contains(name) {
+            return Err(Error::other(format!(
+                "Git can hide edits to {}. Clear {flag} in Git and review the file again before stashing it.",
+                path(name)?.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn guard(
     repo: &Repository,
     files: &[PathBuf],
@@ -402,6 +424,11 @@ impl Review {
         }
         let guard = guard(repo, &files, None)?;
         self.verify(repo)?;
+        let selected = files
+            .iter()
+            .map(|p| p.as_os_str().as_encoded_bytes())
+            .collect();
+        check_stash_flags(&mut guard.command(&repo.root), &selected)?;
         let mut cmd = guard.command(&repo.root);
         // No path arguments here. Git's internal clean invokes its own pathspec.
         cmd.args(["--no-literal-pathspecs", "stash", "push"]);

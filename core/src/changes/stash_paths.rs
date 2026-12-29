@@ -2,7 +2,7 @@
 //! Start both saved trees at HEAD and keep the real index locked until the
 //! stash is durable and only the selected working files have been restored.
 use super::*;
-use crate::stash::{Review, guard};
+use crate::stash::{Review, check_stash_flags, guard};
 use std::collections::BTreeSet;
 
 fn names<'a>(files: impl Iterator<Item = &'a WorkingFile>) -> Vec<u8> {
@@ -71,23 +71,7 @@ impl Review {
         }
         let index = Index::new(root, guard)?;
         repo.check_changes(&self.changes)?;
-        // Status may report a staged edit but hide newer working bytes. Check
-        // the locked index before we build a stash or force a checkout.
-        for record in run(index.command(root).args(["ls-files", "-v", "-z"]))?.split(|&b| b == 0) {
-            let flag = match record.first() {
-                Some(b'h') => "assume-unchanged",
-                Some(b'S') => "skip-worktree",
-                Some(b's') => "assume-unchanged and skip-worktree",
-                _ => continue,
-            };
-            let name = record.get(2..).ok_or_else(stale)?;
-            if selected.contains(name) {
-                return Err(Error::other(format!(
-                    "Git can hide edits to {}. Clear {flag} in Git and review the file again before stashing it.",
-                    path(name)?.display()
-                )));
-            }
-        }
+        check_stash_flags(&mut index.command(root), &selected)?;
         let paths = self
             .changes
             .files
