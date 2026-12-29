@@ -63,13 +63,30 @@ fn publishing(endpoint: &str) -> (BranchUi, tempfile::TempDir) {
 
 fn stash_while_away(ui: &mut BranchUi, change: impl FnOnce(&mut BranchUi, &Path)) {
     let before = ui.app.tabs[0].repo.clone();
+    let count = watch::graph_stashes(&ui.app.tabs[0]).len();
     activate(ui, 1);
-    std::fs::write(before.root.join("toolbar.toml"), "publish later").unwrap();
-    external(&before.root, &["stash", "push", "-q"]);
+    // Two identical stashes in one second can produce the same object and
+    // no second reflog entry. Exercise that timing with distinct edits.
+    std::fs::write(before.root.join("toolbar.toml"), format!("edit {count}")).unwrap();
+    let stash = git(&before.root)
+        .env("GIT_AUTHOR_DATE", "2025-01-02T03:04:05Z")
+        .env("GIT_COMMITTER_DATE", "2025-01-02T03:04:05Z")
+        .args(["stash", "push", "-q"])
+        .output()
+        .unwrap();
+    assert!(
+        stash.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stash.stderr)
+    );
+    let tip = staging_keys::output(ui, &["rev-parse", "refs/stash"]);
     change(ui, &before.root);
     activate(ui, 0);
     assert!(!Arc::ptr_eq(&before, &ui.app.tabs[0].repo));
     assert_eq!(before.head, ui.app.tabs[0].repo.head);
+    let rows = watch::graph_stashes(&ui.app.tabs[0]);
+    assert_eq!(rows.len(), count + 1);
+    assert!(rows.contains(&(0, tip)));
     assert!(ui.app.operation.is_none());
 }
 

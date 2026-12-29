@@ -60,7 +60,7 @@ fn caught_up(ui: &mut BranchUi) {
     }
 }
 
-fn graph_stashes(tab: &Session) -> Vec<(usize, String)> {
+pub(super) fn graph_stashes(tab: &Session) -> Vec<(usize, String)> {
     let rows = tab.graph_rows();
     (0..rows.visual(tab.entries.len()))
         .filter_map(|row| rows.stash(row))
