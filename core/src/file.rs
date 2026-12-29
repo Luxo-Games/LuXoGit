@@ -99,9 +99,38 @@ pub(crate) fn checked(root: &Path, path: &Path, create: bool) -> Result<Option<f
     Err(invalid())
 }
 
+#[derive(PartialEq, Eq)]
 struct Blob {
     id: String,
     executable: bool,
+}
+
+/// A checked disk snapshot paired with an immutable historical version.
+/// The UI must review these exact bytes before confirming the replacement.
+pub struct FileRestore {
+    disk: Snapshot,
+    indexed: Option<Blob>,
+    before: String,
+    after: String,
+}
+
+impl FileRestore {
+    pub fn before(&self) -> &str {
+        &self.before
+    }
+
+    pub fn after(&self) -> &str {
+        &self.after
+    }
+
+    pub fn apply(self, repo: &Repository) -> Result<()> {
+        if self.before == self.after {
+            return Err(Error::other(
+                "This version already matches the working file.",
+            ));
+        }
+        self.disk.write(repo, &self.after, Some(&self))
+    }
 }
 
 fn entry(bytes: &[u8], file: &Path) -> Result<Option<Blob>> {
@@ -160,6 +189,23 @@ impl Repository {
 
     pub fn commit_file(&self, id: &str, file: &Path) -> Result<Snapshot> {
         self.snapshot(file, self.commit_blob(id, file)?)
+    }
+
+    pub fn preview_file_restore(&self, id: &str, file: &Path) -> Result<FileRestore> {
+        let after = self.commit_text(id, file)?;
+        let disk = self.work_file(file, None)?;
+        let indexed = index(self, file)?;
+        let before = if disk.crlf {
+            disk.text.replace('\n', "\r\n")
+        } else {
+            disk.text.clone()
+        };
+        Ok(FileRestore {
+            disk,
+            indexed,
+            before,
+            after,
+        })
     }
 
     pub fn change_file(
@@ -294,12 +340,26 @@ impl Snapshot {
         if !self.editable || draft.contains('\0') {
             return Err(invalid());
         }
-        self.verify(repo)?;
         let contents = if self.crlf {
             draft.replace('\n', "\r\n")
         } else {
             draft.to_owned()
         };
+        self.write(repo, &contents, None)?;
+        Ok(Self {
+            text: draft.into(),
+            exists: true,
+            ..self.clone()
+        })
+    }
+
+    fn write(
+        &self,
+        repo: &Repository,
+        contents: &str,
+        restore: Option<&FileRestore>,
+    ) -> Result<()> {
+        self.verify(repo)?;
         if contents.len() as u64 > LIMIT {
             return Err(large());
         }
@@ -325,6 +385,11 @@ impl Snapshot {
             }
         }
         temp.as_file().sync_all()?;
+        if let Some(review) = restore
+            && index(repo, &self.path)? != review.indexed
+        {
+            return Err(Error::other("Staging changed since the comparison."));
+        }
         let current = repo.work_file(&self.path, Some(&self.text))?;
         if self.exists != current.exists
             || (self.exists && (current.text != self.text || current.crlf != self.crlf))
@@ -336,10 +401,6 @@ impl Snapshot {
         } else {
             temp.persist_noclobber(full).map_err(|e| e.error)?;
         }
-        Ok(Self {
-            text: draft.into(),
-            exists: true,
-            ..self.clone()
-        })
+        Ok(())
     }
 }

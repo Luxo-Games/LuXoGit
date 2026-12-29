@@ -25,6 +25,18 @@ impl Viewer {
             return close;
         }
         let mut body = rect.with_min_y(header.bottom()).with_max_y(footer.top());
+        if self.restore.revision.is_some()
+            && self.load.is_none()
+            && self
+                .document
+                .as_ref()
+                .is_some_and(|doc| doc.exists() && !doc.editable())
+        {
+            let (actions, rest) = body.split_top_bottom_at_y(body.top() + 36.);
+            let mut row = pane(ui, actions.shrink2(vec2(10., 0.)), "restore");
+            self.restore.actions(&mut row, &session.repo, &self.path);
+            body = rest;
+        }
         if let Some(message) = &self.warning {
             let recover = self.document.as_ref().is_some_and(Snapshot::editable);
             let actions = if recover { 36. } else { 0. };
