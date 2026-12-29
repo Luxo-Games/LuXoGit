@@ -18,6 +18,7 @@ pub enum Sequence {
 }
 
 const MARKER: &str = "luxogit-sequence";
+const MAX_REBASE_COMMITS: usize = 256;
 
 pub fn todo(repo: &Repository, base: &str) -> Result<String> {
     repo.check_head()?;
@@ -26,25 +27,33 @@ pub fn todo(repo: &Repository, base: &str) -> Result<String> {
     let head = repo.head.as_deref().ok_or_else(stale)?;
     let range = format!("{base}..{head}");
     if read(root, &["merge-base", &base, head])? != base
-        || !read(root, &["rev-list", "--merges", &range])?.is_empty()
+        || !read(
+            root,
+            &["rev-list", "--merges", "--max-count=1", &range, "--"],
+        )?
+        .is_empty()
     {
         return Err(invalid(
             "Choose an ancestor with a linear range of commits.",
         ));
     }
+    // Git limits the walk before reversing it. Request one extra commit
+    // so an oversized range cannot be mistaken for a complete plan.
     let list = read(
         root,
         &[
             "log",
             "--no-show-signature",
             "--no-notes",
+            "--no-patch",
+            &format!("--max-count={}", MAX_REBASE_COMMITS + 1),
             "--reverse",
             "--format=pick %H %s",
             &range,
             "--",
         ],
     )?;
-    if list.is_empty() || list.lines().count() > 256 {
+    if list.is_empty() || list.lines().count() > MAX_REBASE_COMMITS {
         return Err(invalid("Select between one and 256 commits."));
     }
     Ok(list)

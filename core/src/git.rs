@@ -6,6 +6,9 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+mod output;
+pub(super) use output::run_bounded;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RefKind {
     Local,
