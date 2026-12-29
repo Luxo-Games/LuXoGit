@@ -176,10 +176,36 @@ impl Session {
 #[derive(Default)]
 pub(super) struct SharedLines {
     first: HashMap<String, usize>,
-    // At each transition, sorted pairs of (hidden lane, first stash lane).
-    changes: BTreeMap<usize, Vec<(usize, usize)>>,
+    changes: BTreeMap<usize, Box<[Hidden]>>,
     max_lane: usize,
-    max_hidden: usize,
+}
+
+/// Consecutive stashes on the same base extend a single hidden interval.
+/// The prefix count keeps projection a binary search even with many bases.
+#[derive(Clone)]
+struct Hidden {
+    lanes: Range<usize>,
+    first: usize,
+    before: usize,
+}
+
+impl Hidden {
+    fn covering(runs: &[Self], lane: usize) -> Option<&Self> {
+        let i = runs.partition_point(|r| r.lanes.end <= lane);
+        runs.get(i).filter(|r| r.lanes.start <= lane)
+    }
+
+    fn removed(runs: &[Self], lane: usize) -> usize {
+        let i = runs.partition_point(|r| r.lanes.start < lane);
+        runs[..i]
+            .last()
+            .map_or(0, |r| r.before + lane.min(r.lanes.end) - r.lanes.start)
+    }
+
+    fn source(runs: &[Self], bound: usize) -> usize {
+        let i = runs.partition_point(|r| r.lanes.start - r.before < bound);
+        bound + runs[..i].last().map_or(0, |r| r.before + r.lanes.len())
+    }
 }
 
 impl SharedLines {
@@ -188,9 +214,24 @@ impl SharedLines {
         let base = &stash.entry.commit.parents[0];
         if let Some(&first) = self.first.get(base) {
             let mut hidden = self.at(slot).to_vec();
-            hidden.insert(hidden.partition_point(|&(n, _)| n < lane), (lane, first));
-            self.max_hidden = self.max_hidden.max(hidden.len());
-            self.changes.insert(slot, hidden);
+            let i = hidden.partition_point(|r| r.lanes.start < lane);
+            hidden.insert(
+                i,
+                Hidden {
+                    lanes: lane..lane + 1,
+                    first,
+                    before: 0,
+                },
+            );
+            hidden.dedup_by(|next, prev| {
+                if prev.first == next.first && prev.lanes.end == next.lanes.start {
+                    prev.lanes.end = next.lanes.end;
+                    true
+                } else {
+                    false
+                }
+            });
+            self.record(slot, hidden);
         } else {
             self.first.insert(base.clone(), lane);
             self.measure(lane);
@@ -200,13 +241,22 @@ impl SharedLines {
     pub(super) fn commit(&mut self, slot: usize, id: &str, last: usize) {
         if !self.first.is_empty()
             && let Some(first) = self.first.remove(id)
-            && self.at(slot).iter().any(|&(_, target)| target == first)
+            && self.at(slot).iter().any(|r| r.first == first)
         {
             let mut hidden = self.at(slot).to_vec();
-            hidden.retain(|&(_, target)| target != first);
-            self.changes.insert(slot, hidden);
+            hidden.retain(|r| r.first != first);
+            self.record(slot, hidden);
         }
         self.measure(last);
+    }
+
+    fn record(&mut self, slot: usize, mut runs: Vec<Hidden>) {
+        let mut count = 0;
+        for run in &mut runs {
+            run.before = count;
+            count += run.lanes.len();
+        }
+        self.changes.insert(slot, runs.into_boxed_slice());
     }
 
     fn measure(&mut self, lane: usize) {
@@ -214,12 +264,12 @@ impl SharedLines {
             let removed = self
                 .changes
                 .last_key_value()
-                .map_or(0, |(_, hidden)| hidden.partition_point(|&(n, _)| n < lane));
+                .map_or(0, |(_, hidden)| Hidden::removed(hidden, lane));
             self.max_lane = self.max_lane.max(lane - removed);
         }
     }
 
-    fn at(&self, slot: usize) -> &[(usize, usize)] {
+    fn at(&self, slot: usize) -> &[Hidden] {
         self.changes
             .range(..=slot)
             .next_back()
@@ -260,7 +310,7 @@ impl<'a> GraphRows<'a> {
         self.shared.map_or(separate, |lines| lines.max_lane + 1)
     }
 
-    fn hidden(self, visual: usize) -> &'a [(usize, usize)] {
+    fn hidden(self, visual: usize) -> &'a [Hidden] {
         let Some(lines) = self.shared else { return &[] };
         let Some(slot) = visual.checked_sub(usize::from(self.changes)) else {
             return &[];
@@ -269,9 +319,11 @@ impl<'a> GraphRows<'a> {
     }
 
     pub fn hidden_edge(self, visual: usize, lane: usize) -> bool {
-        self.hidden(visual)
-            .binary_search_by_key(&lane, |&(n, _)| n)
-            .is_ok()
+        Hidden::covering(self.hidden(visual), lane).is_some()
+    }
+
+    pub fn hidden_runs(self, visual: usize) -> impl Iterator<Item = Range<usize>> + 'a {
+        self.hidden(visual).iter().map(|r| r.lanes.clone())
     }
 
     /// Status arrives independently of Git history. Project the stash into
@@ -279,14 +331,8 @@ impl<'a> GraphRows<'a> {
     /// gap for the duration of the edge, including across page boundaries.
     pub fn lane(self, visual: usize, lane: usize) -> usize {
         let hidden = self.hidden(visual);
-        let (lane, removed) = match hidden.binary_search_by_key(&lane, |&(n, _)| n) {
-            Ok(i) => {
-                let first = hidden[i].1;
-                (first, hidden.partition_point(|&(n, _)| n < first))
-            }
-            Err(i) => (lane, i),
-        };
-        let mut projected = lane - removed;
+        let lane = Hidden::covering(hidden, lane).map_or(lane, |r| r.first);
+        let mut projected = lane - Hidden::removed(hidden, lane);
         if let Some((source, span)) = self.head_stash
             && span.contains(&visual)
         {
@@ -300,17 +346,20 @@ impl<'a> GraphRows<'a> {
 
     /// Edge lookup uses the original lane numbers. Include any lane that
     /// moves into view, even when the stash started outside the viewport.
-    pub fn source_lanes(self, mut visible: Range<usize>) -> Range<usize> {
-        if let Some(lines) = self.shared {
-            visible.end += lines.max_hidden;
-        }
+    pub fn source_lanes(self, visual: usize, mut visible: Range<usize>) -> Range<usize> {
         if let Some((source, _)) = self.head_stash {
             visible.end += 1;
             if visible.start == 0 {
                 visible.end = visible.end.max(source + 1);
             }
         }
-        visible
+        // A transition can move a lane horizontally. Include the source
+        // lanes visible at either end of this gap, without widening every
+        // viewport by the largest stack anywhere in history.
+        let top = self.hidden(visual);
+        let bottom = self.hidden(visual + 1);
+        Hidden::source(top, visible.start).min(Hidden::source(bottom, visible.start))
+            ..Hidden::source(top, visible.end).max(Hidden::source(bottom, visible.end))
     }
 
     pub fn visual(self, commit: usize) -> usize {
@@ -354,5 +403,86 @@ impl<'a> GraphRows<'a> {
             return Some(&stash.entry);
         }
         self.entries.get(self.commit(visual))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use luxogit_core::graph::Incoming;
+    use std::mem::size_of_val;
+
+    #[test]
+    fn same_base_stash_snapshots_grow_linearly() {
+        let base = "1".repeat(40);
+        let mut layout = Layout::with_head(Some(base.clone()));
+        let mut entries = Entries::default();
+        let mut previous = None;
+        for n in [512, 1024, 2048] {
+            for slot in entries.stashes.len()..n {
+                let commit = Commit {
+                    id: format!("{:040x}", slot + 10),
+                    parents: vec![base.clone(), "2".repeat(40)],
+                    author: "Test".into(),
+                    authored: "2024-12-01T00:00:00Z".into(),
+                    committer: "Test".into(),
+                    committed: "2024-12-01T00:00:00Z".into(),
+                    subject: "Draft".into(),
+                };
+                let stash = StashRow::new(slot, commit, &mut layout, 0, slot);
+                entries.shared_lines.stash(slot, &stash);
+                entries.stashes.push(stash);
+            }
+
+            // Count retained collection payloads, excluding allocator,
+            // Arc and map overhead. Each row has distinct occupancy here.
+            let hidden: usize = entries
+                .shared_lines
+                .changes
+                .values()
+                .map(|runs| size_of_val(&**runs))
+                .sum();
+            let incoming: usize = entries
+                .stashes
+                .iter()
+                .enumerate()
+                .map(|(slot, stash)| {
+                    let snapshot = &*stash.entry.row.incoming;
+                    assert_eq!(snapshot.len(), slot);
+                    size_of_val(snapshot)
+                        + match snapshot {
+                            Incoming::Dense(_) => 0,
+                            Incoming::Sparse(lanes) => size_of_val(&**lanes),
+                        }
+                })
+                .sum();
+            eprintln!("{n} stashes: {hidden} hidden bytes, {incoming} incoming bytes");
+            if let Some((old_hidden, old_incoming)) = previous {
+                assert!(hidden < 3 * old_hidden);
+                assert!(incoming < 3 * old_incoming);
+            }
+            previous = Some((hidden, incoming));
+
+            let separate = entries.graph_rows(false);
+            let shared = separate.with_shared_lines(true);
+            assert_eq!(separate.lane(n - 1, n), n);
+            assert_eq!(shared.lane(n - 1, n), 1);
+            assert_eq!(shared.lane(n - 1, n + 1), 2);
+            assert!(shared.hidden_runs(n - 1).eq(std::iter::once(2..n + 1)));
+            assert!(separate.hidden_runs(n - 1).next().is_none());
+            assert_eq!(
+                shared.stash(n - 1).unwrap().id(),
+                separate.stash(n - 1).unwrap().id()
+            );
+        }
+
+        let end = entries.stashes.len();
+        let root = layout.push(&base, &[]);
+        assert_eq!(root.joins.len(), end);
+        entries.shared_lines.commit(end, &base, root.lane);
+        let shared = entries.graph_rows(false).with_shared_lines(true);
+        assert!(shared.hidden_edge(end - 1, end));
+        assert!(!shared.hidden_edge(end, end));
+        assert_eq!(shared.source_lanes(end, 0..3), 0..3);
     }
 }

@@ -78,6 +78,7 @@ fn edges(
     row: &Row,
     next: Option<&Row>,
     visible: Range<usize>,
+    hidden: impl IntoIterator<Item = Range<usize>>,
     mut visit: impl FnMut(usize, usize, usize, bool),
 ) {
     // At a join even two offscreen endpoints can straddle the viewport.
@@ -91,16 +92,31 @@ fn edges(
             visit(start, end, lane, outer);
         }
     };
-    let mut incoming = &row.incoming[..];
-    if joining.is_none() {
-        let first = incoming.partition_point(|&i| i < visible.start);
-        let last = incoming.partition_point(|&i| i < visible.end);
-        incoming = &incoming[first..last];
-    }
-    for &lane in incoming {
-        if lane != row.lane && row.joins.binary_search(&lane).is_err() {
-            emit(lane, lane);
+    // Skip whole shared intervals before iterating incoming lanes. This
+    // also applies at a join, where the base can absorb a large stack.
+    let mut through = |range| {
+        for lane in row.incoming.within(range) {
+            if lane != row.lane && row.joins.binary_search(&lane).is_err() {
+                emit(lane, lane);
+            }
         }
+    };
+    let mut remaining = if joining.is_some() {
+        0..usize::MAX
+    } else {
+        visible.clone()
+    };
+    for skip in hidden {
+        if skip.start >= remaining.end {
+            break;
+        }
+        if skip.start > remaining.start {
+            through(remaining.start..skip.start);
+        }
+        remaining.start = remaining.start.max(skip.end);
+    }
+    if !remaining.is_empty() {
+        through(remaining);
     }
     for &lane in &row.parents {
         emit(row.lane, lane);
@@ -122,7 +138,6 @@ pub fn draw(
     let clip = p.clip_rect().expand(9.0);
     let visible = ((clip.left() - origin.x) / view.lane).floor() as usize
         ..((clip.right() - origin.x) / view.lane).ceil() as usize + 1;
-    let source_lanes = rows.source_lanes(visible.clone());
     let pos = |i: usize, lane: usize| {
         origin
             + vec2(
@@ -159,24 +174,31 @@ pub fn draw(
         let Some(entry) = rows.entry(i) else { continue };
         let row = &entry.row;
         let next = rows.entry(i + 1).map(|entry| &entry.row);
-        edges(row, next, source_lanes.clone(), |from, to, lane, outer| {
-            if rows.hidden_edge(i, lane) {
-                return;
-            }
-            let edge = bend(
-                view.curve,
-                pos(i, from),
-                pos(i + 1, to),
-                view.lane,
-                color(lane),
-                outer,
-            );
-            if rows.stash_edge(i, lane) {
-                p.extend(stash_dots(edge, height));
-            } else {
-                p.add(edge);
-            }
-        });
+        let source_lanes = rows.source_lanes(i, visible.clone());
+        edges(
+            row,
+            next,
+            source_lanes,
+            rows.hidden_runs(i),
+            |from, to, lane, outer| {
+                if rows.hidden_edge(i, lane) {
+                    return;
+                }
+                let edge = bend(
+                    view.curve,
+                    pos(i, from),
+                    pos(i + 1, to),
+                    view.lane,
+                    color(lane),
+                    outer,
+                );
+                if rows.stash_edge(i, lane) {
+                    p.extend(stash_dots(edge, height));
+                } else {
+                    p.add(edge);
+                }
+            },
+        );
     }
     for i in range {
         let Some(entry) = rows.entry(i) else { continue };
@@ -269,15 +291,36 @@ mod tests {
         let o = layout.push("outer", &["base".into()]);
         let b = layout.push("base", &[]);
         let mut segments = vec![];
-        edges(&m, Some(&r), 0..3, |start, end, _, outer| {
+        edges(&m, Some(&r), 0..3, [], |start, end, _, outer| {
             segments.push((start, end, outer))
         });
         assert_eq!(segments, [(0, 0, false), (0, 1, false), (0, 2, false)]);
         segments.clear();
-        edges(&o, Some(&b), 0..3, |start, end, _, outer| {
+        edges(&o, Some(&b), 0..3, [], |start, end, _, outer| {
             segments.push((start, end, outer))
         });
         assert_eq!(segments, [(0, 0, false), (1, 0, false), (2, 0, true)]);
+    }
+
+    #[test]
+    fn shared_intervals_skip_incoming_lanes_even_at_the_base_join() {
+        let mut layout = LaneLayout::with_head(Some("base".into()));
+        for _ in 0..2048 {
+            layout.push("stash", &["base".into()]);
+        }
+        let above = layout.push("unrelated", &[]);
+        let base = layout.push("base", &[]);
+        let mut drawn = vec![];
+        edges(
+            &above,
+            Some(&base),
+            0..2049,
+            std::iter::once(2..2049),
+            |from, to, _, _| {
+                drawn.push((from, to));
+            },
+        );
+        assert_eq!(drawn, [(1, 0)]);
     }
 
     #[test]
@@ -287,14 +330,14 @@ mod tests {
         let merge = layout.push("merge", &branches);
         let mut row = layout.push("0", &["base".into()]);
         let mut drawn = vec![];
-        edges(&merge, Some(&row), 100..103, |from, to, _, _| {
+        edges(&merge, Some(&row), 100..103, [], |from, to, _, _| {
             drawn.push((from, to))
         });
         assert_eq!(drawn, (100..256).map(|i| (0, i)).collect::<Vec<_>>());
         drawn.clear();
         for id in &branches[1..] {
             let next = layout.push(id, &["base".into()]);
-            edges(&row, Some(&next), 100..103, |from, to, _, _| {
+            edges(&row, Some(&next), 100..103, [], |from, to, _, _| {
                 drawn.push((from, to))
             });
             // The current branch draws its parent after the through lanes.
@@ -304,7 +347,7 @@ mod tests {
             row = next;
         }
         let base = layout.push("base", &[]);
-        edges(&row, Some(&base), 100..103, |from, to, _, _| {
+        edges(&row, Some(&base), 100..103, [], |from, to, _, _| {
             drawn.push((from, to))
         });
         drawn.sort_unstable();

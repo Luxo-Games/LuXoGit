@@ -191,7 +191,7 @@ fn clean_checkout_draws_the_matching_stash_straight_down_to_head() {
     let tab = &ui.app.tabs[0];
     let rows = tab.graph_rows();
     let source = rows.stash(0).unwrap().entry.row.lane;
-    assert!(rows.source_lanes(0..1).contains(&source));
+    assert!(rows.source_lanes(0, 0..1).contains(&source));
     assert_eq!(rows.lane(0, source), 0);
     assert_eq!(rows.lane(1, tab.entries[0].row.lane), 1);
     let mut dots = Vec::new();
@@ -263,7 +263,15 @@ fn sharing_stacks_only_stashes_with_the_same_base_and_keeps_each_clickable() {
         assert!((0..tab.lane_count).all(|lane| !shared.hidden_edge(last, lane)));
     }
 
-    ui.app.settings.view.share_stash_lines = true;
+    let selected = tab.selected;
+    let id = tab.graph_rows().stash(1).unwrap().id();
+    for share in [true, false, true] {
+        ui.app.settings.view.share_stash_lines = share;
+        ui.wait("stash@{1}");
+        let tab = &ui.app.tabs[0];
+        assert_eq!(tab.selected, selected);
+        assert_eq!(tab.graph_rows().stash(1).unwrap().id(), id);
+    }
     let second = ui.wait("stash@{1}");
     ui.click_at(second);
     ui.wait("Second.txt");
