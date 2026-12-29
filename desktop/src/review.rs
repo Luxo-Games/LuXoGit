@@ -401,6 +401,27 @@ impl ReviewView {
                 } else {
                     "Current history"
                 };
+                if self.mode == Mode::Compare
+                    && !self.pull
+                    && pair.source.local()
+                    && pair.target.local()
+                    && let (Revision::Named(source), Revision::Named(target)) =
+                        (&pair.source, &pair.target)
+                {
+                    let (kind, base) = match scope {
+                        Scope::Incoming => ("incoming", base.unwrap()),
+                        Scope::Current => ("target", base.unwrap()),
+                        _ => ("tips", ""),
+                    };
+                    files.track_review([
+                        &source.name,
+                        &source.tip,
+                        &target.name,
+                        &target.tip,
+                        kind,
+                        base,
+                    ]);
+                }
                 files.preview(ui, prefs, heading, |ui| overview::graph(ui, pair, data));
             }
         }

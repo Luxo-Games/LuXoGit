@@ -1,7 +1,10 @@
 use crate::{history, session::Session, settings::Settings, theme::*};
 use eframe::egui::*;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, hash::Hash};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    hash::Hash,
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -141,6 +144,8 @@ pub struct Preferences {
     pub file_order: FileOrder,
     pub structural: bool,
     pub explicit_line_actions: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) reviewed: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Preferences {
@@ -153,6 +158,7 @@ impl Preferences {
             file_order: self.file_order,
             structural: self.structural,
             explicit_line_actions: self.explicit_line_actions,
+            reviewed: std::mem::take(&mut self.reviewed),
             ..Self::default()
         };
     }
@@ -174,6 +180,7 @@ impl Default for Preferences {
             file_order: FileOrder::default(),
             structural: false,
             explicit_line_actions: false,
+            reviewed: BTreeMap::new(),
         }
     }
 }
@@ -627,6 +634,7 @@ mod tests {
             collapse_folders: true,
             structural: true,
             explicit_line_actions: true,
+            reviewed: BTreeMap::new(),
             file_order: FileOrder {
                 column: Column::Status,
                 descending: true,
