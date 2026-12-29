@@ -35,6 +35,26 @@ struct Loaded {
     counts: Option<(usize, usize)>,
 }
 
+#[derive(Clone)]
+struct SavedCommit {
+    destination: Destination,
+    account: Option<String>,
+    connection: Option<Connection>,
+}
+
+impl SavedCommit {
+    fn matches(&self, repo: &Repository, routes: &Routes) -> bool {
+        routes
+            .destination(
+                repo,
+                &self.destination.remote().name,
+                self.destination.branch(),
+                self.account.clone(),
+            )
+            .is_ok_and(|route| route.with_connection(self.connection.as_ref()) == self.destination)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Purpose {
     Fetch,
@@ -64,7 +84,7 @@ pub struct SyncView {
     dialog: Option<Dialog>,
     queued: Option<Command>,
     commit: Option<Destination>,
-    restore: Option<Destination>,
+    restore: Option<Box<SavedCommit>>,
     compare: Option<String>,
 }
 
@@ -122,7 +142,17 @@ impl SyncView {
 
     pub fn restore(&mut self, previous: &Self) {
         if self.repo.branch == previous.repo.branch && self.repo.head == previous.repo.head {
-            self.restore = previous.commit.clone().or_else(|| previous.restore.clone());
+            self.restore = previous
+                .commit
+                .as_ref()
+                .map(|destination| {
+                    Box::new(SavedCommit {
+                        destination: destination.clone(),
+                        account: previous.account.clone(),
+                        connection: previous.connection.clone(),
+                    })
+                })
+                .or_else(|| previous.restore.clone());
         }
     }
 
@@ -135,31 +165,22 @@ impl SyncView {
             return;
         };
         self.job = None;
+        let saved = self.restore.take();
         match loaded {
             Err(error) => self.error = Some(error.to_string()),
             Ok(loaded) => {
                 self.counts = loaded.counts;
                 self.selected = loaded.routes.preferred.clone().unwrap_or_default();
-                if let Some(saved) = &self.restore {
-                    self.selected.clone_from(&saved.remote().name);
+                // Select an explicit remote for account lookup only if the
+                // entire route and observed tracking tip still match.
+                if let Some(saved) = saved
+                    && saved.matches(&self.repo, &loaded.routes)
+                {
+                    self.selected.clone_from(&saved.destination.remote().name);
+                    self.restore = Some(saved);
                 }
                 self.routes = Some(loaded.routes);
-                self.restore_route();
             }
-        }
-    }
-
-    fn restore_route(&mut self) {
-        if let (Some(saved), Some(routes)) = (&self.restore, &self.routes)
-            && let Ok(route) = routes.destination(
-                &self.repo,
-                &self.selected,
-                saved.branch(),
-                self.account.clone(),
-            )
-            && &route.with_connection(self.connection.as_ref()) == saved
-        {
-            self.commit = self.restore.take();
         }
     }
 
@@ -200,8 +221,16 @@ impl SyncView {
             self.queued = None;
             self.account = account;
             self.required = required;
-            self.restore_route();
-            self.restore = None;
+        }
+        // Resolve the current profile once, even if it is now anonymous.
+        // A later account change must never revive an old approval.
+        if self.routes.is_some()
+            && let Some(saved) = self.restore.take()
+            && saved.account == self.account
+            && saved.connection == self.connection
+            && !self.missing_account()
+        {
+            self.commit = Some(saved.destination);
         }
     }
 
