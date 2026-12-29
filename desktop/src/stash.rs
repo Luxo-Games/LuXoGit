@@ -109,6 +109,26 @@ impl StashView {
         self.pinned = Some(id);
     }
 
+    fn refresh(&mut self, ctx: &Context, repo: &Arc<Repository>) {
+        // The stash number may now name a different object. Keep the ID
+        // through a second refresh even while the first read is pending.
+        if self.picker
+            && let Some(id) = self.pinned.take().or_else(|| {
+                let Some(Read::Ready(Ok(review))) = &self.review else {
+                    return None;
+                };
+                review
+                    .entries
+                    .get(self.selected)
+                    .map(|entry| entry.id().to_owned())
+            })
+        {
+            self.review_entry(ctx, repo, id);
+        } else {
+            self.load(ctx, repo, self.picker);
+        }
+    }
+
     pub fn sidebar(&mut self, ui: &mut Ui, repo: &Arc<Repository>) {
         let listing = self.listing.get_or_insert_with(|| {
             let repo = repo.clone();
@@ -209,7 +229,7 @@ impl StashView {
                         .add(Button::new(RichText::new("Refresh").color(TEAL)).frame(false))
                         .clicked()
                     {
-                        self.load(ctx, repo, self.picker);
+                        self.refresh(ctx, repo);
                     }
                 });
             });
@@ -237,6 +257,9 @@ impl StashView {
                             AMBER,
                             "The stash list changed. Refresh and choose a stash again.",
                         );
+                        if ui.button("Choose another stash").clicked() {
+                            self.load(ctx, repo, true);
+                        }
                         if sheet::footer(ui, "Close", true, false) == sheet::Reply::Accept {
                             ui.close();
                         }

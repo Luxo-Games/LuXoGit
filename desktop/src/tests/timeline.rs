@@ -354,6 +354,40 @@ fn stash_review_can_keep_a_tracked_file_and_choose_one_untracked_path() {
 }
 
 #[test]
+fn refreshing_the_stash_picker_preserves_the_object_or_requires_a_new_choice() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 960.;
+    let root = ui._dir.path().to_owned();
+    save(&root, "First");
+    save(&root, "Second");
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    let first = ui.app.tabs[0].repo.stashes().unwrap()[1].id().to_owned();
+    ui.click("Pop");
+    ui.wait("Second.txt");
+    ui.key(Key::ArrowDown, Modifiers::NONE);
+    ui.click("First.txt");
+    ui.wait("+First");
+    save(&root, "Third");
+    ui.click("Refresh");
+    ui.wait(&first[..10]);
+    ui.click("First.txt");
+    ui.wait("+First");
+    run(&root, &["stash", "drop", "stash@{2}"]);
+    let before = ui.app.tabs[0].repo.stash_review().unwrap();
+    ui.click("Refresh");
+    ui.wait("The stash list changed. Refresh and choose a stash again.");
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(s, _)| matches!(s.as_str(), "Apply" | "Pop stash" | "Delete stash…"))
+    );
+    ui.click("Choose another stash");
+    ui.wait("Third.txt");
+    ui.click("Cancel");
+    assert_eq!(before, ui.app.tabs[0].repo.stash_review().unwrap());
+}
+
+#[test]
 fn pop_picker_previews_the_older_stash_even_when_restore_is_blocked() {
     let mut ui = BranchUi::new();
     ui.size.y = 960.;
