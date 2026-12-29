@@ -6,10 +6,14 @@ param(
     [string]$State = 'open',
 
     [Parameter(ParameterSetName = 'View', Mandatory)]
+    [Parameter(ParameterSetName = 'Claim', Mandatory)]
     [Parameter(ParameterSetName = 'Comment', Mandatory)]
     [Parameter(ParameterSetName = 'Update', Mandatory)]
     [ValidateRange(1, 2147483647)]
     [int]$Number,
+
+    [Parameter(ParameterSetName = 'Claim', Mandatory)]
+    [switch]$Claim,
 
     [Parameter(ParameterSetName = 'Comment', Mandatory)]
     [ValidatePattern('\S')]
@@ -73,10 +77,30 @@ function Get-IssuePages([string]$Path) {
     }
 }
 
-$fields = 'number', 'state', 'state_reason', 'title', 'body', 'html_url', 'comments'
+$fields = 'number', 'state', 'state_reason', 'title', 'body', 'html_url', 'comments',
+    @{ Name = 'assignees'; Expression = { ,@($_.assignees | ForEach-Object login) } }
 if ($Number) {
+    if ($Claim) {
+        $login = (Invoke-RestMethod @api -Uri 'https://api.github.com/user').login
+        if (!$login) { throw 'Could not identify the signed-in GitHub account.' }
+    }
     $issue = Invoke-RestMethod @api -Uri "$base/$Number"
     if ($issue.pull_request) { throw "#$Number is a pull request." }
+    if ($Claim) {
+        if ($issue.state -ne 'open') { throw "#$Number is no longer open." }
+        if ($issue.assignees -isnot [array]) { throw "Could not read the assignees for #$Number." }
+        if ($issue.assignees.Count) {
+            throw "#$Number is already assigned to $($issue.assignees.login -join ', '). Check for ongoing work before proceeding."
+        }
+        if (!$PSCmdlet.ShouldProcess("$repo#$Number", "Assign issue to @$login")) { return }
+        # Add without replacing anyone who claimed the issue since the last read.
+        $payload = @{ assignees = @($login) } | ConvertTo-Json
+        $null = Invoke-RestMethod @api -Uri "$base/$Number/assignees" -Method Post -ContentType 'application/json; charset=utf-8' -Body $payload
+        $issue = Invoke-RestMethod @api -Uri "$base/$Number"
+        if ($issue.state -ne 'open' -or $issue.assignees.Count -ne 1 -or $issue.assignees[0].login -ne $login) {
+            throw "Could not verify an exclusive claim on #$Number for @$login. Check GitHub for competing work."
+        }
+    }
     if ($PSCmdlet.ParameterSetName -eq 'Update') {
         if ($issue.state -ne 'open') { throw "#$Number is no longer open." }
         if (![string]::Equals([string]$issue.body, $ExpectedBody, [StringComparison]::Ordinal)) {
