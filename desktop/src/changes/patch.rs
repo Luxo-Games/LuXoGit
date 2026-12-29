@@ -12,6 +12,7 @@ pub(super) struct Layout {
     edit: Option<Anchor>,
     selection: Selection,
     explicit: bool,
+    pub(super) find: crate::document_find::Find,
 }
 
 const ACTION_WIDTH: f32 = 84.;
@@ -108,6 +109,7 @@ impl Layout {
         self.edit = None;
     }
     pub(super) fn invalidate(&mut self) {
+        self.find.invalidate();
         self.selection = Selection::default();
         self.columns = 0;
         self.rows.clear();
@@ -190,7 +192,7 @@ fn hunk(
     index: usize,
     discard: bool,
     enabled: bool,
-    selection: &mut Selection,
+    layout: &mut Layout,
 ) -> bool {
     let side = diff.side;
     let range = &diff.lines[index].text;
@@ -217,7 +219,8 @@ fn hunk(
     });
     let galley = p.layout_job(job);
     let pos = pos2(r.left() + 16., r.center().y - galley.size().y * 0.5);
-    selection.paint(p, index, 0, r, pos, &galley);
+    layout.find.paint(p, index, 0, pos, &galley);
+    layout.selection.paint(p, index, 0, r, pos, &galley);
     p.galley(pos, galley, ink);
     if !enabled {
         return false;
@@ -284,7 +287,7 @@ fn line(
     let code = line.text.as_bytes().first();
     let side = diff.side;
     if code == Some(&b'@') {
-        return hunk(ui, r, diff, index, discard, enabled, &mut layout.selection);
+        return hunk(ui, r, diff, index, discard, enabled, layout);
     }
     // Keep one button on the first visual row. The selection surface
     // underneath owns clicks on every part of the text, including wraps.
@@ -384,6 +387,7 @@ fn line(
             } else {
                 cy + 10.
             });
+        layout.find.paint(p, index, start_col, pos, &galley);
         layout
             .selection
             .paint(p, index, start_col, band, pos, &galley);
@@ -627,6 +631,16 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, interactive: bool) {
         return;
     }
     let mut patch = pane(ui, body, "lines");
+    let target = c.layout.find.bar(
+        &mut patch,
+        Id::new(("working diff", &path, side)),
+        "Find in diff",
+        diff.lines.iter().map(|line| line.text.as_str()),
+    );
+    body = patch.available_rect_before_wrap();
+    if !body.is_positive() {
+        return;
+    }
     let char_width = patch.fonts_mut(|f| f.glyph_width(&FontId::monospace(13.), 'M'));
     let layout = &mut c.layout;
     layout.explicit = interactive && session.workspace.prefs.explicit_line_actions;
@@ -660,6 +674,18 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, interactive: bool) {
         if anchor.keyboard && row.choice.is_some() {
             focus = Some(i);
         }
+    }
+    if let Some(hit) = target
+        && let Some(row) = layout.rows.get(hit.row)
+    {
+        let text = &diff.lines[hit.row].text;
+        let code = text.strip_prefix([' ', '+', '-']).unwrap_or(text);
+        let subrow = wrapped(code, columns)
+            .take_while(|(start, _)| *start <= hit.start.saturating_sub(text.len() - code.len()))
+            .count()
+            .saturating_sub(1);
+        scroll = scroll
+            .vertical_scroll_offset((row.y + subrow as f32 * 20. - body.height() * 0.4).max(0.));
     }
     scroll.show_viewport(&mut patch, |ui, viewport| {
         ui.set_min_size(vec2(ui.available_width(), layout.height));

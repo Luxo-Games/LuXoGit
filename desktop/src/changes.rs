@@ -256,6 +256,19 @@ pub(super) struct ChangesView {
 }
 
 impl Changes {
+    pub(crate) fn search(&mut self) -> &mut crate::document_find::Find {
+        &mut self.layout.find
+    }
+
+    pub(crate) fn search_shortcuts(&mut self, ctx: &Context, viewer: bool) {
+        if self.selection.is_some() && self.images.is_none() {
+            let typing = ctx
+                .memory(|m| m.focused())
+                .is_some_and(|id| TextEdit::load_state(ctx, id).is_some());
+            self.layout.find.shortcuts(ctx, viewer || !typing);
+        }
+    }
+
     pub(super) fn view(&self) -> ChangesView {
         ChangesView {
             open: self.open,

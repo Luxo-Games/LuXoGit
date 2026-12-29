@@ -74,6 +74,23 @@ impl Viewer {
                 ui.spinner();
             });
         } else if self.document.is_some() && body.is_positive() {
+            let mut target = None;
+            if let Some(find) = session.document_search()
+                && find.visible(ui.ctx())
+            {
+                let mut bar = pane(ui, body, "file search");
+                target = find.bar(
+                    &mut bar,
+                    Id::new(("file", &self.path, &self.draft)),
+                    "Find in file",
+                    std::iter::once(self.draft.as_str()),
+                );
+                body = body.with_min_y(body.top() + 34.);
+                self.focus = false;
+            }
+            if !body.is_positive() {
+                return close;
+            }
             // Edit working copy can show a different version than the
             // selected historical or staged comparison.
             let marks = match self.side {
@@ -82,7 +99,10 @@ impl Viewer {
                 Some(ChangeSide::Staged) => session.changes.marks(),
                 None => session.inspector.as_mut().and_then(|i| i.marks()),
             };
-            let cursor = self.editor(ui, body, compact, marks);
+            let (cursor, pos, galley, clip) = self.editor(ui, body, compact, marks, target);
+            if let Some(find) = session.document_search() {
+                find.paint(&ui.painter().with_clip_rect(clip), 0, 0, pos, &galley);
+            }
             self.status(ui, footer, cursor);
         }
         close
@@ -246,7 +266,8 @@ impl Viewer {
         rect: Rect,
         compact: bool,
         marks: Option<&Marks>,
-    ) -> (usize, usize) {
+        target: Option<crate::document_find::Hit>,
+    ) -> ((usize, usize), Pos2, Arc<Galley>, Rect) {
         let doc = self.document.as_ref().unwrap();
         let editable = doc.editable();
         let saving = self.saving();
@@ -301,6 +322,13 @@ impl Viewer {
                     .desired_width((inner.width() - f32::from(pad) * 2.).max(60.))
                     .min_size(inner.size())
                     .show(ui);
+                if let Some(hit) = target {
+                    let rect = out
+                        .galley
+                        .pos_from_cursor(text::CCursor::new(hit.start))
+                        .translate(out.galley_pos.to_vec2());
+                    ui.scroll_to_rect(rect, Some(Align::Center));
+                }
                 if self.focus && !self.confirm && ui.is_enabled() {
                     out.response.request_focus();
                     self.focus = false;
@@ -316,14 +344,10 @@ impl Viewer {
                     self.recovery.clear_notice();
                     self.changed = changed_lines(doc.text(), &self.draft);
                 }
-                (
-                    cursor.row,
-                    cursor.column,
-                    out.galley_pos.y - f32::from(leading),
-                    out.galley,
-                )
+                (cursor.row, cursor.column, out.galley_pos, out.galley)
             });
-        let (row, col, y, galley) = shown.inner;
+        let (row, col, pos, galley) = shown.inner;
+        let y = pos.y - f32::from(leading);
         let marks = marks.filter(|_| !self.dirty());
         let p = ui.painter().with_clip_rect(gutter);
         p.rect_filled(gutter, 0, GUTTER);
@@ -381,7 +405,7 @@ impl Viewer {
         }
         code.painter().set(background, Shape::Vec(highlights));
         p.vline(gutter.right() - 0.5, gutter.y_range(), (1., LINE));
-        (row, col)
+        ((row, col), pos, galley, inner)
     }
 
     fn status(&self, ui: &mut Ui, rect: Rect, (row, col): (usize, usize)) {
