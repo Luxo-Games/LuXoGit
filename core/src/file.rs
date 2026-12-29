@@ -13,12 +13,21 @@ use std::{
 
 const LIMIT: u64 = 512 * 1024;
 
+/// The working path at load time. Only a genuinely missing path can be
+/// seeded from a read-only snapshot. Every write checks the path again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WorkingPath {
+    File,
+    Missing,
+    Unavailable,
+}
+
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     path: PathBuf,
     text: String,
     editable: bool,
-    exists: bool,
+    working_path: WorkingPath,
     executable: bool,
     crlf: bool,
     root: PathBuf,
@@ -260,7 +269,12 @@ impl Repository {
             text: self.blob_text(&blob.id)?,
             editable: false,
             executable: blob.executable,
-            exists: checked(&self.root, file, false)?.is_some(),
+            // Reading immutable Git content does not require an editable path.
+            working_path: match checked(&self.root, file, false) {
+                Ok(Some(_)) => WorkingPath::File,
+                Ok(None) => WorkingPath::Missing,
+                Err(_) => WorkingPath::Unavailable,
+            },
             crlf: false,
             root: self.root.clone(),
             head: self.head.clone(),
@@ -293,7 +307,11 @@ impl Repository {
             path: file.into(),
             text: contents,
             editable: true,
-            exists: meta.is_some(),
+            working_path: if meta.is_some() {
+                WorkingPath::File
+            } else {
+                WorkingPath::Missing
+            },
             executable: indexed.is_some_and(|blob| blob.executable),
             crlf,
             root: self.root.clone(),
@@ -316,8 +334,14 @@ impl Snapshot {
         self.crlf || (!self.editable && self.text.contains("\r\n"))
     }
 
+    pub fn working_path(&self) -> WorkingPath {
+        self.working_path
+    }
+
+    /// True for a regular working file. Use `working_path` to distinguish a
+    /// missing file from an unavailable destination before offering creation.
     pub fn exists(&self) -> bool {
-        self.exists
+        self.working_path == WorkingPath::File
     }
 
     fn verify(&self, repo: &Repository) -> Result<()> {
@@ -329,8 +353,13 @@ impl Snapshot {
 
     pub fn edit(&self, repo: &Repository) -> Result<Self> {
         self.verify(repo)?;
-        let mut work = repo.work_file(&self.path, (!self.exists).then_some(&self.text))?;
-        if !work.exists {
+        let seed = match self.working_path {
+            WorkingPath::File => None,
+            WorkingPath::Missing => Some(self.text()),
+            WorkingPath::Unavailable => return Err(invalid()),
+        };
+        let mut work = repo.work_file(&self.path, seed)?;
+        if !work.exists() {
             work.executable = self.executable;
         }
         Ok(work)
@@ -348,7 +377,7 @@ impl Snapshot {
         self.write(repo, &contents, None)?;
         Ok(Self {
             text: draft.into(),
-            exists: true,
+            working_path: WorkingPath::File,
             ..self.clone()
         })
     }
@@ -364,8 +393,12 @@ impl Snapshot {
             return Err(large());
         }
         let full = self.root.join(&self.path);
-        let meta = checked(&self.root, &self.path, !self.exists)?;
-        if meta.is_some() != self.exists {
+        let meta = checked(
+            &self.root,
+            &self.path,
+            self.working_path == WorkingPath::Missing,
+        )?;
+        if meta.is_some() != self.exists() {
             return Err(changed());
         }
         let mut temp = tempfile::NamedTempFile::new_in(full.parent().ok_or_else(invalid)?)?;
@@ -391,12 +424,12 @@ impl Snapshot {
             return Err(Error::other("Staging changed since the comparison."));
         }
         let current = repo.work_file(&self.path, Some(&self.text))?;
-        if self.exists != current.exists
-            || (self.exists && (current.text != self.text || current.crlf != self.crlf))
+        if self.working_path != current.working_path
+            || (self.exists() && (current.text != self.text || current.crlf != self.crlf))
         {
             return Err(changed());
         }
-        if self.exists {
+        if self.exists() {
             temp.persist(full).map_err(|e| e.error)?;
         } else {
             temp.persist_noclobber(full).map_err(|e| e.error)?;

@@ -177,7 +177,7 @@ impl Viewer {
                 match result {
                     Ok(fresh) if loaded.text() == fresh.text()
                         && loaded.crlf() == fresh.crlf()
-                        && loaded.exists() == fresh.exists() => {}
+                        && loaded.working_path() == fresh.working_path() => {}
                     Ok(fresh) if !self.busy() => {
                         self.draft = fresh.text().into();
                         self.document = Some(fresh);

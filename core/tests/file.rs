@@ -1,6 +1,7 @@
 use luxogit_core::{
     ChangeSide::{Staged, Unstaged},
     Repository,
+    file::WorkingPath,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -58,6 +59,7 @@ fn history_index_and_disk_are_distinct_and_saving_keeps_staging() {
     let staged = repo.change_file(&changes, file, Staged).unwrap();
     let work = repo.change_file(&changes, file, Unstaged).unwrap();
     assert_eq!(history.text(), "Share\n");
+    assert_eq!(history.working_path(), WorkingPath::File);
     assert_eq!(staged.text(), "Print\n");
     assert!(staged.save(&repo, "Wrong\n").is_err());
     assert!(history.save(&repo, "Wrong\n").is_err());
@@ -74,6 +76,44 @@ fn history_index_and_disk_are_distinct_and_saving_keeps_staging() {
     assert!(saved.save(&repo, "Lost\n").is_err());
     assert_eq!(fs::read(p.join(file)).unwrap(), b"Print\nPreview\nMore\n");
     assert!(repo.change_file(&changes, file, Unstaged).is_err());
+}
+
+#[test]
+fn history_stays_readable_when_a_file_and_directory_trade_places() {
+    let dir = fixture();
+    let p = dir.path();
+    let toolbar = p.join("toolbar");
+    let child = toolbar.join("readme");
+    let first = start(p, "First\r\n雪\r\n").head.unwrap();
+    fs::remove_file(&toolbar).unwrap();
+    fs::create_dir(&toolbar).unwrap();
+    fs::write(&child, "Nested\n").unwrap();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-m", "Directory"]);
+
+    let check = |id: &str, path: &str, expected: &str, working: &Path, bytes: &[u8]| {
+        let repo = Repository::open(p).unwrap();
+        let index = fs::read(p.join(".git/index")).unwrap();
+        let file = Path::new(path);
+        let snapshot = repo.commit_file(id, file).unwrap();
+        assert_eq!(snapshot.text(), expected);
+        assert_eq!(snapshot.working_path(), WorkingPath::Unavailable);
+        assert!(!snapshot.editable());
+        assert!(snapshot.edit(&repo).is_err());
+        assert!(snapshot.save(&repo, "Wrong").is_err());
+        assert!(repo.preview_file_restore(id, file).is_err());
+        assert_eq!(fs::read(working).unwrap(), bytes);
+        assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+        assert_eq!(git(p, &["status", "--porcelain"]), "");
+        repo.head.unwrap()
+    };
+    let second = check(&first, "toolbar", "First\r\n雪\r\n", &child, b"Nested\n");
+    fs::remove_file(&child).unwrap();
+    fs::remove_dir(&toolbar).unwrap();
+    fs::write(&toolbar, "Final\n").unwrap();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-m", "File again"]);
+    check(&second, "toolbar/readme", "Nested\n", &toolbar, b"Final\n");
 }
 
 #[test]
@@ -141,7 +181,14 @@ fn creation_never_overwrites_a_file_that_appeared_or_a_switched_branch() {
             .unwrap()
     };
     fs::remove_file(p.join(file)).unwrap();
-    let draft = history().edit(&repo).unwrap();
+    fs::create_dir(p.join(file)).unwrap();
+    let blocked = history();
+    fs::remove_dir(p.join(file)).unwrap();
+    // Removing the obstacle must not turn a blocked snapshot into a creation request.
+    assert!(blocked.edit(&repo).is_err());
+    let absent = history();
+    assert_eq!(absent.working_path(), WorkingPath::Missing);
+    let draft = absent.edit(&repo).unwrap();
     assert!(!draft.exists());
     assert_eq!(draft.text(), "Share\n");
     fs::write(p.join(file), "new").unwrap();
@@ -210,6 +257,12 @@ fn replacing_a_draft_with_a_symlink_cannot_overwrite_its_target() {
         .unwrap();
     fs::rename(p.join(file), p.join("original")).unwrap();
     std::os::unix::fs::symlink("original", p.join(file)).unwrap();
+    let history = repo
+        .commit_file(repo.head.as_deref().unwrap(), file)
+        .unwrap();
+    assert_eq!(history.working_path(), WorkingPath::Unavailable);
+    assert_eq!(history.text(), "Share\n");
+    assert!(history.edit(&repo).is_err());
     assert!(draft.save(&repo, "Wrong\n").is_err());
     assert!(p.join(file).is_symlink());
     assert_eq!(fs::read(p.join("original")).unwrap(), b"Share\n");
@@ -229,4 +282,14 @@ fn refuse_unreviewed_paths_and_binary_content() {
         );
     }
     assert!(repo.commit_file("--help", Path::new("toolbar")).is_err());
+    fs::write(p.join("invalid"), [0xff]).unwrap();
+    fs::write(p.join("large"), vec![b'x'; 512 * 1024 + 1]).unwrap();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-m", "Unsupported snapshots"]);
+    let tip = git(p, &["rev-parse", "HEAD"]);
+    for file in ["toolbar", "invalid", "large"] {
+        fs::remove_file(p.join(file)).unwrap();
+        fs::create_dir(p.join(file)).unwrap();
+        assert!(repo.commit_file(&tip, Path::new(file)).is_err());
+    }
 }
