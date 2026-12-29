@@ -205,6 +205,67 @@ fn conflict_choices_revalidate_the_reviewed_copy_and_reload_live_layouts() {
 }
 
 #[test]
+fn profile_reload_rebuilds_comparison_marks_and_unreviewed_filter_across_tabs() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(1380., 960.);
+    let root = ui.app.tabs[0].repo.root.clone();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("graph.json");
+    ui.app.settings = load(&path);
+    let mut other = load(&path);
+    ui.wait("feature/share");
+    let source = ui.pill("feature/share");
+    let target = ui.pill("main");
+    ui.drag(source, target);
+    ui.click("Compare branches");
+    ui.wait("Tip diff");
+    ui.wait("0 of 1 reviewed");
+    ui.click("toolbar.toml");
+    ui.click("Unreviewed only");
+    other.view.high_contrast = true;
+    other.persist(&ui.ctx);
+    ui.click("Mark reviewed");
+    ui.wait("1 of 1 reviewed");
+    ui.wait("No files match.");
+    let marked = ui.app.tabs[0].workspace.prefs.clone();
+    ui.click("Review profile…");
+    ui.click("Load disk copy");
+    let visible = |ui: &mut BranchUi| {
+        ui.wait("0 of 1 reviewed");
+        ui.wait("Mark reviewed");
+        ui.wait("toolbar.toml");
+        assert!(!ui.labels.iter().any(|(s, _)| s == "No files match."));
+    };
+    visible(&mut ui);
+    assert_eq!(Profile::load(&path).unwrap(), other.view);
+
+    // Load the opposite change while the comparison is in the background.
+    let second = tempfile::tempdir().unwrap();
+    fixture(second.path());
+    ui.app
+        .tabs
+        .push(Session::open(second.path().into()).unwrap());
+    ui.app.active = 1;
+    other.view.workspaces.insert(root, marked);
+    other.persist(&ui.ctx);
+    ui.app.settings.view.zoom = 110;
+    ui.click("Review profile…");
+    ui.click("Load disk copy");
+    ui.app.active = 0;
+    ui.wait("1 of 1 reviewed");
+    ui.wait("Mark unreviewed");
+    ui.wait("No files match.");
+    assert_eq!(Profile::load(&path).unwrap(), other.view);
+
+    fs::remove_file(&path).unwrap();
+    ui.app.settings.view.zoom = 120;
+    ui.click("Review profile…");
+    ui.click("Use defaults");
+    visible(&mut ui);
+    assert!(!path.exists());
+}
+
+#[test]
 fn repaired_profile_resumes_saving_and_a_deleted_file_requires_confirmation() {
     let mut ui = BranchUi::new();
     let dir = tempfile::tempdir().unwrap();

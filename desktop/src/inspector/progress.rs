@@ -26,7 +26,7 @@ pub(super) struct Progress {
     comparison: String,
     // Indices are local to FileView's immutable change list. Persist only
     // path identities, so projection order and Git's rename ordering can vary.
-    marked: Option<HashSet<usize>>,
+    pub(super) marked: Option<HashSet<usize>>,
     pub only: bool,
 }
 
