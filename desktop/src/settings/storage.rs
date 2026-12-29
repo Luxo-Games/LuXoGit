@@ -334,6 +334,9 @@ impl App {
                             .get(&tab.repo.root)
                             .cloned()
                             .unwrap_or_default();
+                        if let Some(review) = &mut tab.branches.review {
+                            review.reload_marks();
+                        }
                     }
                     self.tools.reset_fetch_timers();
                     history::owners::reset(ctx);
