@@ -490,6 +490,27 @@ mod tests {
         wait_for(&b, "stopped");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn interrupt_stops_a_builtin_without_a_child_process() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("inside")).unwrap();
+        let mut term = Terminal::default();
+        term.start(&Context::default(), root.path()).unwrap();
+        let send = |line: &str| term.writer.as_ref().unwrap().send(line.into()).unwrap();
+        send("cd inside");
+        send("set LX_TOKEN=retained");
+        // FOR and IF run entirely in cmd.exe. Print once from the loop
+        // so we know it has started and can't fill the output pipe.
+        send("for /l %i in (1,1,1000000000) do @if %i==1 echo builtin-running");
+        wait_for(&term, "builtin-running");
+        send("echo %CD%-%LX_TOKEN%");
+        assert_still_running(&term, "inside-retained");
+        let (child, console) = term.child.as_ref().unwrap();
+        console.interrupt(child).unwrap();
+        wait_for(&term, "inside-retained");
+    }
+
     #[test]
     fn line_shells_keep_separate_working_folders() {
         let ctx = Context::default();

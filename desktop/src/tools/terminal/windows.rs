@@ -56,7 +56,10 @@ fn console_helper() {
     }
 }
 
-pub(super) struct Console(OwnedHandle);
+pub(super) struct Console {
+    // Keep the kill-on-close job alive as long as this tab owns the shell.
+    _job: OwnedHandle,
+}
 
 impl Console {
     pub fn spawn(cmd: &mut Command) -> io::Result<(Child, Self)> {
@@ -89,24 +92,12 @@ impl Console {
             let _ = child.wait();
             return Err(error.into());
         }
-        Ok((child, Self(job)))
+        Ok((child, Self { _job: job }))
     }
 
     pub fn interrupt(&self, child: &Child) -> io::Result<()> {
-        let mut counts = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
-        // SAFETY: query this session's live job into a correctly sized buffer.
-        unsafe {
-            QueryInformationJobObject(
-                Some(HANDLE(self.0.as_raw_handle())),
-                JobObjectBasicAccountingInformation,
-                (&raw mut counts).cast(),
-                size_of_val(&counts) as u32,
-                None,
-            )?;
-        }
-        if counts.ActiveProcesses <= 1 {
-            return Ok(());
-        }
+        // A running FOR loop and an idle prompt can have the same job
+        // process count. Let cmd.exe handle Ctrl+C in its private console.
         let mut relay = Command::new(std::env::current_exe()?);
         #[cfg(not(test))]
         relay.arg(INTERRUPT);
