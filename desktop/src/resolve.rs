@@ -25,7 +25,7 @@ pub enum Action {
 
 enum Opened {
     Text(Box<Document>),
-    File(Box<FileConflict>),
+    File(Box<choice::Chooser>),
     Rename(Box<luxogit_core::RenameConflict>),
     External { reason: String, stages: String },
 }
@@ -498,7 +498,10 @@ impl Editor {
                     Ok(doc) => return Ok((file, Opened::Text(Box::new(doc)))),
                     Err(_) if whole.is_some() => continue,
                     Err(error) => match worker.file_conflict(&file) {
-                        Ok(input) => whole = Some((file, Opened::File(Box::new(input)))),
+                        Ok(input) => {
+                            let chooser = choice::Chooser::new(input, &file);
+                            whole = Some((file, Opened::File(Box::new(chooser))));
+                        }
                         Err(reason) => {
                             if let Ok(input) = worker.rename_conflict(&file) {
                                 whole = Some((file, Opened::Rename(Box::new(input))));
@@ -576,7 +579,7 @@ impl Editor {
                             self.external_stages = stages;
                         }
                         Opened::Text(doc) => self.document = Some(*doc),
-                        Opened::File(input) => self.choice = Some(choice::Chooser::new(*input)),
+                        Opened::File(chooser) => self.choice = Some(*chooser),
                         Opened::Rename(input) => self.rename = Some(rename::Review::new(*input)),
                     }
                 }

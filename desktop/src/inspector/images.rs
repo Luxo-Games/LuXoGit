@@ -2,17 +2,7 @@
 //! input in core, then bound dimensions, allocation and texture upload here.
 use super::*;
 use ::image::{ImageError, ImageFormat, ImageReader, Limits};
-use std::{io::Cursor, path::Path};
-
-pub(crate) fn supported(path: &Path) -> bool {
-    path.extension()
-        .and_then(|s| s.to_str())
-        .is_some_and(|ext| {
-            ["png", "jpg", "jpeg"]
-                .iter()
-                .any(|kind| ext.eq_ignore_ascii_case(kind))
-        })
-}
+use std::io::Cursor;
 
 pub(super) fn decode(ctx: &Context, bytes: &[u8]) -> Option<TextureHandle> {
     preview(ctx, bytes).ok()
@@ -61,7 +51,7 @@ impl Images {
         range: &Diff,
         change: &Change,
     ) -> Option<Self> {
-        if !supported(&change.path) {
+        if !luxogit_core::FileConflict::image_path(&change.path) {
             return None;
         }
         let mut sides = [None, None];
