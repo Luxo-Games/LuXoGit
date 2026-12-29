@@ -23,6 +23,39 @@ fn until(ui: &mut BranchUi, ready: impl Fn(&Session) -> bool) {
 }
 
 #[test]
+fn terminal_stage_and_commit_refresh_the_graph_without_losing_prompt_focus() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let original = ui.app.tabs[0].repo.head.clone();
+    fs::write(root.join("toolbar.toml"), "Terminal edit\n").unwrap();
+    until(&mut ui, |tab| tab.changes.counts() == Some((1, 0)));
+    ui.click_icon("More");
+    ui.click("Terminal");
+    ui.wait(">");
+    let prompt = Id::new("terminal command").with(&root);
+    for (command, counts) in [
+        ("git add -- toolbar.toml", (1, 1)),
+        (
+            "git -c user.name=Tester -c user.email=test@example.org -c commit.gpgsign=false -c core.hooksPath=.git/empty-hooks commit -qm FromTerminal",
+            (0, 0),
+        ),
+    ] {
+        assert!(ui.ctx.memory(|m| m.has_focus(prompt)));
+        ui.frame(vec![Event::Text(command.into())]);
+        ui.key(Key::Enter, Modifiers::NONE);
+        until(&mut ui, |tab| {
+            tab.changes.counts() == Some(counts) && (counts.0 != 0 || tab.repo.head != original)
+        });
+    }
+    let tab = &ui.app.tabs[0];
+    assert_eq!(
+        tab.entries[tab.head_row.unwrap()].commit.subject,
+        "FromTerminal"
+    );
+    assert!(ui.ctx.memory(|m| m.has_focus(prompt)));
+}
+
+#[test]
 fn edits_index_and_commit_update_the_selected_worktree() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();
