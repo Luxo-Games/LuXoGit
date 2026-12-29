@@ -292,6 +292,7 @@ Fast-forwarding requires a clean index and worktree, including no untracked file
 - **Swap sides** reverses the plan. **Recheck** checks the pinned tips and local state again. Use **Compare** for histories without a single verified base or when the source range includes merge commits.
 
 - For a supported linear replay, check out the source when prompted and review the plan again. **Start rebase** can rewrite local commits. If Git stops, save and stage each resolution before **Continue rebase**. Review the warning before **Skip commit** or **Abort rebase**. Publishing is a separate action.
+- If an ignored file appeared during a pause, **Continue rebase** and **Skip commit** stop when a later commit would overwrite it. Move the named file aside and try again.
 
 ## Move the inspector
 

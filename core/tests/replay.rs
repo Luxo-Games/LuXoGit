@@ -335,6 +335,65 @@ fn first_stop_keeps_the_rest_of_the_reviewed_replay() {
 }
 
 #[test]
+fn resume_protects_ignored_files_added_after_a_rebase_pause() {
+    for action in [Continue, Skip] {
+        let (dir, _, _, _) = fixture(true);
+        let p = dir.path();
+        git(p, &["switch", "feature/share"]);
+        fs::write(p.join(".git/info/exclude"), "output\nunrelated\n").unwrap();
+        fs::write(p.join("output"), "committed\n").unwrap();
+        git(p, &["add", "-f", "output"]);
+        git(p, &["commit", "-m", "Temporary addition"]);
+        git(p, &["mv", "output", "keep"]);
+        git(p, &["commit", "-m", "Rename temporary file"]);
+        let (repo, source, target) = track_main(p);
+        repo.start_rebase(&source, &target, Start).unwrap();
+        let paused = Repository::open(p).unwrap();
+        let state = paused.replay_state().unwrap().unwrap();
+        assert_eq!((state.current, state.total), (2, 4));
+        if action == Continue {
+            stage_resolution(p);
+        }
+        let stages = git(p, &["ls-files", "--stage"]);
+        let file = fs::read(p.join("toolbar")).unwrap();
+        let output = p.join("output");
+        let bytes = b"generated\0locally\n";
+        if action == Continue {
+            fs::write(&output, bytes).unwrap();
+        } else {
+            install_hook(p, "post-rewrite", "exit 0");
+        }
+        let path = output.clone();
+        let (result, _) = luxogit_core::with_hook_permissions(
+            move |hook| {
+                assert_eq!(hook.name, "post-rewrite");
+                fs::write(&path, bytes)
+            },
+            || paused.resume_rebase(&state, action),
+        );
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("output") && error.contains("ignored"),
+            "{error}"
+        );
+        assert_paused(&paused, &state);
+        assert_eq!(git(p, &["ls-files", "--stage"]), stages);
+        assert_eq!(fs::read(p.join("toolbar")).unwrap(), file);
+        assert_eq!(fs::read(&output).unwrap(), bytes);
+        fs::rename(output, p.join("unrelated")).unwrap();
+        let (result, _) = luxogit_core::with_hook_permissions(
+            |_| Ok(()),
+            || paused.resume_rebase(&state, action),
+        );
+        result.unwrap();
+        assert_eq!(git(p, &["branch", "--show-current"]), "feature/share");
+        assert_eq!(git(p, &["show", "HEAD:keep"]), "committed");
+        assert_eq!(fs::read(p.join("unrelated")).unwrap(), bytes);
+        assert!(!p.join(".git/rebase-merge").exists());
+    }
+}
+
+#[test]
 fn temporary_addition_cannot_overwrite_ignored_content() {
     let (dir, _, _, _) = fixture(false);
     let p = dir.path();
