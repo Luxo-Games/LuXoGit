@@ -38,6 +38,139 @@ fn message(ui: &mut BranchUi, summary: &str, description: &str) {
 }
 
 #[test]
+fn comparison_progress_resumes_exact_patches_per_worktree() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(1380., 960.);
+    let root = ui.app.tabs[0].repo.root.clone();
+    let saved = tempfile::tempdir().unwrap();
+    let profile = saved.path().join("graph.json");
+    let linked = saved.path().join("linked");
+    let run = |args: &[&str]| {
+        let out = git(&root).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    run(&["switch", "feature/share"]);
+    fs::write(root.join("alpha.txt"), "alpha").unwrap();
+    fs::write(root.join("binary.bin"), b"a\0b").unwrap();
+    fs::write(root.join("extra.txt"), "extra").unwrap();
+    fs::write(root.join("new.txt"), "rename").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-qm", "New files"]);
+    run(&["switch", "main"]);
+    fs::write(root.join("old.txt"), "rename").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-qm", "Old file"]);
+    run(&[
+        "worktree",
+        "add",
+        "--detach",
+        linked.to_str().unwrap(),
+        "HEAD",
+    ]);
+    let snapshot = || {
+        (
+            run(&["show-ref"]),
+            run(&["symbolic-ref", "HEAD"]),
+            fs::read(root.join(".git/index")).unwrap(),
+            fs::read(root.join("toolbar.toml")).unwrap(),
+            fs::read(root.join("old.txt")).unwrap(),
+        )
+    };
+    let before = snapshot();
+    let compare = |ui: &mut BranchUi| {
+        let source = ui.pill("feature/share");
+        let target = ui.pill("main");
+        ui.drag(source, target);
+        ui.click("Compare branches");
+        ui.wait("Tip diff");
+    };
+    let reopen = |ui: &mut BranchUi, path: &Path| {
+        ui.app.settings.view = crate::profile::Profile::load(&profile).unwrap();
+        let session = if path == root {
+            "main.json"
+        } else {
+            "linked.json"
+        };
+        restart(ui, &saved.path().join(session), Some(path));
+        assert_eq!(roots(ui).len(), 1);
+        assert_eq!(
+            roots(ui)[0].canonicalize().unwrap(),
+            path.canonicalize().unwrap()
+        );
+        ui.wait("feature/share");
+        compare(ui);
+    };
+    reopen(&mut ui, &root);
+    ui.wait("0 of 5 reviewed");
+    ui.click("binary.bin");
+    ui.wait("0 of 5 reviewed");
+    ui.click("Mark reviewed");
+    ui.wait("1 of 5 reviewed");
+    ui.click("old.txt → new.txt");
+    ui.click("Mark reviewed");
+    ui.wait("2 of 5 reviewed");
+    ui.click_icon("List");
+    ui.wait("2 of 5 reviewed");
+    ui.click("Unreviewed only");
+    ui.wait("3 of 5 files");
+    for path in ["alpha.txt", "extra.txt", "toolbar.toml"] {
+        ui.wait(path);
+    }
+    ui.click("Mark unreviewed");
+    ui.wait("1 of 5 reviewed");
+    ui.wait("4 of 5 files");
+    ui.wait("old.txt → new.txt");
+    ui.click("Mark reviewed");
+    ui.wait("2 of 5 reviewed");
+    ui.click("Incoming files");
+    ui.wait("0 of 5 reviewed");
+    ui.click("Target changes");
+    ui.wait("0 of 2 reviewed");
+    ui.click("Tip diff");
+    ui.wait("2 of 5 reviewed");
+    ui.click("Swap sides");
+    ui.wait("0 of 5 reviewed");
+    ui.click("Close");
+    ui.app.settings.view.save(&profile).unwrap();
+    assert!(!fs::read_to_string(&profile).unwrap().contains("binary.bin"));
+    reopen(&mut ui, &linked);
+    ui.wait("0 of 5 reviewed");
+    ui.click("Close");
+    reopen(&mut ui, &root);
+    ui.wait("2 of 5 reviewed");
+    ui.click("binary.bin");
+    ui.wait("Mark unreviewed");
+    ui.click("Clear marks");
+    ui.wait("0 of 5 reviewed");
+    ui.size = vec2(760., 480.);
+    ui.wait("Unreviewed only");
+    ui.click("Mark reviewed");
+    ui.wait("1 of 5 reviewed");
+    ui.click("Clear marks");
+    ui.wait("0 of 5 reviewed");
+    ui.size = vec2(1380., 960.);
+    ui.click("Close");
+    assert_eq!(before, snapshot());
+    ui.app.settings.view.save(&profile).unwrap();
+    reopen(&mut ui, &root);
+    ui.wait("0 of 5 reviewed");
+    ui.click("alpha.txt");
+    ui.click("Mark reviewed");
+    ui.wait("1 of 5 reviewed");
+    ui.click("Close");
+    ui.app.settings.view.save(&profile).unwrap();
+    run(&["commit", "-q", "--allow-empty", "-m", "New target tip"]);
+    reopen(&mut ui, &root);
+    ui.wait("0 of 5 reviewed");
+    assert!(ui.app.operation.is_none());
+}
+
+#[test]
 fn keep_review_commit_and_discard_drafts_in_separate_worktrees() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("session.json");
