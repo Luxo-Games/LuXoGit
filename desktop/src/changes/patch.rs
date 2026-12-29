@@ -11,7 +11,10 @@ pub(super) struct Layout {
     visible: Option<Anchor>,
     edit: Option<Anchor>,
     selection: Selection,
+    explicit: bool,
 }
+
+const ACTION_WIDTH: f32 = 84.;
 
 // Staging changes the index. The worktree line number in an unstaged
 // comparison, or HEAD line number in a staged comparison, stays useful
@@ -283,8 +286,18 @@ fn line(
     if code == Some(&b'@') {
         return hunk(ui, r, diff, index, discard, enabled, &mut layout.selection);
     }
+    // Keep one button on the first visual row. The selection surface
+    // underneath owns clicks on every part of the text, including wraps.
+    let target = if layout.explicit {
+        Rect::from_min_size(
+            pos2(r.right() - ACTION_WIDTH - 6., r.top() + 2.),
+            vec2(ACTION_WIDTH, 22.),
+        )
+    } else {
+        r
+    };
     let hit = ui.interact(
-        r,
+        target,
         ui.id().with(index),
         if enabled {
             Sense::click()
@@ -379,20 +392,9 @@ fn line(
     if !enabled {
         return false;
     }
-    let at = r.right_center() - vec2(if narrow { 16. } else { 22. }, 0.);
-    if discard {
-        p.text(at, Align2::CENTER_CENTER, "×", bold(17.), CORAL);
-    } else {
-        arrow(
-            p,
-            at,
-            side,
-            if hot { TEAL } else { ink.gamma_multiply(0.7) },
-        );
-    }
+    let verb = if discard { "Discard" } else { verb(side) };
     let description = format!(
-        "{} {} line {}",
-        if discard { "Discard" } else { verb(side) },
+        "{verb} {} line {}",
         if code == Some(&b'+') {
             "added"
         } else {
@@ -407,16 +409,50 @@ fn line(
             format!("{description} · {content}"),
         )
     });
-    let over_text = hit
-        .hover_pos()
-        .is_some_and(|pos| pos.x >= start && pos.x < at.x - 12.);
-    hit.on_hover_cursor(if over_text {
-        CursorIcon::Text
+    if layout.explicit {
+        let ink = if discard { CORAL } else { TEAL };
+        p.rect_filled(target, 4, if hot { SELECTED } else { PANEL });
+        p.rect_stroke(
+            target,
+            4,
+            if hit.has_focus() {
+                (2., BLUE)
+            } else if hot {
+                (1., ink)
+            } else {
+                (1., LINE)
+            },
+            StrokeKind::Inside,
+        );
+        p.text(
+            target.center(),
+            Align2::CENTER_CENTER,
+            format!("{verb} line"),
+            bold(11.5),
+            ink,
+        );
+        return hit
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(format!("{description} · Enter or Space"))
+            .clicked();
+    }
+    let at = r.right_center() - vec2(if narrow { 16. } else { 22. }, 0.);
+    if discard {
+        p.text(at, Align2::CENTER_CENTER, "×", bold(17.), CORAL);
     } else {
-        CursorIcon::PointingHand
-    })
-    .on_hover_text(format!("{description} · Drag to copy"))
-    .clicked()
+        arrow(
+            p,
+            at,
+            side,
+            if hot { TEAL } else { ink.gamma_multiply(0.7) },
+        );
+    }
+    hit.on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_text(format!(
+            "Click to {} · Drag to copy",
+            description.to_lowercase()
+        ))
+        .clicked()
 }
 
 pub(super) fn show(ui: &mut Ui, session: &mut Session, interactive: bool) {
@@ -558,6 +594,11 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, interactive: bool) {
         );
         return;
     }
+    if let Some(images) = &c.images {
+        let mut preview = pane(ui, body.shrink(8.), "working images");
+        images.show(&mut preview, ui.id().with((&path, side)), &mut c.image_zoom);
+        return;
+    }
     if let Some(note) = diff.notice.as_ref() {
         let msg = if saved && conflict && note.starts_with("No text changes") {
             "The saved result matches the current file. Stage it to confirm the resolution."
@@ -587,9 +628,17 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, interactive: bool) {
     }
     let mut patch = pane(ui, body, "lines");
     let char_width = patch.fonts_mut(|f| f.glyph_width(&FontId::monospace(13.), 'M'));
-    let columns = ((body.width() - if body.width() < 500. { 119. } else { 154. }) / char_width)
-        .max(12.) as usize;
     let layout = &mut c.layout;
+    layout.explicit = interactive && session.workspace.prefs.explicit_line_actions;
+    let narrow = body.width() < 500.;
+    let reserved = if layout.explicit {
+        ACTION_WIDTH + if narrow { 106. } else { 134. }
+    } else if narrow {
+        119.
+    } else {
+        154.
+    };
+    let columns = ((body.width() - reserved) / char_width).max(4.) as usize;
     let measured = layout.columns != columns;
     layout.measure(diff, columns);
     let mut scroll = ScrollArea::vertical()

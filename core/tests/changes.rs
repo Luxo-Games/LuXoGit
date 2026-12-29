@@ -43,6 +43,51 @@ fn start(p: &Path, content: &str) -> Repository {
 }
 
 #[test]
+fn working_image_versions_are_raw_bounded_and_never_partially_stageable() {
+    let dir = fixture();
+    let p = dir.path();
+    let file = Path::new("art.JPEG");
+    let path = p.join(file);
+    fs::write(&path, "red").unwrap();
+    git(p, &["add", "art.JPEG"]);
+    let repo = start(p, "start");
+    fs::write(&path, "green").unwrap();
+    git(p, &["add", "art.JPEG"]);
+    fs::write(&path, "blue").unwrap();
+    let read = |side| repo.working_diff(&repo.working_changes().unwrap(), file, side);
+    let staged = read(Staged).unwrap();
+    assert_eq!(
+        staged.image_sides(),
+        Some([Some(&b"red"[..]), Some(&b"green"[..])])
+    );
+    let disk = read(Unstaged).unwrap();
+    assert_eq!(
+        disk.image_sides(),
+        Some([Some(&b"green"[..]), Some(&b"blue"[..])])
+    );
+    assert!(staged.lines.is_empty() && disk.lines.is_empty());
+    assert!(
+        repo.stage_selection(&disk, luxogit_core::StageSelection::Line(0))
+            .is_err()
+    );
+    fs::write(&path, "gray").unwrap();
+    assert!(repo.discard(&disk, None).is_err());
+    assert_eq!(
+        read(Unstaged).unwrap().image_sides().unwrap()[1],
+        Some(&b"gray"[..])
+    );
+    assert_eq!(git(p, &["show", ":art.JPEG"]), "green");
+    fs::remove_file(&path).unwrap();
+    assert_eq!(read(Unstaged).unwrap().image_sides().unwrap()[1], None);
+    fs::File::create(&path)
+        .unwrap()
+        .set_len(12 * 1024 * 1024 + 1)
+        .unwrap();
+    assert!(read(Unstaged).unwrap_err().to_string().contains("12 MiB"));
+    assert_eq!(read(Staged).unwrap().image_sides(), staged.image_sides());
+}
+
+#[test]
 fn staging_groups_preserves_work_and_refuses_a_late_addition() {
     let dir = fixture();
     let p = dir.path();

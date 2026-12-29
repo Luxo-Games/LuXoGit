@@ -143,6 +143,77 @@ fn renamed_files_match_both_names_and_show_the_destination_on_a_narrow_list() {
 }
 
 #[test]
+fn working_images_compare_head_index_and_disk_and_refresh_only_the_modified_side() {
+    use ::image::{DynamicImage, ImageFormat, Rgb, RgbImage};
+    use std::{fs, io::Cursor};
+
+    for (name, format) in [
+        ("art.png", ImageFormat::Png),
+        ("art.jpg", ImageFormat::Jpeg),
+    ] {
+        let mut ui = BranchUi::new();
+        let root = ui.app.tabs[0].repo.root.clone();
+        let file = root.join(name);
+        let picture = |width, color| {
+            let mut data = Cursor::new(Vec::new());
+            DynamicImage::ImageRgb8(RgbImage::from_pixel(width, 10, Rgb(color)))
+                .write_to(&mut data, format)
+                .unwrap();
+            data.into_inner()
+        };
+        let red = picture(10, [255, 0, 0]);
+        let green = picture(20, [0, 255, 0]);
+        let blue = picture(30, [0, 0, 255]);
+        fs::write(&file, &red).unwrap();
+        run(&ui, &["add", name]);
+        run(&ui, &["commit", "-qm", "Red"]);
+        fs::write(&file, &green).unwrap();
+        run(&ui, &["add", name]);
+        fs::write(&file, &blue).unwrap();
+        ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+        ui.click("1 file · 1 staged");
+        ui.click(name);
+        ui.wait("Index · 20 × 10");
+        ui.wait("Working copy · 30 × 10");
+        ui.click("+");
+        ui.wait("125%");
+        ui.click("Fit");
+        ui.wait("100%");
+        ui.click("Show staged");
+        ui.wait("HEAD · 10 × 10");
+        ui.wait("Index · 20 × 10");
+        assert_eq!(fs::read(&file).unwrap(), blue);
+        ui.click("Show unstaged");
+        ui.wait("Working copy · 30 × 10");
+        fs::write(&file, picture(40, [20, 20, 20])).unwrap();
+        ui.wait("Working copy · 40 × 10");
+        ui.wait("Index · 20 × 10");
+        fs::write(&file, b"broken image").unwrap();
+        ui.wait("Working copy · invalid PNG or JPEG");
+        ui.wait("Stage");
+        fs::remove_file(&file).unwrap();
+        ui.wait("Working copy · absent");
+        ui.wait("Index · 20 × 10");
+        assert_eq!(
+            git(&root)
+                .args(["show", &format!(":{name}")])
+                .output()
+                .unwrap()
+                .stdout,
+            green
+        );
+        assert_eq!(
+            git(&root)
+                .args(["show", &format!("HEAD:{name}")])
+                .output()
+                .unwrap()
+                .stdout,
+            red
+        );
+    }
+}
+
+#[test]
 fn binary_size_comes_from_the_selected_revision_even_after_deletion() {
     let mut ui = BranchUi::new();
     let file = "résumé sample.bin";

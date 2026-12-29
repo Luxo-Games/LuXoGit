@@ -32,6 +32,104 @@ fn assert_idle(ui: &BranchUi) {
 }
 
 #[test]
+fn explicit_line_buttons_leave_clicks_and_drag_selection_read_only_in_both_patches() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 1000.;
+    let root = ui.app.tabs[0].repo.root.clone();
+    let file = root.join("toolbar.toml");
+    let work = "Share\nExport\n";
+    std::fs::write(&file, work).unwrap();
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.click("1 file · 0 staged");
+    ui.click_icon("Layout");
+    ui.click("Use buttons for line staging");
+    ui.click("Apply");
+    ui.click("toolbar.toml");
+    for large in [false, true] {
+        if large {
+            ui.click("toolbar.toml");
+            ui.key(Key::Enter, Modifiers::NONE);
+            ui.wait("Full file");
+        }
+        ui.wait("Stage hunk");
+        ui.click("+Share");
+        let start = ui.wait("-Print") - vec2(29., 0.);
+        let end = ui.wait("+Share") + vec2(65., 0.);
+        ui.pointer(start, true);
+        ui.frame(vec![Event::PointerMoved(end)]);
+        ui.pointer(end, false);
+        ui.frame(vec![Event::Copy]);
+        assert_eq!(ui.copied.take().as_deref(), Some("-Print\n+Share"));
+        ui.click("-Print");
+        assert_idle(&ui);
+        assert_eq!(output(&ui, &["diff", "--cached"]), "");
+    }
+    let text = ui.wait("+Share");
+    let button = ui
+        .labels
+        .iter()
+        .find(|(t, p)| t == "Stage line" && (p.y - text.y).abs() < 2.)
+        .unwrap()
+        .1;
+    ui.click_at(button);
+    ui.wait_for_operation();
+    ui.wait("Partial");
+    assert_eq!(output(&ui, &["show", ":toolbar.toml"]), "Print\nShare");
+    ui.click("Show staged");
+    ui.click("Unstage line");
+    ui.wait_for_operation();
+    assert_eq!(output(&ui, &["diff", "--cached"]), "");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), work);
+}
+
+#[test]
+fn wrapped_line_has_one_keyboard_action_and_held_space_cannot_stage_the_next() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let wrapped = "long line ".repeat(10);
+    std::fs::write(
+        root.join("toolbar.toml"),
+        format!("Print\n{wrapped}\nExport\n"),
+    )
+    .unwrap();
+    let mut tab = Session::open(root).unwrap();
+    tab.workspace.prefs.explicit_line_actions = true;
+    ui.app.tabs[0] = tab;
+    ui.size = vec2(760., 680.);
+    ui.click("1 file · 0 staged");
+    ui.click("toolbar.toml");
+    let target = ui.wait("Stage line");
+    ui.wait("+Export");
+    assert_eq!(
+        ui.labels.iter().filter(|(t, _)| t == "Stage line").count(),
+        2
+    );
+    ui.click(" Print");
+    for _ in 0..5 {
+        ui.key(Key::Tab, Modifiers::NONE);
+        let focused = ui
+            .ctx
+            .memory(|m| m.focused())
+            .and_then(|id| ui.ctx.read_response(id));
+        if focused.is_some_and(|hit| hit.rect.contains(target)) {
+            break;
+        }
+    }
+    let id = ui.ctx.memory(|m| m.focused()).unwrap();
+    assert!(ui.ctx.read_response(id).unwrap().rect.contains(target));
+    space(&mut ui, true, false);
+    ui.wait_for_operation();
+    ui.wait("+Export");
+    space(&mut ui, true, true);
+    space(&mut ui, false, false);
+    assert_idle(&ui);
+    assert_eq!(
+        output(&ui, &["show", ":toolbar.toml"]),
+        format!("Print\n{wrapped}").trim()
+    );
+}
+
+#[test]
 fn collapsed_tree_keeps_staging_sides_independent_and_follows_keyboard_focus() {
     let mut ui = BranchUi::new();
     ui.size.y = 1000.;
