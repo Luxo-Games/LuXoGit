@@ -1161,6 +1161,61 @@ fn interactive_todo_preserves_each_revision_and_rejects_oversized_or_merged_rang
 }
 
 #[test]
+fn interactive_sequence_preserves_checkout_on_interruption_or_a_moved_base_during_approval() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["branch", "start"]);
+    let a = change(&p, "a", "first");
+    let b = change(&p, "b", "second");
+    let repo = Repository::open(&p).unwrap();
+    reference_hook(&repo);
+    let action = Action::Sequence(Sequence::Interactive {
+        base: "start".into(),
+        todo: format!("pick {b}\npick {a}"),
+    });
+    let index = fs::read(p.join(".git/index")).unwrap();
+    let canceled = action.clone().review(&repo).unwrap();
+    let (result, _) = luxogit_core::with_hook_permissions(
+        |_| Err(std::io::ErrorKind::Interrupted.into()),
+        || canceled.apply(&repo),
+    );
+    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
+    let plan = action.review(&repo).unwrap();
+    let root = p.clone();
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "reference-transaction");
+            git(
+                &root,
+                &[
+                    "-c",
+                    "core.hooksPath=.git/no-hooks",
+                    "branch",
+                    "-f",
+                    "start",
+                    &a,
+                ],
+            );
+            Ok(())
+        },
+        || plan.apply(&repo),
+    );
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(
+        git(&p, &["rev-parse", "start"]),
+        git(&p, &["rev-parse", "HEAD~"])
+    );
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), b);
+    assert_eq!(git(&p, &["branch", "--show-current"]), "main");
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read_to_string(p.join("a")).unwrap(), "first\n");
+    assert_eq!(fs::read_to_string(p.join("b")).unwrap(), "second\n");
+    assert!(!p.join(".git/rebase-merge").exists());
+    assert!(!p.join(".git/hook-log").exists());
+}
+
+#[test]
 fn interactive_reorder_fixup_and_drop_only_the_reviewed_list() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -1392,6 +1447,103 @@ fn external_cherry_pick_sequence_does_not_offer_resolution_edits() {
 }
 
 #[test]
+fn bisect_decisions_follow_candidates_and_reset_to_the_original_branch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let good = init(&p).head.unwrap();
+    import_steps(&p, &good, 8);
+    let history = git(&p, &["rev-list", "--reverse", "HEAD"]);
+    let commits = history.lines().collect::<Vec<_>>();
+    let decide = |step| apply(&Repository::open(&p).unwrap(), Action::Sequence(step));
+    let current = || git(&p, &["rev-parse", "HEAD"]);
+    decide(Sequence::BisectStart {
+        good,
+        bad: "HEAD".into(),
+    });
+    assert_eq!(current(), commits[4]);
+    assert_eq!(git(&p, &["branch", "--show-current"]), "");
+
+    // An unrelated edit made during approval cannot count as a decision.
+    let repo = Repository::open(&p).unwrap();
+    reference_hook(&repo);
+    let plan = Action::Sequence(Sequence::Good).review(&repo).unwrap();
+    let log = fs::read(p.join(".git/BISECT_LOG")).unwrap();
+    let index = fs::read(p.join(".git/index")).unwrap();
+    let file = p.join("readme");
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |_| fs::write(&file, "local edit\n"),
+        || plan.apply(&repo),
+    );
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(current(), commits[4]);
+    assert_eq!(fs::read(p.join(".git/BISECT_LOG")).unwrap(), log);
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    assert_eq!(
+        fs::read_to_string(p.join("readme")).unwrap(),
+        "local edit\n"
+    );
+    assert!(!p.join(".git/hook-log").exists());
+    fs::remove_file(p.join(".git/hooks/reference-transaction")).unwrap();
+    fs::write(p.join("readme"), "hello\n").unwrap();
+
+    decide(Sequence::Good);
+    assert_eq!(current(), commits[6]);
+    decide(Sequence::Bad);
+    assert_eq!(current(), commits[5]);
+    let result = decide(Sequence::Good);
+    assert!(result.contains(commits[6]), "{result}");
+    assert_eq!(git(&p, &["rev-parse", "refs/bisect/bad"]), commits[6]);
+    decide(Sequence::Reset);
+    assert_eq!(git(&p, &["branch", "--show-current"]), "main");
+    assert_eq!(current(), commits[8]);
+    assert!(!p.join(".git/BISECT_LOG").exists());
+}
+
+#[test]
+fn bisect_start_rejects_a_late_dirty_submodule_even_when_status_hides_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let good = init(&p).head.unwrap();
+    let child = tmp.path().join("child");
+    init(&child);
+    git(
+        &p,
+        &[
+            "clone",
+            "-q",
+            "--no-hardlinks",
+            child.to_str().unwrap(),
+            "lib",
+        ],
+    );
+    fs::write(
+        p.join(".gitmodules"),
+        "[submodule \"lib\"]\n\tpath = lib\n\turl = ../child\n\tignore = all\n",
+    )
+    .unwrap();
+    git(&p, &["add", ".gitmodules", "lib"]);
+    git(&p, &["commit", "-m", "Add library"]);
+    let tip = change(&p, "other", "tip");
+    let repo = Repository::open(&p).unwrap();
+    let plan = Action::Sequence(Sequence::BisectStart {
+        good,
+        bad: tip.clone(),
+    })
+    .review(&repo)
+    .unwrap();
+    fs::write(p.join("lib/readme"), "child edit\n").unwrap();
+    assert_eq!(git(&p, &["status", "--short"]), "");
+    let err = plan.apply(&repo).unwrap_err();
+    assert!(err.to_string().contains("Unstaged changes"), "{err}");
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(
+        fs::read_to_string(p.join("lib/readme")).unwrap(),
+        "child edit\n"
+    );
+    assert!(!p.join(".git/BISECT_LOG").exists());
+}
+
+#[test]
 fn bisect_preserves_ignored_files_even_when_only_a_middle_revision_tracks_them() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -1401,12 +1553,20 @@ fn bisect_preserves_ignored_files_even_when_only_a_middle_revision_tracks_them()
     git(&p, &["commit", "-m", "last"]);
     fs::create_dir_all(p.join(".git/info")).unwrap();
     fs::write(p.join(".git/info/exclude"), "generated\n").unwrap();
-    fs::write(p.join("generated"), "keep me").unwrap();
     let repo = Repository::open(&p).unwrap();
+    reference_hook(&repo);
     let action = Action::Sequence(Sequence::BisectStart {
         good,
         bad: "HEAD".into(),
     });
+    let plan = action.clone().review(&repo).unwrap();
+    let generated = p.join("generated");
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |_| fs::write(&generated, "keep me"),
+        || plan.apply(&repo),
+    );
+    assert!(result.is_err(), "{result:?}");
+    assert!(!p.join(".git/hook-log").exists());
     assert!(action.review(&repo).is_err());
     assert_eq!(fs::read_to_string(p.join("generated")).unwrap(), "keep me");
     assert!(!p.join(".git/BISECT_LOG").exists());

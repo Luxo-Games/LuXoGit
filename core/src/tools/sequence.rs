@@ -20,8 +20,48 @@ pub enum Sequence {
 pub(crate) const MARKER: &str = "luxogit-sequence";
 const MAX_REBASE_COMMITS: usize = 256;
 
+// Check the root, tip and full symbolic name together every time. Two
+// branches and a detached checkout can all point to the same commit.
+pub(super) fn check_checkout(repo: &Repository) -> Result<()> {
+    let Some(head) = repo.head.as_deref() else {
+        return repo.check_head();
+    };
+    let data = run(git(&repo.root).args([
+        "rev-parse",
+        "--show-toplevel",
+        "--revs-only",
+        "HEAD^{commit}",
+        "--symbolic-full-name",
+        "HEAD",
+        "--",
+    ]))?;
+    // The top-level path may contain newlines and non-UTF-8 bytes. Only
+    // the two trailing fields have a single-line representation.
+    let mut fields = data
+        .strip_suffix(b"\n")
+        .ok_or_else(stale)?
+        .rsplitn(3, |b| *b == b'\n');
+    let (Some(branch), Some(tip), Some(root)) = (fields.next(), fields.next(), fields.next())
+    else {
+        return repo.check_head();
+    };
+    // Git can omit an ambiguous symbolic name, e.g. with a tag named HEAD.
+    if branch != b"HEAD" && !branch.starts_with(b"refs/") {
+        return repo.check_head();
+    }
+    if crate::inspect::path(root)? != repo.root {
+        return Err(invalid("The worktree changed. Reopen this repository."));
+    }
+    if tip != head.as_bytes() || branch != repo.branch.as_deref().unwrap_or("HEAD").as_bytes() {
+        return Err(invalid(
+            "HEAD changed since the graph was loaded. Check the refreshed branch and try again.",
+        ));
+    }
+    Ok(())
+}
+
 pub fn todo(repo: &Repository, base: &str) -> Result<String> {
-    repo.check_head()?;
+    check_checkout(repo)?;
     let root = &repo.root;
     let base = commit(root, base)?;
     let head = repo.head.as_deref().ok_or_else(stale)?;
@@ -396,7 +436,7 @@ impl Sequence {
         ) {
             clean(repo)?;
         }
-        repo.check_head()
+        check_checkout(repo)
     }
 
     pub(super) fn execute(&self, repo: &Repository, plan: &Plan) -> Result<String> {
@@ -766,10 +806,7 @@ impl Flow {
 mod tests {
     use super::*;
 
-    #[test]
-    fn final_pick_check_rejects_late_edits_and_a_switch_at_the_same_tip() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let root = dir.path();
+    fn sequence_repo(root: &Path) -> Result<()> {
         initialize(root, "main")?;
         for (key, value) in [
             ("user.name", "Example"),
@@ -780,6 +817,115 @@ mod tests {
             read(root, &["config", key, value])?;
         }
         read(root, &["commit", "--allow-empty", "-m", "base"])?;
+        Ok(())
+    }
+
+    #[test]
+    fn final_sequence_check_handles_ambiguous_names_and_detached_tips() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let name = if cfg!(unix) {
+            "repo\nwith\nnewlines"
+        } else {
+            "repo"
+        };
+        let path = dir.path().join(name);
+        fs::create_dir(&path)?;
+        let root = path.as_path();
+        sequence_repo(root)?;
+        let repo = Repository::open(root)?;
+        let head = repo.head.as_deref().unwrap();
+        read(root, &["branch", "other", head])?;
+        read(root, &["update-ref", "refs/tags/main", head])?;
+        read(root, &["update-ref", "refs/tags/HEAD", head])?;
+        Sequence::Good.check_destination(&repo)?;
+        read(root, &["symbolic-ref", "HEAD", "refs/heads/other"])?;
+        assert!(Sequence::Bad.check_destination(&repo).is_err());
+        read(root, &["update-ref", "-d", "refs/tags/HEAD"])?;
+        let attached = Repository::open(root)?;
+        read(root, &["switch", "--detach", head])?;
+        assert!(Sequence::Reset.check_destination(&attached).is_err());
+        let detached = Repository::open(root)?;
+        assert!(detached.branch.is_none());
+        Sequence::Skip.check_destination(&detached)?;
+        read(root, &["commit", "--allow-empty", "-m", "moved"])?;
+        assert!(Sequence::Good.check_destination(&detached).is_err());
+        assert_eq!(read(root, &["log", "-1", "--format=%s"])?, "moved");
+        Ok(())
+    }
+
+    #[test]
+    fn final_sequence_check_rejects_a_vanished_nested_checkout_at_the_same_tip() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        sequence_repo(root)?;
+        read(root, &["switch", "--detach"])?;
+        read(root, &["worktree", "add", "--detach", "nested", "HEAD"])?;
+        let nested = root.join("nested");
+        let repo = Repository::open(&nested)?;
+        Sequence::Reset.check_destination(&repo)?;
+        fs::rename(nested.join(".git"), root.join("saved-gitlink"))?;
+        let parent = Repository::open(&nested)?;
+        assert_eq!((&parent.branch, &parent.head), (&repo.branch, &repo.head));
+        assert_ne!(parent.root, repo.root);
+        let error = Sequence::Reset.check_destination(&repo).unwrap_err();
+        assert!(error.to_string().contains("worktree changed"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn final_sequence_check_keeps_index_worktree_and_untracked_edits_separate() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        sequence_repo(root)?;
+        let base = read(root, &["rev-parse", "HEAD"])?;
+        let tracked = root.join("file");
+        fs::write(&tracked, "original")?;
+        read(root, &["add", "file"])?;
+        read(root, &["commit", "-m", "add file"])?;
+        let repo = Repository::open(root)?;
+        let actions = [
+            Sequence::Interactive {
+                base: base.clone(),
+                todo: format!("pick {}", repo.head.as_deref().unwrap()),
+            },
+            Sequence::BisectStart {
+                good: base,
+                bad: "HEAD".into(),
+            },
+        ];
+        for action in &actions {
+            let plan = Action::Sequence(action.clone()).review(&repo)?;
+            plan.recheck(&repo)?;
+            action.check_destination(&repo)?;
+        }
+        let blocked = |reason: &str| {
+            for action in &actions {
+                let err = action.check_destination(&repo).unwrap_err();
+                assert_eq!(
+                    err.to_string(),
+                    format!("A clean checkout is required. {reason}")
+                );
+            }
+        };
+        fs::write(&tracked, "edited")?;
+        blocked("Unstaged changes");
+        read(root, &["add", "file"])?;
+        blocked("Staged changes");
+        let index = fs::read(root.join(".git/index"))?;
+        fs::write(&tracked, "newer")?;
+        fs::write(root.join("scratch"), "local")?;
+        blocked("Staged changes, Unstaged changes, Untracked files");
+        assert_eq!(fs::read(root.join(".git/index"))?, index);
+        assert_eq!(fs::read_to_string(tracked)?, "newer");
+        assert_eq!(fs::read_to_string(root.join("scratch"))?, "local");
+        Ok(())
+    }
+
+    #[test]
+    fn final_pick_check_rejects_late_edits_and_a_switch_at_the_same_tip() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        sequence_repo(root)?;
         read(root, &["switch", "-c", "topic"])?;
         for file in ["first", "second"] {
             fs::write(root.join(file), file)?;
