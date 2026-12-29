@@ -1,0 +1,59 @@
+name: Check application shortcuts
+
+on:
+  push:
+    branches: ['**']
+    paths:
+      - .github/workflows/check-shortcuts.yml
+      - tools/setup.cmd
+      - tools/setup.sh
+      - tools/package-portable.ps1
+
+permissions:
+  contents: read
+
+jobs:
+  shortcuts:
+    strategy:
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the current user's Start menu on a disposable runner
+        if: runner.os == 'Windows'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP\Git & tools").FullName
+          Copy-Item tools/setup.cmd $folder
+          Copy-Item "$env:SystemRoot\System32\whoami.exe" "$folder\LuXoGit.exe"
+          $path = Join-Path ([Environment]::GetFolderPath('Programs')) 'LuXoGit.lnk'
+          & "$folder\setup.cmd" --check
+          if ($LASTEXITCODE -or (Test-Path -LiteralPath $path)) { throw 'Expected a read-only check.' }
+          foreach ($run in 1..2) {
+              & "$folder\setup.cmd" --shortcut
+              if ($LASTEXITCODE) { throw 'Setup failed.' }
+              $link = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+              if ($link.TargetPath -ne "$folder\LuXoGit.exe" -or $link.WorkingDirectory -ne $folder -or $link.Arguments) {
+                  throw 'Expected a shortcut to the original launcher without arguments.'
+              }
+          }
+      - name: Launch a stand-in through the Linux applications menu
+        if: runner.os == 'Linux'
+        run: |
+          export XDG_DATA_HOME="$RUNNER_TEMP/user data"
+          folder="$RUNNER_TEMP/Git & tools"
+          mkdir "$folder"
+          cp tools/setup.sh "$folder"
+          printf '%s\n' '#!/bin/sh' 'test "$#" = 0 && echo "$0" > "$XDG_DATA_HOME/launched"' > "$folder/luxogit"
+          chmod +x "$folder/luxogit"
+          "$folder/setup.sh" --shortcut
+          "$folder/setup.sh" --shortcut
+          entry="$XDG_DATA_HOME/applications/luxogit.desktop"
+          grep -Fx 'Name=LuXoGit' "$entry"
+          gio launch "$entry"
+          timeout 10 sh -c 'until test -s "$XDG_DATA_HOME/launched"; do sleep 0.1; done'
+          grep -Fx "$folder/luxogit" "$XDG_DATA_HOME/launched"

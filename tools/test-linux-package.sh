@@ -20,7 +20,14 @@ test -x ./luxogit
 test -x ./setup.sh
 test -s README.txt
 test -s CHANGELOG.txt
+export XDG_DATA_HOME="$work/data"
 ./setup.sh --check
+test ! -e "$XDG_DATA_HOME/applications/luxogit.desktop"
+./setup.sh --shortcut
+entry="$XDG_DATA_HOME/applications/luxogit.desktop"
+grep -Fx "Exec=\"$PWD/luxogit\"" "$entry"
+grep -Fx 'Icon=luxogit' "$entry"
+test -s "$XDG_DATA_HOME/icons/hicolor/scalable/apps/luxogit.svg"
 git -C SampleRepository fsck --strict
 test -z "$(git -C SampleRepository remote)"
 test -z "$(git -C SampleRepository status --porcelain)"

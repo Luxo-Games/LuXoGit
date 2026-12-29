@@ -1,6 +1,7 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
 set "NoDefaultCurrentDirectoryInExePath=1"
+set "LUXOGIT_EXE=%~dp0LuXoGit.exe"
 pushd "%SystemRoot%\System32" || exit /b 1
 set "mode="
 set "accounts=no"
@@ -11,12 +12,15 @@ if "%~1"=="" set "wait=yes"
 if "%~1"=="" goto check
 if /i "%~1"=="--check" goto mode
 if /i "%~1"=="--install" goto mode
+if /i "%~1"=="--shortcut" goto mode
 if /i "%~1"=="--accounts" (
     set "accounts=yes"
     goto next
 )
 :usage
 echo Usage: setup.cmd [--check ^| --install] [--accounts]
+echo        setup.cmd --shortcut
+echo Use --shortcut to add this copy to Windows Search and Start for your account.
 echo Add --accounts for optional Settings ^> Accounts sign-in.
 if /i not "%~1"=="--help" set "result=2"
 goto done
@@ -28,13 +32,15 @@ shift
 goto options
 
 :check
-if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" goto git
-if /i "%PROCESSOR_ARCHITEW6432%"=="AMD64" goto git
+if /i "%mode%"=="--shortcut" if "%accounts%"=="yes" goto usage
+if /i "%PROCESSOR_ARCHITECTURE%"=="AMD64" goto supported
+if /i "%PROCESSOR_ARCHITEW6432%"=="AMD64" goto supported
 echo This build targets Windows x64.
 set "result=1"
 goto done
 
-:git
+:supported
+if /i "%mode%"=="--shortcut" goto shortcut
 git.exe --no-lazy-fetch --version 2>nul
 if not errorlevel 1 goto optional
 set "result=1"
@@ -78,7 +84,45 @@ if errorlevel 1 (
 )
 
 :ready
-if "%result%"=="0" echo Run LuXoGit.exe to open the sample with Ctrl+O.
+if not "%result%"=="0" goto done
+echo Run LuXoGit.exe to open the sample with Ctrl+O.
+if "%wait%"=="no" goto done
+if not exist "%LUXOGIT_EXE%" goto done
+choice.exe /C YN /M "Add this copy of LuXoGit to Windows Search and Start for your account"
+if errorlevel 2 goto done
+if not errorlevel 1 goto done
+
+:shortcut
+if not exist "%LUXOGIT_EXE%" (
+    echo Extract the whole ZIP before adding LuXoGit to Start.
+    set "result=1"
+    goto done
+)
+rem Pass the package path as data, including any shell metacharacters.
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command ^
+    "$ErrorActionPreference = 'Stop'; try {" ^
+    "$exe = $env:LUXOGIT_EXE;" ^
+    "if (![IO.File]::Exists($exe)) { throw 'Expected a LuXoGit.exe file.' }" ^
+    "$path = Join-Path ([Environment]::GetFolderPath('Programs', 'Create')) 'LuXoGit.lnk';" ^
+    "$existing = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue;" ^
+    "if ($existing.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'The Start menu entry is a symbolic link.' }" ^
+    "$shell = New-Object -ComObject WScript.Shell;" ^
+    "$link = $shell.CreateShortcut($path);" ^
+    "$description = 'LuXoGit - Git desktop client';" ^
+    "if ($existing -and ($link.Description -ne $description -or $link.Arguments -or [IO.Path]::GetFileName($link.TargetPath) -ne 'LuXoGit.exe')) {" ^
+    "    throw 'A different LuXoGit shortcut already exists in Start. Rename it first.'" ^
+    "}" ^
+    "$link.TargetPath = $exe;" ^
+    "$link.WorkingDirectory = [IO.Path]::GetDirectoryName($exe);" ^
+    "$link.Description = $description;" ^
+    "$link.Save();" ^
+    "if ($shell.CreateShortcut($path).TargetPath -ne $exe) { throw 'Could not verify the Start menu shortcut.' }" ^
+    "} catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }"
+if errorlevel 1 (
+    set "result=1"
+    goto done
+)
+echo Search for LuXoGit in Start. Keep the extracted folder in place.
 :done
 popd
 if "%wait%"=="yes" pause

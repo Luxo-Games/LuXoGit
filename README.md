@@ -4,6 +4,15 @@ LuXoGit is a desktop client for Git. Follow branches through a commit graph, sta
 
 The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample data. The desktop client runs Git against real files and refs. Use a trusted checkout and try the [Folio merge](LuXoGit%20Design/Reference/The%20Folio%20merge.md) in a disposable repository first.
 
+## Find LuXoGit in desktop search
+
+Extract the portable build into a folder you want to keep. In packages with the `--shortcut` option, add LuXoGit to search for your account from that folder.
+
+- **Windows** — Double-click `setup.cmd` and answer **Y** when prompted, or run `.\setup.cmd --shortcut` in PowerShell. Press the Windows key and type **LuXoGit**.
+- **Linux** — Run `./setup.sh --shortcut` and search for **LuXoGit** in your applications menu.
+
+The shortcut opens the original launcher and resumes your tabs. In-app updates keep it working. After a manual upgrade or move, run the shortcut command in the new folder. To remove the entry, delete `LuXoGit.lnk` from `shell:Programs` on Windows or `applications/luxogit.desktop` under `$XDG_DATA_HOME` (normally `~/.local/share`) on Linux.
+
 ## Check for desktop updates
 
 Open **Updates…** on the welcome screen or **+ → Settings → Updates** in a workspace. A configured Windows x64 or Linux x86-64 build checks a signed feed once a day while running. **Check for updates** works with daily checks off. Choose **Preview** for test builds or **Stable** for stable releases. Development builds and packages without a configured feed make no update requests.

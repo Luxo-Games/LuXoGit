@@ -114,7 +114,13 @@ try {
     $guide = $linuxBuild ? 'tester-guide-linux.txt' : 'tester-guide.txt'
     $setup = $linuxBuild ? 'setup.sh' : 'setup.cmd'
     Copy-Item -LiteralPath $Executable -Destination "$stage/$binary"
-    Write-PackageText "$stage/$setup" (Get-Content -LiteralPath "$PSScriptRoot/$setup")
+    $scriptLines = Get-Content -LiteralPath "$PSScriptRoot/$setup"
+    if ($linuxBuild) {
+        # Older updaters reject extra archive entries. Ship the icon inside setup.sh.
+        $cup = [IO.File]::ReadAllBytes("$PSScriptRoot/../LuXoGit Design/Figures/LuXoGit cup.svg")
+        $scriptLines = $scriptLines -replace 'cup_base64=$', ('cup_base64=' + [Convert]::ToBase64String($cup))
+    }
+    Write-PackageText "$stage/$setup" $scriptLines
     Write-PackageText "$stage/README.txt" (Get-Content -LiteralPath "$PSScriptRoot/$guide")
     $revision = git rev-parse --short HEAD
     if ($env:LUXOGIT_UPDATE_BASE) {

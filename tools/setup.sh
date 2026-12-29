@@ -6,19 +6,25 @@ mode=
 accounts=no
 for arg do
     case "$arg" in
-        --check|--install)
+        --check|--install|--shortcut)
             if [ -n "$mode" ] && [ "$mode" != "$arg" ]; then
-                echo "Choose either --check or --install."
+                echo "Choose one of --check, --install or --shortcut."
                 exit 2
             fi
             mode=$arg ;;
         --accounts) accounts=yes ;;
         *) echo "Usage: ./setup.sh [--check | --install] [--accounts]"
+           echo "       ./setup.sh --shortcut"
+           echo "Use --shortcut to add this copy to application search for your account."
            echo "Add --accounts for optional Settings > Accounts sign-in."
            [ "$arg" = --help ] && exit 0
            exit 2 ;;
     esac
 done
+if [ "$mode" = --shortcut ] && [ "$accounts" = yes ]; then
+    echo "Run --shortcut separately from account checks."
+    exit 2
+fi
 
 unset CDPATH
 cd -P -- "$(dirname -- "$0")"
@@ -31,6 +37,64 @@ fi
 if [ ! -x ./luxogit ] || [ ! -f ./luxogit ]; then
     echo "Extract the full archive on a filesystem that supports executables."
     exit 1
+fi
+
+if [ "$mode" = --shortcut ]; then
+    case "${XDG_DATA_HOME:-}" in
+        /*) data=$XDG_DATA_HOME ;;
+        *) data=$HOME/.local/share ;;
+    esac
+    case "$data" in
+        /*) ;;
+        *) echo "Set HOME or XDG_DATA_HOME to an absolute path."; exit 1 ;;
+    esac
+    case "$PWD" in
+        *[[:cntrl:]]*|*=*) echo "Move LuXoGit to a path without control characters or = first."; exit 1 ;;
+    esac
+    apps=$data/applications
+    entry=$apps/luxogit.desktop
+    if [ -e "$entry" ] || [ -L "$entry" ]; then
+        if [ -L "$entry" ] || [ ! -f "$entry" ] || ! grep -Fxq 'X-LuXoGit-Setup=true' "$entry"; then
+            echo "A different LuXoGit launcher already exists. Rename $entry first."
+            exit 1
+        fi
+    fi
+
+    # Desktop files decode string escapes before parsing the quoted Exec argument.
+    exe=$(printf '%s' "$PWD/luxogit" | sed 's/\\/\\\\\\\\/g; s/["$`]/\\\\&/g; s/%/%%/g')
+    mkdir -p -- "$apps"
+    tmp=$(mktemp "$apps/.luxogit.XXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+
+    # The packager embeds the cup here to keep the portable archive layout stable.
+    cup_base64=
+    icon=applications-development
+    if [ -n "$cup_base64" ]; then
+        icons=$data/icons/hicolor/scalable/apps
+        icon=luxogit
+        if [ ! -e "$icons/$icon.svg" ] && [ ! -L "$icons/$icon.svg" ]; then
+            mkdir -p -- "$icons"
+            printf '%s' "$cup_base64" | base64 -d > "$tmp"
+            mv -T -- "$tmp" "$icons/$icon.svg"
+            tmp=$(mktemp "$apps/.luxogit.XXXXXX")
+        fi
+    fi
+    cat > "$tmp" <<EOF
+[Desktop Entry]
+Type=Application
+Name=LuXoGit
+GenericName=Git Client
+Comment=Browse Git history, commit changes and manage branches
+Keywords=Git;Repository;Version Control;
+Exec="$exe"
+Icon=$icon
+Terminal=false
+Categories=Development;RevisionControl;
+X-LuXoGit-Setup=true
+EOF
+    mv -Tf -- "$tmp" "$entry"
+    echo "Search for LuXoGit in your applications menu. Keep the extracted folder in place."
+    exit 0
 fi
 
 if command -v pacman >/dev/null; then
@@ -193,3 +257,4 @@ if [ "$missing" = yes ] || [ -n "$packages" ]; then
     exit 1
 fi
 echo "Checks passed. Run ./luxogit SampleRepository to try the sample."
+echo "To add LuXoGit to application search, run ./setup.sh --shortcut."
