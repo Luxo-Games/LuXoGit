@@ -1382,6 +1382,7 @@ mod accessibility;
 #[path = "accounts/tests.rs"]
 mod account_forms;
 mod branch_admin;
+mod commit_receipt;
 mod compact;
 mod conflict_entry;
 mod conflict_images;

@@ -7,7 +7,7 @@ fn enable(ui: &mut BranchUi, file: &Path) {
     (ui.app.resume, ui.app.closed, ui.app.error) = Resume::load(Some(file.to_owned()));
 }
 
-fn restart(ui: &mut BranchUi, file: &Path, path: Option<&Path>) {
+pub(super) fn restart(ui: &mut BranchUi, file: &Path, path: Option<&Path>) {
     ui.app.tabs.clear();
     ui.app.active = 0;
     ui.app.exit = Default::default();
@@ -29,7 +29,7 @@ fn roots(ui: &BranchUi) -> Vec<&Path> {
         .collect()
 }
 
-fn message(ui: &mut BranchUi, summary: &str, description: &str) {
+pub(super) fn message(ui: &mut BranchUi, summary: &str, description: &str) {
     ui.app.tabs[ui.app.active].changes.open = true;
     ui.click("Summary");
     ui.frame(vec![Event::Text(summary.into())]);

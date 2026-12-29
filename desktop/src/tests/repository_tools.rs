@@ -393,6 +393,7 @@ fn published_request_follows_push_destination_and_requires_confirmation() {
         snapshot: std::sync::Arc::new(tab.repo.working_changes().unwrap()),
         summary: "Publish".into(),
         description: String::new(),
+        context: String::new(),
         route: Some(Box::new(route.clone())),
         created: tab.repo.head.clone(),
         receipt,

@@ -47,6 +47,7 @@ pub enum Write {
         snapshot: Arc<WorkingChanges>,
         summary: String,
         description: String,
+        context: String,
         route: Option<Box<Destination>>,
         created: Option<String>,
         receipt: Option<String>,
@@ -103,6 +104,7 @@ impl Write {
                 route,
                 created,
                 receipt,
+                ..
             } => {
                 if let Some(route) = route {
                     route.validate(repo)?;
@@ -117,6 +119,41 @@ impl Write {
             }
         }
     }
+    // Match before restoring a fresh session. A later checkout may move the
+    // message into recovery, where equal text need not be the same draft.
+    pub(super) fn reconcile_commit(&self, changes: &mut Changes) -> Option<&str> {
+        let Self::Commit {
+            snapshot,
+            summary,
+            description,
+            context,
+            created: Some(id),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if changes
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| Arc::ptr_eq(s, snapshot))
+        {
+            if changes.message.summary == *summary
+                && changes.message.description == *description
+                && changes.message.context == *context
+            {
+                changes.reset_draft();
+            } else {
+                // The operation finished, but a newer edit must survive the
+                // next status read even when the merge markers disappear.
+                changes.parents.clear();
+                changes.source = None;
+                changes.recovery.flush_soon();
+            }
+        }
+        Some(id)
+    }
+
     pub fn apply(self, session: &mut Session, result: io::Result<()>) {
         match self {
             Self::Edit(action) if result.is_ok() => action.apply(session),
@@ -126,30 +163,38 @@ impl Write {
                 receipt,
                 ..
             } => {
-                session.changes.reset_draft();
                 session.sync.reset_commit();
                 session.changes.open = false;
                 session.changes.clear_file();
-                session.hide_details();
-                session.scroll_to = Some(0);
+                session.branches.published = None;
+                session.branches.after = None;
+                if session.unrefreshed_commit.is_some() {
+                    // The old index review no longer exists. Leave history
+                    // where it was until a read succeeds.
+                    session.changes.snapshot = None;
+                    session.changes.job = None;
+                    session.changes.error =
+                        Some("Changes are out of date. Press F5 to refresh.".into());
+                } else {
+                    session.hide_details();
+                    session.scroll_to = Some(0);
+                }
+                let committed = format!("Committed {}", &id[..8]);
                 if let (Err(error), Some(route)) = (result, &route) {
-                    let msg = format!(
-                        "Committed {} locally. Push to {} failed.\n{error}",
-                        &id[..8],
-                        route.label()
-                    );
+                    let local = format!("{committed} locally");
+                    let msg = format!("{local}. Check publication to {}.\n{error}", route.label());
                     session.sync.push_failed(route, msg);
+                    session.branches.receipt = Some(local);
                 } else {
                     if let Some(route) = &route
                         && receipt.is_some()
                     {
                         session.branches.pushed(route);
                     }
-                    session.branches.receipt = Some(format!(
-                        "Committed {}   {}",
-                        &id[..8],
-                        receipt.unwrap_or_default()
-                    ));
+                    session.branches.receipt = Some(match receipt {
+                        Some(pushed) => format!("{committed}   {pushed}"),
+                        None => committed,
+                    });
                 }
             }
             Self::Abort(_) if result.is_ok() => {
@@ -352,6 +397,9 @@ impl Changes {
             return;
         }
         if status.merge_parents.is_empty() && status.transplant_source.is_none() {
+            // Confirmed commits and aborts already cleared the operation.
+            // If Git ended it without a receipt, preserve any user edits.
+            self.recovery.set_aside(&mut self.message);
             self.reset_draft();
             return;
         }

@@ -308,6 +308,8 @@ Switching branches or entering detached HEAD sets your message aside and opens a
 
 If you undo another commit or start a conflicted merge with a draft already paused, LuXoGit keeps the older draft under **Review draft** with its original branch and commit.
 
+A receipt with a commit ID confirms that Git created the local commit even if the push or history reload failed. Press **F5** to refresh a stale view without submitting the commit again.
+
 On reopening a worktree, select **Review saved draft** to see its original branch and commit. Choose **Restore draft**, **Replace current text** or **Discard saved draft**. Restoring resets the action to a local commit and leaves the index untouched. Committing or clearing a message removes its saved copy.
 
 ## Customize the graph
