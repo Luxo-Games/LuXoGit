@@ -32,11 +32,15 @@ fn lock(dir: &Path) -> io::Result<fs::File> {
     Ok(file)
 }
 
+fn draft_path(dir: &Path, root: &Path) -> PathBuf {
+    let hash = Sha256::digest(root.as_os_str().as_encoded_bytes());
+    dir.join(format!("{hash:x}.json"))
+}
+
 impl DraftFile {
     pub fn new(dir: &Path, root: &Path, protection: Arc<Protection>) -> Self {
-        let hash = Sha256::digest(root.as_os_str().as_encoded_bytes());
         Self {
-            path: dir.join(format!("{hash:x}.json")),
+            path: draft_path(dir, root),
             protection,
         }
     }
@@ -167,6 +171,11 @@ pub(crate) struct DraftStore {
 }
 
 impl DraftStore {
+    // Closed tabs only need a marker. Opening the worktree verifies the contents.
+    pub(crate) fn has_saved(dir: &Path, root: &Path) -> bool {
+        draft_path(dir, root).is_file()
+    }
+
     pub(crate) fn ready(&self) -> bool {
         self.protection.is_some()
     }

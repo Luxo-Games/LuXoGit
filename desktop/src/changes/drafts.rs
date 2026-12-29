@@ -176,6 +176,12 @@ impl Changes {
             .filter_map(CommitMessage::draft)
     }
 
+    pub(crate) fn has_commit_draft(&self) -> bool {
+        self.message.is_draft()
+            || self.paused_message.is_draft()
+            || !self.recovery.pending.is_empty()
+    }
+
     pub(crate) fn reviewing_draft(&self) -> bool {
         self.recovery.reviewing
     }

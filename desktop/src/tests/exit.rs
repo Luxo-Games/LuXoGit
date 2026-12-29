@@ -176,15 +176,107 @@ fn terminal_quit_review_is_scoped_and_defers_shutdown_until_after_draft_review()
 }
 
 #[test]
+fn keyboard_tab_labels_distinguish_message_file_edits_and_disk_changes() {
+    let mut ui = BranchUi::new();
+    let base = tempfile::tempdir().unwrap();
+    let parent = &ui.app.tabs[0].repo.root;
+    let mut tabs = vec![];
+    for name in ["draft", "editor", "changed"] {
+        let dir = base.path().join(name).join("long-similar-worktree-name");
+        assert!(
+            git(parent)
+                .args(["worktree", "add", "-q", "-b", name])
+                .arg(&dir)
+                .arg("HEAD")
+                .status()
+                .unwrap()
+                .success()
+        );
+        if name != "draft" {
+            std::fs::write(dir.join("toolbar.toml"), "On disk\n").unwrap();
+        }
+        tabs.push(Session::open(dir).unwrap());
+    }
+    ui.app.tabs = tabs;
+    ui.app.tabs[0].changes.open = true;
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Do not disclose".into())]);
+    ui.wait("Do not disclose");
+    ui.app.active = 1;
+    ui.click("1 file · 0 staged");
+    let row = ui.wait("toolbar.toml");
+    ui.click_at(row);
+    ui.click_at(row);
+    ui.click("Full file");
+    ui.click("On disk\n");
+    ui.frame(vec![Event::Text("Unwritten".into())]);
+    ui.wait("Unsaved edits");
+    let start = Instant::now();
+    while ui.app.tabs[2].changes.counts().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(8));
+        ui.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ui.size = vec2(760., 480.);
+    ui.key(Key::H, Modifiers::COMMAND | Modifiers::SHIFT);
+    ui.frame(vec![]);
+    let screen = Rect::from_min_size(Pos2::ZERO, ui.size);
+    for (index, state) in [
+        "Commit draft",
+        "Unsaved edits · Working changes",
+        "Working changes",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = Id::new("worktree tab").with(&ui.app.tabs[index].repo.root);
+        let output = ui.ctx.run(
+            RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                ctx.memory_mut(|m| m.request_focus(id));
+                ui.app.update(ctx, 0.);
+            },
+        );
+        let labels: Vec<_> = output
+            .platform_output
+            .events
+            .into_iter()
+            .filter_map(|event| {
+                if let eframe::egui::output::OutputEvent::FocusGained(info) = event {
+                    info.label
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert!(
+            labels.iter().any(|label| label.ends_with(state)),
+            "{labels:?}"
+        );
+        assert!(!labels.iter().any(|label| label.contains("Do not disclose")));
+        let close = ui.ctx.read_response(id.with("Close")).unwrap().rect;
+        assert!(screen.contains_rect(close));
+        assert!(ui.ctx.read_response(id).unwrap().rect.right() < close.left());
+    }
+    assert!(ui.close_cancelled());
+    ui.wait("Review 2 unsaved drafts");
+}
+
+#[test]
 fn clean_workspaces_close_and_deleted_messages_do_not_prompt() {
     let mut ui = BranchUi::new();
     assert!(!ui.close_cancelled());
     ui.app.tabs[0].changes.open = true;
     ui.click("Summary");
     ui.frame(vec![Event::Text("Temporary".into())]);
+    assert!(ui.app.tabs[0].changes.has_commit_draft());
     ui.key(Key::A, Modifiers::COMMAND);
     ui.key(Key::Backspace, Modifiers::NONE);
     ui.wait("Summary");
+    assert!(!ui.app.tabs[0].changes.has_commit_draft());
     assert!(!ui.close_cancelled());
 }
 
@@ -202,6 +294,12 @@ fn review_closed_message_copy_and_explicitly_discard() {
     ui.key(Key::Delete, Modifiers::NONE);
     assert!(ui.app.tabs.is_empty());
     ui.size = vec2(760., 480.);
+    ui.wait("Commit draft");
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(s, _)| s.contains("Remember the test"))
+    );
     assert!(ui.close_cancelled());
     ui.wait("Review 1 unsaved draft");
     assert!(ui.close_cancelled());

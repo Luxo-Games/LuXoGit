@@ -284,6 +284,16 @@ impl App {
             }
         }
         self.poll_restore(ctx);
+        // Restored tabs may never have been active. Populate their indicators
+        // one worktree at a time without launching a watcher for each tab.
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            if index != self.active && tab.changes.needs_status() {
+                tab.changes.poll(ctx, &tab.repo);
+                if tab.changes.reading() {
+                    break;
+                }
+            }
+        }
         if let Some(session) = self.tabs.get_mut(self.active) {
             session.poll(ctx);
             if session.warning.is_some() {

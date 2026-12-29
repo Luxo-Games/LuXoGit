@@ -25,10 +25,85 @@ fn moved_index(active: usize, from: usize, to: usize) -> usize {
     }
 }
 
+#[derive(Default)]
+struct Status {
+    paused: bool,
+    message: bool,
+    editing: bool,
+    changed: bool,
+}
+
+impl Status {
+    fn for_tab(tab: &crate::Session) -> Self {
+        Self {
+            paused: tab.changes.paused(),
+            message: tab.changes.has_commit_draft(),
+            editing: tab.viewer.as_ref().is_some_and(|v| v.dirty())
+                || tab.changes.editor.as_ref().is_some_and(|e| e.dirty()),
+            changed: tab.changes.counts().is_some_and(|(n, _)| n > 0),
+        }
+    }
+
+    fn label(&self, title: &str) -> String {
+        let mut label = title.to_owned();
+        for (show, state) in [
+            (self.paused, "Operation in progress"),
+            (self.message, "Commit draft"),
+            (self.editing, "Unsaved edits"),
+            (self.changed, "Working changes"),
+        ] {
+            if show {
+                label.push_str(" · ");
+                label.push_str(state);
+            }
+        }
+        label
+    }
+
+    fn width(&self) -> f32 {
+        15. * [self.paused, self.message || self.editing, self.changed]
+            .into_iter()
+            .filter(|v| *v)
+            .count() as f32
+    }
+
+    fn paint(&self, p: &Painter, mut at: Pos2) {
+        if self.paused {
+            let points = [vec2(0., -5.), vec2(5., 0.), vec2(0., 5.), vec2(-5., 0.)];
+            p.add(Shape::convex_polygon(
+                points.map(|v| at + v).to_vec(),
+                CORAL,
+                Stroke::NONE,
+            ));
+            at.x += 15.;
+        }
+        if self.message || self.editing {
+            // A pencil and a dot remain distinct without color.
+            let pencil = [
+                vec2(-5., 5.),
+                vec2(-4., 1.),
+                vec2(2., -5.),
+                vec2(5., -2.),
+                vec2(-1., 4.),
+            ];
+            p.add(Shape::convex_polygon(
+                pencil.map(|v| at + v).to_vec(),
+                AMBER,
+                Stroke::NONE,
+            ));
+            p.line_segment([at + vec2(0., -3.), at + vec2(3., 0.)], (1., PANEL));
+            at.x += 15.;
+        }
+        if self.changed {
+            p.circle_filled(at, 2.7, AMBER);
+        }
+    }
+}
+
 struct Tab {
     id: Id,
     title: String,
-    status: Option<&'static str>,
+    status: Status,
     rect: Rect,
     active: bool,
     compact: bool,
@@ -84,8 +159,7 @@ impl Tab {
             );
         }
         let start = rect.left() + if self.compact { 7.0 } else { 36.0 };
-        let room =
-            self.body().right() + dx - start - if self.status.is_some() { 20.0 } else { 5.0 };
+        let room = self.body().right() + dx - start - self.status.width() - 5.;
         let font = bold(if self.compact { 12.0 } else { 13.0 });
         text(
             p,
@@ -96,24 +170,14 @@ impl Tab {
             font.clone(),
             color,
         );
-        if let Some(status) = self.status {
+        if self.status.width() > 0. {
             let width = p
                 .layout_no_wrap(self.title.clone(), font, color)
                 .size()
                 .x
                 .min(room);
             let at = pos2(start + width + 10.0, rect.center().y + 1.0);
-            if status == "Operation in progress" {
-                p.text(
-                    at,
-                    Align2::CENTER_CENTER,
-                    "◆",
-                    FontId::proportional(10.0),
-                    CORAL,
-                );
-            } else {
-                p.circle_filled(at, 2.7, AMBER);
-            }
+            self.status.paint(p, at);
         }
     }
 
@@ -334,12 +398,14 @@ impl App {
                 rect.left_top() + vec2(0., 30. + row as f32 * 41.),
                 vec2(rect.width(), 40.),
             );
+            let retained = session.has_commit_draft();
+            let description = if retained { " · Commit draft" } else { "" };
             let hit = ui.interact(r, ui.id().with(("reopen", root)), Sense::click());
             hit.widget_info(|| {
                 WidgetInfo::labeled(
                     WidgetType::Button,
                     hit.enabled(),
-                    format!("Reopen {title}, {}", root.display()),
+                    format!("Reopen {title}{description}, {}", root.display()),
                 )
             });
             let hot = hit.hovered() || hit.has_focus();
@@ -357,11 +423,23 @@ impl App {
                 if hot { TEAL } else { MUTED },
             );
             let x = r.left() + 36.;
+            let reserve = if retained {
+                let marker = p.text(
+                    pos2(r.right() - 10., r.center().y - 8.),
+                    Align2::RIGHT_CENTER,
+                    "Commit draft",
+                    bold(12.),
+                    AMBER,
+                );
+                marker.width() + 8.
+            } else {
+                0.
+            };
             text(
                 p,
                 x,
                 r.center().y - 8.,
-                r.width() - 46.,
+                r.width() - 46. - reserve,
                 &title,
                 bold(13.),
                 INK,
@@ -375,7 +453,7 @@ impl App {
                 FontId::proportional(12.),
                 MUTED,
             );
-            let mut hint = format!("Reopen {}", root.display());
+            let mut hint = format!("Reopen {}{description}", root.display());
             if row == 0 {
                 hint.push_str(&format!(" · {shortcut}"));
             }
@@ -516,15 +594,7 @@ impl App {
                                         self.tabs.iter().map(|s| s.repo.root.as_path()),
                                     );
                                     let active = i == self.active;
-                                    let status = if tab.changes.paused() {
-                                        Some("Operation in progress")
-                                    } else if tab.viewer.as_ref().is_some_and(|v| v.dirty()) {
-                                        Some("Unsaved edits")
-                                    } else if tab.changes.counts().is_some_and(|(n, _)| n > 0) {
-                                        Some("Working changes")
-                                    } else {
-                                        None
-                                    };
+                                    let status = Status::for_tab(tab);
                                     let length = ui
                                         .painter()
                                         .layout_no_wrap(
@@ -536,7 +606,7 @@ impl App {
                                         .x;
                                     let total = length
                                         + if active { 23.0 } else { 0.0 }
-                                        + if status.is_some() { 15.0 } else { 0.0 };
+                                        + status.width();
                                     let width = if compact {
                                         (total + 38.0).clamp(92.0, 150.0)
                                     } else {
@@ -590,7 +660,7 @@ impl App {
                                     WidgetInfo::labeled(
                                         WidgetType::Button,
                                         hit.enabled(),
-                                        &tab.title,
+                                        tab.status.label(&tab.title),
                                     )
                                 });
                                 if tab.active && reveal {
@@ -676,12 +746,10 @@ impl App {
                                         - natural
                                 };
                                 tab.paint(ui, dx, hit.hovered(), hit.has_focus(), moving);
-                                let status =
-                                    tab.status.map_or(String::new(), |s| format!(" · {s}"));
+                                let status = tab.status.label(&path.display().to_string());
                                 let hit =
                                     hit.on_hover_cursor(CursorIcon::Grab).on_hover_text(format!(
-                                        "{}{status}\nCtrl+Tab / Ctrl+Shift+Tab to switch\nDrag to reorder · Shift+← / →",
-                                        path.display()
+                                        "{status}\nCtrl+Tab / Ctrl+Shift+Tab to switch\nDrag to reorder · Shift+← / →"
                                     ));
                                 if hit.clicked() {
                                     switch = Some(i);
@@ -873,6 +941,21 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paused_operation_stays_visible_alongside_drafts_and_working_changes() {
+        let status = Status {
+            paused: true,
+            message: true,
+            editing: true,
+            changed: true,
+        };
+        assert_eq!(status.width(), 45.);
+        assert_eq!(
+            status.label("project"),
+            "project · Operation in progress · Commit draft · Unsaved edits · Working changes"
+        );
+    }
+
     #[test]
     fn reorder_keeps_the_same_worktree_active() {
         for active in 0..5 {

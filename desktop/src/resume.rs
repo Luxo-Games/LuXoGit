@@ -11,6 +11,8 @@ use std::{
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Tab {
     root: PathBuf,
+    #[serde(skip)]
+    retained_message: bool,
     location: Option<Location>,
     #[serde(default)]
     changes: ChangesView,
@@ -24,6 +26,7 @@ impl Tab {
     fn capture(session: &Session) -> Self {
         Self {
             root: session.repo.root.clone(),
+            retained_message: session.changes.has_commit_draft(),
             location: session.saved_location(),
             changes: session.changes.view(),
             trail: session.find.trail.clone(),
@@ -54,6 +57,13 @@ pub(super) enum Closed {
 }
 
 impl Closed {
+    pub fn has_commit_draft(&self) -> bool {
+        match self {
+            Self::Live(session) => session.changes.has_commit_draft(),
+            Self::Saved(tab) => tab.retained_message,
+        }
+    }
+
     pub fn root(&self) -> &Path {
         match self {
             Self::Live(session) => &session.repo.root,
@@ -140,10 +150,16 @@ impl Resume {
             .position(|tab| Some(&tab.root) == active.as_ref())
             .unwrap_or(0);
         resume.split_at(index);
+        let drafts = resume.draft_dir();
         let closed = saved
             .recent
             .into_iter()
-            .map(|tab| Closed::Saved(Box::new(tab)))
+            .map(|mut tab| {
+                tab.retained_message = drafts
+                    .as_ref()
+                    .is_some_and(|dir| crate::changes::DraftStore::has_saved(dir, &tab.root));
+                Closed::Saved(Box::new(tab))
+            })
             .collect();
         (resume, closed, None)
     }

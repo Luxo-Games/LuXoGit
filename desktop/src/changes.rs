@@ -179,13 +179,16 @@ struct CommitMessage {
 
 impl CommitMessage {
     // Prefilled messages do not require a quit prompt.
+    fn is_draft(&self) -> bool {
+        self.edited && !(self.summary.trim().is_empty() && self.description.trim().is_empty())
+    }
+
     fn draft(&self) -> Option<String> {
-        (self.edited && !(self.summary.trim().is_empty() && self.description.trim().is_empty()))
-            .then(|| {
-                format!("{}\n\n{}", self.summary, self.description)
-                    .trim()
-                    .to_owned()
-            })
+        self.is_draft().then(|| {
+            format!("{}\n\n{}", self.summary, self.description)
+                .trim()
+                .to_owned()
+        })
     }
 }
 
@@ -551,6 +554,10 @@ impl Changes {
 
     pub(super) fn reading(&self) -> bool {
         self.job.is_some()
+    }
+
+    pub(super) fn needs_status(&self) -> bool {
+        self.snapshot.is_none() && self.error.is_none()
     }
 
     pub(super) fn current(&self, status: &Snapshot) -> bool {

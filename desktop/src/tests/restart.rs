@@ -140,6 +140,10 @@ fn live_branch_switch_sets_aside_both_messages_and_never_submits_on_review() {
             fs::read(root.join("new")).unwrap(),
         )
     };
+    // The final commit is made by the application, outside the fixture's git -c settings.
+    run(&["config", "user.name", "Folio Tester"]);
+    run(&["config", "user.email", "folio@example.org"]);
+    run(&["config", "commit.gpgsign", "false"]);
     message(&mut ui, "For main only", "First line\nSecond line");
     run(&["switch", "-q", "feature/share"]);
     fs::write(root.join("new"), "staged").unwrap();
@@ -190,6 +194,7 @@ fn live_branch_switch_sets_aside_both_messages_and_never_submits_on_review() {
     ui.click("On share");
     ui.key(Key::Enter, Modifiers::COMMAND);
     ui.wait_for_operation();
+    assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
     assert!(run(&["log", "-1", "--format=%B"]).starts_with(b"On share\n\nA different draft"));
     ui.click("Review saved draft");
     ui.wait("For main only");
@@ -450,6 +455,33 @@ fn deep_selection_and_scroll_follow_a_commit_after_new_history() {
 }
 
 #[test]
+fn recent_draft_marker_survives_restart_without_plaintext_in_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    enable(&mut ui, &file);
+    message(&mut ui, "Private summary", "Private body");
+    ui.ctx
+        .memory_mut(|m| m.request_focus(Id::new("worktree tab").with(&root)));
+    ui.key(Key::Delete, Modifiers::NONE);
+    ui.wait("Commit draft");
+    assert!(ui.close_cancelled());
+    ui.click("Keep drafts and quit");
+    let navigation = fs::read_to_string(&file).unwrap();
+    assert!(!navigation.contains("Private") && !navigation.contains("retained_message"));
+    restart(&mut ui, &file, None);
+    ui.wait("Commit draft");
+    assert!(!ui.labels.iter().any(|(s, _)| s.contains("Private")));
+    ui.key(Key::T, Modifiers::CTRL | Modifiers::SHIFT);
+    ui.click("Review saved draft");
+    ui.click("Restore draft");
+    ui.wait("Private summary");
+    ui.wait("Private body");
+    assert!(ui.app.tabs[0].changes.has_commit_draft());
+}
+
+#[test]
 fn closing_last_tab_and_discarding_a_draft_keeps_only_recent_navigation() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("session.json");
@@ -487,6 +519,7 @@ fn closing_last_tab_and_discarding_a_draft_keeps_only_recent_navigation() {
     assert!(!fs::read_to_string(&file).unwrap().contains("Never persist"));
     restart(&mut ui, &file, None);
     ui.wait("Recently closed");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "Commit draft"));
     assert!(ui.app.tabs.is_empty());
     ui.key(Key::T, Modifiers::CTRL | Modifiers::SHIFT);
     ui.wait("Summary");
