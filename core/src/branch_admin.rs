@@ -33,6 +33,20 @@ fn changed(branch: &Ref) -> Error {
     ))
 }
 
+fn local_name(branch: &Ref) -> bool {
+    branch.kind == RefKind::Local
+        && branch.name.starts_with("refs/heads/")
+        && valid_branch(branch.short())
+}
+
+// Git also matches children of a missing name. Compare the entire ref name,
+// independently of output order, before checking its tip and tracking.
+fn record<'a>(records: &'a [u8], name: &str) -> Option<&'a [u8]> {
+    records
+        .split_inclusive(|&b| b == b'\n')
+        .find_map(|line| line.strip_prefix(name.as_bytes())?.strip_prefix(b"\0"))
+}
+
 impl Repository {
     /// The index and HEAD belong to a worktree, while refs may live elsewhere.
     pub fn git_directory(&self) -> Result<PathBuf> {
@@ -44,16 +58,7 @@ impl Repository {
     }
 
     pub(crate) fn check_local_snapshot(&self, branch: &Ref) -> Result<()> {
-        if branch.kind != RefKind::Local
-            || !branch.name.starts_with("refs/heads/")
-            || !valid_branch(branch.short())
-            || !self.refs.iter().any(|r| {
-                r.kind == RefKind::Local
-                    && r.name == branch.name
-                    && r.tip == branch.tip
-                    && r.upstream == branch.upstream
-            })
-        {
+        if !local_name(branch) || !self.refs.contains(branch) {
             return Err(Error::other(
                 "Choose a local branch from the current history.",
             ));
@@ -64,6 +69,20 @@ impl Repository {
     fn branch_guard(&self, branch: &Ref) -> Result<WriteGuard> {
         self.check_local_snapshot(branch)?;
         self.check_head()?;
+        self.branch_write_guard()
+    }
+
+    fn branch_write_guard(&self) -> Result<WriteGuard> {
+        self.check_branch_operation()?;
+        let guard = WriteGuard::only(&self.root, &["reference-transaction"])?;
+        if guard.has_hook("reference-transaction") {
+            // An operation may have started while waiting for permission.
+            self.check_branch_operation()?;
+        }
+        Ok(guard)
+    }
+
+    fn check_branch_operation(&self) -> Result<()> {
         let pending = active_operations(&self.root)?;
         if !pending.is_empty() {
             return Err(Error::other(format!(
@@ -71,25 +90,48 @@ impl Repository {
                 pending.join(", ")
             )));
         }
-        WriteGuard::only(&self.root, &["reference-transaction"])
+        Ok(())
     }
 
     // Include the symbolic-ref and ownership markers so that replacing the
     // ref with an alias to the same commit cannot pass a confirmation.
     fn verify_local(&self, branch: &Ref, check_owner: bool) -> Result<()> {
         self.check_local_snapshot(branch)?;
-        let record = run(git(&self.root).args([
+        let records = self.branch_records(&[&branch.name])?;
+        self.verify_record(&records, branch, check_owner)
+    }
+
+    /// Recheck a few pinned local refs together. After a merge the expected
+    /// tip of the destination can differ from the original history snapshot.
+    pub(crate) fn verify_local_tips(&self, branches: &[&Ref]) -> Result<()> {
+        if branches.is_empty() || !branches.iter().all(|r| local_name(r)) {
+            return Err(Error::other(
+                "Choose local branches from the current history.",
+            ));
+        }
+        let names: Vec<_> = branches.iter().map(|r| r.name.as_str()).collect();
+        let records = self.branch_records(&names)?;
+        for branch in branches {
+            self.verify_record(&records, branch, false)?;
+        }
+        Ok(())
+    }
+
+    fn branch_records(&self, names: &[&str]) -> Result<Vec<u8>> {
+        run(git(&self.root).args([
             "for-each-ref",
             "--format=%(refname)%00%(objectname)%00%(upstream)%00%(symref)%00%(if)%(worktreepath)%(then)busy%(end)",
-            "--", &branch.name
-        ]))?;
+            "--",
+        ]).args(names))
+    }
+
+    fn verify_record(&self, records: &[u8], branch: &Ref, check_owner: bool) -> Result<()> {
         let prefix = format!(
-            "{}\0{}\0{}\0\0",
-            branch.name,
+            "{}\0{}\0\0",
             branch.tip,
             branch.upstream.as_deref().unwrap_or_default()
         );
-        match record.strip_prefix(prefix.as_bytes()) {
+        match record(records, &branch.name).and_then(|line| line.strip_prefix(prefix.as_bytes())) {
             Some(b"\n") => Ok(()),
             Some(b"busy\n") if !check_owner => Ok(()),
             Some(b"busy\n") => {
@@ -197,9 +239,64 @@ impl Repository {
                 target.short()
             )));
         }
+        self.delete_merged(branch, target, guard)
+    }
+
+    /// One outcome per selected name, in selection order. Recompute the
+    /// merged set once for the pinned target, even with distinct source tips.
+    pub fn delete_branches(&self, selected: &[Ref], target: &Ref) -> Vec<Result<()>> {
+        if selected.is_empty() {
+            return Vec::new();
+        }
+        let rows = match self.cleanup_candidates(target) {
+            Ok(rows) => rows,
+            Err(error) => {
+                return selected
+                    .iter()
+                    .map(|_| Err(Error::other(error.to_string())))
+                    .collect();
+            }
+        };
+        let reviewed: HashMap<_, _> = rows.iter().map(|r| (r.branch.name.as_str(), r)).collect();
+        selected
+            .iter()
+            .map(|branch| {
+                let row = reviewed
+                    .get(branch.name.as_str())
+                    .filter(|row| local_name(branch) && row.branch == *branch)
+                    .ok_or_else(|| changed(branch))?;
+                if let Some(reason) = row.blocked {
+                    return Err(Error::other(reason));
+                }
+                // A previous deletion can change Git configuration or run a
+                // reference-transaction hook. Never reuse its permission guard.
+                let guard = self.branch_write_guard()?;
+                self.delete_merged(branch, target, guard)
+            })
+            .collect()
+    }
+
+    fn delete_merged(&self, branch: &Ref, target: &Ref, guard: WriteGuard) -> Result<()> {
+        // A missing upstream makes Git fall back to HEAD. Recheck both
+        // presence and absence so an earlier write cannot change that choice.
+        let mut names = vec![branch.name.as_str(), target.name.as_str()];
+        if let Some(name) = &branch.upstream {
+            if !name.strip_prefix("refs/").is_some_and(valid_branch) {
+                return Err(changed(branch));
+            }
+            names.push(name);
+        }
         self.check_head()?;
-        self.verify_local(target, false)?;
-        self.verify_local(branch, true)?;
+        let records = self.branch_records(&names)?;
+        self.verify_record(&records, target, false)?;
+        self.verify_record(&records, branch, true)?;
+        if let Some(name) = &branch.upstream {
+            if let Some(tracked) = self.refs.iter().find(|r| r.name == *name) {
+                self.verify_record(&records, tracked, false)?;
+            } else if record(&records, name).is_some() {
+                return Err(changed(branch));
+            }
+        }
         // Git enforces worktree ownership again and its own upstream/HEAD
         // merge policy. A refusal is final, even for a merged candidate.
         run(guard

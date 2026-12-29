@@ -57,9 +57,13 @@ pub(crate) fn disk_version(root: &Path, path: &Path) -> Result<Option<[u8; 32]>>
     if meta.permissions().readonly() {
         return Err(Error::other(format!("{} is read-only.", path.display())));
     }
+    Ok(Some(file_hash(&root.join(path))?))
+}
+
+pub(super) fn file_hash(full: &Path) -> Result<[u8; 32]> {
     let mut hash = Sha256::new();
-    std::io::copy(&mut fs::File::open(root.join(path))?, &mut hash)?;
-    Ok(Some(hash.finalize().into()))
+    std::io::copy(&mut fs::File::open(full)?, &mut hash)?;
+    Ok(hash.finalize().into())
 }
 
 impl WorkingDiff {

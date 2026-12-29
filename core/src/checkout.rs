@@ -17,6 +17,7 @@ pub struct WorktreeInUse {
     branch: String,
     path: PathBuf,
     common_dir: PathBuf,
+    context: Option<String>,
 }
 
 impl WorktreeInUse {
@@ -45,7 +46,17 @@ impl WorktreeInUse {
             branch: branch.name.clone(),
             path,
             common_dir,
+            context: None,
         })
+    }
+
+    // Keep the desktop's open-worktree action available when a multi-step
+    // operation also needs to tell the user which steps already finished.
+    pub(crate) fn with_context(&self, context: String) -> Self {
+        Self {
+            context: Some(context),
+            ..self.clone()
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -81,6 +92,9 @@ impl WorktreeInUse {
 
 impl std::fmt::Display for WorktreeInUse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(context) = &self.context {
+            f.write_str(context)?;
+        }
         write!(
             f,
             "{} is already checked out in {}",

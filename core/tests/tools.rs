@@ -1,8 +1,10 @@
 use luxogit_core::{
-    Repository,
+    ChangeSide, Repository, ResolutionSource,
     tools::{self, Access, Action, Flow, Sequence, Target},
 };
 use std::{fs, path::Path, process::Command};
+
+mod support;
 
 fn git(root: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
@@ -266,6 +268,268 @@ fn failed_signer_keeps_the_index_and_an_ephemeral_ssh_identity_can_sign() {
 }
 
 #[test]
+fn git_flow_finishes_on_the_destination_or_switches_to_it_and_keeps_the_feature() {
+    for on_destination in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("repo");
+        let base = init(&p).head.unwrap();
+        git(&p, &["switch", "-c", "feature/docs"]);
+        change(&p, "a", "first");
+        let topic = change(&p, "b", "second");
+        if on_destination {
+            git(&p, &["switch", "main"]);
+        }
+        let repo = Repository::open(&p).unwrap();
+        let plan = finish_flow(false).review(&repo).unwrap();
+        assert!(plan.summary().contains(&base) && plan.summary().contains(&topic));
+        let receipt = plan.apply(&repo).unwrap();
+        assert!(receipt.contains("kept the source branch"));
+        assert_eq!(git(&p, &["branch", "--show-current"]), "main");
+        for name in ["main", "feature/docs"] {
+            assert_eq!(git(&p, &["rev-parse", name]), topic);
+        }
+        assert!(git(&p, &["status", "--short"]).is_empty());
+    }
+}
+
+fn finish_flow(release: bool) -> Action {
+    Action::Flow(Flow {
+        develop: if release { "develop" } else { "main" }.into(),
+        production: "main".into(),
+        prefix: if release { "release/" } else { "feature/" }.into(),
+        name: if release { "1.2" } else { "docs" }.into(),
+        release,
+        finish: true,
+    })
+}
+
+#[test]
+fn git_flow_refuses_a_moved_source_or_destination_and_preserves_late_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    git(&p, &["switch", "-c", "feature/docs"]);
+    let topic = change(&p, "a", "feature");
+    git(&p, &["switch", "main"]);
+    let repo = Repository::open(&p).unwrap();
+    let plan = finish_flow(false).review(&repo).unwrap();
+    git(&p, &["branch", "-f", "feature/docs", "main"]);
+    assert!(plan.apply(&repo).is_err());
+    assert_eq!(git(&p, &["rev-parse", "main"]), base);
+    git(&p, &["branch", "-f", "feature/docs", &topic]);
+
+    let plan = finish_flow(false).review(&repo).unwrap();
+    fs::write(p.join("readme"), "late edit").unwrap();
+    assert!(plan.apply(&repo).is_err());
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "late edit");
+    assert_eq!(git(&p, &["rev-parse", "main"]), base);
+    fs::write(p.join("readme"), "hello\n").unwrap();
+    git(&p, &["switch", "feature/docs"]);
+    let repo = Repository::open(&p).unwrap();
+    let plan = finish_flow(false).review(&repo).unwrap();
+    git(&p, &["branch", "-f", "main", &topic]);
+    assert!(plan.apply(&repo).is_err());
+    assert_eq!(git(&p, &["branch", "--show-current"]), "feature/docs");
+    assert_eq!(git(&p, &["rev-parse", "main"]), topic);
+}
+
+#[test]
+fn git_flow_rechecks_the_source_after_checkout_hook_approval() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "feature/docs"]);
+    change(&p, "a", "feature");
+    git(&p, &["switch", "-c", "other", "main"]);
+    let repo = Repository::open(&p).unwrap();
+    support::install_hook(&p, "post-checkout", "echo ran > .git/hook-log");
+    let plan = || finish_flow(false).review(&repo).unwrap();
+    assert!(
+        plan()
+            .apply(&repo)
+            .unwrap_err()
+            .to_string()
+            .contains("post-checkout")
+    );
+    let checkout = p.clone();
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "post-checkout");
+            git(&checkout, &["branch", "-f", "feature/docs", "main"]);
+            Ok(())
+        },
+        || plan().apply(&repo),
+    );
+    assert!(result.is_err());
+    assert!(!p.join(".git/hook-log").exists());
+    assert_eq!(git(&p, &["branch", "--show-current"]), "other");
+}
+
+#[test]
+fn git_flow_rechecks_dirty_targets_even_when_the_topic_is_already_merged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    git(&p, &["switch", "-c", "feature/docs"]);
+    let repo = Repository::open(&p).unwrap();
+    let plan = finish_flow(false).review(&repo).unwrap();
+    support::install_hook(&p, "post-checkout", "echo local > readme");
+    let (result, _) = luxogit_core::with_hook_permissions(|_| Ok(()), || plan.apply(&repo));
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("stopped at main") && error.contains("Unstaged changes"),
+        "{error}"
+    );
+    assert_eq!(git(&p, &["rev-parse", "main"]), base);
+    assert_eq!(
+        fs::read_to_string(p.join("readme")).unwrap().trim(),
+        "local"
+    );
+}
+
+#[test]
+fn git_flow_fast_forward_requires_merge_hook_consent_and_rechecks_after_the_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    git(&p, &["switch", "-c", "feature/docs"]);
+    let topic = change(&p, "a", "feature");
+    git(&p, &["switch", "main"]);
+    let repo = Repository::open(&p).unwrap();
+    let plan = || finish_flow(false).review(&repo).unwrap();
+    support::install_hook(
+        &p,
+        "post-merge",
+        "git update-ref refs/heads/feature/docs HEAD^",
+    );
+    assert!(
+        plan()
+            .apply(&repo)
+            .unwrap_err()
+            .to_string()
+            .contains("post-merge")
+    );
+    assert_eq!(git(&p, &["rev-parse", "main"]), base);
+    assert_eq!(git(&p, &["rev-parse", "feature/docs"]), topic);
+    let file = p.join("readme");
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |_| fs::write(&file, "edited while waiting"),
+        || plan().apply(&repo),
+    );
+    assert!(result.is_err());
+    assert_eq!(git(&p, &["rev-parse", "main"]), base);
+    assert_eq!(
+        fs::read_to_string(p.join("readme")).unwrap(),
+        "edited while waiting"
+    );
+    fs::write(p.join("readme"), "hello\n").unwrap();
+    let (result, _) = luxogit_core::with_hook_permissions(|_| Ok(()), || plan().apply(&repo));
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("feature/docs") && error.contains(&topic),
+        "{error}"
+    );
+    assert_eq!(git(&p, &["rev-parse", "main"]), topic);
+    assert_eq!(git(&p, &["rev-parse", "feature/docs"]), base);
+}
+
+#[test]
+fn git_flow_stops_when_a_post_merge_hook_switches_to_the_topic_at_the_same_tip() {
+    for (release, destination) in [(false, "main"), (true, "main"), (true, "develop")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("repo");
+        let base = init(&p).head.unwrap();
+        let topic = if release {
+            "release/1.2"
+        } else {
+            "feature/docs"
+        };
+        if release {
+            git(&p, &["branch", "develop"]);
+        }
+        git(&p, &["switch", "-c", topic]);
+        let tip = change(&p, "notes", "topic");
+        git(&p, &["switch", "main"]);
+        let repo = Repository::open(&p).unwrap();
+        let plan = finish_flow(release).review(&repo).unwrap();
+        support::install_hook(
+            &p,
+            "post-merge",
+            &format!(
+                r#"
+if test "$(git symbolic-ref HEAD)" = refs/heads/{destination}; then
+    git switch -q -- {topic}
+fi"#
+            ),
+        );
+        let (result, warnings) = luxogit_core::with_hook_permissions(
+            |hook| {
+                assert_eq!(hook.name, "post-merge");
+                Ok(())
+            },
+            || plan.apply(&repo),
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(git(&p, &["branch", "--show-current"]), topic);
+        for name in ["HEAD", topic, destination] {
+            assert_eq!(git(&p, &["rev-parse", name]), tip);
+        }
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("stopped at {destination}")) && error.contains("HEAD changed"),
+            "{error}"
+        );
+        assert!(!error.contains("Integrated"), "{error}");
+        if destination == "develop" {
+            assert!(error.contains("Created tag 1.2"), "{error}");
+            assert_eq!(git(&p, &["rev-parse", "refs/tags/1.2^{}"]), tip);
+        } else if release {
+            assert_eq!(git(&p, &["rev-parse", "develop"]), base);
+            assert!(git(&p, &["tag", "--list"]).is_empty());
+        }
+    }
+}
+
+#[test]
+fn git_flow_distinguishes_a_same_tip_checkout_switch_from_changed_merge_parents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    git(&p, &["branch", "develop"]);
+    git(&p, &["switch", "-c", "release/1.2"]);
+    let topic = change(&p, "notes", "topic");
+    git(&p, &["switch", "main"]);
+    let previous = change(&p, "production", "independent");
+    let repo = Repository::open(&p).unwrap();
+    let plan = finish_flow(true).review(&repo).unwrap();
+    // Keep the new merge commit and its parents intact. Only the name
+    // checked out at that commit changes.
+    support::install_hook(
+        &p,
+        "post-merge",
+        "git update-ref refs/heads/same-tip HEAD && git symbolic-ref HEAD refs/heads/same-tip",
+    );
+    let (result, warnings) = luxogit_core::with_hook_permissions(|_| Ok(()), || plan.apply(&repo));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(git(&p, &["branch", "--show-current"]), "same-tip");
+    assert_eq!(
+        git(&p, &["rev-parse", "HEAD"]),
+        git(&p, &["rev-parse", "main"])
+    );
+    assert_eq!(
+        git(&p, &["log", "-1", "--format=%P"]),
+        format!("{previous} {topic}")
+    );
+    assert_eq!(git(&p, &["rev-parse", "develop"]), base);
+    assert!(git(&p, &["tag", "--list"]).is_empty());
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("stopped at main") && error.contains("HEAD changed"),
+        "{error}"
+    );
+}
+
+#[test]
 fn git_flow_release_preserves_the_topic_and_updates_both_branches_and_tag() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -283,10 +547,120 @@ fn git_flow_release_preserves_the_topic_and_updates_both_branches_and_tag() {
     apply(&repo, Action::Flow(flow.clone()));
     let tip = change(&p, "notes", "release notes");
     flow.finish = true;
-    apply(&Repository::open(&p).unwrap(), Action::Flow(flow));
+    let receipt = apply(&Repository::open(&p).unwrap(), Action::Flow(flow));
+    assert!(
+        receipt.contains("Created tag 1.2") && receipt.contains(&tip),
+        "{receipt}"
+    );
+    assert_eq!(git(&p, &["branch", "--show-current"]), "develop");
+    assert_eq!(git(&p, &["cat-file", "-t", "refs/tags/1.2"]), "tag");
     for rev in ["main", "develop", "release/1.2", "refs/tags/1.2^{}"] {
         assert_eq!(git(&p, &["rev-parse", rev]), tip);
     }
+}
+
+#[test]
+fn git_flow_release_preserves_a_late_tag_and_reports_the_completed_production_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    git(&p, &["branch", "develop"]);
+    git(&p, &["switch", "-c", "release/1.2"]);
+    let tip = change(&p, "notes", "release");
+    let repo = Repository::open(&p).unwrap();
+    let plan = finish_flow(true).review(&repo).unwrap();
+    support::install_hook(&p, "post-merge", "git update-ref refs/tags/1.2 HEAD^");
+    let (result, _) = luxogit_core::with_hook_permissions(|_| Ok(()), || plan.apply(&repo));
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("stopped at tag 1.2")
+            && error.contains(&format!("Finished main at {tip}"))
+            && !error.contains("Created tag"),
+        "{error}"
+    );
+    assert_eq!(git(&p, &["branch", "--show-current"]), "main");
+    for name in ["main", "release/1.2"] {
+        assert_eq!(git(&p, &["rev-parse", name]), tip);
+    }
+    for name in ["develop", "refs/tags/1.2"] {
+        assert_eq!(git(&p, &["rev-parse", name]), base);
+    }
+}
+
+#[test]
+fn git_flow_release_keeps_the_worktree_handoff_when_development_is_in_use() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    let linked = tmp.path().join("linked");
+    git(
+        &p,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "develop",
+            linked.to_str().unwrap(),
+            "main",
+        ],
+    );
+    git(&p, &["switch", "-c", "release/1.2"]);
+    let tip = change(&p, "notes", "release");
+    let repo = Repository::open(&p).unwrap();
+    let error = finish_flow(true)
+        .review(&repo)
+        .unwrap()
+        .apply(&repo)
+        .unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.contains("stopped at develop")
+            && message.contains(&tip)
+            && message.contains("Created tag 1.2"),
+        "{message}"
+    );
+    let owner = error
+        .get_ref()
+        .unwrap()
+        .downcast_ref::<luxogit_core::WorktreeInUse>()
+        .unwrap();
+    assert_eq!(owner.branch(), "develop");
+    assert_eq!(owner.open().unwrap().head, Some(base));
+    assert_eq!(git(&p, &["branch", "--show-current"]), "main");
+    assert_eq!(git(&p, &["rev-parse", "refs/tags/1.2^{}"]), tip);
+}
+
+#[test]
+fn git_flow_release_tags_the_production_merge_and_reports_a_later_development_conflict() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "develop"]);
+    let development = change(&p, "readme", "development");
+    git(&p, &["switch", "-c", "release/1.2", "main"]);
+    let topic = change(&p, "readme", "release");
+    git(&p, &["switch", "main"]);
+    let production = change(&p, "production", "independent");
+    let repo = Repository::open(&p).unwrap();
+    let plan = finish_flow(true).review(&repo).unwrap();
+    let error = plan.apply(&repo).unwrap_err().to_string();
+    let merged = git(&p, &["rev-parse", "main"]);
+    assert_eq!(
+        git(&p, &["log", "-1", "--format=%P", "main"]),
+        format!("{production} {topic}")
+    );
+    assert!(
+        error.contains("stopped at develop")
+            && error.contains(&merged)
+            && error.contains("Created tag 1.2"),
+        "{error}"
+    );
+    assert_eq!(git(&p, &["rev-parse", "refs/tags/1.2^{}"]), merged);
+    assert_eq!(git(&p, &["rev-parse", "release/1.2"]), topic);
+    assert_eq!(git(&p, &["rev-parse", "develop"]), development);
+    assert_eq!(git(&p, &["branch", "--show-current"]), "develop");
+    assert!(git(&p, &["status", "--short"]).is_empty());
+    assert!(!p.join(".git/MERGE_HEAD").exists());
 }
 
 #[test]
@@ -557,6 +931,54 @@ fn lease_stays_pinned_even_after_a_fetch() {
 }
 
 #[test]
+fn linked_worktree_removal_rechecks_hidden_edits_in_the_target_index() {
+    for (flags, tag) in [
+        (&["--assume-unchanged"][..], "h"),
+        (&["--skip-worktree"][..], "S"),
+        (&["--skip-worktree", "--assume-unchanged"][..], "s"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init(&tmp.path().join("repo"));
+        let other = tmp.path().join("linked");
+        git(
+            &repo.root,
+            &["worktree", "add", "-b", "topic", other.to_str().unwrap()],
+        );
+        let name = "user notes.txt";
+        let tip = change(&other, name, "original");
+        let remove = Action::RemoveWorktree(other.clone());
+        let plan = remove.clone().review(&repo).unwrap();
+        for flag in flags {
+            git(&other, &["update-index", flag, "--", name]);
+        }
+        fs::write(other.join(name), "private edit").unwrap();
+        assert!(git(&other, &["status", "--short"]).is_empty());
+        let registered = tools::worktrees(&repo).unwrap();
+        let check = |error: std::io::Error| {
+            let reason = error.to_string();
+            assert!(reason.contains(name), "{reason}");
+            for flag in flags {
+                assert!(reason.contains(&flag[2..]), "{reason}");
+            }
+            assert_eq!(tools::worktrees(&repo).unwrap(), registered);
+            assert_eq!(git(&repo.root, &["rev-parse", "refs/heads/topic"]), tip);
+            assert_eq!(fs::read(other.join(name)).unwrap(), b"private edit");
+            assert_eq!(
+                git(&other, &["ls-files", "-v", "--", name]),
+                format!("{tag} {name}")
+            );
+        };
+        check(
+            remove
+                .review(&repo)
+                .err()
+                .expect("hidden edit passed review"),
+        );
+        check(plan.apply(&repo).unwrap_err());
+    }
+}
+
+#[test]
 fn linked_worktree_refuses_dirty_removal_and_patch_rechecks_bytes() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -598,8 +1020,199 @@ fn linked_worktree_refuses_dirty_removal_and_patch_rechecks_bytes() {
     assert!(import.review(&target).is_err());
     assert!(deletion.apply(&repo).is_err());
     git(&other, &["restore", "readme"]);
+    git(&other, &["bisect", "start"]);
+    assert!(remove.clone().review(&repo).is_err());
+    git(&other, &["bisect", "reset"]);
+    // A flag in the requesting checkout does not affect a clean target.
+    git(&p, &["update-index", "--assume-unchanged", "--", "readme"]);
     apply(&repo, remove);
     assert!(!other.exists());
+    assert_eq!(
+        git(&p, &["rev-parse", "refs/heads/topic"]),
+        target.head.unwrap()
+    );
+}
+
+#[test]
+fn patch_export_checks_the_exact_byte_limit_again_before_creating_a_file() {
+    const LIMIT: usize = 8 * 1024 * 1024;
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let repo = init(&p);
+    git(&p, &["config", "core.bigFileThreshold", "16m"]);
+    let stage = |size| {
+        let mut contents = vec![b'x'; size];
+        contents[size - 1] = b'\n';
+        fs::write(p.join("readme"), contents).unwrap();
+        git(&p, &["add", "readme"]);
+    };
+    // A single replacement line keeps the hunk header the same size.
+    // Let Git determine the overhead for this repository's object format.
+    stage(2);
+    let diff = Command::new("git")
+        .arg("-C")
+        .arg(&p)
+        .args([
+            "diff",
+            "--cached",
+            "--binary",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ])
+        .output()
+        .unwrap();
+    assert!(diff.status.success());
+    let overhead = diff.stdout.len() - 2;
+    let export = |path, commit| Action::Export {
+        path,
+        commit,
+        file: "readme".into(),
+    };
+    for size in [LIMIT - 1, LIMIT] {
+        stage(size - overhead);
+        let file = tmp.path().join(format!("{size}.patch"));
+        apply(&repo, export(file.clone(), None));
+        assert_eq!(file.metadata().unwrap().len(), size as u64);
+    }
+
+    let output = tmp.path().join("unreviewed.patch");
+    let plan = export(output.clone(), None).review(&repo).unwrap();
+    stage(LIMIT + 1 - overhead);
+    let check = |error: std::io::Error| {
+        assert!(error.to_string().contains("8 MiB"), "{error}");
+        assert!(!output.exists());
+    };
+    check(plan.apply(&repo).unwrap_err());
+    check(export(output.clone(), None).review(&repo).err().unwrap());
+    git(&p, &["commit", "-m", "Oversized patch"]);
+    let repo = Repository::open(&p).unwrap();
+    check(
+        export(output.clone(), repo.head.clone())
+            .review(&repo)
+            .err()
+            .unwrap(),
+    );
+}
+
+fn import_steps(p: &Path, root: &str, count: usize) {
+    use std::{io::Write, process::Stdio};
+
+    let mut import = Command::new("git")
+        .arg("-C")
+        .arg(p)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = import.stdin.take().unwrap();
+    for n in 1..=count {
+        let subject = format!("Step {n}");
+        writeln!(
+            input,
+            "commit refs/heads/main\ncommitter Example <test@example.org> 1600000000 +0000\ndata {}\n{subject}",
+            subject.len()
+        ).unwrap();
+        if n == 1 {
+            writeln!(input, "from {root}").unwrap();
+        }
+        writeln!(input).unwrap();
+    }
+    drop(input);
+    assert!(import.wait().unwrap().success());
+}
+
+#[test]
+fn interactive_todo_preserves_each_revision_and_rejects_oversized_or_merged_ranges() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let root = init(&p).head.unwrap();
+    import_steps(&p, &root, 4096);
+    let repo = Repository::open(&p).unwrap();
+    for count in [1, 255, 256] {
+        let base = format!("HEAD~{count}");
+        let expected = git(
+            &p,
+            &[
+                "log",
+                "--reverse",
+                "--format=pick %H %s",
+                &format!("{base}..HEAD"),
+                "--",
+            ],
+        );
+        let todo = tools::todo(&repo, &base).unwrap();
+        assert_eq!(todo.lines().count(), count);
+        assert_eq!(todo, expected);
+    }
+    for base in ["HEAD", "HEAD~257", &root] {
+        let error = tools::todo(&repo, base).unwrap_err();
+        assert!(error.to_string().contains("256 commits"), "{error}");
+    }
+
+    git(&p, &["switch", "-c", "topic"]);
+    git(&p, &["commit", "--allow-empty", "-m", "Topic"]);
+    git(&p, &["switch", "main"]);
+    git(&p, &["merge", "--no-ff", "-m", "Join", "topic"]);
+    let error = tools::todo(&Repository::open(&p).unwrap(), "HEAD~1").unwrap_err();
+    assert!(error.to_string().contains("linear range"), "{error}");
+}
+
+#[test]
+fn interactive_sequence_preserves_checkout_on_interruption_or_a_moved_base_during_approval() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["branch", "start"]);
+    let a = change(&p, "a", "first");
+    let b = change(&p, "b", "second");
+    let repo = Repository::open(&p).unwrap();
+    reference_hook(&repo);
+    let action = Action::Sequence(Sequence::Interactive {
+        base: "start".into(),
+        todo: format!("pick {b}\npick {a}"),
+    });
+    let index = fs::read(p.join(".git/index")).unwrap();
+    let canceled = action.clone().review(&repo).unwrap();
+    let (result, _) = luxogit_core::with_hook_permissions(
+        |_| Err(std::io::ErrorKind::Interrupted.into()),
+        || canceled.apply(&repo),
+    );
+    assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
+    let plan = action.review(&repo).unwrap();
+    let root = p.clone();
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "reference-transaction");
+            git(
+                &root,
+                &[
+                    "-c",
+                    "core.hooksPath=.git/no-hooks",
+                    "branch",
+                    "-f",
+                    "start",
+                    &a,
+                ],
+            );
+            Ok(())
+        },
+        || plan.apply(&repo),
+    );
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(
+        git(&p, &["rev-parse", "start"]),
+        git(&p, &["rev-parse", "HEAD~"])
+    );
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), b);
+    assert_eq!(git(&p, &["branch", "--show-current"]), "main");
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read_to_string(p.join("a")).unwrap(), "first\n");
+    assert_eq!(fs::read_to_string(p.join("b")).unwrap(), "second\n");
+    assert!(!p.join(".git/rebase-merge").exists());
+    assert!(!p.join(".git/hook-log").exists());
 }
 
 #[test]
@@ -664,6 +1277,76 @@ fn reword_stop_can_amend_and_continue_or_abort() {
     assert_eq!(git(&p, &["log", "--format=%s"]), "two\nupdated\nhello");
 }
 
+fn review_paused_result(p: &Path, source: ResolutionSource, keep_current: bool) {
+    let path = Path::new("readme");
+    let repo = Repository::open(p).unwrap();
+    let editor = repo.resolution(path).unwrap();
+    let draft = if keep_current {
+        &editor.current
+    } else {
+        "resolved\n"
+    };
+    repo.save_resolution(&editor, draft).unwrap();
+    let changes = repo.working_changes().unwrap();
+    assert_eq!(changes.resolution_source, Some(source));
+    assert_eq!(repo.reviewed_resolutions(&changes).unwrap().pending, [path]);
+    repo.stage_file(&changes, path, ChangeSide::Unstaged)
+        .unwrap();
+
+    let reopened = Repository::open(p).unwrap();
+    let changes = reopened.working_changes().unwrap();
+    assert_eq!(changes.resolution_source, Some(source));
+    assert_eq!(changes.files.len(), usize::from(!keep_current));
+    let reviewed = reopened.reviewed_resolutions(&changes).unwrap();
+    assert_eq!(reviewed.saved, [path]);
+    assert!(reviewed.pending.is_empty());
+    let saved = reopened.resolution(path).unwrap();
+    assert!(editor.base.is_some());
+    assert_eq!(saved.base, editor.base);
+    assert_eq!(saved.current, editor.current);
+    assert_eq!(saved.incoming, editor.incoming);
+    assert_eq!(saved.draft, draft);
+
+    let resume = Action::Sequence(Sequence::Resume {
+        rebase: source == ResolutionSource::InteractiveRebase,
+        abort: false,
+    });
+    let stale = resume.clone().review(&reopened).unwrap();
+    reopened.save_resolution(&saved, "revised\n").unwrap();
+    let changes = reopened.working_changes().unwrap();
+    assert_eq!(
+        reopened.reviewed_resolutions(&changes).unwrap().pending,
+        [path]
+    );
+    assert!(stale.apply(&reopened).is_err());
+    assert!(resume.review(&reopened).is_err());
+    assert_eq!(git(p, &["show", ":readme"]), draft.trim_end());
+    reopened
+        .stage_file(&changes, path, ChangeSide::Unstaged)
+        .unwrap();
+    let reviewed = reopened
+        .reviewed_resolutions(&reopened.working_changes().unwrap())
+        .unwrap();
+    assert_eq!(reviewed.saved, [path]);
+    assert!(reviewed.pending.is_empty());
+}
+
+fn finish_paused_sequence(p: &Path, rebase: bool, abort: bool) {
+    let dir = if rebase { "rebase-merge" } else { "sequencer" };
+    let records = p.join(".git").join(dir).join("LUXOGIT_RESOLUTIONS");
+    assert!(records.is_file());
+    apply(
+        &Repository::open(p).unwrap(),
+        Action::Sequence(Sequence::Resume { rebase, abort }),
+    );
+    assert!(!records.exists());
+    let repo = Repository::open(p).unwrap();
+    assert!(repo.working_changes().unwrap().resolution_source.is_none());
+    assert!(repo.saved_resolutions().unwrap().is_empty());
+    assert!(repo.resolution(Path::new("readme")).is_err());
+    assert_eq!(git(p, &["status", "--short"]), "");
+}
+
 #[test]
 fn cherry_pick_sequence_stops_on_second_and_can_abort_or_continue() {
     let tmp = tempfile::tempdir().unwrap();
@@ -685,32 +1368,179 @@ fn cherry_pick_sequence_stops_on_second_and_can_abort_or_continue() {
             result.contains("first") && result.contains("Paused"),
             "{result}"
         );
-        if !abort {
-            let paused = Repository::open(&p).unwrap();
-            let path = Path::new("readme");
-            let editor = paused.resolution(path).unwrap();
-            paused.save_resolution(&editor, "resolved\n").unwrap();
-            paused
-                .stage_file(
-                    &paused.working_changes().unwrap(),
-                    path,
-                    luxogit_core::ChangeSide::Unstaged,
-                )
-                .unwrap();
-        }
-        apply(
-            &Repository::open(&p).unwrap(),
-            Action::Sequence(Sequence::Resume {
-                rebase: false,
-                abort,
-            }),
-        );
+        review_paused_result(&p, ResolutionSource::CherryPickSequence, abort);
+        finish_paused_sequence(&p, false, abort);
         if abort {
             assert_eq!(git(&p, &["rev-parse", "HEAD"]), initial);
         }
     }
     assert!(p.join("a").exists() && p.join("c").exists());
-    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "resolved\n");
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "revised\n");
+}
+
+#[test]
+fn interactive_rebase_reopens_staged_results_until_continue_or_abort() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    let a = change(&p, "readme", "first");
+    let b = change(&p, "readme", "second");
+    let c = change(&p, "notes", "tail");
+    for abort in [true, false] {
+        let result = apply(
+            &Repository::open(&p).unwrap(),
+            Action::Sequence(Sequence::Interactive {
+                base: base.clone(),
+                todo: format!("drop {a}\npick {b}\npick {c}"),
+            }),
+        );
+        assert!(result.contains("Paused"), "{result}");
+        review_paused_result(&p, ResolutionSource::InteractiveRebase, abort);
+        finish_paused_sequence(&p, true, abort);
+        if abort {
+            assert_eq!(git(&p, &["rev-parse", "HEAD"]), c);
+        }
+    }
+    assert_eq!(git(&p, &["log", "--format=%s"]), "tail\nsecond\nhello");
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "revised\n");
+}
+
+#[test]
+fn external_cherry_pick_sequence_does_not_offer_resolution_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "topic"]);
+    let a = change(&p, "readme", "conflict");
+    let b = change(&p, "notes", "tail");
+    git(&p, &["switch", "main"]);
+    change(&p, "readme", "ours");
+    let pick = Command::new("git")
+        .arg("-C")
+        .arg(&p)
+        .args(["cherry-pick", &a, &b])
+        .output()
+        .unwrap();
+    assert_eq!(pick.status.code(), Some(1));
+    let initial = git(&p, &["ls-files", "-u"]);
+    assert!(!initial.is_empty());
+    let repo = Repository::open(&p).unwrap();
+    let changes = repo.working_changes().unwrap();
+    assert!(changes.resolution_source.is_none());
+    assert!(
+        repo.reviewed_resolutions(&changes)
+            .unwrap()
+            .saved
+            .is_empty()
+    );
+    assert!(repo.resolution(Path::new("readme")).is_err());
+    assert!(repo.file_conflict(Path::new("readme")).is_err());
+    assert!(
+        Action::Sequence(Sequence::Resume {
+            rebase: false,
+            abort: false
+        })
+        .review(&repo)
+        .is_err()
+    );
+    assert_eq!(git(&p, &["ls-files", "-u"]), initial);
+}
+
+#[test]
+fn bisect_decisions_follow_candidates_and_reset_to_the_original_branch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let good = init(&p).head.unwrap();
+    import_steps(&p, &good, 8);
+    let history = git(&p, &["rev-list", "--reverse", "HEAD"]);
+    let commits = history.lines().collect::<Vec<_>>();
+    let decide = |step| apply(&Repository::open(&p).unwrap(), Action::Sequence(step));
+    let current = || git(&p, &["rev-parse", "HEAD"]);
+    decide(Sequence::BisectStart {
+        good,
+        bad: "HEAD".into(),
+    });
+    assert_eq!(current(), commits[4]);
+    assert_eq!(git(&p, &["branch", "--show-current"]), "");
+
+    // An unrelated edit made during approval cannot count as a decision.
+    let repo = Repository::open(&p).unwrap();
+    reference_hook(&repo);
+    let plan = Action::Sequence(Sequence::Good).review(&repo).unwrap();
+    let log = fs::read(p.join(".git/BISECT_LOG")).unwrap();
+    let index = fs::read(p.join(".git/index")).unwrap();
+    let file = p.join("readme");
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |_| fs::write(&file, "local edit\n"),
+        || plan.apply(&repo),
+    );
+    assert!(result.is_err(), "{result:?}");
+    assert_eq!(current(), commits[4]);
+    assert_eq!(fs::read(p.join(".git/BISECT_LOG")).unwrap(), log);
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    assert_eq!(
+        fs::read_to_string(p.join("readme")).unwrap(),
+        "local edit\n"
+    );
+    assert!(!p.join(".git/hook-log").exists());
+    fs::remove_file(p.join(".git/hooks/reference-transaction")).unwrap();
+    fs::write(p.join("readme"), "hello\n").unwrap();
+
+    decide(Sequence::Good);
+    assert_eq!(current(), commits[6]);
+    decide(Sequence::Bad);
+    assert_eq!(current(), commits[5]);
+    let result = decide(Sequence::Good);
+    assert!(result.contains(commits[6]), "{result}");
+    assert_eq!(git(&p, &["rev-parse", "refs/bisect/bad"]), commits[6]);
+    decide(Sequence::Reset);
+    assert_eq!(git(&p, &["branch", "--show-current"]), "main");
+    assert_eq!(current(), commits[8]);
+    assert!(!p.join(".git/BISECT_LOG").exists());
+}
+
+#[test]
+fn bisect_start_rejects_a_late_dirty_submodule_even_when_status_hides_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let good = init(&p).head.unwrap();
+    let child = tmp.path().join("child");
+    init(&child);
+    git(
+        &p,
+        &[
+            "clone",
+            "-q",
+            "--no-hardlinks",
+            child.to_str().unwrap(),
+            "lib",
+        ],
+    );
+    fs::write(
+        p.join(".gitmodules"),
+        "[submodule \"lib\"]\n\tpath = lib\n\turl = ../child\n\tignore = all\n",
+    )
+    .unwrap();
+    git(&p, &["add", ".gitmodules", "lib"]);
+    git(&p, &["commit", "-m", "Add library"]);
+    let tip = change(&p, "other", "tip");
+    let repo = Repository::open(&p).unwrap();
+    let plan = Action::Sequence(Sequence::BisectStart {
+        good,
+        bad: tip.clone(),
+    })
+    .review(&repo)
+    .unwrap();
+    fs::write(p.join("lib/readme"), "child edit\n").unwrap();
+    assert_eq!(git(&p, &["status", "--short"]), "");
+    let err = plan.apply(&repo).unwrap_err();
+    assert!(err.to_string().contains("Unstaged changes"), "{err}");
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(
+        fs::read_to_string(p.join("lib/readme")).unwrap(),
+        "child edit\n"
+    );
+    assert!(!p.join(".git/BISECT_LOG").exists());
 }
 
 #[test]
@@ -723,12 +1553,20 @@ fn bisect_preserves_ignored_files_even_when_only_a_middle_revision_tracks_them()
     git(&p, &["commit", "-m", "last"]);
     fs::create_dir_all(p.join(".git/info")).unwrap();
     fs::write(p.join(".git/info/exclude"), "generated\n").unwrap();
-    fs::write(p.join("generated"), "keep me").unwrap();
     let repo = Repository::open(&p).unwrap();
+    reference_hook(&repo);
     let action = Action::Sequence(Sequence::BisectStart {
         good,
         bad: "HEAD".into(),
     });
+    let plan = action.clone().review(&repo).unwrap();
+    let generated = p.join("generated");
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |_| fs::write(&generated, "keep me"),
+        || plan.apply(&repo),
+    );
+    assert!(result.is_err(), "{result:?}");
+    assert!(!p.join(".git/hook-log").exists());
     assert!(action.review(&repo).is_err());
     assert_eq!(fs::read_to_string(p.join("generated")).unwrap(), "keep me");
     assert!(!p.join(".git/BISECT_LOG").exists());
@@ -775,6 +1613,106 @@ fn flow_preview_and_bisect_return_to_the_selected_branch() {
 }
 
 #[test]
+fn cherry_pick_sequence_reviews_256_nonadjacent_picks_and_rejects_257() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let root = init(&p).head.unwrap();
+    import_steps(&p, &root, 257);
+    let history = git(&p, &["log", "--format=%H", "--max-count=257"]);
+    let ids = history.lines().collect::<Vec<_>>();
+    assert_eq!(ids.len(), 257);
+    let repo = Repository::open(&p).unwrap();
+    let mut picks = vec![];
+    let mut expected = format!("Cherry-pick onto main at {} in this order\n", ids[0]);
+    // A coprime stride gives 257 distinct IDs in a deliberately mixed order.
+    for n in 0..256 {
+        let i = (17 * n + 1) % 257;
+        picks.push(ids[i].to_owned());
+        expected.push_str(&format!("{} Step {}\n", ids[i], 257 - i));
+    }
+    let index = fs::read(p.join(".git/index")).unwrap();
+    let plan = Action::Sequence(Sequence::CherryPick(picks.clone()))
+        .review(&repo)
+        .unwrap();
+    assert_eq!(plan.summary(), expected);
+    drop(plan);
+    picks.push(ids[(17 * 256 + 1) % 257].to_owned());
+    let err = Action::Sequence(Sequence::CherryPick(picks))
+        .review(&repo)
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("2–256 commits"), "{err}");
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), ids[0]);
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "hello\n");
+    assert_eq!(git(&p, &["status", "--short"]), "");
+}
+
+#[test]
+fn cherry_pick_sequence_peels_aliases_and_rejects_ranges_missing_objects_and_duplicates() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let root = init(&p).head.unwrap();
+    git(&p, &["switch", "-c", "topic"]);
+    let other = change(&p, "other", "other");
+    let a = change(&p, "a", "first  subject · café");
+    git(
+        &p,
+        &["tag", "--no-sign", "-a", "highlight", "-m", "Tag message"],
+    );
+    let tag = git(&p, &["rev-parse", "highlight"]);
+    git(
+        &p,
+        &["commit", "--allow-empty", "--allow-empty-message", "-m", ""],
+    );
+    let empty = git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["switch", "main"]);
+    let repo = Repository::open(&p).unwrap();
+    let review = |ids| Action::Sequence(Sequence::CherryPick(ids)).review(&repo);
+    let plan = review(vec![tag.clone(), root.to_ascii_uppercase(), "topic".into()]).unwrap();
+    assert_eq!(
+        plan.summary(),
+        format!(
+            "Cherry-pick onto main at {root} in this order\n{a} first  subject · café\n{root} hello\n{empty}\n"
+        )
+    );
+    for alias in [
+        tag,
+        "topic~".into(),
+        a[..12].to_owned(),
+        a.to_ascii_uppercase(),
+    ] {
+        let err = review(vec![a.clone(), alias]).err().unwrap();
+        assert!(err.to_string().contains("Duplicate commit"), "{err}");
+    }
+    for invalid in [
+        "0".repeat(root.len()),
+        "missing".into(),
+        git(&p, &["rev-parse", "topic:a"]),
+        git(&p, &["rev-parse", "topic^{tree}"]),
+        "main..topic".into(),
+        "--all".into(),
+        "topic\nmain".into(),
+    ] {
+        assert!(
+            review(vec![root.clone(), invalid.clone()]).is_err(),
+            "{invalid}"
+        );
+    }
+    // The replacement is still a valid distinct commit, but not the reviewed one.
+    git(&p, &["branch", "-f", "topic", &other]);
+    let before = fs::read(p.join(".git/index")).unwrap();
+    let error = plan.apply(&repo).unwrap_err();
+    assert!(
+        error.to_string().contains("reviewed inputs changed"),
+        "{error}"
+    );
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), root);
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), before);
+    assert_eq!(git(&p, &["status", "--short"]), "");
+}
+
+#[test]
 fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_destination() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -813,6 +1751,24 @@ fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_desti
     );
     assert_eq!(git(&p, &["status", "--short"]), "");
     git(&p, &["switch", "main"]);
+    let changed = review();
+    fs::write(p.join("readme"), "staged\n").unwrap();
+    git(&p, &["add", "readme"]);
+    fs::write(p.join("readme"), "later edit\n").unwrap();
+    let index = fs::read(p.join(".git/index")).unwrap();
+    assert!(changed.apply(&repo).is_err());
+    assert_eq!(
+        git(&p, &["rev-parse", "HEAD"]),
+        repo.head.as_deref().unwrap()
+    );
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    assert_eq!(
+        fs::read_to_string(p.join("readme")).unwrap(),
+        "later edit\n"
+    );
+    assert!(!p.join("a").exists() && !p.join("b").exists());
+    fs::write(p.join("readme"), "hello\n").unwrap();
+    git(&p, &["add", "readme"]);
     review().apply(&repo).unwrap();
     assert_eq!(
         git(&p, &["log", "--reverse", "--format=%s"]),

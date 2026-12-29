@@ -486,10 +486,12 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
         } else {
             None
         };
+        session.changes.record_context(&session.repo);
         session.branches.request = Some(Request::Changes(Box::new(Write::Commit {
             snapshot: status,
             summary: session.changes.message.summary.clone(),
             description: session.changes.message.description.clone(),
+            context: session.changes.message.context.clone(),
             route,
             created: None,
             receipt: None,

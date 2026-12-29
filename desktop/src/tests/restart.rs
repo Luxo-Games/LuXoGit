@@ -1,3 +1,4 @@
+use super::staging_keys::{output, undo_last};
 use super::*;
 use crate::{resume::Resume, workspace::View};
 use std::fs;
@@ -6,7 +7,7 @@ fn enable(ui: &mut BranchUi, file: &Path) {
     (ui.app.resume, ui.app.closed, ui.app.error) = Resume::load(Some(file.to_owned()));
 }
 
-fn restart(ui: &mut BranchUi, file: &Path, path: Option<&Path>) {
+pub(super) fn restart(ui: &mut BranchUi, file: &Path, path: Option<&Path>) {
     ui.app.tabs.clear();
     ui.app.active = 0;
     ui.app.exit = Default::default();
@@ -28,7 +29,7 @@ fn roots(ui: &BranchUi) -> Vec<&Path> {
         .collect()
 }
 
-fn message(ui: &mut BranchUi, summary: &str, description: &str) {
+pub(super) fn message(ui: &mut BranchUi, summary: &str, description: &str) {
     ui.app.tabs[ui.app.active].changes.open = true;
     ui.click("Summary");
     ui.frame(vec![Event::Text(summary.into())]);
@@ -401,6 +402,191 @@ fn committing_on_detached_head_does_not_set_aside_the_submitted_message() {
     assert!(tab.repo.branch.is_none());
     assert!(!tab.changes.has_commit_draft());
     assert!(!ui.close_cancelled());
+}
+
+const ORIGINAL: &str = "Original draft\n\nFirst line\nSecond line";
+
+fn refresh_changes(ui: &mut BranchUi) {
+    let tab = &mut ui.app.tabs[0];
+    tab.changes.open = true;
+    tab.changes.refresh(&ui.ctx, &tab.repo);
+}
+
+fn displace_draft(ui: &mut BranchUi, file: &Path, merge: bool) -> String {
+    let root = ui.app.tabs[0].repo.root.clone();
+    let print = ui.commit_id("Print");
+    let start = ui.commit_id("Start");
+    // The test Git helper ignores system config. Keep the desktop's abort
+    // checkout on the fixture's LF convention on Windows too.
+    output(ui, &["config", "core.autocrlf", "false"]);
+    output(ui, &["config", "user.name", "Test"]);
+    output(ui, &["config", "user.email", "test@example.org"]);
+    output(ui, &["config", "commit.gpgsign", "false"]);
+    if merge {
+        fs::write(root.join("extra"), "Local patch").unwrap();
+        output(ui, &["add", "extra"]);
+    }
+    output(ui, &["commit", "--allow-empty", "-m", "Checkpoint"]);
+    let original = output(ui, &["rev-parse", "HEAD"]);
+    restart(ui, file, Some(&root));
+    message(ui, "Original draft", "First line\nSecond line");
+    undo_last(ui, &print);
+    ui.wait("Checkpoint");
+    assert_eq!(
+        ui.app.tabs[0].changes.paused_draft().as_deref(),
+        Some(ORIGINAL)
+    );
+    if merge {
+        assert_eq!(output(ui, &["show", ":extra"]), "Local patch");
+        output(ui, &["stash", "push"]);
+        let result = git(&root)
+            .args(["merge", "-m", "Join changes", "feature/share"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.code(), Some(1));
+        refresh_changes(ui);
+        ui.wait("Join changes");
+        assert!(ui.app.tabs[0].changes.message_draft().is_none());
+    } else {
+        assert!(output(ui, &["status", "--porcelain"]).is_empty());
+        undo_last(ui, &start);
+        ui.wait("1 file staged");
+        assert_eq!(output(ui, &["show", ":toolbar.toml"]), "Print");
+        assert_eq!(
+            ui.app.tabs[0].changes.message_draft().as_deref(),
+            Some("Print")
+        );
+    }
+    let changes = &ui.app.tabs[0].changes;
+    assert_eq!(changes.paused_draft().as_deref(), Some("Checkpoint"));
+    assert_eq!(changes.set_aside().collect::<Vec<_>>(), [ORIGINAL]);
+    format!("Saved on main · {}", &original[..8])
+}
+
+#[test]
+fn undo_then_undo_or_conflict_preserves_the_original_draft_once_across_restart() {
+    for merge in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session.json");
+        let mut ui = BranchUi::new();
+        let context = displace_draft(&mut ui, &file, merge);
+        let index = output(&ui, &["ls-files", "--stage"]);
+        let working = fs::read(ui._dir.path().join("toolbar.toml")).unwrap();
+        for saved in [false, true] {
+            if saved {
+                assert!(ui.close_cancelled());
+                ui.click("Keep drafts and quit");
+                assert!(ui.app.exit == crate::exit::State::Approved);
+                restart(&mut ui, &file, None);
+                ui.wait(if merge {
+                    "Next draft  1/2"
+                } else {
+                    "Next draft  1/3"
+                });
+                assert!(ui.app.tabs[0].changes.message_draft().is_none());
+                assert!(ui.app.tabs[0].changes.paused_draft().is_none());
+            }
+            ui.click(if saved {
+                "Review saved draft"
+            } else {
+                "Review draft"
+            });
+            ui.wait("Original draft");
+            ui.wait("First line\nSecond line");
+            assert!(ui.labels.iter().any(|(s, _)| s.starts_with(&context)));
+            ui.click("Keep aside");
+        }
+        if !merge {
+            ui.click("Next draft  1/3");
+            ui.click("Review saved draft");
+            ui.wait("Print");
+            ui.click("Keep aside");
+        }
+        ui.click(if merge {
+            "Next draft  1/2"
+        } else {
+            "Next draft  2/3"
+        });
+        ui.click("Review saved draft");
+        ui.wait("Checkpoint");
+        ui.click("Keep aside");
+        assert_eq!(output(&ui, &["ls-files", "--stage"]), index);
+        assert_eq!(
+            fs::read(ui._dir.path().join("toolbar.toml")).unwrap(),
+            working
+        );
+    }
+}
+
+#[test]
+fn finish_or_abort_after_undo_restores_only_the_checkpoint_for_a_later_commit() {
+    for abort in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("session.json");
+        let mut ui = BranchUi::new();
+        displace_draft(&mut ui, &file, true);
+        ui.click("Description (optional)");
+        ui.frame(vec![Event::Text("Merge details".into())]);
+        ui.wait("Merge details");
+        let print = ui.commit_id("Print");
+        let share = ui.commit_id("Share");
+        if abort {
+            ui.click("Abort merge…");
+            ui.click("Abort merge");
+            ui.wait_for_operation();
+            assert_eq!(output(&ui, &["rev-parse", "HEAD"]), print);
+        } else {
+            let repo = &ui.app.tabs[0].repo;
+            let path = Path::new("toolbar.toml");
+            repo.save_resolution(&repo.resolution(path).unwrap(), "Combined\n")
+                .unwrap();
+            repo.stage_file(
+                &repo.working_changes().unwrap(),
+                path,
+                luxogit_core::ChangeSide::Unstaged,
+            )
+            .unwrap();
+            refresh_changes(&mut ui);
+            ui.wait("1 file staged");
+            ui.click("Finish merge");
+            ui.wait_for_operation();
+            assert_eq!(
+                output(&ui, &["log", "-1", "--format=%P"]),
+                format!("{print} {share}")
+            );
+            assert_eq!(
+                output(&ui, &["log", "-1", "--format=%B"]),
+                "Join changes\n\nMerge details"
+            );
+        }
+        let changes = &ui.app.tabs[0].changes;
+        assert!(changes.paused_draft().is_none());
+        assert_eq!(changes.message_draft().as_deref(), Some("Checkpoint"));
+        assert_eq!(changes.set_aside().collect::<Vec<_>>(), [ORIGINAL]);
+        output(&ui, &["stash", "apply", "--index"]);
+        refresh_changes(&mut ui);
+        ui.wait("1 file staged");
+        ui.click("Checkpoint");
+        ui.key(Key::Enter, Modifiers::COMMAND);
+        ui.wait_for_operation();
+        assert_eq!(output(&ui, &["log", "-1", "--format=%B"]), "Checkpoint");
+        assert_eq!(output(&ui, &["show", "HEAD:extra"]), "Local patch");
+        assert_eq!(output(&ui, &["status", "--porcelain"]), "");
+        assert!(ui.app.tabs[0].changes.message_draft().is_none());
+        assert_eq!(
+            ui.app.tabs[0].changes.set_aside().collect::<Vec<_>>(),
+            [ORIGINAL]
+        );
+        restart(&mut ui, &file, None);
+        ui.click("Review saved draft");
+        ui.click("Restore draft");
+        assert_eq!(
+            ui.app.tabs[0].changes.message_draft().as_deref(),
+            Some(ORIGINAL)
+        );
+        ui.frame(vec![]);
+        assert!(!ui.labels.iter().any(|(s, _)| s == "Review saved draft"));
+    }
 }
 
 #[test]

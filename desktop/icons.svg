@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+<symbol id="lx-portrait-0" viewBox="-10 -10 20 20"><circle cx="0" cy="0" r="10" fill="#93c4d2"/>
+  <path d="M-7 6 Q-9 -9 0 -9 Q9 -9 7 6 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#332836"/>
+  <path d="M-7.35 6.7 Q-5.5 3.3 0 3 Q5.5 3.3 7.35 6.7 A10 10 0 0 1 -7.35 6.7" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#394e75"/>
+  <rect x="-1.85" y="1.7" width="3.7" height="4.4" rx="1.8" fill="#ffcf9f"/>
+  <circle cx="-4.3" cy="-1" r="1.25" fill="#ffcf9f"/>
+  <circle cx="4.3" cy="-1" r="1.25" fill="#ffcf9f"/>
+  <path d="M-4.75 -3 C-4.75 -8 4.75 -8 4.75 -3 V-.3 C4.75 5.3 -4.75 5.3 -4.75 -.3 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#ffcf9f"/>
+  <path d="M-5.3 -.5 L-5.7 -5 Q-2 -10 3 -6 L5 -4 V-.5 Q2.5 -1 1 -5 Q-.4 -2 -5.3 -.5" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#332836"/>
+  <circle cx="-1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <circle cx="1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <path d="M-1 1.7 Q0 2.45 1 1.7" stroke="#913f39" stroke-width="0.59" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="lx-portrait-1" viewBox="-10 -10 20 20"><circle cx="0" cy="0" r="10" fill="#dbb88d"/>
+  <path d="M-7.35 6.7 Q-5.5 3.3 0 3 Q5.5 3.3 7.35 6.7 A10 10 0 0 1 -7.35 6.7" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#456180"/>
+  <rect x="-1.85" y="1.7" width="3.7" height="4.4" rx="1.8" fill="#ffcb9c"/>
+  <circle cx="-4.3" cy="-1" r="1.25" fill="#ffcb9c"/>
+  <circle cx="4.3" cy="-1" r="1.25" fill="#ffcb9c"/>
+  <path d="M-4.75 -3 C-4.75 -8 4.75 -8 4.75 -3 V-.3 C4.75 5.3 -4.75 5.3 -4.75 -.3 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#ffcb9c"/>
+  <path d="M-5 -.4 Q-7 -7 -3 -7 Q-2 -10 4 -8 L6 -8 Q6 -6 5 -5 V-.8 L3.7 -4.4 Q0 -3 -3.7 -4.7 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#7e422d"/>
+  <path d="M-4.6 -.4 Q-3.5 1 -2 1.5 Q0 0 2 1.5 Q3.7 1 4.5 -.5 C4 6 -4 6 -4.6 -.4" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#7e422d"/>
+  <circle cx="-1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <circle cx="1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <path d="M-1 1.7 Q0 2.45 1 1.7" stroke="#ffdab5" stroke-width="0.59" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="lx-portrait-2" viewBox="-10 -10 20 20"><circle cx="0" cy="0" r="10" fill="#c8afde"/>
+  <circle cx="0" cy="-2.5" r="6.7" fill="#362630"/>
+  <circle cx="-4" cy="-0.5" r="4.2" fill="#362630"/>
+  <circle cx="4" cy="-0.5" r="4.2" fill="#362630"/>
+  <circle cx="-2.2" cy="-6.3" r="3.4" fill="#362630"/>
+  <path d="M-7.35 6.7 Q-5.5 3.3 0 3 Q5.5 3.3 7.35 6.7 A10 10 0 0 1 -7.35 6.7" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#924a65"/>
+  <rect x="-1.85" y="1.7" width="3.7" height="4.4" rx="1.8" fill="#ba7054"/>
+  <circle cx="-4.3" cy="-1" r="1.25" fill="#ba7054"/>
+  <circle cx="4.3" cy="-1" r="1.25" fill="#ba7054"/>
+  <path d="M-4.75 -3 C-4.75 -8 4.75 -8 4.75 -3 V-.3 C4.75 5.3 -4.75 5.3 -4.75 -.3 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#ba7054"/>
+  <path d="M-5 -1 Q-6 -9 1 -7 Q5 -7 5 -2 Q1 -2 0 -5 Q-3 -1 -5 -1" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#362630"/>
+  <circle cx="-5" cy="0.9" r="0.82" fill="#f9cd7e"/>
+  <circle cx="5" cy="0.9" r="0.82" fill="#f9cd7e"/>
+  <circle cx="-1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <circle cx="1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <path d="M-1 1.7 Q0 2.45 1 1.7" stroke="#913f39" stroke-width="0.59" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="lx-portrait-3" viewBox="-10 -10 20 20"><circle cx="0" cy="0" r="10" fill="#83c2b9"/>
+  <path d="M-7.35 6.7 Q-5.5 3.3 0 3 Q5.5 3.3 7.35 6.7 A10 10 0 0 1 -7.35 6.7" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#254b4d"/>
+  <rect x="-1.85" y="1.7" width="3.7" height="4.4" rx="1.8" fill="#d89867"/>
+  <circle cx="-4.3" cy="-1" r="1.25" fill="#d89867"/>
+  <circle cx="4.3" cy="-1" r="1.25" fill="#d89867"/>
+  <path d="M-4.75 -3 C-4.75 -8 4.75 -8 4.75 -3 V-.3 C4.75 5.3 -4.75 5.3 -4.75 -.3 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#d89867"/>
+  <path d="M-5 -.3 Q-7 -7 -3 -7 Q1 -10 5 -6 L5 -1 L3.6 -4 Q1 -2 -4 -3.3 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#372f35"/>
+  <path d="M-4.5 -2 H-1 V0 Q-3 1 -4.5 0 Z M1 -2 H4.5 V0 Q3 1 1 0 Z M-1 -1 H1" stroke="#372f35" stroke-width="0.73" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <circle cx="-1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <circle cx="1.87" cy="-0.9" r="0.53" fill="#392c33"/>
+  <path d="M-1 1.7 Q0 2.45 1 1.7" stroke="#913f39" stroke-width="0.59" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+<symbol id="lx-portrait-4" viewBox="-10 -10 20 20"><circle cx="0" cy="0" r="10" fill="#424f6c"/>
+  <text x="0" y="3.8" fill="#e3e7fc" font-family="'Segoe UI', Arial, sans-serif" font-size="10.2" font-weight="650" text-anchor="middle">AP</text></symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Fetch">
+  <path d="M-6 5 H-7 a4.5 4.5 0 0 1 -1 -9 a7 7 0 0 1 13 -1 a5 5 0 0 1 2 10 H5 M0 -1 V8 M-3.5 5 L0 8 3.5 5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Pull">
+  <path d="M0 -8 V6 M-6 0 L0 6 6 0" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Push">
+  <path d="M0 7 V-7 M-6 -1 L0 -7 6 -1" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Stash">
+  <path d="M-6 -2 L-9 4 V8 H9 V4 L6 -2 M-9 4 H-4 L-2 6 H2 L4 4 H9 M0 -9 V1 M-3.5 -2.5 L0 1 3.5 -2.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Pop">
+  <path d="M-6 0 L-9 4 V8 H9 V4 L6 0 M-9 4 H-4 L-2 6 H2 L4 4 H9 M0 1 V-9 M-3.5 -5.5 L0 -9 3.5 -5.5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Find">
+  <circle cx="-1" cy="-1" r="6.6" fill="none" stroke="currentColor" stroke-width="1.65"/>
+  <path d="M4 4 L9 9" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Layout">
+  <path d="M-9 -7 H9 V7 H-9 Z M2 -7 V7" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-More">
+  <circle cx="-6" cy="0" r="1.5" fill="currentColor"/>
+  <circle cx="0" cy="0" r="1.5" fill="currentColor"/>
+  <circle cx="6" cy="0" r="1.5" fill="currentColor"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Branch">
+  <path d="M-5 -5 V6 M-5 3 C-5 -3 6 4 6 -5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <circle cx="-5" cy="-6" r="2.1" fill="currentColor" stroke="currentColor" stroke-width="1.5"/>
+  <circle cx="-5" cy="6" r="2.1" fill="currentColor" stroke="currentColor" stroke-width="1.5"/>
+  <circle cx="6" cy="-6" r="2.1" fill="currentColor" stroke="currentColor" stroke-width="1.5"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-History">
+  <path d="M-8 -3 A8 8 0 1 1 -8 3 M-9 -8 V-2 H-3 M0 -4 V0 L3 2" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Changes">
+  <path d="M-6 -9 H2 L7 -4 V9 H-6 Z M2 -9 V-4 H7 M-2 0 H3 M-2 4 H2" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Tools">
+  <path d="M-8 -5 H-5 M0 -5 H8 M-8 5 H0 M5 5 H8 M-5 -8 V-2 H-1 V-8 Z M1 2 V8 H5 V2 Z" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Close">
+  <path d="M-5 -5 L5 5 M-5 5 L5 -5" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Copy">
+  <path d="M-4 -4 H7 V8 H-4 Z M-7 4 V-7 H3" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Tree">
+  <path d="M-6 -7 V6 H-2 M-6 -3 H-2 M1 -5 H7 V-1 H1 Z M1 4 H7 V8 H1 Z" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-List">
+  <path d="M-7 -6 H-5 M-7 0 H-5 M-7 6 H-5 M-1 -6 H8 M-1 0 H8 M-1 6 H8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Expand">
+  <path d="M-7 -2 V-7 H-2 M2 -7 H7 V-2 M-7 2 V7 H-2 M2 7 H7 V2" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Folder">
+  <path d="M-9 -6 H-2 L0 -3 H9 V7 H-9 Z" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol viewBox="-12 -12 24 24" id="ic-Filter">
+  <path d="M-9 -5 H9 M-5 0 H5 M-2 5 H2" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  </symbol>
+<symbol id="ic-Local" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="10" rx="1"/><path d="M1 15h18l-2 2H3Z"/></g>
+</symbol>
+<symbol id="ic-Owner" viewBox="0 0 20 20">
+  <circle cx="10" cy="10" r="10" fill="#116aab"/><path d="M4 5L9 7.5V16L4 13.5Z" fill="#94ebdc"/><path d="M11 7.5L16 5V13.5L11 16Z" fill="#eefbff"/>
+</symbol>
+<symbol id="ic-Repository" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15V4a2 2 0 0 1 2-2h10v12H6a2 2 0 0 0 0 4h2m5 0h3v-4M7 5v6M10 15v4l1.5-1.2L13 19v-4"/></g>
+</symbol>
+<symbol id="ic-Remote" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.3" ry="8"/><path d="M2 10h16"/></g>
+</symbol>
+<symbol id="ic-Chevron" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m8 5 5 5-5 5"/></g>
+</symbol>
+<symbol id="ic-Down" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 5 5 5-5"/></g>
+</symbol>
+<symbol id="ic-Plus" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4v12M4 10h12"/></g>
+</symbol>
+<symbol id="ic-File" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h7l5 5v11H4z M11 2v5h5 M7 11h6 M7 14h5"/></g>
+</symbol>
+  </defs>
+</svg>

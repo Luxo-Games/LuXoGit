@@ -17,34 +17,83 @@ pub enum Sequence {
     Reset,
 }
 
-const MARKER: &str = "luxogit-sequence";
+pub(crate) const MARKER: &str = "luxogit-sequence";
+const MAX_REBASE_COMMITS: usize = 256;
+
+// Check the root, tip and full symbolic name together every time. Two
+// branches and a detached checkout can all point to the same commit.
+pub(super) fn check_checkout(repo: &Repository) -> Result<()> {
+    let Some(head) = repo.head.as_deref() else {
+        return repo.check_head();
+    };
+    let data = run(git(&repo.root).args([
+        "rev-parse",
+        "--show-toplevel",
+        "--revs-only",
+        "HEAD^{commit}",
+        "--symbolic-full-name",
+        "HEAD",
+        "--",
+    ]))?;
+    // The top-level path may contain newlines and non-UTF-8 bytes. Only
+    // the two trailing fields have a single-line representation.
+    let mut fields = data
+        .strip_suffix(b"\n")
+        .ok_or_else(stale)?
+        .rsplitn(3, |b| *b == b'\n');
+    let (Some(branch), Some(tip), Some(root)) = (fields.next(), fields.next(), fields.next())
+    else {
+        return repo.check_head();
+    };
+    // Git can omit an ambiguous symbolic name, e.g. with a tag named HEAD.
+    if branch != b"HEAD" && !branch.starts_with(b"refs/") {
+        return repo.check_head();
+    }
+    if crate::inspect::path(root)? != repo.root {
+        return Err(invalid("The worktree changed. Reopen this repository."));
+    }
+    if tip != head.as_bytes() || branch != repo.branch.as_deref().unwrap_or("HEAD").as_bytes() {
+        return Err(invalid(
+            "HEAD changed since the graph was loaded. Check the refreshed branch and try again.",
+        ));
+    }
+    Ok(())
+}
 
 pub fn todo(repo: &Repository, base: &str) -> Result<String> {
-    repo.check_head()?;
+    check_checkout(repo)?;
     let root = &repo.root;
     let base = commit(root, base)?;
     let head = repo.head.as_deref().ok_or_else(stale)?;
     let range = format!("{base}..{head}");
     if read(root, &["merge-base", &base, head])? != base
-        || !read(root, &["rev-list", "--merges", &range])?.is_empty()
+        || !read(
+            root,
+            &["rev-list", "--merges", "--max-count=1", &range, "--"],
+        )?
+        .is_empty()
     {
         return Err(invalid(
             "Choose an ancestor with a linear range of commits.",
         ));
     }
+    // Git limits the walk before reversing it. Request one extra commit
+    // so an oversized range cannot be mistaken for a complete plan.
     let list = read(
         root,
         &[
             "log",
             "--no-show-signature",
             "--no-notes",
+            "--no-patch",
+            &format!("--max-count={}", MAX_REBASE_COMMITS + 1),
             "--reverse",
             "--format=pick %H %s",
             &range,
             "--",
         ],
     )?;
-    if list.is_empty() || list.lines().count() > 256 {
+    if list.is_empty() || list.lines().count() > MAX_REBASE_COMMITS {
         return Err(invalid("Select between one and 256 commits."));
     }
     Ok(list)
@@ -190,6 +239,71 @@ fn bisect_paths(root: &Path, head: &str, bad: &str, good: &[&str]) -> Result<()>
     crate::forward::check_ignored_additions(root, &additions)
 }
 
+fn review_picks(
+    root: &Path,
+    ids: &[String],
+    summary: &mut String,
+    payload: &mut Vec<u8>,
+) -> Result<()> {
+    let mut log = git(root);
+    log.args([
+        "log",
+        "--no-walk=unsorted",
+        "--no-patch",
+        "--no-notes",
+        "--no-show-signature",
+        "--no-decorate",
+        "--no-color",
+        "-z",
+        "--format=%H%x00%P%x00%s",
+        "--end-of-options",
+    ]);
+    for value in ids {
+        // Peel object IDs in this read so annotated tags resolve to commits
+        // and missing objects or other types fail. Resolve expressions singly
+        // so a range cannot change the traversal.
+        if oid(value) {
+            log.arg(format!("{value}^{{commit}}"));
+        } else {
+            log.arg(commit(root, value)?);
+        }
+    }
+
+    // Git visits only the selected commits. It coalesces duplicate IDs
+    // (including aliases), so require one complete record per selection.
+    let data = run(log.arg("--"))?;
+    if !data.ends_with(b"\0") {
+        return Err(stale());
+    }
+    let mut fields = std::str::from_utf8(&data)
+        .map_err(Error::other)?
+        .split_terminator('\0');
+    let duplicate = || invalid("Duplicate commit. Choose distinct non-merge commits.");
+    let mut seen = BTreeSet::new();
+    for _ in ids {
+        let id = fields.next().ok_or_else(duplicate)?;
+        let parents = fields.next().ok_or_else(stale)?;
+        let subject = fields.next().ok_or_else(stale)?;
+        if parents.split_ascii_whitespace().count() > 1 {
+            return Err(invalid("Merge commit. Choose distinct non-merge commits."));
+        }
+        if !oid(id) || (!parents.is_empty() && !oid(parents)) {
+            return Err(stale());
+        }
+        if !seen.insert(id) {
+            return Err(duplicate());
+        }
+        summary.push_str(format!("{id} {subject}").trim_end());
+        summary.push('\n');
+        payload.extend_from_slice(id.as_bytes());
+        payload.push(b'\n');
+    }
+    if fields.next().is_some() {
+        return Err(stale());
+    }
+    Ok(())
+}
+
 impl Sequence {
     pub const MAX_PICKS: usize = 256;
 
@@ -232,27 +346,7 @@ impl Sequence {
                     .unwrap_or("detached HEAD");
                 let mut summary =
                     format!("Cherry-pick onto {destination} at {head} in this order\n");
-                let mut seen = BTreeSet::new();
-                for value in ids {
-                    let id = commit(root, value)?;
-                    if !seen.insert(id.clone()) {
-                        return Err(invalid(
-                            "Duplicate commit. Choose distinct non-merge commits.",
-                        ));
-                    }
-                    if read(root, &["show", "-s", "--format=%P", &id])?
-                        .split_whitespace()
-                        .count()
-                        > 1
-                    {
-                        return Err(invalid("Merge commit. Choose distinct non-merge commits."));
-                    }
-                    summary.push_str(&read(root, &["show", "-s", "--format=%H %s", &id])?);
-                    summary.push('\n');
-                    state
-                        .payload
-                        .extend_from_slice(format!("{id}\n").as_bytes());
-                }
+                review_picks(root, ids, &mut summary, &mut state.payload)?;
                 Ok(summary)
             }
             Resume { .. } | AmendStop(_) => {
@@ -260,7 +354,22 @@ impl Sequence {
                 let status = progress(repo, rebase)?;
                 let marker = fs::read_to_string(directory(repo, rebase)?.join(MARKER))?;
                 state.payload = marker.into_bytes();
-                state.changes = Some(repo.working_changes()?);
+                let changes = repo.working_changes()?;
+                if matches!(self, Resume { abort: false, .. }) {
+                    // Re-editing a staged result leaves an ordinary unstaged
+                    // change. Git can otherwise continue with the older bytes.
+                    let saved = repo.saved_resolutions()?;
+                    if saved.iter().any(|path| {
+                        changes
+                            .file_status(path)
+                            .is_some_and(|file| file.unstaged.is_some())
+                    }) {
+                        return Err(invalid(
+                            "Resolve and stage all saved results before continuing.",
+                        ));
+                    }
+                }
+                state.changes = Some(changes);
                 let action = match self {
                     Resume { abort: true, .. } => {
                         "Abort and restore the original checkout. Resolution edits and staged changes may be lost.".into()
@@ -327,7 +436,7 @@ impl Sequence {
         ) {
             clean(repo)?;
         }
-        repo.check_head()
+        check_checkout(repo)
     }
 
     pub(super) fn execute(&self, repo: &Repository, plan: &Plan) -> Result<String> {
@@ -472,15 +581,98 @@ pub struct Flow {
     pub finish: bool,
 }
 
-fn local(repo: &Repository, name: &str) -> Result<Ref> {
-    let full = reference(&repo.root, "heads", name)?;
+fn local<'a>(repo: &'a Repository, name: &str) -> Result<&'a Ref> {
+    let full = format!("refs/heads/{name}");
     let branch = repo
         .refs
         .iter()
         .find(|r| r.name == full)
         .ok_or_else(|| Error::other(format!("Missing local branch {name}.")))?;
-    Revision::Named(branch.clone()).verify(&repo.root)?;
-    Ok(branch.clone())
+    repo.check_local_snapshot(branch)?;
+    Ok(branch)
+}
+
+fn integrate(repo: &Repository, from: &Ref, branch: &Ref) -> Result<Ref> {
+    use crate::MergeStep;
+
+    let source = Revision::Named(from.clone());
+    let dest = Revision::Named(branch.clone());
+    // Plan::recheck verified the original checkout after hook approval.
+    // Only a switch needs a new checkout snapshot. Never adopt a new tip.
+    let switched;
+    let current = if repo.branch.as_ref() == Some(&branch.name) {
+        repo
+    } else {
+        repo.checkout_checked(&Checkout::Branch(branch.clone()), Some(&source))?;
+        switched = Repository::open(&repo.root)?;
+        &switched
+    };
+    if current.root != repo.root
+        || current.branch.as_ref() != Some(&branch.name)
+        || current.head.as_ref() != Some(&branch.tip)
+        || !current.refs.contains(from)
+        || !current.refs.contains(branch)
+    {
+        return Err(stale());
+    }
+
+    let base = read(&repo.root, &["merge-base", &from.tip, &branch.tip])?;
+    let mut result = branch.clone();
+    if base == from.tip {
+        current.check_head()?;
+    } else if base == branch.tip {
+        // The guarded fast-forward already rechecks ancestry, both refs,
+        // the worktree and hooks, and performs a private-index dry run.
+        current.merge_step(&source, &dest, MergeStep::FastForward)?;
+        result.tip.clone_from(&from.tip);
+    } else {
+        if current.merge_if_clean(&source, &dest)? != Some(MergeStep::Merge) {
+            return Err(invalid(
+                "Compare the branches and review the merge in this checkout.",
+            ));
+        }
+        // A late conflict can leave an in-progress merge. Never tag the old
+        // destination as if the two-parent commit had been created.
+        let line = read(
+            &repo.root,
+            &[
+                "show",
+                "-s",
+                "--no-show-signature",
+                "--no-notes",
+                "--format=%H %P",
+                "HEAD",
+            ],
+        )?;
+        let (id, parents) = line.split_once(' ').ok_or_else(stale)?;
+        if !oid(id) || parents != format!("{} {}", branch.tip, from.tip) {
+            return Err(invalid("Check the merge result before continuing."));
+        }
+        result.tip = id.to_owned();
+    }
+    // Post-checkout and post-merge hooks can move the source or leave
+    // edits even when Git reports success, including an up-to-date merge.
+    clean(current)
+        .and_then(|_| current.verify_local_tips(&[from, &result]))
+        .map_err(|error| {
+            Error::other(format!(
+                "{} reached {}. {error}",
+                branch.short(),
+                result.tip
+            ))
+        })?;
+    Ok(result)
+}
+
+fn stopped(step: &str, completed: &str, error: Error) -> Error {
+    let context = format!("Git Flow stopped at {step}. {completed}");
+    if let Some(owner) = error
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<crate::WorktreeInUse>())
+    {
+        return Error::other(owner.with_context(context));
+    }
+    Error::other(format!("{context}{error}"))
 }
 
 impl Flow {
@@ -494,6 +686,7 @@ impl Flow {
         let topic = self.topic();
         let develop = local(repo, &self.develop)?;
         if !self.finish {
+            repo.verify_local_tips(&[develop])?;
             repo.check_new_branch(&topic)?;
             reference(&repo.root, "heads", &topic)?;
             return Ok(format!(
@@ -506,8 +699,10 @@ impl Flow {
             return Err(invalid("Choose a distinct topic branch."));
         }
         let mut plan = format!("Keep {topic} at {}.\n", from.tip);
+        let mut branches = vec![from, develop];
         if self.release {
             let production = local(repo, &self.production)?;
+            branches.push(production);
             if production.name == from.name || production.name == develop.name {
                 return Err(invalid(
                     "Choose distinct release, production and development branches.",
@@ -522,6 +717,7 @@ impl Flow {
                 self.production, production.tip, self.name
             ));
         }
+        repo.verify_local_tips(&branches)?;
         Ok(format!(
             "{plan}Merge {topic} into {} at {}. Stay there. Each step requires a clean merge. Completed steps remain if a later step stops.",
             self.develop, develop.tip
@@ -533,40 +729,76 @@ impl Flow {
         if !self.finish {
             repo.checkout(&Checkout::Create {
                 name: topic.clone(),
-                at: Revision::Named(local(repo, &self.develop)?),
+                at: Revision::Named(local(repo, &self.develop)?.clone()),
             })?;
             return Ok(format!("Created and checked out {topic}."));
         }
-        let source = Revision::Named(local(repo, &topic)?);
-        let integrate = |target: &str| -> Result<Repository> {
-            let branch = local(repo, target)?;
-            let current = Repository::open(&repo.root)?;
-            if current.branch.as_ref() != Some(&branch.name) {
-                current.checkout_local(&branch)?;
-            }
-            let current = Repository::open(&repo.root)?;
-            let dest = Revision::Named(branch);
-            if read(&repo.root, &["merge-base", source.id(), dest.id()])? != source.id()
-                && current.merge_if_clean(&source, &dest)?.is_none()
-            {
-                return Err(invalid(
-                    "Git Flow stopped. Compare the branches and review the merge in this checkout.",
-                ));
-            }
-            Repository::open(&repo.root)
+        let from = local(repo, &topic)?;
+        let develop = local(repo, &self.develop)?;
+        let mut completed = String::new();
+        let release = if self.release {
+            let production = integrate(repo, from, local(repo, &self.production)?)
+                .map_err(|e| stopped(&self.production, "", e))?;
+            completed = format!("Finished {} at {}. ", self.production, production.tip);
+            let current = self
+                .tag_release(repo, &production, from, develop)
+                .map_err(|e| stopped(&format!("tag {}", self.name), &completed, e))?;
+            completed.push_str(&format!("Created tag {}. ", self.name));
+            current
+                .verify_local_tips(&[&production, from, develop])
+                .and_then(|_| clean(&current))
+                .map_err(|e| stopped(&self.develop, &completed, e))?;
+            Some((current, production))
+        } else {
+            None
         };
-        if self.release {
-            let production = integrate(&self.production)?;
-            Action::Tag {
-                name: self.name.clone(),
-                commit: production.head.clone().ok_or_else(stale)?,
-                message: format!("Release {}", self.name),
-            }
-            .review(&production)?
-            .apply(&production)?;
+        let current = release.as_ref().map_or(repo, |(current, _)| current);
+        integrate(current, from, develop).map_err(|e| stopped(&self.develop, &completed, e))?;
+        if let Some((_, production)) = release {
+            repo.verify_local_tips(&[&production])
+                .and_then(|_| self.verify_tag(repo, &production))
+                .map_err(|e| stopped("release verification", &completed, e))?;
         }
-        integrate(&self.develop)?;
-        Ok(format!("Integrated {topic} and kept the source branch."))
+        Ok(format!(
+            "{completed}Integrated {topic} and kept the source branch."
+        ))
+    }
+
+    fn tag_release(
+        &self,
+        repo: &Repository,
+        production: &Ref,
+        from: &Ref,
+        develop: &Ref,
+    ) -> Result<Repository> {
+        let current = Repository::open(&repo.root)?;
+        if current.root != repo.root
+            || current.branch.as_ref() != Some(&production.name)
+            || current.head.as_ref() != Some(&production.tip)
+            || ![production, from, develop]
+                .iter()
+                .all(|r| current.refs.contains(r))
+        {
+            return Err(stale());
+        }
+        Action::Tag {
+            name: self.name.clone(),
+            commit: production.tip.clone(),
+            message: format!("Release {}", self.name),
+        }
+        .review(&current)?
+        .apply(&current)?;
+        self.verify_tag(&current, production)?;
+        Ok(current)
+    }
+
+    fn verify_tag(&self, repo: &Repository, production: &Ref) -> Result<()> {
+        if commit(&repo.root, &format!("refs/tags/{}", self.name))? != production.tip {
+            return Err(invalid(
+                "The release tag moved. Check the production branch and tag.",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -574,10 +806,7 @@ impl Flow {
 mod tests {
     use super::*;
 
-    #[test]
-    fn final_pick_check_rejects_late_edits_and_a_switch_at_the_same_tip() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let root = dir.path();
+    fn sequence_repo(root: &Path) -> Result<()> {
         initialize(root, "main")?;
         for (key, value) in [
             ("user.name", "Example"),
@@ -588,6 +817,115 @@ mod tests {
             read(root, &["config", key, value])?;
         }
         read(root, &["commit", "--allow-empty", "-m", "base"])?;
+        Ok(())
+    }
+
+    #[test]
+    fn final_sequence_check_handles_ambiguous_names_and_detached_tips() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let name = if cfg!(unix) {
+            "repo\nwith\nnewlines"
+        } else {
+            "repo"
+        };
+        let path = dir.path().join(name);
+        fs::create_dir(&path)?;
+        let root = path.as_path();
+        sequence_repo(root)?;
+        let repo = Repository::open(root)?;
+        let head = repo.head.as_deref().unwrap();
+        read(root, &["branch", "other", head])?;
+        read(root, &["update-ref", "refs/tags/main", head])?;
+        read(root, &["update-ref", "refs/tags/HEAD", head])?;
+        Sequence::Good.check_destination(&repo)?;
+        read(root, &["symbolic-ref", "HEAD", "refs/heads/other"])?;
+        assert!(Sequence::Bad.check_destination(&repo).is_err());
+        read(root, &["update-ref", "-d", "refs/tags/HEAD"])?;
+        let attached = Repository::open(root)?;
+        read(root, &["switch", "--detach", head])?;
+        assert!(Sequence::Reset.check_destination(&attached).is_err());
+        let detached = Repository::open(root)?;
+        assert!(detached.branch.is_none());
+        Sequence::Skip.check_destination(&detached)?;
+        read(root, &["commit", "--allow-empty", "-m", "moved"])?;
+        assert!(Sequence::Good.check_destination(&detached).is_err());
+        assert_eq!(read(root, &["log", "-1", "--format=%s"])?, "moved");
+        Ok(())
+    }
+
+    #[test]
+    fn final_sequence_check_rejects_a_vanished_nested_checkout_at_the_same_tip() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        sequence_repo(root)?;
+        read(root, &["switch", "--detach"])?;
+        read(root, &["worktree", "add", "--detach", "nested", "HEAD"])?;
+        let nested = root.join("nested");
+        let repo = Repository::open(&nested)?;
+        Sequence::Reset.check_destination(&repo)?;
+        fs::rename(nested.join(".git"), root.join("saved-gitlink"))?;
+        let parent = Repository::open(&nested)?;
+        assert_eq!((&parent.branch, &parent.head), (&repo.branch, &repo.head));
+        assert_ne!(parent.root, repo.root);
+        let error = Sequence::Reset.check_destination(&repo).unwrap_err();
+        assert!(error.to_string().contains("worktree changed"), "{error}");
+        Ok(())
+    }
+
+    #[test]
+    fn final_sequence_check_keeps_index_worktree_and_untracked_edits_separate() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        sequence_repo(root)?;
+        let base = read(root, &["rev-parse", "HEAD"])?;
+        let tracked = root.join("file");
+        fs::write(&tracked, "original")?;
+        read(root, &["add", "file"])?;
+        read(root, &["commit", "-m", "add file"])?;
+        let repo = Repository::open(root)?;
+        let actions = [
+            Sequence::Interactive {
+                base: base.clone(),
+                todo: format!("pick {}", repo.head.as_deref().unwrap()),
+            },
+            Sequence::BisectStart {
+                good: base,
+                bad: "HEAD".into(),
+            },
+        ];
+        for action in &actions {
+            let plan = Action::Sequence(action.clone()).review(&repo)?;
+            plan.recheck(&repo)?;
+            action.check_destination(&repo)?;
+        }
+        let blocked = |reason: &str| {
+            for action in &actions {
+                let err = action.check_destination(&repo).unwrap_err();
+                assert_eq!(
+                    err.to_string(),
+                    format!("A clean checkout is required. {reason}")
+                );
+            }
+        };
+        fs::write(&tracked, "edited")?;
+        blocked("Unstaged changes");
+        read(root, &["add", "file"])?;
+        blocked("Staged changes");
+        let index = fs::read(root.join(".git/index"))?;
+        fs::write(&tracked, "newer")?;
+        fs::write(root.join("scratch"), "local")?;
+        blocked("Staged changes, Unstaged changes, Untracked files");
+        assert_eq!(fs::read(root.join(".git/index"))?, index);
+        assert_eq!(fs::read_to_string(tracked)?, "newer");
+        assert_eq!(fs::read_to_string(root.join("scratch"))?, "local");
+        Ok(())
+    }
+
+    #[test]
+    fn final_pick_check_rejects_late_edits_and_a_switch_at_the_same_tip() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        sequence_repo(root)?;
         read(root, &["switch", "-c", "topic"])?;
         for file in ["first", "second"] {
             fs::write(root.join(file), file)?;
@@ -598,6 +936,8 @@ mod tests {
         let repo = Repository::open(root)?;
         let picks = Sequence::CherryPick(vec!["topic~".into(), "topic".into()]);
         let plan = Action::Sequence(picks.clone()).review(&repo)?;
+        let resolved = read(root, &["rev-parse", "topic~", "topic"])?;
+        assert_eq!(plan.state.payload, format!("{resolved}\n").as_bytes());
         plan.recheck(&repo)?;
         picks.check_destination(&repo)?;
 

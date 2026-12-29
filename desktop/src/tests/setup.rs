@@ -9,6 +9,12 @@ fn press(ui: &mut BranchUi, label: &str) {
     ui.click_at(at);
 }
 
+fn wait_for_report(ui: &mut BranchUi) {
+    // Setup can run separate core and account checks on a cold Windows
+    // runner. The buttons appear before those external tools finish.
+    ui.wait_with_timeout("Git and desktop", Duration::from_secs(60));
+}
+
 #[test]
 fn first_launch_checks_once_and_continues_without_installing_or_registering() {
     let mut ui = BranchUi::new();
@@ -18,7 +24,7 @@ fn first_launch_checks_once_and_continues_without_installing_or_registering() {
     ui.size = vec2(760., 480.);
     ui.app.setup = crate::setup::Setup::new(Some(marker.clone()));
     ui.wait("Set up LuXoGit");
-    ui.wait("Git and desktop");
+    wait_for_report(&mut ui);
     ui.wait("Difftastic (optional)");
     assert!(!marker.exists());
     assert!(ui.opened_url.is_none());
@@ -29,9 +35,11 @@ fn first_launch_checks_once_and_continues_without_installing_or_registering() {
     ui.wait("Open repository…");
     ui.size = vec2(1024., 940.);
     press(&mut ui, "Check dependencies");
+    wait_for_report(&mut ui);
     ui.wait("Difftastic (optional)");
     ui.wait("Add LuXoGit to search");
     press(&mut ui, "Check again");
+    wait_for_report(&mut ui);
     ui.wait("Difftastic (optional)");
     press(&mut ui, "Done");
     ui.wait("Open repository…");
@@ -72,13 +80,14 @@ fn checking_dependencies_preserves_the_error_and_open_tab() {
         assert!(!ui.labels.iter().any(|(s, _)| s == "Check again"));
     }
     press(&mut ui, "Check dependencies");
-    ui.wait("Git and desktop");
+    wait_for_report(&mut ui);
     press(&mut ui, "Done");
     ui.wait(dependency::MANAGER);
     assert_eq!(ui.app.tabs[0].repo.root, root);
     press(&mut ui, "Dismiss");
     ui.click_icon("Plus");
     press(&mut ui, "Check dependencies");
+    wait_for_report(&mut ui);
     ui.wait("Check again");
 }
 
@@ -113,15 +122,18 @@ fn rejected_publication_keeps_fetch_and_compare_without_a_setup_scan() {
         .unwrap()
         .destination(&tab.repo, "studio", "main", None)
         .unwrap();
-    tab.sync
-        .push_failed(&route, "Push rejected. Fetch and compare the tips.".into());
+    tab.sync.push_failed(
+        &route,
+        "Push rejected. Fetch and compare the tips.".into(),
+        None,
+    );
     ui.wait("Fetch and compare");
     no_shortcut(&ui);
     ui.key(Key::Escape, Modifiers::NONE);
     ui.frame(vec![]);
     let tab = &mut ui.app.tabs[0];
     tab.sync
-        .push_failed(&route, luxogit_core::dependency::CURL.into());
+        .push_failed(&route, luxogit_core::dependency::CURL.into(), None);
     ui.wait("Check dependencies");
     ui.wait("Fetch and compare");
 }
@@ -142,7 +154,7 @@ fn setup_preserves_repository_tool_drafts_and_does_not_repeat_the_action() {
         .tools
         .complete(Err(luxogit_core::dependency::GIT.into()));
     press(&mut ui, "Check dependencies");
-    ui.wait("Git and desktop");
+    wait_for_report(&mut ui);
     press(&mut ui, "Done");
     ui.wait("keep-my-remote");
     ui.wait(luxogit_core::dependency::GIT);

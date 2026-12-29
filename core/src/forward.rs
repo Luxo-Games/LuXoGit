@@ -5,7 +5,7 @@ use crate::{
     checkout::WriteGuard,
     git::{diagnostic, git, lookup, run},
     inspect::path,
-    review::{active_operations, forecast, git_path, worktree_blockers},
+    review::{GitOperation, forecast, git_path, operation_markers, worktree_blockers},
 };
 use std::{
     collections::BTreeSet,
@@ -356,18 +356,22 @@ impl Repository {
                     &out.stderr
                 }));
             }
-            if lookup(root, &["symbolic-ref", "-q", "HEAD"])?.as_ref() != Some(&dest.name)
-                || lookup(
-                    root,
-                    &[
-                        "show",
-                        "-s",
-                        "--format=%P",
-                        "--no-show-signature",
-                        "--no-notes",
-                        "HEAD",
-                    ],
-                )? != Some(format!("{} {}", dest.tip, from.tip))
+            if lookup(root, &["symbolic-ref", "-q", "HEAD"])?.as_ref() != Some(&dest.name) {
+                return Err(Error::other(
+                    "HEAD changed during the merge. Check the refreshed history.",
+                ));
+            }
+            if lookup(
+                root,
+                &[
+                    "show",
+                    "-s",
+                    "--format=%P",
+                    "--no-show-signature",
+                    "--no-notes",
+                    "HEAD",
+                ],
+            )? != Some(format!("{} {}", dest.tip, from.tip))
             {
                 return Err(Error::other(
                     "The merge parents changed. Check the refreshed history.",
@@ -412,7 +416,7 @@ impl Repository {
             .ok_or_else(|| Error::other("Missing HEAD."))?;
         let dir = git_path(root, &["--absolute-git-dir"])?;
         let verify = || -> Result<()> {
-            if active_operations(root)? != ["Merge in progress"]
+            if operation_markers(&dir)? != [GitOperation::Merge]
                 || dir.join("MERGE_AUTOSTASH").try_exists()?
                 || incoming.len() != head.len()
                 || !incoming.bytes().all(|b| b.is_ascii_hexdigit())

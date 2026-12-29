@@ -1,4 +1,5 @@
 use super::*;
+use crate::watch::StashVersion;
 
 fn run(dir: &Path, args: &[&str]) {
     let output = git(dir).args(args).output().unwrap();
@@ -12,6 +13,75 @@ fn run(dir: &Path, args: &[&str]) {
 fn save(dir: &Path, name: &str) {
     std::fs::write(dir.join(format!("{name}.txt")), name).unwrap();
     run(dir, &["stash", "push", "-q", "-u", "-m", name]);
+}
+
+#[test]
+fn empty_graph_shortcut_requires_unambiguous_files_metadata() {
+    let ui = BranchUi::new();
+    let tab = &ui.app.tabs[0];
+    let root = ui._dir.path();
+    assert!(tab.stash_version.unwrap().known_empty());
+    assert_eq!(tab.entries.len(), 3);
+    assert!(tab.warning.is_none());
+
+    run(root, &["pack-refs", "--all"]);
+    assert!(!StashVersion::read(&tab.repo).unwrap().known_empty());
+    // An unexpected directory where a reflog would live is not a missing file.
+    std::fs::create_dir_all(root.join(".git/logs/refs/stash")).unwrap();
+    assert!(StashVersion::read(&tab.repo).is_err());
+}
+
+#[test]
+fn packed_stash_alone_keeps_its_history_root_reachable() {
+    let ui = BranchUi::new();
+    let root = ui._dir.path();
+    save(root, "Only");
+    let base = ui.app.tabs[0].repo.head.as_ref().unwrap();
+    run(root, &["update-ref", "-d", "refs/heads/feature/share"]);
+    run(root, &["update-ref", "-d", "refs/heads/main"]);
+    run(root, &["pack-refs", "--all"]);
+    assert!(!root.join(".git/refs/stash").exists());
+    let tab = Session::open(root.to_owned()).unwrap();
+    assert!(tab.repo.head.is_none() && tab.repo.refs.is_empty());
+    assert_eq!(tab.entries.len(), 2);
+    assert_eq!(&tab.entries[0].commit.id, base);
+    assert_eq!(
+        &tab.graph_rows().stash(0).unwrap().entry.commit.parents[0],
+        base
+    );
+    assert!(tab.warning.is_none());
+}
+
+#[test]
+fn reftable_stashes_use_git_even_without_loose_refs_or_logs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    run(root, &["init", "-q", "-b", "main", "--ref-format=reftable"]);
+    run(root, &["commit", "-q", "--allow-empty", "-m", "Base"]);
+    save(root, "Draft");
+    assert!(!root.join(".git/logs/refs/stash").exists());
+    assert!(!root.join(".git/refs/stash").exists());
+    let tab = Session::open(root.to_owned()).unwrap();
+    assert_eq!(tab.graph_rows().stash(0).unwrap().index, 0);
+    assert!(tab.warning.is_none());
+}
+
+#[test]
+fn unreadable_stash_list_warns_without_losing_normal_history() {
+    let ui = BranchUi::new();
+    let root = ui._dir.path();
+    // A one-parent commit cannot represent a stash.
+    run(
+        root,
+        &["update-ref", "--create-reflog", "refs/stash", "HEAD"],
+    );
+    let tab = Session::open(root.to_owned()).unwrap();
+    assert_eq!(tab.entries.len(), 3);
+    assert!(
+        tab.warning
+            .unwrap()
+            .starts_with("Could not show stashes in history.")
+    );
 }
 
 #[test]

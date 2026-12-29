@@ -12,8 +12,8 @@ use crate::{
 use eframe::egui::*;
 use luxogit_core::{
     ChangeSide::{self, *},
-    RebaseAction, ReplayState, Repository, ResolutionStatus, StageSelection, WorkingChanges,
-    WorkingDiff, WorkingFile,
+    RebaseAction, ReplayState, Repository, ResolutionSource, ResolutionStatus, StageSelection,
+    WorkingChanges, WorkingDiff, WorkingFile,
     sync::Destination,
 };
 use std::{
@@ -48,6 +48,7 @@ pub enum Write {
         snapshot: Arc<WorkingChanges>,
         summary: String,
         description: String,
+        context: String,
         route: Option<Box<Destination>>,
         created: Option<String>,
         receipt: Option<String>,
@@ -104,6 +105,7 @@ impl Write {
                 route,
                 created,
                 receipt,
+                ..
             } => {
                 if let Some(route) = route {
                     route.validate(repo)?;
@@ -118,6 +120,41 @@ impl Write {
             }
         }
     }
+    // Match before restoring a fresh session. A later checkout may move the
+    // message into recovery, where equal text need not be the same draft.
+    pub(super) fn reconcile_commit(&self, changes: &mut Changes) -> Option<&str> {
+        let Self::Commit {
+            snapshot,
+            summary,
+            description,
+            context,
+            created: Some(id),
+            ..
+        } = self
+        else {
+            return None;
+        };
+        if changes
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| Arc::ptr_eq(s, snapshot))
+        {
+            if changes.message.summary == *summary
+                && changes.message.description == *description
+                && changes.message.context == *context
+            {
+                changes.reset_draft();
+            } else {
+                // The operation finished, but a newer edit must survive the
+                // next status read even when the merge markers disappear.
+                changes.parents.clear();
+                changes.source = None;
+                changes.recovery.flush_soon();
+            }
+        }
+        Some(id)
+    }
+
     pub fn apply(self, session: &mut Session, result: io::Result<()>) {
         match self {
             Self::Edit(action) if result.is_ok() => action.apply(session),
@@ -127,30 +164,38 @@ impl Write {
                 receipt,
                 ..
             } => {
-                session.changes.reset_draft();
                 session.sync.reset_commit();
                 session.changes.open = false;
                 session.changes.clear_file();
-                session.hide_details();
-                session.scroll_to = Some(0);
+                session.branches.published = None;
+                session.branches.after = None;
+                if session.unrefreshed_commit.is_some() {
+                    // The old index review no longer exists. Leave history
+                    // where it was until a read succeeds.
+                    session.changes.snapshot = None;
+                    session.changes.job = None;
+                    session.changes.error =
+                        Some("Changes are out of date. Press F5 to refresh.".into());
+                } else {
+                    session.hide_details();
+                    session.scroll_to = Some(0);
+                }
+                let committed = format!("Committed {}", &id[..8]);
                 if let (Err(error), Some(route)) = (result, &route) {
-                    let msg = format!(
-                        "Committed {} locally. Push to {} failed.\n{error}",
-                        &id[..8],
-                        route.label()
-                    );
-                    session.sync.push_failed(route, msg);
+                    let local = format!("{committed} locally");
+                    let msg = format!("{local}. Check publication to {}.\n{error}", route.label());
+                    session.sync.push_failed(route, msg, Some(&id));
+                    session.branches.receipt = Some(local);
                 } else {
                     if let Some(route) = &route
                         && receipt.is_some()
                     {
                         session.branches.pushed(route);
                     }
-                    session.branches.receipt = Some(format!(
-                        "Committed {}   {}",
-                        &id[..8],
-                        receipt.unwrap_or_default()
-                    ));
+                    session.branches.receipt = Some(match receipt {
+                        Some(pushed) => format!("{committed}   {pushed}"),
+                        None => committed,
+                    });
                 }
             }
             Self::Abort(_) if result.is_ok() => {
@@ -312,13 +357,16 @@ impl Changes {
         created: Option<&str>,
     ) {
         *self = std::mem::take(old);
+        // Undo moves HEAD on the same branch. Retain the original context
+        // even when the draft has not yet been saved.
+        self.record_context(before);
         // A commit on detached HEAD moves the tip without switching checkouts.
         // Only the exact commit just written by this operation can explain it.
         let own_commit = created.is_some() && created == after.head.as_deref();
         if before.branch != after.branch
             || (before.branch.is_none() && before.head != after.head && !own_commit)
         {
-            self.change_checkout(before, after);
+            self.change_checkout(after);
         }
         self.enter_conflict = false;
         self.confirm_abort = false;
@@ -353,17 +401,15 @@ impl Changes {
             return;
         }
         if status.merge_parents.is_empty() && status.transplant_source.is_none() {
+            // Confirmed commits and aborts already cleared the operation.
+            // If Git ended it without a receipt, preserve any user edits.
+            self.recovery.set_aside(&mut self.message);
             self.reset_draft();
             return;
         }
 
-        // Preserve the ordinary draft across a paused operation, even if its
-        // generated message changes more than once before finishing.
-        if self.parents.is_empty() && self.source.is_none() {
-            self.paused_message = std::mem::take(&mut self.message);
-        }
+        self.pause_message();
         self.source = status.transplant_source.clone();
-        self.recovery.flush_soon();
         self.parents = status.merge_parents.clone();
         let mut lines = status.merge_message.lines();
         self.message = CommitMessage {
@@ -436,29 +482,24 @@ impl Changes {
         self.images = None;
         self.diff_job = None;
         let repo = repo.clone();
-        self.job = Some(Job::spawn(ctx, move || Self::read(&repo)));
+        self.job = Some(Job::spawn(ctx, move || Self::read(&repo, None)));
     }
 
-    pub(super) fn read(repo: &Repository) -> io::Result<Snapshot> {
-        let status = repo.working_changes()?;
-        let replay = if status
-            .operations
-            .iter()
-            .any(|op| op == "Rebase in progress")
-        {
+    pub(super) fn review(&self) -> Option<Arc<WorkingChanges>> {
+        self.snapshot.clone()
+    }
+
+    pub(super) fn read(
+        repo: &Repository,
+        previous: Option<&WorkingChanges>,
+    ) -> io::Result<Snapshot> {
+        let status = repo.refresh_working_changes(previous)?;
+        let replay = if status.resolution_source == Some(ResolutionSource::Replay) {
             repo.replay_state()?
         } else {
             None
         };
-        let saved = if replay.is_some()
-            || status.transplant.is_some()
-            || !status.merge_parents.is_empty()
-            || status.files.iter().any(|f| f.unmerged)
-        {
-            repo.reviewed_resolutions(&status)?
-        } else {
-            ResolutionStatus::default()
-        };
+        let saved = repo.reviewed_resolutions(&status)?;
         Ok((Arc::new(status), saved, replay))
     }
 

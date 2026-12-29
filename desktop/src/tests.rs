@@ -367,17 +367,30 @@ impl BranchUi {
             .shapes
             .iter()
             .filter_map(|s| match &s.shape {
-                // Right-aligned galleys extend left of their anchor.
-                Shape::Text(t) => Some((
-                    t.galley.text().to_owned(),
-                    t.pos + t.galley.rect.center().to_vec2(),
-                )),
+                Shape::Text(t) => {
+                    // A scrolled row can have its text center behind the
+                    // pager. Aim at the visible part, keeping the anchor
+                    // offset for right-aligned galleys.
+                    let rect = t.galley.rect.translate(t.pos.to_vec2());
+                    let visible = rect.intersect(s.clip_rect);
+                    let point = if visible.is_positive() && !visible.contains(rect.center()) {
+                        visible.center()
+                    } else {
+                        rect.center()
+                    };
+                    Some((t.galley.text().to_owned(), point))
+                }
                 _ => None,
             })
             .collect();
     }
 
     fn wait(&mut self, text: &str) -> Pos2 {
+        // Preview and staging jobs launch several Git processes on busy runners.
+        self.wait_with_timeout(text, Duration::from_secs(15))
+    }
+
+    fn wait_with_timeout(&mut self, text: &str, timeout: Duration) -> Pos2 {
         let start = Instant::now();
         loop {
             self.frame(vec![]);
@@ -385,10 +398,8 @@ impl BranchUi {
                 return *pos;
             }
             assert!(
-                // Preview and staging jobs launch several Git processes. Allow
-                // for a busy Windows build host while still polling each frame.
-                start.elapsed() < Duration::from_secs(15),
-                "Missing {text} in {:?}",
+                start.elapsed() < timeout,
+                "Missing {text} after {timeout:?} in {:?}",
                 self.labels
             );
             std::thread::sleep(Duration::from_millis(8));
@@ -1425,6 +1436,7 @@ mod accessibility;
 #[path = "accounts/tests.rs"]
 mod account_forms;
 mod branch_admin;
+mod commit_receipt;
 mod compact;
 mod conflict_entry;
 mod conflict_images;
@@ -1439,6 +1451,7 @@ mod repository_tools;
 mod restart;
 mod setup;
 mod staging_keys;
+mod sync_restore;
 #[path = "tabs/tests.rs"]
 mod tab_navigation;
 mod timeline;

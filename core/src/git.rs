@@ -6,6 +6,9 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+mod output;
+pub(super) use output::run_bounded;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum RefKind {
     Local,
@@ -123,6 +126,12 @@ pub(super) fn lookup(dir: &Path, args: &[&str]) -> Result<Option<String>> {
 
 impl Repository {
     pub fn open(dir: &Path) -> Result<Self> {
+        Self::open_with_root(dir, |_| {})
+    }
+
+    /// Report the discovered checkout before reading HEAD or any references.
+    /// Observers can establish whether their watch covers the entire snapshot.
+    pub fn open_with_root(dir: &Path, discovered: impl FnOnce(&Path)) -> Result<Self> {
         let path = run(git(dir).args(["rev-parse", "--show-toplevel"]))?;
         let path = path.strip_suffix(b"\n").unwrap_or(&path);
         #[cfg(unix)]
@@ -136,6 +145,7 @@ impl Repository {
                 .map_err(Error::other)?
                 .trim_end_matches('\r'),
         );
+        discovered(&root);
         // Reading thousands of loose refs is expensive on Windows. The two
         // disjoint namespaces and HEAD can be read independently. Join all
         // three before pinning the tips for the single topological walk.

@@ -327,6 +327,64 @@ fn history_full_view_switches_files_and_shows_the_selected_commit_diff() {
 }
 
 #[test]
+fn history_viewer_keeps_blocked_paths_read_only_and_can_create_a_missing_file() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let run = |args: &[&str]| assert!(super::git(&root).args(args).status().unwrap().success());
+    fs::create_dir(root.join("folder")).unwrap();
+    fs::write(root.join("folder/child"), "Nested\n").unwrap();
+    fs::write(root.join("file"), "Original\n").unwrap();
+    fs::write(root.join("missing"), "Recover\n").unwrap();
+    run(&["add", "-A"]);
+    run(&["commit", "-qm", "Old layout"]);
+    fs::remove_file(root.join("folder/child")).unwrap();
+    fs::remove_dir(root.join("folder")).unwrap();
+    fs::write(root.join("folder"), "Replacement\n").unwrap();
+    fs::remove_file(root.join("file")).unwrap();
+    fs::create_dir(root.join("file")).unwrap();
+    fs::write(root.join("file/other"), "Keep\n").unwrap();
+    fs::remove_file(root.join("missing")).unwrap();
+    run(&["add", "-A"]);
+    run(&["commit", "-qm", "New layout"]);
+    let mut tab = Session::open(root.clone()).unwrap();
+    let row = (0..tab.entries.len())
+        .find(|&i| tab.entries[i].commit.subject == "Old layout")
+        .unwrap();
+    tab.workspace.prefs.tree = true;
+    tab.select(&ui.ctx, row, true);
+    ui.app.tabs[0] = tab;
+    ui.click("file");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.click("Full file");
+    for (name, text) in [("file", "Original\n"), ("child", "Nested\n")] {
+        ui.click(name);
+        ui.wait(text);
+        ui.wait("Read only · Path unavailable");
+        for action in [
+            "Create working copy",
+            "Edit working copy",
+            "Restore this version…",
+        ] {
+            assert!(!ui.labels.iter().any(|(label, _)| label == action));
+        }
+        ui.frame(vec![Event::Text("Wrong".into())]);
+        ui.key(Key::S, Modifiers::COMMAND);
+        ui.wait(text);
+        assert!(!ui.app.tabs[0].viewer.as_ref().unwrap().dirty());
+    }
+    ui.click("missing");
+    ui.wait("Recover\n");
+    ui.click("Create working copy");
+    ui.wait("Unsaved edits");
+    ui.key(Key::S, Modifiers::COMMAND);
+    ui.wait("Saved to disk");
+    assert_eq!(fs::read(root.join("missing")).unwrap(), b"Recover\n");
+    assert_eq!(fs::read(root.join("folder")).unwrap(), b"Replacement\n");
+    assert_eq!(fs::read(root.join("file/other")).unwrap(), b"Keep\n");
+    run(&["diff", "--cached", "--quiet"]);
+}
+
+#[test]
 fn history_viewer_switches_to_the_current_copy_and_preserves_a_tab_draft() {
     let mut ui = BranchUi::new();
     let another = BranchUi::new();

@@ -1,10 +1,10 @@
-//! Resolve one path in a merge, linear replay or conflicted stash apply. Saving never calls git add.
+//! Resolve one path in a recognized Git operation. Saving never calls git add.
 //! Keep the input object IDs and a hash of the approved bytes in the
 //! worktree's private Git directory, so staging cannot erase the comparison.
 use crate::{
-    Repository,
+    Repository, Transplant,
     git::{git, run},
-    review::{active_operations, git_path},
+    review::{GitOperation, git_path, operation_markers},
 };
 use std::{
     fs,
@@ -15,9 +15,10 @@ use tempfile::NamedTempFile;
 
 mod choice;
 mod rename;
+mod validation;
 pub use choice::{ConflictChoice, FileConflict};
+pub(crate) use rename::RenameCache;
 pub use rename::RenameConflict;
-pub(crate) use rename::rename_groups;
 
 pub(crate) enum Saved {
     Text,
@@ -41,6 +42,7 @@ pub struct ResolutionStatus {
 #[derive(Debug)]
 pub struct Resolution {
     pub operation: &'static str,
+    source: ResolutionSource,
     pub progress: Option<(usize, usize)>,
     pub current: String,
     pub incoming: String,
@@ -65,7 +67,7 @@ impl Resolution {
     /// and history when Git still describes exactly the same conflict.
     pub fn same_inputs(&self, other: &Self) -> bool {
         self.path == other.path
-            && self.operation == other.operation
+            && self.source == other.source
             && self.progress == other.progress
             && self.identity == other.identity
             && self.inputs == other.inputs
@@ -81,22 +83,18 @@ fn invalid() -> Error {
     Error::other("The active merge or resolution record changed. Refresh Changes.")
 }
 
-fn identity(repo: &Repository, dir: &Path) -> Result<(String, String)> {
-    let operation = if dir.join("MERGE_HEAD").try_exists()? {
-        "MERGE_HEAD"
-    } else if dir.join("CHERRY_PICK_HEAD").try_exists()? {
-        "CHERRY_PICK_HEAD"
-    } else if dir.join("REVERT_HEAD").try_exists()? {
-        "REVERT_HEAD"
-    } else if dir.join("SQUASH_MSG").try_exists()? {
-        "SQUASH_MSG"
-    } else if dir.join("rebase-merge").try_exists()? {
-        "REBASE_HEAD"
-    } else {
-        "LUXOGIT_STASH"
+fn identity(repo: &Repository, dir: &Path, source: ResolutionSource) -> Result<(String, String)> {
+    let operation = match source {
+        ResolutionSource::Merge => "MERGE_HEAD",
+        ResolutionSource::Replay | ResolutionSource::InteractiveRebase => "REBASE_HEAD",
+        ResolutionSource::CherryPickSequence
+        | ResolutionSource::Transplant(Transplant::CherryPick(_)) => "CHERRY_PICK_HEAD",
+        ResolutionSource::Transplant(Transplant::Revert(_)) => "REVERT_HEAD",
+        ResolutionSource::Transplant(Transplant::Squash) => "SQUASH_MSG",
+        ResolutionSource::Stash => "LUXOGIT_STASH",
     };
     let path = dir.join(operation);
-    let incoming = if operation == "SQUASH_MSG" {
+    let incoming = if source == ResolutionSource::Transplant(Transplant::Squash) {
         crate::transplant::pending(repo)?.ok_or_else(invalid)?.id
     } else {
         fs::read_to_string(&path)?.trim_end().to_owned()
@@ -117,43 +115,95 @@ fn identity(repo: &Repository, dir: &Path) -> Result<(String, String)> {
     ))
 }
 
-fn operation(repo: &Repository, dir: &Path) -> Result<Option<&'static str>> {
-    if dir.join("MERGE_HEAD").try_exists()? {
-        if active_operations(&repo.root)? == ["Merge in progress"] {
-            return Ok(Some("Merge"));
+/// The operation that can own saved conflict inputs, even when staging the
+/// last result removed all unmerged paths from status.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ResolutionSource {
+    Merge,
+    Replay,
+    InteractiveRebase,
+    CherryPickSequence,
+    Transplant(Transplant),
+    Stash,
+}
+
+impl ResolutionSource {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Merge => "Merge",
+            Self::Replay | Self::InteractiveRebase => "Rebase",
+            Self::CherryPickSequence | Self::Transplant(Transplant::CherryPick(_)) => "Cherry-pick",
+            Self::Transplant(Transplant::Squash) => "Squash merge",
+            Self::Transplant(Transplant::Revert(_)) => "Revert",
+            Self::Stash => "Stash",
         }
-    } else if dir.join("rebase-merge").try_exists()?
-        && (repo.replay_state()?.is_some()
-            || (dir.join("rebase-merge/luxogit-sequence").is_file()
-                && active_operations(&repo.root)? == ["Rebase in progress"]))
-    {
-        return Ok(Some("Rebase"));
-    } else if dir.join("sequencer/luxogit-sequence").is_file()
-        && active_operations(&repo.root)? == ["Cherry-pick in progress", "Sequencer in progress"]
-    {
-        return Ok(Some("Cherry-pick"));
-    } else if (dir.join("CHERRY_PICK_HEAD").try_exists()?
-        || dir.join("SQUASH_MSG").try_exists()?
-        || dir.join("REVERT_HEAD").try_exists()?)
-        && let Some(pending) = crate::transplant::pending(repo)?
-    {
-        let title = if pending.op == crate::Transplant::Squash {
-            "Squash merge"
-        } else if matches!(pending.op, crate::Transplant::Revert(_)) {
-            "Revert"
-        } else {
-            "Cherry-pick"
-        };
-        if active_operations(&repo.root)? == [format!("{title} in progress")] {
-            return Ok(Some(title));
-        }
-    } else if dir.join("LUXOGIT_STASH").try_exists()?
-        && active_operations(&repo.root)?.is_empty()
-        && !run(git(&repo.root).args(["ls-files", "-u", "-z"]))?.is_empty()
-    {
-        return Ok(Some("Stash"));
     }
-    Ok(None)
+
+    // Git removes its sequence directory on completion and abort, including
+    // our inputs. Other operations retain the worktree-level record.
+    fn record_file(self, dir: &Path) -> PathBuf {
+        match self {
+            Self::CherryPickSequence => dir.join("sequencer").join(RECORD),
+            Self::InteractiveRebase => dir.join("rebase-merge").join(RECORD),
+            _ => dir.join(RECORD),
+        }
+    }
+
+    fn can_edit(self, repo: &Repository) -> Result<bool> {
+        match self {
+            Self::Replay => Ok(repo.replay_state()?.is_some()),
+            Self::Stash => Ok(!run(git(&repo.root).args(["ls-files", "-u", "-z"]))?.is_empty()),
+            _ => Ok(true),
+        }
+    }
+}
+
+fn owned_sequence(dir: &Path, sequence: &str) -> bool {
+    // Saving a result writes into this directory. Reject symlinks and
+    // Windows junctions in the sequence path as well as a linked marker.
+    let marker = Path::new(sequence).join(crate::tools::SEQUENCE_MARKER);
+    crate::file::checked(dir, &marker, false).is_ok_and(|meta| meta.is_some())
+}
+
+pub(crate) fn resolution_source(
+    repo: &Repository,
+    dir: &Path,
+    active: &[GitOperation],
+) -> Result<(Option<ResolutionSource>, Option<crate::transplant::Pending>)> {
+    use GitOperation::*;
+    let mut pending = None;
+    let source = match active {
+        [Merge] => Some(ResolutionSource::Merge),
+        [Rebase]
+            if dir
+                .join("rebase-merge")
+                .join(crate::replay::MARKER)
+                .try_exists()? =>
+        {
+            Some(ResolutionSource::Replay)
+        }
+        [Rebase] if owned_sequence(dir, "rebase-merge") && dir.join("REBASE_HEAD").is_file() => {
+            Some(ResolutionSource::InteractiveRebase)
+        }
+        [CherryPick, Sequencer] if owned_sequence(dir, "sequencer") => {
+            Some(ResolutionSource::CherryPickSequence)
+        }
+        [CherryPick | Revert | Squash] => {
+            pending = crate::transplant::pending(repo)?;
+            pending.as_ref().map(|p| ResolutionSource::Transplant(p.op))
+        }
+        [] if dir.join("LUXOGIT_STASH").try_exists()? => Some(ResolutionSource::Stash),
+        _ => None,
+    };
+    Ok((source, pending))
+}
+
+fn operation(repo: &Repository, dir: &Path) -> Result<Option<ResolutionSource>> {
+    let (source, _) = resolution_source(repo, dir, &operation_markers(dir)?)?;
+    Ok(match source {
+        Some(source) if !source.can_edit(repo)? => None,
+        _ => source,
+    })
 }
 
 struct Record {
@@ -171,8 +221,13 @@ impl Record {
     }
 }
 
-fn records(dir: &Path, identity: &str) -> Result<Vec<Record>> {
-    let file = dir.join(RECORD);
+fn records(dir: &Path, source: ResolutionSource, identity: &str) -> Result<Vec<Record>> {
+    // A sequence paused in an older version may have a worktree-level
+    // record. The identity still has to match this exact stop.
+    let mut file = source.record_file(dir);
+    if !file.try_exists()? {
+        file = dir.join(RECORD);
+    }
     if !file.try_exists()? {
         return Ok(vec![]);
     }
@@ -322,9 +377,22 @@ fn stages(root: &Path, path: &Path) -> Result<Vec<u8>> {
         .arg(path))
 }
 
+enum IndexVersion<'a> {
+    Missing,
+    Staged(&'a str),
+    Conflict([String; 3]),
+}
+
 fn inputs(index: &[u8], path: &Path) -> Result<Option<[String; 3]>> {
+    Ok(match index_version(index, path)? {
+        IndexVersion::Conflict(ids) => Some(ids),
+        IndexVersion::Missing | IndexVersion::Staged(_) => None,
+    })
+}
+
+fn index_version<'a>(index: &'a [u8], path: &Path) -> Result<IndexVersion<'a>> {
     let mut ids = [String::new(), String::new(), String::new()];
-    let mut unmerged = false;
+    let mut staged = None;
     for entry in index.split(|b| *b == 0).filter(|s| !s.is_empty()) {
         let (info, raw) = std::str::from_utf8(entry)
             .map_err(Error::other)?
@@ -339,23 +407,34 @@ fn inputs(index: &[u8], path: &Path) -> Result<Option<[String; 3]>> {
                 "Unsupported path or mode {mode} at {raw}. Resolve externally."
             )));
         }
-        if stage != "0" {
+        if parts.next().is_some() {
+            return Err(invalid());
+        }
+        if stage == "0" {
+            if staged.replace(id).is_some() {
+                return Err(invalid());
+            }
+        } else {
             let slot = match stage {
                 "1" => 0,
                 "2" => 1,
                 "3" => 2,
                 _ => return Err(invalid()),
             };
+            if !ids[slot].is_empty() {
+                return Err(invalid());
+            }
             ids[slot] = id.to_owned();
-            unmerged = true;
         }
     }
-    if unmerged && ids.iter().filter(|id| !id.is_empty()).count() < 2 {
-        return Err(Error::other(
+    match (staged, ids.iter().filter(|id| !id.is_empty()).count()) {
+        (None, 0) => Ok(IndexVersion::Missing),
+        (Some(id), 0) => Ok(IndexVersion::Staged(id)),
+        (None, 2 | 3) => Ok(IndexVersion::Conflict(ids)),
+        _ => Err(Error::other(
             "Ambiguous deletion or rename. Resolve externally.",
-        ));
+        )),
     }
-    Ok(unmerged.then_some(ids))
 }
 
 // Start with the current side of each unresolved region, retaining Git's
@@ -393,8 +472,13 @@ fn marker(line: &str) -> bool {
         .any(|prefix| line.starts_with(prefix))
 }
 
-fn manifest(dir: &Path, identity: &str, record: Record) -> Result<NamedTempFile> {
-    let mut saved = records(dir, identity)?;
+fn manifest(
+    dir: &Path,
+    source: ResolutionSource,
+    identity: &str,
+    record: Record,
+) -> Result<NamedTempFile> {
+    let mut saved = records(dir, source, identity)?;
     if let Some(rename) = record.rename()? {
         saved.retain(|r| !rename.paths.contains(&r.path));
     } else {
@@ -417,8 +501,12 @@ fn manifest(dir: &Path, identity: &str, record: Record) -> Result<NamedTempFile>
 }
 
 impl Repository {
-    fn conflict_labels(&self, operation: &str, tip: &str) -> Result<(String, String)> {
-        let current = if operation == "Rebase" {
+    fn conflict_labels(&self, source: ResolutionSource, tip: &str) -> Result<(String, String)> {
+        let rebase = matches!(
+            source,
+            ResolutionSource::Replay | ResolutionSource::InteractiveRebase
+        );
+        let current = if rebase {
             format!(
                 "Rebased so far · {}",
                 &self.head.as_deref().ok_or_else(invalid)?[..8]
@@ -430,13 +518,17 @@ impl Repository {
                 .trim_start_matches("refs/heads/")
                 .to_owned()
         };
-        let incoming = if operation == "Rebase" {
+        let incoming = if rebase {
             format!("Commit being replayed · {}", &tip[..8])
-        } else if operation == "Revert" {
+        } else if matches!(source, ResolutionSource::Transplant(Transplant::Revert(_))) {
             format!("Before {}", &tip[..8])
-        } else if operation == "Cherry-pick" {
+        } else if matches!(
+            source,
+            ResolutionSource::CherryPickSequence
+                | ResolutionSource::Transplant(Transplant::CherryPick(_))
+        ) {
             format!("Cherry-pick {}", &tip[..8])
-        } else if operation == "Stash" {
+        } else if source == ResolutionSource::Stash {
             format!("Stash {}", &tip[..8])
         } else {
             // A commit can have several names. Prefer the branch explicitly
@@ -447,7 +539,7 @@ impl Repository {
                 .filter(|r| r.tip == tip && r.kind != crate::RefKind::Tag);
             let name = match (matching.next(), matching.next()) {
                 (Some(single), None) => Some(single),
-                (Some(_), Some(_)) if operation == "Merge" => {
+                (Some(_), Some(_)) if source == ResolutionSource::Merge => {
                     let dir = git_path(&self.root, &["--absolute-git-dir"])?;
                     let message = fs::read_to_string(dir.join("MERGE_MSG")).unwrap_or_default();
                     self.refs.iter().find(|r| {
@@ -467,11 +559,18 @@ impl Repository {
 
     fn saved_records(&self) -> Result<Vec<Record>> {
         let dir = git_path(&self.root, &["--absolute-git-dir"])?;
-        if !dir.join(RECORD).try_exists()? || operation(self, &dir)?.is_none() {
+        let (Some(source), _) = resolution_source(self, &dir, &operation_markers(&dir)?)? else {
+            return Ok(vec![]);
+        };
+        // Avoid replay validation or an unmerged-index read just to find
+        // there are no saved results.
+        if (!source.record_file(&dir).try_exists()? && !dir.join(RECORD).try_exists()?)
+            || !source.can_edit(self)?
+        {
             return Ok(vec![]);
         }
-        let (key, _) = identity(self, &dir)?;
-        records(&dir, &key)
+        let (key, _) = identity(self, &dir, source)?;
+        records(&dir, source, &key)
     }
 
     pub fn saved_resolutions(&self) -> Result<Vec<PathBuf>> {
@@ -481,18 +580,20 @@ impl Repository {
     /// Keep staged results available for editing, but never offer an
     /// externally modified conflict as a saved result ready to stage.
     pub fn reviewed_resolutions(&self, status: &crate::WorkingChanges) -> Result<ResolutionStatus> {
-        let unstaged: std::collections::HashMap<_, _> = status
-            .files
-            .iter()
-            .filter(|f| f.unstaged.is_some())
-            .map(|f| (&f.path, f.unmerged))
-            .collect();
+        if status.resolution_source.is_none() {
+            return Ok(ResolutionStatus::default());
+        }
+        let records = self.saved_records()?;
         let mut results = ResolutionStatus::default();
-        for record in self.saved_records()? {
-            if let Some(&unmerged) = unstaged.get(&record.path) {
-                if matches!(self.checked_resolution(&record), Ok(Some(_))) {
+        let valid = self.pending_results(&records, status)?;
+        for record in records {
+            if let Some(file) = status
+                .file_status(&record.path)
+                .filter(|f| f.unstaged.is_some())
+            {
+                if valid.contains_key(&record.path) {
                     results.pending.push(record.path.clone());
-                } else if unmerged {
+                } else if file.unmerged {
                     continue;
                 }
             }
@@ -506,21 +607,32 @@ impl Repository {
     }
 
     pub(crate) fn resolution_state(&self, path: &Path) -> Result<Option<Saved>> {
-        let dir = git_path(&self.root, &["--absolute-git-dir"])?;
-        if operation(self, &dir)?.is_none() {
-            return Ok(None);
-        }
-        let (key, _) = identity(self, &dir)?;
-        let Some(record) = records(&dir, &key)?.into_iter().find(|r| r.path == path) else {
-            return Ok(None);
-        };
-        self.checked_resolution(&record)
+        self.resolution_for_stage(path, &RenameCache::default())
     }
 
-    fn checked_resolution(&self, record: &Record) -> Result<Option<Saved>> {
+    pub(crate) fn resolution_for_stage(
+        &self,
+        path: &Path,
+        renames: &RenameCache,
+    ) -> Result<Option<Saved>> {
+        let dir = git_path(&self.root, &["--absolute-git-dir"])?;
+        let Some(source) = operation(self, &dir)? else {
+            return Ok(None);
+        };
+        let (key, _) = identity(self, &dir, source)?;
+        let Some(record) = records(&dir, source, &key)?
+            .into_iter()
+            .find(|r| r.path == path)
+        else {
+            return Ok(None);
+        };
+        self.checked_resolution(&record, renames)
+    }
+
+    fn checked_resolution(&self, record: &Record, renames: &RenameCache) -> Result<Option<Saved>> {
         let path = &record.path;
         if let Some(selected) = record.rename()? {
-            return self.saved_rename(record, &selected).map(Some);
+            return self.saved_rename(record, &selected, renames).map(Some);
         }
         let index = stages(&self.root, path)?;
         let live = inputs(&index, path)?;
@@ -590,13 +702,13 @@ impl Repository {
         self.check_head()?;
         let root = &self.root;
         let dir = git_path(root, &["--absolute-git-dir"])?;
-        let operation = operation(self,&dir)?.ok_or_else(|| Error::other(
+        let source = operation(self,&dir)?.ok_or_else(|| Error::other(
                 "Resolve this operation externally. The editor only supports recognized Git operations."
             ))?;
-        let (identity, tip) = identity(self, &dir)?;
+        let (identity, tip) = identity(self, &dir, source)?;
         let index = stages(root, path)?;
         let live = inputs(&index, path)?;
-        let saved = records(&dir, &identity)?
+        let saved = records(&dir, source, &identity)?
             .into_iter()
             .find(|r| r.path == path);
         if saved.as_ref().is_some_and(|r| r.hash.starts_with('R')) {
@@ -612,7 +724,7 @@ impl Repository {
             return Err(Error::other("One side deleted this file."));
         }
         if ids[0].is_empty() {
-            choice::verify_paths(self, operation, &tip, path, &ids)?;
+            choice::verify_paths(self, source, &tip, path, &ids)?;
         }
         let current = blob(root, &ids[1])?;
         let incoming = blob(root, &ids[2])?;
@@ -629,14 +741,15 @@ impl Repository {
             return Err(Error::other("Git treats this file as binary."));
         }
         let draft = initial_draft(&disk)?;
-        let progress = if operation == "Rebase" {
+        let progress = if source == ResolutionSource::Replay {
             self.replay_state()?.map(|s| (s.current, s.total))
         } else {
             None
         };
-        let (current_name, incoming_name) = self.conflict_labels(operation, &tip)?;
+        let (current_name, incoming_name) = self.conflict_labels(source, &tip)?;
         Ok(Resolution {
-            operation,
+            operation: source.label(),
+            source,
             progress,
             current,
             incoming,
@@ -671,6 +784,7 @@ impl Repository {
         result.as_file().sync_all()?;
         let manifest = manifest(
             &dir,
+            resolution.source,
             &resolution.identity,
             Record {
                 path: path.clone(),
@@ -679,9 +793,9 @@ impl Repository {
             },
         )?;
         self.check_head()?;
-        if operation(self, &dir)? != Some(resolution.operation)
+        if operation(self, &dir)? != Some(resolution.source)
             || stages(root, path)? != resolution.index
-            || identity(self, &dir)?.0 != resolution.identity
+            || identity(self, &dir, resolution.source)?.0 != resolution.identity
         {
             return Err(invalid());
         }
@@ -691,7 +805,9 @@ impl Repository {
             ));
         }
         // An interrupted save cannot approve different bytes for staging.
-        manifest.persist(dir.join(RECORD)).map_err(|e| e.error)?;
+        manifest
+            .persist(resolution.source.record_file(&dir))
+            .map_err(|e| e.error)?;
         result.persist(full).map_err(|e| e.error)?;
         Ok(())
     }
@@ -700,10 +816,30 @@ impl Repository {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_sequence_records_only_apply_to_the_same_stop() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let source = ResolutionSource::CherryPickSequence;
+        fs::create_dir(dir.join("sequencer")).unwrap();
+        let id = "1".repeat(40);
+        fs::write(
+            dir.join(RECORD),
+            format!("old stop\0readme\0{id}\0{id}\0{id}\0{id}\0"),
+        )
+        .unwrap();
+        assert_eq!(records(dir, source, "old stop").unwrap().len(), 1);
+        assert!(records(dir, source, "next stop").unwrap().is_empty());
+        fs::write(source.record_file(dir), "next stop\0").unwrap();
+        assert!(records(dir, source, "old stop").unwrap().is_empty());
+    }
+
     #[test]
     fn only_a_matching_conflict_can_reuse_the_draft_history() {
         let sample = || Resolution {
             operation: "Merge",
+            source: ResolutionSource::Merge,
             progress: None,
             current: "ours".into(),
             incoming: "theirs".into(),

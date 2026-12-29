@@ -35,6 +35,26 @@ struct Loaded {
     counts: Option<(usize, usize)>,
 }
 
+#[derive(Clone)]
+struct SavedCommit {
+    destination: Destination,
+    account: Option<String>,
+    connection: Option<Connection>,
+}
+
+impl SavedCommit {
+    fn matches(&self, repo: &Repository, routes: &Routes) -> bool {
+        routes
+            .destination(
+                repo,
+                &self.destination.remote().name,
+                self.destination.branch(),
+                self.account.clone(),
+            )
+            .is_ok_and(|route| route.with_connection(self.connection.as_ref()) == self.destination)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Purpose {
     Fetch,
@@ -46,7 +66,11 @@ enum Purpose {
 enum Dialog {
     Route(Purpose),
     Integrate(String, bool),
-    Failed(String, Box<Destination>),
+    Failed {
+        message: String,
+        route: Box<Destination>,
+        same_source: bool,
+    },
 }
 
 pub struct SyncView {
@@ -64,7 +88,7 @@ pub struct SyncView {
     dialog: Option<Dialog>,
     queued: Option<Command>,
     commit: Option<Destination>,
-    restore: Option<Destination>,
+    restore: Option<Box<SavedCommit>>,
     compare: Option<String>,
 }
 
@@ -78,9 +102,34 @@ impl SyncView {
     }
 
     pub fn new(repo: &Arc<Repository>) -> Self {
+        Self::with_route_reader(repo, Routes::read)
+    }
+
+    pub(super) fn catch_up(&mut self, routes: io::Result<Routes>) {
+        if routes.as_ref().is_ok_and(|new| self.routes() == Some(new)) {
+            return;
+        }
+        // Catch-up can beat the original route counts. Invalidate a pending
+        // approval on the first mismatch, even if another read supersedes it
+        // before poll. The current profile must still match in set_account.
+        let restore = self.restore.take().filter(|saved| {
+            routes
+                .as_ref()
+                .is_ok_and(|new| saved.matches(&self.repo, new))
+        });
+        *self = Self {
+            restore,
+            ..Self::with_route_reader(&self.repo, move |_| routes)
+        };
+    }
+
+    fn with_route_reader(
+        repo: &Arc<Repository>,
+        read: impl FnOnce(&Repository) -> io::Result<Routes> + Send + 'static,
+    ) -> Self {
         let snapshot = repo.clone();
         let job = Job::start(None, move || {
-            let routes = Routes::read(&snapshot)?;
+            let routes = read(&snapshot)?;
             let counts = routes.counts(&snapshot);
             Ok(Loaded { routes, counts })
         });
@@ -106,7 +155,17 @@ impl SyncView {
 
     pub fn restore(&mut self, previous: &Self) {
         if self.repo.branch == previous.repo.branch && self.repo.head == previous.repo.head {
-            self.restore = previous.commit.clone().or_else(|| previous.restore.clone());
+            self.restore = previous
+                .commit
+                .as_ref()
+                .map(|destination| {
+                    Box::new(SavedCommit {
+                        destination: destination.clone(),
+                        account: previous.account.clone(),
+                        connection: previous.connection.clone(),
+                    })
+                })
+                .or_else(|| previous.restore.clone());
         }
     }
 
@@ -119,31 +178,22 @@ impl SyncView {
             return;
         };
         self.job = None;
+        let saved = self.restore.take();
         match loaded {
             Err(error) => self.error = Some(error.to_string()),
             Ok(loaded) => {
                 self.counts = loaded.counts;
                 self.selected = loaded.routes.preferred.clone().unwrap_or_default();
-                if let Some(saved) = &self.restore {
-                    self.selected.clone_from(&saved.remote().name);
+                // Select an explicit remote for account lookup only if the
+                // entire route and observed tracking tip still match.
+                if let Some(saved) = saved
+                    && saved.matches(&self.repo, &loaded.routes)
+                {
+                    self.selected.clone_from(&saved.destination.remote().name);
+                    self.restore = Some(saved);
                 }
                 self.routes = Some(loaded.routes);
-                self.restore_route();
             }
-        }
-    }
-
-    fn restore_route(&mut self) {
-        if let (Some(saved), Some(routes)) = (&self.restore, &self.routes)
-            && let Ok(route) = routes.destination(
-                &self.repo,
-                &self.selected,
-                saved.branch(),
-                self.account.clone(),
-            )
-            && &route.with_connection(self.connection.as_ref()) == saved
-        {
-            self.commit = self.restore.take();
         }
     }
 
@@ -184,8 +234,16 @@ impl SyncView {
             self.queued = None;
             self.account = account;
             self.required = required;
-            self.restore_route();
-            self.restore = None;
+        }
+        // Resolve the current profile once, even if it is now anonymous.
+        // A later account change must never revive an old approval.
+        if self.routes.is_some()
+            && let Some(saved) = self.restore.take()
+            && saved.account == self.account
+            && saved.connection == self.connection
+            && !self.missing_account()
+        {
+            self.commit = Some(saved.destination);
         }
     }
 
@@ -267,9 +325,13 @@ impl SyncView {
         }
     }
 
-    pub fn push_failed(&mut self, route: &Destination, message: String) {
+    pub fn push_failed(&mut self, route: &Destination, message: String, committed: Option<&str>) {
         self.reset_commit();
-        self.dialog = Some(Dialog::Failed(message, Box::new(route.clone())));
+        self.dialog = Some(Dialog::Failed {
+            message,
+            route: Box::new(route.clone()),
+            same_source: route.matches_source(&self.repo, committed),
+        });
     }
 
     fn review(&mut self, purpose: Purpose) {
@@ -628,7 +690,7 @@ impl Command {
     pub fn apply(self, session: &mut Session, result: io::Result<()>) {
         match (*self.0, result) {
             (Task::Push(route, _), Err(error)) => {
-                session.sync.push_failed(&route, error.to_string())
+                session.sync.push_failed(&route, error.to_string(), None)
             }
             (_, Err(error)) => session.warning = Some(error.to_string()),
             (Task::Push(route, message), Ok(())) => {
@@ -649,7 +711,13 @@ impl Command {
                         session.sync.dialog = Some(Dialog::Integrate(reference, immediate));
                     }
                 }
-                Next::Compare(reference) => session.sync.compare = Some(reference),
+                Next::Compare(reference) => {
+                    if routes.same_checkout(&session.repo) {
+                        session.sync.compare = Some(reference);
+                    } else {
+                        session.warning = Some("The checkout changed during fetch. Review the original branch before comparing.".into());
+                    }
+                }
             },
         }
     }
@@ -1059,7 +1127,7 @@ pub fn dialogs(
             },
         ),
         Dialog::Integrate(..) => ("incoming commits", "Pull · Review incoming commits"),
-        Dialog::Failed(..) => ("publication error", "Check publication"),
+        Dialog::Failed { .. } => ("publication error", "Check publication"),
     };
     let mut review = None;
     let mut done = false;
@@ -1070,12 +1138,30 @@ pub fn dialogs(
                 review = Some((tracking.clone(), mode));
             }
         }
-        Dialog::Failed(message, route) => {
+        Dialog::Failed {
+            message,
+            route,
+            same_source,
+        } => {
             endpoint(ui, route.remote());
             route_line(ui, &route.label());
             ui.colored_label(AMBER, message);
             // Commit & Push prefixes the provider error with the local commit receipt.
             crate::setup::for_error(ui, message.lines().last().unwrap_or_default());
+            let blocked = if session.unrefreshed_commit.is_some() {
+                Some("Close this dialog and press F5 to refresh before comparing tips.")
+            } else if !same_source {
+                Some(
+                    "The local branch or tip changed. Review the original branch before comparing.",
+                )
+            } else {
+                None
+            };
+            if let Some(reason) = blocked {
+                sheet::note(ui, reason);
+                done = sheet::footer(ui, "Close", true, false) == sheet::Reply::Accept;
+                return;
+            }
             sheet::note(
                 ui,
                 "Local commits remain in history. Fetch the latest remote changes and compare both tips before retrying.",
@@ -1131,6 +1217,122 @@ mod tests {
     use super::*;
 
     #[test]
+    fn catch_up_during_route_loading_rechecks_the_destination_and_account() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let endpoint = "https://git.example/team/notes.git";
+        assert!(
+            crate::tests::git(dir.path())
+                .args(["remote", "add", "origin", endpoint])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let repo = Arc::new(Repository::open(dir.path()).unwrap());
+        let ctx = Context::default();
+        let finish = |sync: &mut SyncView| {
+            let (loaded, send) = sync.job.as_mut().unwrap().hold_result();
+            assert!(send.send(Ok(loaded)).is_ok());
+            sync.poll(&ctx);
+            assert!(!sync.loading_routes() && !sync.is_commit_push());
+        };
+        let bind = |sync: &mut SyncView, id| {
+            let login = Connection::from_profile("https://git.example", "sam", id).unwrap();
+            sync.set_account(Some("sam".into()), true, Some(login));
+        };
+        let mut original = SyncView::new(&repo);
+        finish(&mut original);
+        bind(&mut original, 7);
+        let routes = original.routes().unwrap().clone();
+        let destination = routes
+            .destination(&repo, "origin", "topic", original.account.clone())
+            .unwrap()
+            .with_connection(original.connection.as_ref());
+        original.commit = Some(destination.clone());
+        let delayed = |latest| {
+            let mut sync = SyncView::new(&repo);
+            sync.restore(&original);
+            let (old, send) = sync.job.as_mut().unwrap().hold_result();
+            sync.catch_up(latest);
+            assert!(send.send(Ok(old)).is_err());
+            sync
+        };
+        let mut unchanged = delayed(Ok(routes.clone()));
+        finish(&mut unchanged);
+        bind(&mut unchanged, 7);
+        assert_eq!(unchanged.commit_route(), Some(destination));
+
+        let mut replaced = delayed(Ok(routes.clone()));
+        finish(&mut replaced);
+        bind(&mut replaced, 8);
+        assert!(!replaced.is_commit_push());
+        bind(&mut replaced, 7);
+        assert!(!replaced.is_commit_push());
+
+        let mut removed = routes.clone();
+        removed.remotes.clear();
+        removed.preferred = None;
+        for latest in [Ok(removed), Err(io::Error::other("Unreadable routes"))] {
+            let mut changed = delayed(latest);
+            // A second catch-up can arrive before the first result is polled.
+            changed.catch_up(Ok(routes.clone()));
+            finish(&mut changed);
+            bind(&mut changed, 7);
+            assert!(!changed.is_commit_push());
+        }
+    }
+
+    #[test]
+    fn fetch_for_a_failed_push_never_compares_a_different_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        assert!(
+            crate::tests::git(dir.path())
+                .args(["remote", "add", "origin", "."])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let repo = Repository::open(dir.path()).unwrap();
+        let routes = Routes::read(&repo).unwrap();
+        let tracking = "refs/remotes/origin/main";
+        let fetch = || {
+            let mut command = Command::fetch(
+                &routes,
+                "origin",
+                None,
+                None,
+                Next::Compare(tracking.into()),
+            );
+            command.perform(&repo).unwrap();
+            command
+        };
+        let first = fetch();
+        let mut original = Session::open(dir.path().into()).unwrap();
+        first.apply(&mut original, Ok(()));
+        assert_eq!(original.sync.compare.as_deref(), Some(tracking));
+        let second = fetch();
+        assert!(
+            crate::tests::git(dir.path())
+                .args(["switch", "-qc", "another"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut changed = Session::open(dir.path().into()).unwrap();
+        assert_eq!(changed.repo.head, repo.head);
+        second.apply(&mut changed, Ok(()));
+        assert!(changed.sync.compare.is_none());
+        assert!(
+            changed
+                .warning
+                .as_deref()
+                .unwrap()
+                .contains("changed during fetch")
+        );
+    }
+
+    #[test]
     fn toolbar_request_shortcut_requires_confirmed_publication() {
         let dir = tempfile::tempdir().unwrap();
         crate::tests::fixture(dir.path());
@@ -1154,7 +1356,7 @@ mod tests {
             Command::push(route.clone()).apply(&mut failed, Err(io::Error::other(reason)));
             assert!(failed.branches.receipt.is_none() && failed.branches.published.is_none());
             assert!(
-                matches!(failed.sync.dialog, Some(Dialog::Failed(message, _)) if message == reason)
+                matches!(failed.sync.dialog, Some(Dialog::Failed { message, same_source: true, .. }) if message == reason)
             );
         }
         let mut tab = Session::open(dir.path().into()).unwrap();

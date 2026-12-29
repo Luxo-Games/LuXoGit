@@ -7,9 +7,9 @@ mod transfer;
 use crate::{
     Repository, Revision, WorkingChanges,
     checkout::WriteGuard,
-    git::{git, lookup, run},
+    git::{git, lookup, run, run_bounded},
     hosting::Connection,
-    review::{active_operations, git_path},
+    review::{active_operations, check_hidden_entries, git_path},
     sync::{Remote, Routes},
 };
 use std::{
@@ -21,6 +21,7 @@ use std::{
 
 pub use crate::hosting::reviews::{OpenRequest, PublishedRequests, REQUESTS_PER_PAGE};
 pub use extensions::{External, Hosted, MergeResult, lfs_files, submodules};
+pub(crate) use sequence::MARKER as SEQUENCE_MARKER;
 pub use sequence::{Flow, Sequence, todo};
 
 #[derive(Clone, Debug)]
@@ -306,6 +307,13 @@ fn removal(repo: &Repository, path: &Path) -> Result<String> {
             path.display()
         )));
     }
+    check_hidden_entries(&mut git(&child.root), |name, flag| {
+        Err(Error::other(format!(
+            "Cannot remove {}. Git can hide edits to {} ({flag}). Review this path and its index flags in Git first.",
+            child.root.display(),
+            name.display()
+        )))
+    })?;
     Ok(format!(
         "Remove the clean linked checkout and its folder\n{}\n{} at {}\nThe branch stays in the repository.",
         child.root.display(),
@@ -313,6 +321,8 @@ fn removal(repo: &Repository, path: &Path) -> Result<String> {
         child.head.as_deref().unwrap_or("unborn")
     ))
 }
+
+const PATCH_LIMIT: u64 = 8 * 1024 * 1024;
 
 fn patch(repo: &Repository, revision: Option<&str>, file: &str) -> Result<Vec<u8>> {
     let mut cmd = git(&repo.root);
@@ -341,9 +351,10 @@ fn patch(repo: &Repository, revision: Option<&str>, file: &str) -> Result<Vec<u8
     if !file.is_empty() {
         cmd.arg(file);
     }
-    let bytes = run(&mut cmd)?;
-    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
-        return Err(invalid("Choose a nonempty change up to 8 MiB."));
+    let limit_error = "Choose a nonempty change up to 8 MiB.";
+    let bytes = run_bounded(&mut cmd, PATCH_LIMIT, limit_error)?;
+    if bytes.is_empty() {
+        return Err(invalid(limit_error));
     }
     Ok(bytes)
 }
@@ -463,8 +474,15 @@ fn remote_review(
 }
 
 impl Action {
+    fn check_checkout(&self, repo: &Repository) -> Result<()> {
+        match self {
+            Self::Sequence(_) => sequence::check_checkout(repo),
+            _ => repo.check_head(),
+        }
+    }
+
     pub fn review(self, repo: &Repository) -> Result<Plan> {
-        repo.check_head()?;
+        self.check_checkout(repo)?;
         let state = self.snapshot(repo)?;
         Ok(Plan {
             action: self,
@@ -559,7 +577,7 @@ impl Action {
             Apply(path) => {
                 if !path.is_absolute()
                     || !path.symlink_metadata()?.is_file()
-                    || path.metadata()?.len() > 8 * 1024 * 1024
+                    || path.metadata()?.len() > PATCH_LIMIT
                 {
                     return Err(invalid("Choose a regular patch file up to 8 MiB."));
                 }
@@ -615,7 +633,7 @@ impl Plan {
     }
 
     fn recheck(&self, repo: &Repository) -> Result<()> {
-        repo.check_head()?;
+        self.action.check_checkout(repo)?;
         if self.state != self.action.snapshot(repo)? {
             return Err(stale());
         }
@@ -625,7 +643,7 @@ impl Plan {
     pub fn apply(self, repo: &Repository) -> Result<String> {
         use Action::*;
         let root = &repo.root;
-        repo.check_head()?;
+        self.action.check_checkout(repo)?;
         if self.root != *root || self.branch != repo.branch || self.head != repo.head {
             return Err(stale());
         }

@@ -5,7 +5,7 @@ use crate::{
     checkout::WriteGuard,
     forward::{check_ignored, check_ignored_additions},
     git::{diagnostic, git, lookup, run},
-    review::{active_operations, git_path, worktree_blockers},
+    review::{GitOperation, git_path, operation_markers, worktree_blockers},
 };
 use std::{
     fs,
@@ -14,7 +14,7 @@ use std::{
     process::Command,
 };
 
-const MARKER: &str = "luxogit-replay";
+pub(crate) const MARKER: &str = "luxogit-replay";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RebaseAction {
@@ -120,14 +120,15 @@ fn valid(id: &str) -> bool {
 impl Repository {
     pub fn replay_state(&self) -> Result<Option<ReplayState>> {
         let root = &self.root;
-        let dir = git_path(root, &["--absolute-git-dir"])?.join("rebase-merge");
+        let git_dir = git_path(root, &["--absolute-git-dir"])?;
+        let dir = git_dir.join("rebase-merge");
         if !dir.join(MARKER).try_exists()? {
             return Ok(None);
         }
         self.check_head()?;
         if self.branch.is_some()
             || !dir.symlink_metadata()?.is_dir()
-            || active_operations(root)? != ["Rebase in progress"]
+            || operation_markers(&git_dir)? != [GitOperation::Rebase]
         {
             return Err(stale());
         }

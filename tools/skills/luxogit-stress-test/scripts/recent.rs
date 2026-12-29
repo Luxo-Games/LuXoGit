@@ -399,6 +399,16 @@ fn competing_rename_and_image() {
     );
     assert_eq!(run(root, &["rev-parse", "HEAD"]), current);
     assert_eq!(run(root, &["rev-parse", "MERGE_HEAD"]), incoming);
+    repo.commit_staged(&repo.working_changes().unwrap(), "Merge topic", "")
+        .unwrap();
+    assert_eq!(
+        run(root, &["show", "-s", "--format=%P"]),
+        format!("{current} {incoming}")
+    );
+    assert_eq!(run(root, &["ls-files"]), "cover.png\nguide.txt");
+    assert_eq!(fs::read_to_string(root.join(guide)).unwrap(), wanted);
+    assert_eq!(fs::read(root.join(image)).unwrap(), theirs);
+    assert!(run(root, &["status", "--porcelain"]).is_empty());
 }
 
 // The test provider returns two pages and a small diff. Never use a real account.

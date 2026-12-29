@@ -8,6 +8,7 @@ use crate::{
 use std::{
     io::{Error, Result},
     path::{Path, PathBuf},
+    process::Command,
 };
 
 mod rebase;
@@ -355,24 +356,60 @@ impl<'a> TreePreview<'a> {
     }
 }
 
-pub(crate) fn active_operations(root: &Path) -> Result<Vec<String>> {
-    let mut reasons = vec![];
-    let dir = git_path(root, &["--absolute-git-dir"])?;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GitOperation {
+    Rebase,
+    Apply,
+    Merge,
+    Squash,
+    CherryPick,
+    Revert,
+    Bisect,
+    Sequencer,
+}
+
+impl GitOperation {
+    pub(crate) fn message(self) -> String {
+        let name = match self {
+            Self::Rebase => "Rebase",
+            Self::Apply => "Rebase or apply",
+            Self::Merge => "Merge",
+            Self::Squash => "Squash merge",
+            Self::CherryPick => "Cherry-pick",
+            Self::Revert => "Revert",
+            Self::Bisect => "Bisect",
+            Self::Sequencer => "Sequencer",
+        };
+        format!("{name} in progress")
+    }
+}
+
+pub(crate) fn operation_markers(dir: &Path) -> Result<Vec<GitOperation>> {
+    use GitOperation::*;
+    let mut active = vec![];
     for (marker, operation) in [
-        ("rebase-merge", "Rebase"),
-        ("rebase-apply", "Rebase or apply"),
-        ("MERGE_HEAD", "Merge"),
-        ("SQUASH_MSG", "Squash merge"),
-        ("CHERRY_PICK_HEAD", "Cherry-pick"),
-        ("REVERT_HEAD", "Revert"),
-        ("BISECT_LOG", "Bisect"),
-        ("sequencer", "Sequencer"),
+        ("rebase-merge", Rebase),
+        ("rebase-apply", Apply),
+        ("MERGE_HEAD", Merge),
+        ("SQUASH_MSG", Squash),
+        ("CHERRY_PICK_HEAD", CherryPick),
+        ("REVERT_HEAD", Revert),
+        ("BISECT_LOG", Bisect),
+        ("sequencer", Sequencer),
     ] {
         if dir.join(marker).try_exists()? {
-            reasons.push(format!("{operation} in progress"));
+            active.push(operation);
         }
     }
-    Ok(reasons)
+    Ok(active)
+}
+
+pub(crate) fn active_operations(root: &Path) -> Result<Vec<String>> {
+    let dir = git_path(root, &["--absolute-git-dir"])?;
+    Ok(operation_markers(&dir)?
+        .into_iter()
+        .map(GitOperation::message)
+        .collect())
 }
 
 fn blockers(root: &Path, dest: &Ref) -> Result<Vec<String>> {
@@ -386,6 +423,29 @@ fn blockers(root: &Path, dest: &Ref) -> Result<Vec<String>> {
     }
     reasons.extend(worktree_blockers(root)?);
     Ok(reasons)
+}
+
+/// Status can silently omit working edits. Check each flagged path in the
+/// caller's index, returning whether any flags remain to protect.
+pub(crate) fn check_hidden_entries(
+    cmd: &mut Command,
+    check: impl Fn(PathBuf, &str) -> Result<()>,
+) -> Result<bool> {
+    let mut found = false;
+    for record in run(cmd.args(["ls-files", "-v", "-z"]))?.split(|&b| b == 0) {
+        let flag = match record.first() {
+            Some(b'h') => "assume-unchanged",
+            Some(b'S') => "skip-worktree",
+            Some(b's') => "assume-unchanged and skip-worktree",
+            _ => continue,
+        };
+        let [_, b' ', name @ ..] = record else {
+            return Err(Error::other("Invalid index flag record."));
+        };
+        check(path(name)?, flag)?;
+        found = true;
+    }
+    Ok(found)
 }
 
 pub(crate) fn worktree_blockers(root: &Path) -> Result<Vec<String>> {

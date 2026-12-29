@@ -255,6 +255,90 @@ fn selection_stages_a_literal_name_and_a_deletion_without_the_replacement_direct
     assert_eq!(fs::read(p.join("-a 1")).unwrap(), b"unselected");
 }
 
+#[cfg(unix)]
+#[test]
+fn reviewing_a_literal_unix_name_never_expands_a_pathspec_or_hides_a_replacement() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original");
+    let literal = Path::new(":(glob)*");
+    let path = p.join(literal);
+    fs::write(&path, "before").unwrap();
+    fs::write(p.join("another"), "outside the selection").unwrap();
+    let seen = repo.working_changes().unwrap();
+    let stamp = path.metadata().unwrap().modified().unwrap();
+    fs::write(&path, "after!").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    assert!(repo.stage_file(&seen, literal, Unstaged).is_err());
+    assert_eq!(git(p, &["ls-files"]), "toolbar");
+    repo.stage_files(
+        &repo.working_changes().unwrap(),
+        Unstaged,
+        &[literal.to_owned()],
+    )
+    .unwrap();
+    assert_eq!(git(p, &["ls-files"]), ":(glob)*\ntoolbar");
+    assert_eq!(git(p, &["show", "::(glob)*"]), "after!");
+    assert_eq!(git(p, &["ls-files", "--others"]), "another");
+}
+
+#[cfg(unix)]
+#[test]
+fn whole_file_staging_rechecks_the_literal_target_of_a_tracked_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let dir = fixture();
+    let p = dir.path();
+    let link = p.join("link");
+    git(p, &["config", "core.symlinks", "true"]);
+    symlink("original", &link).unwrap();
+    git(p, &["add", "link"]);
+    let repo = start(p, "original");
+    let replace = |target: &str| {
+        fs::remove_file(&link).unwrap();
+        symlink(target, &link).unwrap();
+        assert!(
+            Command::new("touch")
+                .args(["-h", "-t", "202001010000.00"])
+                .arg(&link)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::symlink_metadata(&link).unwrap().modified().unwrap()
+    };
+
+    // Both targets are dangling and compare equal as Paths. Git stores the
+    // literal spelling, including every slash.
+    let stamp = replace("a//b/c");
+    fs::write(p.join("another"), "outside the selection").unwrap();
+    let seen = repo.working_changes().unwrap();
+    let index = fs::read(p.join(".git/index")).unwrap();
+    assert_eq!(replace("a/b//c"), stamp);
+    let path = Path::new("link");
+    for action in [
+        repo.stage_file(&seen, path, Unstaged),
+        repo.stage_group(&seen, Unstaged),
+    ] {
+        let error = action.unwrap_err().to_string();
+        assert!(error.contains("Refresh Changes"), "{error}");
+        assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+        assert!(!p.join(".git/index.lock").exists());
+        assert_eq!(fs::read_link(&link).unwrap().as_os_str(), "a/b//c");
+    }
+
+    let fresh = repo.working_changes().unwrap();
+    assert_ne!(seen, fresh);
+    repo.stage_file(&fresh, path, Unstaged).unwrap();
+    assert_eq!(git(p, &["show", ":link"]), "a/b//c");
+    assert_eq!(git(p, &["ls-files", "--others"]), "another");
+}
+
 #[test]
 fn private_index_keeps_same_size_edits_with_a_matching_timestamp() {
     use std::time::{Duration, SystemTime};
@@ -285,6 +369,124 @@ fn private_index_keeps_same_size_edits_with_a_matching_timestamp() {
     assert_eq!(changes.files.len(), 2);
     repo.stage_group(&changes, Unstaged).unwrap();
     assert_eq!(git(p, &["show", ":toolbar"]), "b");
+}
+
+#[test]
+fn whole_file_staging_rechecks_bytes_even_with_a_matching_timestamp() {
+    for tracked in [true, false] {
+        let dir = fixture();
+        let p = dir.path();
+        let path = Path::new("src/last");
+        let first = Path::new("src/first");
+        fs::create_dir(p.join("src")).unwrap();
+        fs::write(p.join(".gitattributes"), "src/last text eol=lf\n").unwrap();
+        git(p, &["add", ".gitattributes"]);
+        if tracked {
+            fs::write(p.join(path), "original\n").unwrap();
+            git(p, &["add", "src/last"]);
+        }
+        let repo = start(p, "original\n");
+        fs::write(p.join("toolbar"), "part staged\n").unwrap();
+        git(p, &["add", "toolbar"]);
+        fs::write(p.join("toolbar"), "part staged\nmore work\n").unwrap();
+        fs::write(p.join(first), "first\n").unwrap();
+        fs::write(p.join(path), "before\r\n").unwrap();
+        let seen = repo.working_changes().unwrap();
+        let diff = repo.working_diff(&seen, path, Unstaged).unwrap();
+        let line = diff.lines.iter().find_map(|line| line.selection).unwrap();
+        let index = fs::read(p.join(".git/index")).unwrap();
+        let modified = fs::metadata(p.join(path)).unwrap().modified().unwrap();
+        fs::write(p.join(path), "after!\r\n").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(p.join(path))
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        assert_eq!(
+            fs::metadata(p.join(path)).unwrap().modified().unwrap(),
+            modified
+        );
+
+        let refused = |action: std::io::Result<()>| {
+            let error = action.unwrap_err().to_string();
+            assert!(error.contains("Refresh Changes"), "{error}");
+            assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+            assert!(!p.join(".git/index.lock").exists());
+            assert_eq!(fs::read(p.join(path)).unwrap(), b"after!\r\n");
+            assert_eq!(
+                fs::read(p.join("toolbar")).unwrap(),
+                b"part staged\nmore work\n"
+            );
+        };
+        // A metadata-only poll can reuse the old review, but cannot bless
+        // different bytes, even if a diff hasn't been opened on that poll.
+        let polled = repo.refresh_working_changes(Some(&seen)).unwrap();
+        assert_eq!(polled, seen);
+        assert!(repo.working_diff(&polled, path, Unstaged).is_err());
+        refused(repo.stage_file(&polled, path, Unstaged));
+        refused(repo.stage_files(&seen, Unstaged, &[first.into(), path.into()]));
+        refused(repo.stage_folder(&seen, Path::new("src"), Unstaged));
+        refused(repo.stage_group(&seen, Unstaged));
+        refused(repo.stage_selection(&diff, line));
+        // Unrelated same-time edits do not force a full content scan or
+        // prevent staging the file whose review is still current.
+        repo.stage_file(&seen, first, Unstaged).unwrap();
+        assert_eq!(git(p, &["show", ":src/first"]), "first");
+        let fresh = repo.working_changes().unwrap();
+        let version = |changes: &luxogit_core::WorkingChanges| {
+            changes
+                .files
+                .iter()
+                .find(|f| f.path == path)
+                .unwrap()
+                .clone()
+        };
+        assert_ne!(version(&seen), version(&fresh));
+        repo.stage_folder(&fresh, Path::new("src"), Unstaged)
+            .unwrap();
+        assert_eq!(git(p, &["show", ":src/first"]), "first");
+        assert_eq!(git(p, &["show", ":toolbar"]), "part staged");
+        assert_eq!(git(p, &["cat-file", "-s", ":src/last"]), "7");
+        assert_eq!(git(p, &["show", ":src/last"]), "after!");
+        assert_eq!(fs::read(p.join(path)).unwrap(), b"after!\r\n");
+    }
+}
+
+#[test]
+fn private_index_rechecks_reviewed_bytes_after_the_index_hook() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original");
+    fs::write(p.join("toolbar"), "before").unwrap();
+    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    for name in ["toolbar", ".git/reference-time"] {
+        fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(p.join(name))
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+    }
+    let seen = repo.working_changes().unwrap();
+    let index = fs::read(p.join(".git/index")).unwrap();
+    hook(
+        p,
+        "post-index-change",
+        "printf 'after!' > toolbar && touch -r .git/reference-time toolbar",
+    );
+    let (result, warnings) =
+        luxogit_core::with_hook_permissions(|_| Ok(()), || repo.stage_group(&seen, Unstaged));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(result.unwrap_err().to_string().contains("Refresh Changes"));
+    assert_eq!(fs::read(p.join("toolbar")).unwrap(), b"after!");
+    assert_eq!(
+        fs::metadata(p.join("toolbar")).unwrap().modified().unwrap(),
+        stamp
+    );
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
 }
 
 fn diff(repo: &Repository, side: ChangeSide) -> WorkingDiff {
@@ -474,16 +676,21 @@ fn resolved_merge_rechecks_the_reviewed_index_and_all_parents() {
     fs::write(p.join("toolbar"), "Print\n").unwrap();
     git(p, &["commit", "-am", "Print"]);
     let main = git(p, &["rev-parse", "HEAD"]);
+    git(p, &["config", "core.commentChar", ";"]);
+    let subject = "#123 Join changes";
+    let body = "Keep both actions.\n#456 Track follow-up.";
+    let message = format!("{subject}\n\n{body}");
     let output = Command::new("git")
         .arg("-C")
         .arg(p)
-        .args(["merge", "share"])
+        .args(["merge", "-m", &message, "share"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let repo = Repository::open(p).unwrap();
     let path = Path::new("toolbar");
     let conflicts = repo.working_changes().unwrap();
+    assert_eq!(conflicts.merge_message, message);
     assert!(conflicts.commit_blocker().is_some());
     assert!(repo.stage_file(&conflicts, path, Unstaged).is_err());
     let resolution = repo.resolution(path).unwrap();
@@ -497,7 +704,10 @@ fn resolved_merge_rechecks_the_reviewed_index_and_all_parents() {
     let ready = repo.working_changes().unwrap();
     assert_eq!(ready.merge_parents, vec![main.clone(), share.clone()]);
     assert_eq!(ready.commit_blocker(), None);
-    repo.commit_staged(&ready, "Combine", "").unwrap();
+    assert_eq!(ready.merge_message, message);
+    let (summary, description) = ready.merge_message.split_once("\n\n").unwrap();
+    repo.commit_staged(&ready, summary, description).unwrap();
+    assert_eq!(git(p, &["log", "-1", "--format=%B"]), message);
     assert_eq!(
         git(p, &["log", "-1", "--format=%P"]),
         format!("{main} {share}")
@@ -517,10 +727,12 @@ fn accepting_current_side_only_can_finish_with_an_unchanged_tree() {
     git(p, &["switch", "main"]);
     fs::write(p.join("toolbar"), "Print\n").unwrap();
     git(p, &["commit", "-am", "Print"]);
+    git(p, &["config", "core.commentChar", "#"]);
+    let message = "Retain Print\n\nKeep our action.\n; Review Share separately.";
     let output = Command::new("git")
         .arg("-C")
         .arg(p)
-        .args(["merge", "share"])
+        .args(["merge", "-m", message, "share"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -535,7 +747,10 @@ fn accepting_current_side_only_can_finish_with_an_unchanged_tree() {
     let ready = repo.working_changes().unwrap();
     assert!(ready.files.iter().all(|f| f.staged.is_none()));
     assert_eq!(ready.commit_blocker(), None);
-    repo.commit_staged(&ready, "Retain Print", "").unwrap();
+    assert_eq!(ready.merge_message, message);
+    let (summary, description) = ready.merge_message.split_once("\n\n").unwrap();
+    repo.commit_staged(&ready, summary, description).unwrap();
+    assert_eq!(git(p, &["log", "-1", "--format=%B"]), message);
     assert_eq!(
         git(p, &["log", "-1", "--format=%P"]),
         ready.merge_parents.join(" ")

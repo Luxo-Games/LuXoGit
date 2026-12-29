@@ -49,9 +49,10 @@ mod welcome;
 mod workspace;
 
 use eframe::egui::*;
+use luxogit_core::Repository;
 use session::{Job, Session};
 use settings::Settings;
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 use theme::*;
 
 type DesktopResult = Result<(), Box<dyn std::error::Error>>;
@@ -168,23 +169,32 @@ fn main() -> DesktopResult {
     Ok(())
 }
 
-#[derive(PartialEq, Eq)]
 enum OpenMode {
     Focus,
-    Refresh,
+    Refresh(Arc<Repository>),
     MergePreview(PathBuf),
 }
 
 struct Opening {
     job: Job<Session>,
     mode: OpenMode,
+    initial: Option<watch::Initial>,
 }
 
 impl Opening {
     fn read(ctx: Option<Context>, path: PathBuf) -> Self {
+        let initial = watch::Initial::start(&path);
+        Self::foreground(ctx, path, initial)
+    }
+
+    fn foreground(ctx: Option<Context>, path: PathBuf, initial: watch::Initial) -> Self {
+        let before_refs = initial.before_refs();
         Self {
-            job: Job::start(ctx, move || Session::open(path)),
+            job: Job::start(ctx, move || {
+                Session::from_repo(Repository::open_with_root(&path, before_refs)?)
+            }),
             mode: OpenMode::Focus,
+            initial: Some(initial),
         }
     }
 
@@ -192,6 +202,7 @@ impl Opening {
         Self {
             job: Job::spawn(ctx, move || Session::from_repo(target.open()?)),
             mode,
+            initial: None,
         }
     }
 }
@@ -221,11 +232,17 @@ impl App {
         self.opening = Some(Opening::read(Some(ctx.clone()), path));
     }
 
-    fn refresh(&mut self, ctx: &Context, path: PathBuf) {
-        self.open(ctx, path);
-        if let Some(opening) = &mut self.opening {
-            opening.mode = OpenMode::Refresh;
-        }
+    fn refresh(&mut self, ctx: &Context) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let root = tab.repo.root.clone();
+        self.error = None;
+        self.opening = Some(Opening {
+            job: Job::spawn(ctx, move || resume::open_saved(root)),
+            mode: OpenMode::Refresh(tab.repo.clone()),
+            initial: None,
+        });
     }
 
     fn pick(&mut self, ctx: &Context) {
@@ -237,10 +254,28 @@ impl App {
     fn poll(&mut self, ctx: &Context) {
         self.finish_operation(ctx);
         if let Some(result) = self.opening.as_ref().and_then(|opening| opening.job.poll()) {
-            let mode = self.opening.take().unwrap().mode;
-            match result {
-                Err(e) => self.error = Some(e.to_string()),
-                Ok(mut session) => {
+            let Opening { mode, initial, .. } = self.opening.take().unwrap();
+            match (mode, result) {
+                (OpenMode::Refresh(original), result) => {
+                    // A tab can move or close during the read. A new session at
+                    // the same path must never receive this result or error.
+                    if let Some(tab) = self
+                        .tabs
+                        .iter_mut()
+                        .find(|t| Arc::ptr_eq(&t.repo, &original))
+                    {
+                        match result {
+                            Ok(mut fresh) => {
+                                fresh.restore(ctx, tab);
+                                *tab = fresh;
+                            }
+                            Err(error) => tab.warning = Some(error.to_string()),
+                        }
+                    }
+                }
+                (_, Err(e)) => self.error = Some(e.to_string()),
+                (mode, Ok(mut session)) => {
+                    let opened = session.repo.clone();
                     if let OpenMode::MergePreview(origin) = &mode {
                         // Transfer only after a successful, revalidated open. On
                         // cancellation or failure the original preview stays put.
@@ -261,9 +296,9 @@ impl App {
                         .position(|s| s.repo.root == session.repo.root)
                     {
                         let existing = &mut self.tabs[index];
-                        // Ordinary opens focus an unchanged tab. Refresh and
-                        // merge reviews need the newly read repository state.
-                        if mode != OpenMode::Focus
+                        // Ordinary opens focus an unchanged tab. Merge reviews
+                        // need the newly read repository state.
+                        if !matches!(mode, OpenMode::Focus)
                             || existing.repo.branch != session.repo.branch
                             || existing.repo.head != session.repo.head
                         {
@@ -279,6 +314,13 @@ impl App {
                         self.active = self.tabs.len();
                         self.tabs.push(session);
                         self.save_tab_change();
+                    }
+                    // An open may have focused an existing tab, whose snapshot
+                    // predates the new watcher even if the checkout path matches.
+                    if Arc::ptr_eq(&self.tabs[self.active].repo, &opened)
+                        && let Some(initial) = initial
+                    {
+                        self.watch = initial.attach(ctx, &opened);
                     }
                 }
             }
@@ -538,8 +580,7 @@ impl App {
             find::button(ui, session);
         }
         if refresh {
-            let path = session.repo.root.clone();
-            self.refresh(ui.ctx(), path);
+            self.refresh(ui.ctx());
         }
     }
 
@@ -576,8 +617,7 @@ impl App {
             return;
         }
         if ctx.input(|i| i.key_pressed(Key::F5)) {
-            let path = session.repo.root.clone();
-            self.refresh(ctx, path);
+            self.refresh(ctx);
             return;
         }
         // The file pane owns Escape and editor navigation.

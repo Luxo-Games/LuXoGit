@@ -5,6 +5,8 @@ use std::{
     process::Command,
 };
 
+mod support;
+
 fn git(path: &Path, args: &[&str]) -> String {
     let result = Command::new("git")
         .arg("-C")
@@ -57,6 +59,25 @@ fn setup() -> (tempfile::TempDir, PathBuf, PathBuf) {
 
 fn branch<'a>(repo: &'a Repository, name: &str) -> &'a Ref {
     repo.refs.iter().find(|r| r.short() == name).unwrap()
+}
+
+fn selected(repo: &Repository, names: &[&str]) -> Vec<Ref> {
+    names
+        .iter()
+        .map(|name| branch(repo, name).clone())
+        .collect()
+}
+
+fn assert_deleted(selection: &[Ref], results: &[std::io::Result<()>], deleted: &[&str]) {
+    assert_eq!(results.len(), selection.len());
+    for (branch, result) in selection.iter().zip(results) {
+        assert_eq!(
+            result.is_ok(),
+            deleted.contains(&branch.short()),
+            "{} {result:?}",
+            branch.name
+        );
+    }
 }
 
 fn access(repo: &Repository) -> RemoteAccess {
@@ -240,22 +261,278 @@ fn b8_bulk_candidates_exclude_in_use_and_unmerged_and_recheck_selected_tips() {
     let eligible = rows
         .iter()
         .filter(|row| row.blocked.is_none())
-        .map(|r| &r.branch)
+        .map(|r| r.branch.clone())
         .collect::<Vec<_>>();
     assert_eq!(
         eligible.iter().map(|r| r.short()).collect::<Vec<_>>(),
         ["moving", "ready"]
     );
     git(&path, &["branch", "-f", "moving", "feature/share"]);
-    let results = eligible
-        .iter()
-        .map(|r| repo.delete_branch(r, main).is_ok())
-        .collect::<Vec<_>>();
-    assert_eq!(results, [false, true]);
+    let results = repo.delete_branches(&eligible, main);
+    assert_deleted(&eligible, &results, &["ready"]);
     assert_eq!(
         git(&path, &["rev-parse", "moving"]),
         branch(&repo, "feature/share").tip
     );
+}
+
+#[test]
+fn bulk_requires_the_exact_reviewed_refs_and_checkout_even_at_the_same_commit() {
+    let (_dir, path, _) = setup();
+    merge(&path);
+    let repo = Repository::open(&path).unwrap();
+    let target = branch(&repo, "main");
+    let selection = selected(&repo, &["alias", "feature/share"]);
+    let mut stale = selection.clone();
+    stale[0].tip = target.tip.clone();
+    stale[1].upstream = None;
+    assert_deleted(&stale, &repo.delete_branches(&stale, target), &[]);
+
+    git(&path, &["switch", "-c", "same-tip"]);
+    let results = repo.delete_branches(&selection, target);
+    assert_deleted(&selection, &results, &[]);
+    let fresh = Repository::open(&path).unwrap();
+    assert_eq!(fresh.head, repo.head);
+    assert!(selection.iter().all(|r| fresh.refs.contains(r)));
+}
+
+#[test]
+fn bulk_distinct_tips_keep_the_target_and_respect_gits_independent_upstream_check() {
+    let (_dir, path, remote) = setup();
+    git(&path, &["push", "origin", "main:trunk"]);
+    git(&path, &["branch", "older"]);
+    git(&path, &["branch", "older-extra"]);
+    git(&path, &["branch", "held"]);
+    git(
+        &path,
+        &["branch", "--set-upstream-to", "origin/trunk", "alias"],
+    );
+    merge(&path);
+    git(&path, &["branch", "target"]);
+    git(&path, &["tag", "feature/share", "refs/heads/feature/share"]);
+    git(
+        &path,
+        &["commit", "--allow-empty", "-m", "only in current branch"],
+    );
+    git(&path, &["branch", "ahead"]);
+    let repo = Repository::open(&path).unwrap();
+    let target = branch(&repo, "target");
+    let selection = selected(
+        &repo,
+        &[
+            "main",
+            "target",
+            "ahead",
+            "held",
+            "older",
+            "alias",
+            "feature/share",
+        ],
+    );
+    assert_ne!(
+        branch(&repo, "older").tip,
+        branch(&repo, "feature/share").tip
+    );
+    git(&path, &["worktree", "add", "../held", "held"]);
+    fs::write(path.join("toolbar"), "index").unwrap();
+    git(&path, &["add", "toolbar"]);
+    fs::write(path.join("toolbar"), "working").unwrap();
+    let index = fs::read(path.join(".git/index")).unwrap();
+    let server = git(&remote, &["show-ref"]);
+
+    let results = repo.delete_branches(&selection, target);
+    assert_deleted(&selection, &results, &["older", "feature/share"]);
+    let fresh = Repository::open(&path).unwrap();
+    assert_eq!(repo.branch, fresh.branch);
+    assert_eq!(repo.head, fresh.head);
+    for r in &repo.refs {
+        assert_eq!(
+            fresh.refs.contains(r),
+            r.name != "refs/heads/older" && r.name != "refs/heads/feature/share",
+            "{}",
+            r.name
+        );
+    }
+    assert_eq!(git(&remote, &["show-ref"]), server);
+    assert_eq!(fs::read(path.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read_to_string(path.join("toolbar")).unwrap(), "working");
+}
+
+#[test]
+fn bulk_checks_each_name_again_after_an_earlier_hook_and_continues_after_a_veto() {
+    let (_dir, path, _) = setup();
+    merge(&path);
+    let names = [
+        "first", "moving", "symbolic", "prefix", "tracking", "held", "veto", "spelling", "last",
+    ];
+    for name in names {
+        git(&path, &["branch", name, "alias"]);
+    }
+    let repo = Repository::open(&path).unwrap();
+    let main = branch(&repo, "main");
+    let selection = selected(&repo, &names);
+    support::install_hook(
+        &path,
+        "reference-transaction",
+        r#"
+if test "$1" = prepared && grep -q ' refs/heads/veto$'; then exit 1; fi
+if test "$1" = committed && ! test -f .git/changed; then
+    set -e
+    touch .git/changed
+    edit() { git -c core.hooksPath=.git/no-hooks "$@"; }
+    edit update-ref refs/heads/moving HEAD
+    edit symbolic-ref refs/heads/symbolic refs/heads/alias
+    edit update-ref -d refs/heads/prefix
+    edit branch prefix/child alias
+    edit update-ref -d refs/heads/spelling
+    edit branch Spelling alias
+    edit branch --set-upstream-to origin/feature/share tracking
+    edit worktree add --quiet ../held held
+fi"#,
+    );
+    let denied = repo.delete_branches(&selection[..1], main);
+    assert!(
+        denied[0]
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("reference-transaction")
+    );
+    assert!(!path.join(".git/changed").exists());
+    let (results, warnings) = luxogit_core::with_hook_permissions(
+        |hook| {
+            assert_eq!(hook.name, "reference-transaction");
+            Ok(())
+        },
+        || repo.delete_branches(&selection, main),
+    );
+    assert_deleted(&selection, &results, &["first", "last"]);
+    assert!(warnings.iter().any(|w| w.contains("reference-transaction")));
+    assert!(
+        results[5]
+            .as_ref()
+            .unwrap_err()
+            .get_ref()
+            .unwrap()
+            .is::<WorktreeInUse>()
+    );
+    assert_eq!(
+        git(&path, &["symbolic-ref", "refs/heads/symbolic"]),
+        "refs/heads/alias"
+    );
+    let fresh = Repository::open(&path).unwrap();
+    assert_eq!(branch(&fresh, "moving").tip, main.tip);
+    assert_eq!(branch(&fresh, "prefix/child").tip, selection[3].tip);
+    assert_eq!(branch(&fresh, "Spelling").tip, selection[7].tip);
+    assert_eq!(
+        branch(&fresh, "tracking").upstream.as_deref(),
+        Some("refs/remotes/origin/feature/share")
+    );
+    assert!(fresh.refs.contains(&selection[6]));
+    assert!(
+        fresh
+            .refs
+            .iter()
+            .all(|r| !matches!(r.short(), "first" | "last"))
+    );
+}
+
+#[test]
+fn bulk_does_not_fall_back_to_head_when_an_earlier_deletion_removes_the_upstream() {
+    let (_dir, path, _) = setup();
+    git(&path, &["branch", "upstream"]);
+    git(&path, &["branch", "--set-upstream-to", "upstream", "alias"]);
+    merge(&path);
+    let repo = Repository::open(&path).unwrap();
+    let selection = selected(&repo, &["upstream", "alias", "feature/share"]);
+    let results = repo.delete_branches(&selection, branch(&repo, "main"));
+    assert_deleted(&selection, &results, &["upstream", "feature/share"]);
+    assert_eq!(git(&path, &["rev-parse", "alias"]), selection[1].tip);
+}
+
+#[test]
+fn bulk_keeps_a_refusal_when_a_hook_adds_an_upstream_and_replaces_head() {
+    let (_dir, path, _) = setup();
+    git(&path, &["branch", "first"]);
+    git(&path, &["commit", "--allow-empty", "-m", "unrelated"]);
+    git(&path, &["branch", "untracked", "alias"]);
+    git(&path, &["config", "branch.alias.remote", "."]);
+    git(&path, &["config", "branch.alias.merge", "refs/heads/late"]);
+    let repo = Repository::open(&path).unwrap();
+    let selection = selected(&repo, &["first", "alias", "untracked"]);
+    let target = branch(&repo, "feature/share");
+    assert_eq!(selection[1].upstream.as_deref(), Some("refs/heads/late"));
+    assert!(repo.delete_branch(&selection[1], target).is_err());
+    support::install_hook(
+        &path,
+        "reference-transaction",
+        r#"
+if test "$1" = committed; then
+    git -c core.hooksPath=.git/no-hooks update-ref refs/heads/late refs/heads/feature/share
+    git -c core.hooksPath=.git/no-hooks update-ref refs/replace/$(git rev-parse HEAD) refs/heads/feature/share
+fi"#,
+    );
+    let (results, _) = luxogit_core::with_hook_permissions(
+        |_| Ok(()),
+        || repo.delete_branches(&selection, target),
+    );
+    assert_deleted(&selection, &results, &["first"]);
+    let replacement = format!("refs/replace/{}", repo.head.as_deref().unwrap());
+    assert_eq!(git(&path, &["rev-parse", &replacement]), target.tip);
+    let fresh = Repository::open(&path).unwrap();
+    assert_eq!(branch(&fresh, "late").tip, target.tip);
+    assert!(fresh.refs.contains(&selection[1]));
+    assert!(fresh.refs.contains(&selection[2]));
+}
+
+#[test]
+fn bulk_rechecks_active_operations_after_hook_approval() {
+    let (_dir, path, _) = setup();
+    merge(&path);
+    let repo = Repository::open(&path).unwrap();
+    let selection = selected(&repo, &["alias", "feature/share"]);
+    let target = branch(&repo, "main");
+    support::install_hook(&path, "reference-transaction", "exit 0");
+    let marker = path.join(".git/SQUASH_MSG");
+    let (results, _) = luxogit_core::with_hook_permissions(
+        move |_| fs::write(&marker, "started while waiting"),
+        || repo.delete_branches(&selection, target),
+    );
+    assert_deleted(&selection, &results, &[]);
+    assert_eq!(Repository::open(&path).unwrap().refs, repo.refs);
+}
+
+#[test]
+fn bulk_rechecks_the_target_after_the_first_deletion() {
+    let (_dir, path, _) = setup();
+    merge(&path);
+    git(&path, &["branch", "target"]);
+    let repo = Repository::open(&path).unwrap();
+    let selection = selected(&repo, &["alias", "feature/share"]);
+    let target = branch(&repo, "target");
+    support::install_hook(
+        &path,
+        "reference-transaction",
+        r#"
+if test "$1" = committed; then
+    git -c core.hooksPath=.git/no-hooks update-ref refs/heads/target HEAD^1
+fi"#,
+    );
+    let (results, _) = luxogit_core::with_hook_permissions(
+        |_| Ok(()),
+        || repo.delete_branches(&selection, target),
+    );
+    assert_deleted(&selection, &results, &["alias"]);
+    assert!(
+        results[1]
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("target")
+    );
+    let fresh = Repository::open(&path).unwrap();
+    assert!(fresh.refs.contains(&selection[1]));
+    assert_ne!(branch(&fresh, "target").tip, target.tip);
 }
 
 #[test]

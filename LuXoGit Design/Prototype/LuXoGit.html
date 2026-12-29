@@ -1,8 +1,9 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LuXoGit · Repository playground</title><style>body{margin:0;background:#11141a}#luxo-spacing{min-height:100vh;--workspace-height:max(540px,calc(100dvh - 133px))}button,select{cursor:pointer}</style></head><body>
 <!-- layout-start -->
 <div id="luxo-spacing">
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <defs>
+<!-- Begin shared icons. Edit desktop/icons.svg and use tools/sync-icons.py. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
 <symbol id="lx-portrait-0" viewBox="-10 -10 20 20"><circle cx="0" cy="0" r="10" fill="#93c4d2"/>
   <path d="M-7 6 Q-9 -9 0 -9 Q9 -9 7 6 Z" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#332836"/>
   <path d="M-7.35 6.7 Q-5.5 3.3 0 3 Q5.5 3.3 7.35 6.7 A10 10 0 0 1 -7.35 6.7" stroke="none" stroke-width="0" stroke-linecap="round" stroke-linejoin="round" fill="#394e75"/>
@@ -117,8 +118,33 @@
 <symbol viewBox="-12 -12 24 24" id="ic-Filter">
   <path d="M-9 -5 H9 M-5 0 H5 M-2 5 H2" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
   </symbol>
-    </defs>
-  </svg>
+<symbol id="ic-Local" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="10" rx="1"/><path d="M1 15h18l-2 2H3Z"/></g>
+</symbol>
+<symbol id="ic-Owner" viewBox="0 0 20 20">
+  <circle cx="10" cy="10" r="10" fill="#116aab"/><path d="M4 5L9 7.5V16L4 13.5Z" fill="#94ebdc"/><path d="M11 7.5L16 5V13.5L11 16Z" fill="#eefbff"/>
+</symbol>
+<symbol id="ic-Repository" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15V4a2 2 0 0 1 2-2h10v12H6a2 2 0 0 0 0 4h2m5 0h3v-4M7 5v6M10 15v4l1.5-1.2L13 19v-4"/></g>
+</symbol>
+<symbol id="ic-Remote" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.3" ry="8"/><path d="M2 10h16"/></g>
+</symbol>
+<symbol id="ic-Chevron" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m8 5 5 5-5 5"/></g>
+</symbol>
+<symbol id="ic-Down" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 5 5 5-5"/></g>
+</symbol>
+<symbol id="ic-Plus" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4v12M4 10h12"/></g>
+</symbol>
+<symbol id="ic-File" viewBox="0 0 20 20">
+  <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2h7l5 5v11H4z M11 2v5h5 M7 11h6 M7 14h5"/></g>
+</symbol>
+  </defs>
+</svg>
+<!-- End shared icons -->
 <section class="lx-panel" aria-label="LuXoGit · Folio demo">
 <div class="repo-strip">
 <div class="brand">
@@ -1096,8 +1122,8 @@
     ["","Create the editor window","ea0bd3c","2025-11-16 07:40"],
     ["","Start Folio","01ecf8a","2025-11-15 07:35"]
   ];
-  const laptop='<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="10" rx="1"/><path d="M1 15h18l-2 2H3Z"/></svg>';
-  const owner='<svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="10" fill="#116aab"/><path d="M4 5L9 7.5V16L4 13.5Z" fill="#94ebdc"/><path d="M11 7.5L16 5V13.5L11 16Z" fill="#eefbff"/></svg>';
+  const laptop = '<svg aria-hidden="true"><use href="#ic-Local"/></svg>';
+  const owner = '<svg aria-hidden="true"><use href="#ic-Owner"/></svg>';
   const valid=n=>Number.isInteger(n)&&n>=20&&n<=56;
   let stored=window.openai?.widgetState;
   if(!window.openai)try{stored=JSON.parse(localStorage.getItem("luxogit-layout-v1"))}catch{}
@@ -1641,7 +1667,7 @@
     if(s?.working.length)return s.working.length+" changed file"+(s.working.length===1?"":"s");
     return "";
   }
-  const repoIcon='<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 15V4a2 2 0 0 1 2-2h10v12H6a2 2 0 0 0 0 4h2m5 0h3v-4M7 5v6M10 15v4l1.5-1.2L13 19v-4"/></svg>';
+  const repoIcon = '<svg aria-hidden="true"><use href="#ic-Repository"/></svg>';
   function renderTabs(focus=false){
     const wasFocused=tabList.contains(document.activeElement);
     const scroll=tabList.scrollLeft;

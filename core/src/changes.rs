@@ -1,10 +1,11 @@
 //! Reviewed comparisons between HEAD, the index and the working copy.
 use crate::{
-    Repository,
+    Repository, ResolutionSource,
     checkout::WriteGuard,
     git::{git, lookup, run},
     inspect::path,
-    review::{active_operations, filter_overrides, git_path},
+    resolve::{RenameCache, Saved},
+    review::{GitOperation, filter_overrides, git_path, operation_markers},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -38,7 +39,11 @@ pub struct WorkingChanges {
     // behind a single competing-rename review.
     rename_groups: Vec<[PathBuf; 3]>,
     pub operations: Vec<String>,
+    pub resolution_source: Option<ResolutionSource>,
     pub merge_parents: Vec<String>,
+    // Resolution records are scoped to one merge, even if a later
+    // operation happens to use the same parent IDs.
+    merge_started: Option<SystemTime>,
     pub merge_message: String,
     pub transplant: Option<crate::Transplant>,
     pub transplant_source: Option<String>,
@@ -59,6 +64,39 @@ pub struct WorkingFile {
     work_mode: String,
     conflict: String,
     work_stamp: Option<(u64, SystemTime)>,
+    // Raw working bytes, before Git's EOL conversion. Keep a failed read
+    // distinguishable from a deletion without blocking unrelated files.
+    content: Content,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Content {
+    #[default]
+    None,
+    File([u8; 32]),
+    Link([u8; 32]),
+    Unreadable,
+}
+
+impl Content {
+    fn read(root: &Path, path: &Path, link: bool) -> Self {
+        if link {
+            // Git stores the literal target, even for a dangling link.
+            // Never open the target or normalize its path components.
+            use sha2::{Digest, Sha256};
+            return fs::read_link(root.join(path)).map_or(Self::Unreadable, |target| {
+                Self::Link(Sha256::digest(target.as_os_str().as_encoded_bytes()).into())
+            });
+        }
+        working_hash(root, path).map_or(Self::Unreadable, Self::File)
+    }
+
+    fn check(self, current: Self) -> Result<()> {
+        if self == Self::Unreadable || self != current {
+            return Err(stale());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -72,6 +110,10 @@ fn entry(mode: &str, id: &str) -> Option<Entry> {
         mode: mode.into(),
         id: id.into(),
     })
+}
+
+fn unsaved() -> Error {
+    Error::other("Resolve and save this conflict before staging.")
 }
 
 fn stale() -> Error {
@@ -107,7 +149,7 @@ impl WorkingChanges {
 
     pub fn commit_blocker(&self) -> Option<String> {
         if !self.operations.is_empty()
-            && self.operations != ["Merge in progress"]
+            && self.resolution_source != Some(ResolutionSource::Merge)
             && self.transplant.is_none()
         {
             return Some(format!(
@@ -129,6 +171,16 @@ impl WorkingChanges {
         None
     }
 
+    /// Status comes from a path-ordered map. Look up only the saved paths
+    /// when a paused operation has many unrelated changes.
+    pub fn file_status(&self, path: &Path) -> Option<&WorkingFile> {
+        let i = self
+            .files
+            .binary_search_by(|file| file.path.as_path().cmp(path))
+            .ok()?;
+        Some(&self.files[i])
+    }
+
     fn file(&self, path: &Path, side: ChangeSide) -> Result<&WorkingFile> {
         self.files
             .iter()
@@ -143,7 +195,11 @@ impl WorkingChanges {
     }
 }
 
-fn parse_status(root: &Path, bytes: &[u8]) -> Result<Vec<WorkingFile>> {
+fn parse_status(
+    root: &Path,
+    bytes: &[u8],
+    previous: Option<&WorkingChanges>,
+) -> Result<Vec<WorkingFile>> {
     let bad = || Error::other("Incomplete Git working changes record.");
     let mut files = BTreeMap::new();
     for record in bytes.split(|&v| v == 0).filter(|r| !r.is_empty()) {
@@ -194,12 +250,34 @@ fn parse_status(root: &Path, bytes: &[u8]) -> Result<Vec<WorkingFile>> {
                 if file.unstaged == Some('?') {
                     file.work_mode = untracked_mode(&meta).into();
                 }
+                let link = meta.is_symlink() && file.work_mode == "120000";
+                if meta.is_file() || link {
+                    // The status map and the previous snapshot are both
+                    // sorted by Git path. Reuse an existing review on a
+                    // background poll, never to authorize staging.
+                    let cached = previous.and_then(|old| {
+                        let prior = old.file_status(&file.path)?;
+                        (prior.work_stamp == file.work_stamp
+                            && prior.work_mode == file.work_mode
+                            && matches!(
+                                (prior.content, link),
+                                (Content::File(_), false) | (Content::Link(_), true)
+                            ))
+                        .then_some(prior.content)
+                    });
+                    file.content = cached.unwrap_or_else(|| Content::read(root, &file.path, link));
+                }
             }
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => (),
             Err(e) => return Err(e),
         }
     }
     Ok(files.into_values().collect())
+}
+
+fn working_hash(root: &Path, path: &Path) -> Result<[u8; 32]> {
+    crate::file::check_status_file(root, path)?;
+    work::file_hash(&root.join(path))
 }
 
 fn untracked_mode(meta: &fs::Metadata) -> &'static str {
@@ -219,24 +297,38 @@ fn untracked_mode(meta: &fs::Metadata) -> &'static str {
 
 impl Repository {
     pub fn working_changes(&self) -> Result<WorkingChanges> {
+        self.refresh_working_changes(None)
+    }
+
+    /// An automatic poll may keep the existing content review for unchanged
+    /// paths. Explicit refreshes take a new review, even with identical times.
+    pub fn refresh_working_changes(
+        &self,
+        previous: Option<&WorkingChanges>,
+    ) -> Result<WorkingChanges> {
+        self.read_changes(previous, &RenameCache::default())
+    }
+
+    fn read_changes(
+        &self,
+        previous: Option<&WorkingChanges>,
+        renames: &RenameCache,
+    ) -> Result<WorkingChanges> {
         self.check_head()?;
         let root = &self.root;
-        let operations = active_operations(root)?;
-        let pending = if operations == ["Squash merge in progress"]
-            || operations == ["Cherry-pick in progress"]
-            || operations == ["Revert in progress"]
-        {
-            crate::transplant::pending(self)?
-        } else {
-            None
-        };
+        let dir = git_path(root, &["--absolute-git-dir"])?;
+        let operations = operation_markers(&dir)?;
+        let (resolution_source, pending) =
+            crate::resolve::resolution_source(self, &dir, &operations)?;
         let mut merge_parents = vec![];
+        let mut merge_started = None;
         let mut merge_message = String::new();
-        if operations.iter().any(|op| op == "Merge in progress") {
-            let dir = git_path(root, &["--absolute-git-dir"])?;
+        if operations.contains(&GitOperation::Merge) {
             let head = self.head.as_ref().ok_or_else(stale)?;
             merge_parents.push(head.clone());
-            let other = fs::read_to_string(dir.join("MERGE_HEAD"))?;
+            let marker = dir.join("MERGE_HEAD");
+            merge_started = Some(marker.metadata()?.modified()?);
+            let other = fs::read_to_string(marker)?;
             for id in other.lines() {
                 if id.len() != head.len() || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return Err(Error::other("Invalid merge parent."));
@@ -246,11 +338,13 @@ impl Repository {
             if merge_parents.len() < 2 {
                 return Err(stale());
             }
-            merge_message = fs::read_to_string(dir.join("MERGE_MSG"))?
-                .lines()
-                .filter(|s| !s.starts_with('#'))
-                .collect::<Vec<_>>()
-                .join("\n")
+            // Let Git interpret the repository's comment prefix. Strip only
+            // the generated template, never the text submitted by the user.
+            let message = run(git(root)
+                .args(["stripspace", "--strip-comments"])
+                .stdin(fs::File::open(dir.join("MERGE_MSG"))?))?;
+            merge_message = String::from_utf8(message)
+                .map_err(Error::other)?
                 .trim()
                 .into();
         }
@@ -262,7 +356,7 @@ impl Repository {
             "--untracked-files=all",
             "--ignore-submodules=none",
         ]))?;
-        let files = parse_status(root, &status)?;
+        let files = parse_status(root, &status, previous.filter(|old| old.root == *root))?;
         let mut unstaged_merge_file = pending.as_ref().is_some_and(|item| {
             files.iter().any(|f| {
                 f.unstaged.is_some_and(|code| {
@@ -312,9 +406,10 @@ impl Repository {
         {
             // Inconclusive detection still leaves all paths available for
             // read-only inspection and external resolution.
-            rename_groups = crate::resolve::rename_groups(root, head, incoming)
+            rename_groups = renames
+                .groups(root, head, incoming)
                 .unwrap_or_default()
-                .into_iter()
+                .iter()
                 .filter(|paths| {
                     paths
                         .iter()
@@ -325,16 +420,24 @@ impl Repository {
                                 .any(|f| &f.path == path && f.conflict.starts_with(kind))
                         })
                 })
+                .cloned()
                 .collect();
         }
+        // The stash marker can outlive the conflict until its retained
+        // copy is dropped. It cannot authorize editing after resolution.
+        let resolution_source = resolution_source.filter(|source| {
+            *source != ResolutionSource::Stash || files.iter().any(|file| file.unmerged)
+        });
         Ok(WorkingChanges {
             files,
             rename_groups,
             unstaged_merge_file,
             transplant: pending.as_ref().map(|p| p.op),
             transplant_source: pending.map(|p| p.id),
-            operations,
+            operations: operations.into_iter().map(GitOperation::message).collect(),
+            resolution_source,
             merge_parents,
+            merge_started,
             merge_message,
             root: root.clone(),
             head: self.head.clone(),
@@ -343,8 +446,36 @@ impl Repository {
     }
 
     pub(crate) fn check_changes(&self, seen: &WorkingChanges) -> Result<()> {
-        if self.working_changes()? != *seen {
+        if self.refresh_working_changes(Some(seen))? != *seen {
             return Err(stale());
+        }
+        Ok(())
+    }
+
+    // Re-read only the requested working files, both under the index lock
+    // before preparation and just before publishing the private index.
+    fn check_stage(
+        &self,
+        index: &Index,
+        seen: &WorkingChanges,
+        side: ChangeSide,
+        include: impl Fn(&Path) -> bool,
+    ) -> Result<()> {
+        if self.read_changes(Some(seen), &index.renames)? != *seen {
+            return Err(stale());
+        }
+        if side == ChangeSide::Unstaged {
+            for file in seen
+                .files
+                .iter()
+                .filter(|f| f.unstaged.is_some() && include(&f.path))
+            {
+                if file.content != Content::None {
+                    let link = matches!(file.content, Content::Link(_));
+                    file.content
+                        .check(Content::read(&self.root, &file.path, link))?;
+                }
+            }
         }
         Ok(())
     }
@@ -363,6 +494,7 @@ impl Repository {
 // entry intact. Only successful staging replaces the real index.
 struct Index {
     guard: WriteGuard,
+    renames: RenameCache,
     lock: tempfile::NamedTempFile,
     real: PathBuf,
     work: tempfile::TempDir,
@@ -400,6 +532,7 @@ impl Index {
         }
         Ok(Self {
             guard,
+            renames: RenameCache::default(),
             lock,
             real,
             work,
@@ -627,7 +760,7 @@ impl Repository {
     ) -> Result<()> {
         self.check_head()?;
         let index = Index::new(&self.root, self.changes_guard(&[])?)?;
-        self.check_changes(changes)?;
+        self.check_stage(&index, changes, side, &include)?;
         let saved = if side == ChangeSide::Staged || changes.rename_groups.is_empty() {
             vec![]
         } else {
@@ -652,6 +785,21 @@ impl Repository {
         if files.is_empty() && conflicts.is_empty() {
             return Err(Error::other("No changes in this group."));
         }
+        let mut results = self.stage_results(
+            &conflicts.iter().map(|file| file.path.as_path()).collect(),
+            &index.renames,
+        )?;
+        // Validate the entire selection before any private writes. Text uses
+        // the same literal-path batch as other reviewed regular files.
+        let mut choices = Vec::new();
+        for file in conflicts {
+            let saved = results.remove(&file.path).ok_or_else(unsaved)?;
+            if matches!(saved, Saved::Text) {
+                files.push(file);
+            } else {
+                choices.push((file, saved));
+            }
+        }
         for file in &files {
             file.check_stage()?;
         }
@@ -669,8 +817,8 @@ impl Repository {
             let paths = names(files.into_iter());
             crate::checkout::check_path_filters(&self.root, &paths, None)?;
             // Saved resolutions can name pinned blobs and multiple removals.
-            for file in conflicts {
-                self.update_file(&index, changes, file, side, None)?;
+            for (file, saved) in choices {
+                self.update_file(&index, changes, file, side, None, Some(saved))?;
             }
             if !paths.is_empty() {
                 run(index
@@ -679,7 +827,7 @@ impl Repository {
                     .stdin(input(&paths)?))?;
             }
         }
-        self.check_changes(changes)?;
+        self.check_stage(&index, changes, side, include)?;
         index.install()
     }
 
@@ -693,10 +841,18 @@ impl Repository {
         self.check_head()?;
         let root = &self.root;
         let index = Index::new(root, self.changes_guard(&[])?)?;
-        self.check_changes(changes)?;
+        self.check_stage(&index, changes, side, |p| p == path)?;
         let file = changes.file(path, side)?;
-        self.update_file(&index, changes, file, side, partial)?;
-        self.check_changes(changes)?;
+        let saved = if file.unmerged {
+            Some(
+                self.resolution_for_stage(path, &index.renames)?
+                    .ok_or_else(unsaved)?,
+            )
+        } else {
+            None
+        };
+        self.update_file(&index, changes, file, side, partial, saved)?;
+        self.check_stage(&index, changes, side, |p| p == path)?;
         index.install()
     }
 
@@ -707,17 +863,10 @@ impl Repository {
         file: &WorkingFile,
         side: ChangeSide,
         partial: Option<(&WorkingDiff, StageSelection)>,
+        saved: Option<Saved>,
     ) -> Result<()> {
         let path = &file.path;
         let root = &self.root;
-        let saved =
-            if file.unmerged {
-                Some(self.resolution_state(path)?.ok_or_else(|| {
-                    Error::other("Resolve and save this conflict before staging.")
-                })?)
-            } else {
-                None
-            };
         file.check_stage()?;
         if side == ChangeSide::Unstaged {
             check_attributes(root, path)?;
@@ -852,14 +1001,7 @@ impl Repository {
             return Err(Error::other(reason));
         }
         if !changes.merge_parents.is_empty() || changes.transplant.is_some() {
-            for saved in self.saved_resolutions()? {
-                if !self.resolution_saved(&saved)? {
-                    return Err(Error::other(format!(
-                        "{} changed after saving. Review and save the result again.",
-                        saved.display()
-                    )));
-                }
-            }
+            self.check_commit_results(&index.guard, &index.renames)?;
         }
         let message = format!("{}\n\n{}", summary.trim(), description);
         // Keep the reviewed index locked and give Git its own identical

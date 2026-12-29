@@ -2,7 +2,31 @@
 use super::*;
 use luxogit_core::tools::{self, Access, Action, External, Target};
 
-// Same loop as the desktop bulk action. Keep the unmerged and checked-out
+// Paired runs compile the same probe against both revisions. Only clients
+// predating Repository::delete_branches need the original desktop loop.
+#[allow(dead_code)]
+trait LegacyCleanup {
+    fn delete_branches(
+        &self,
+        selected: &[luxogit_core::Ref],
+        target: &luxogit_core::Ref,
+    ) -> Vec<std::io::Result<()>>;
+}
+
+impl LegacyCleanup for Repository {
+    fn delete_branches(
+        &self,
+        selected: &[luxogit_core::Ref],
+        target: &luxogit_core::Ref,
+    ) -> Vec<std::io::Result<()>> {
+        selected
+            .iter()
+            .map(|branch| self.delete_branch(branch, target))
+            .collect()
+    }
+}
+
+// Same call as the desktop bulk action. Keep the unmerged and checked-out
 // branches visible in every picker, including the one after deletion.
 #[test]
 fn bulk_branch_cleanup() {
@@ -29,18 +53,21 @@ fn bulk_branch_cleanup() {
         let selected = review
             .iter()
             .filter(|c| c.blocked.is_none())
+            .map(|c| c.branch.clone())
             .collect::<Vec<_>>();
         assert_eq!(selected.len(), n);
         assert!(
             selected
                 .iter()
-                .all(|c| c.branch.name.starts_with("refs/heads/integrated/"))
+                .all(|r| r.name.starts_with("refs/heads/integrated/"))
         );
-        time(&format!("cleanup_apply_{n}_ms"), || {
-            for c in selected {
-                repo.delete_branch(&c.branch, main).unwrap();
-            }
+        let results = time(&format!("cleanup_apply_{n}_ms"), || {
+            repo.delete_branches(&selected, main)
         });
+        assert_eq!(results.len(), n);
+        for result in results {
+            result.unwrap();
+        }
         assert_eq!(
             run(root, &["for-each-ref", "--format=%(refname)", "refs/heads"]),
             "refs/heads/keep\nrefs/heads/main"

@@ -14,6 +14,7 @@ use std::{
 use crate::{
     branches::Branches,
     inspector::{Inspection, Inspector, Reads},
+    watch::StashVersion,
     workspace::{Dock, View, Workspace},
 };
 
@@ -63,6 +64,17 @@ impl<T: Send + 'static> Job<T> {
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => Some(Err(io::Error::other("Reader stopped."))),
         }
+    }
+
+    // Let a test deliver a real read after a precise sequence of UI events.
+    #[cfg(test)]
+    pub(super) fn hold_result(&mut self) -> (T, mpsc::Sender<io::Result<T>>) {
+        let (send, receiver) = mpsc::channel();
+        let read = std::mem::replace(&mut self.receiver, receiver);
+        let result = read
+            .recv_timeout(std::time::Duration::from_secs(15))
+            .unwrap();
+        (result.unwrap(), send)
     }
 }
 
@@ -161,12 +173,20 @@ enum Jump {
 }
 
 impl Reader {
-    fn new(repo: &Repository, scope: Option<&str>) -> io::Result<Self> {
+    fn new(
+        repo: &Repository,
+        scope: Option<&str>,
+        version: Option<StashVersion>,
+    ) -> io::Result<Self> {
         let mut warning = None;
-        let stashes = repo.stashes().unwrap_or_else(|e| {
-            warning = Some(format!("Could not show stashes in history. {e}"));
+        let stashes = if version.is_some_and(StashVersion::known_empty) {
             Vec::new()
-        });
+        } else {
+            repo.stashes().unwrap_or_else(|e| {
+                warning = Some(format!("Could not show stashes in history. {e}"));
+                Vec::new()
+            })
+        };
         Ok(Self {
             history: repo.graph_history(scope, &stashes)?,
             layout: Layout::with_head(repo.head.clone()),
@@ -229,6 +249,7 @@ pub struct Session {
     pub viewer: Option<crate::viewer::Viewer>,
     pub sync: crate::sync::SyncView,
     pub stash: crate::stash::StashView,
+    pub(super) stash_version: Option<StashVersion>,
     pub branches: Branches,
     pub repo: Arc<Repository>,
     pub entries: Entries,
@@ -244,6 +265,9 @@ pub struct Session {
     /// Fractional row at the top of the viewport, independent of pixel height.
     pub top: f32,
     pub warning: Option<String>,
+    // A confirmed write can outlive a failed graph read. Match its full ID
+    // when the next manual or watcher refresh eventually succeeds.
+    pub(super) unrefreshed_commit: Option<String>,
     pub missing: Option<String>,
     reader: Option<Reader>,
     loading: Option<Job<Page>>,
@@ -256,7 +280,9 @@ impl Session {
     }
 
     pub fn from_repo(repo: Repository) -> io::Result<Self> {
-        let reader = Reader::new(&repo, None)?;
+        // Sample before listing so a write during the read is visible at registration.
+        let stash_version = StashVersion::read(&repo).ok();
+        let reader = Reader::new(&repo, None, stash_version)?;
         let mut tips = HashMap::<_, Vec<usize>>::new();
         for (i, r) in repo.refs.iter().enumerate() {
             tips.entry(r.tip.clone()).or_default().push(i);
@@ -269,6 +295,7 @@ impl Session {
             viewer: None,
             sync: crate::sync::SyncView::new(&repo),
             stash: Default::default(),
+            stash_version,
             branches: Branches::default(),
             repo,
             tips,
@@ -286,6 +313,7 @@ impl Session {
             scroll_to: None,
             top: 0.0,
             warning: None,
+            unrefreshed_commit: None,
             missing: None,
         };
         session.append(reader.page(PAGE_SIZE)?);
@@ -447,7 +475,8 @@ impl Session {
         let repo = self.repo.clone();
         let name = branch.clone();
         let page = Job::spawn(ctx, move || {
-            Reader::new(&repo, name.as_deref())?.page(PAGE_SIZE)
+            // A branch switch must not reuse a possibly stale empty snapshot.
+            Reader::new(&repo, name.as_deref(), None)?.page(PAGE_SIZE)
         });
         self.scope_load = Some(ScopeLoad { page, branch, jump });
     }
@@ -585,8 +614,22 @@ impl Session {
         self.branches.picks = std::mem::take(&mut previous.branches.picks);
         self.find.restore(&mut previous.find);
         let location = previous.location();
-        self.changes
-            .restore(&mut previous.changes, &previous.repo, &self.repo, created);
+        let pending = previous.unrefreshed_commit.take();
+        if created.is_none()
+            && pending.is_some()
+            && pending == self.repo.head
+            && previous.repo.branch == self.repo.branch
+            && self.branches.receipt.is_none()
+        {
+            self.branches.receipt = previous.branches.receipt.take();
+            self.branches.published = previous.branches.published.take();
+        }
+        self.changes.restore(
+            &mut previous.changes,
+            &previous.repo,
+            &self.repo,
+            created.or(pending.as_deref()),
+        );
         self.sync.restore(&previous.sync);
         self.workspace = std::mem::take(&mut previous.workspace);
         self.visible_rows = previous.visible_rows;

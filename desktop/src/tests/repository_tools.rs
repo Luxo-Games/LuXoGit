@@ -393,6 +393,7 @@ fn published_request_follows_push_destination_and_requires_confirmation() {
         snapshot: std::sync::Arc::new(tab.repo.working_changes().unwrap()),
         summary: "Publish".into(),
         description: String::new(),
+        context: String::new(),
         route: Some(Box::new(route.clone())),
         created: tab.repo.head.clone(),
         receipt,
@@ -441,6 +442,10 @@ fn published_request_follows_push_destination_and_requires_confirmation() {
 #[test]
 fn browse_open_requests_pages_and_keeps_comments_with_their_request_and_account() {
     let mut ui = BranchUi::new();
+    // Reopening the list moves the focused editor below a nested scroll
+    // area. Finish that scroll before pressing the first request again.
+    ui.ctx
+        .style_mut(|style| style.scroll_animation = style::ScrollAnimation::none());
     ui.size = vec2(1280., 1120.);
     let root = ui.app.tabs[0].repo.root.clone();
     let endpoint = "https://git.example/studio/Folio.git";
@@ -464,6 +469,9 @@ fn browse_open_requests_pages_and_keeps_comments_with_their_request_and_account(
         press(ui, "Repository tools…");
         press(ui, "Integrations");
         press(ui, "Pull / merge requests");
+        // The asynchronous remote picker replaces a one-line note and
+        // moves the mode buttons. Wait for the intended route before aiming.
+        ui.wait(endpoint);
         press(ui, "Inspect and review");
         ui.wait("Browse open requests");
     };

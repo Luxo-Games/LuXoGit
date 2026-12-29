@@ -72,6 +72,16 @@ impl Recovery {
         self.due = Some(Instant::now());
     }
 
+    pub(super) fn set_aside(&mut self, message: &mut CommitMessage) {
+        let draft = std::mem::take(message);
+        if draft.is_draft() {
+            self.reviewing = false;
+            self.selected = 0;
+            self.pending.insert(0, draft);
+            self.flush_soon();
+        }
+    }
+
     fn attach(&mut self, file: DraftFile) -> io::Result<()> {
         self.stored = file.read()?;
         // A checkout can happen while the keyring is still opening.
@@ -141,17 +151,25 @@ impl Recovery {
 }
 
 impl Changes {
-    pub(super) fn change_checkout(&mut self, before: &Repository, after: &Repository) {
-        self.record_context(before);
+    // Only the most recently paused message is restored automatically. Older
+    // drafts need an explicit review before they can enter the composer again.
+    pub(super) fn pause_message(&mut self) {
+        if self.parents.is_empty() && self.source.is_none() {
+            self.recovery.set_aside(&mut self.paused_message);
+            self.paused_message = std::mem::take(&mut self.message);
+        } else {
+            // A different operation replaced this one. Keep any edits to its
+            // generated message without displacing the ordinary draft.
+            self.recovery.set_aside(&mut self.message);
+        }
+        self.recovery.flush_soon();
+    }
+
+    pub(super) fn change_checkout(&mut self, after: &Repository) {
         let recovery = &mut self.recovery;
         recovery.reviewing = false;
-        for message in [&mut self.paused_message, &mut self.message] {
-            let draft = std::mem::take(message);
-            if draft.draft().is_some() {
-                recovery.pending.insert(0, draft);
-                recovery.flush_soon();
-            }
-        }
+        recovery.set_aside(&mut self.paused_message);
+        recovery.set_aside(&mut self.message);
         self.parents.clear();
         self.source = None;
         // Prefer a draft for the returning branch, even if its tip advanced.
@@ -186,7 +204,7 @@ impl Changes {
         self.recovery.reviewing
     }
 
-    fn record_context(&mut self, repo: &Repository) -> bool {
+    pub(super) fn record_context(&mut self, repo: &Repository) -> bool {
         let mut active = self.recovery.pending.iter().any(|m| m.edited);
         for message in [&mut self.message, &mut self.paused_message] {
             if message.edited && message.summary.is_empty() && message.description.is_empty() {
@@ -439,6 +457,66 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_confirmed_commit_of_the_same_review_can_clear_the_live_text() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let repo = Repository::open(dir.path()).unwrap();
+        let snapshot = Arc::new(repo.working_changes().unwrap());
+        let submitted = CommitMessage {
+            summary: "Same summary".into(),
+            description: "Submitted".into(),
+            context: context(&repo),
+            edited: true,
+            ..Default::default()
+        };
+        let mut changes = Changes {
+            snapshot: Some(snapshot.clone()),
+            message: submitted.clone(),
+            paused_message: CommitMessage {
+                context: "other · 12345678".into(),
+                ..submitted.clone()
+            },
+            ..Default::default()
+        };
+        let write = |created: Option<String>, snapshot| Write::Commit {
+            snapshot,
+            summary: submitted.summary.clone(),
+            description: submitted.description.clone(),
+            context: submitted.context.clone(),
+            route: None,
+            created,
+            receipt: None,
+        };
+        let unconfirmed = write(None, snapshot.clone());
+        assert!(unconfirmed.reconcile_commit(&mut changes).is_none());
+        let mut uncertain_merge = Changes {
+            snapshot: Some(snapshot.clone()),
+            parents: vec!["first".into(), "second".into()],
+            message: submitted.clone(),
+            paused_message: changes.paused_message.clone(),
+            ..Default::default()
+        };
+        unconfirmed.reconcile_commit(&mut uncertain_merge);
+        uncertain_merge.sync_message(&snapshot);
+        assert_eq!(uncertain_merge.message.context, "other · 12345678");
+        assert!(uncertain_merge.recovery.pending == [submitted.clone()]);
+        let earlier = write(repo.head.clone(), Arc::new((*snapshot).clone()));
+        earlier.reconcile_commit(&mut changes);
+        assert!(changes.message == submitted && changes.paused_message.is_draft());
+        let confirmed = write(repo.head.clone(), snapshot);
+        changes.message.description.push_str("\nNewer line");
+        confirmed.reconcile_commit(&mut changes);
+        assert_eq!(changes.message.description, "Submitted\nNewer line");
+        changes.message = changes.paused_message.clone();
+        confirmed.reconcile_commit(&mut changes);
+        assert!(changes.message == changes.paused_message && changes.paused_message.is_draft());
+        changes.message = submitted;
+        confirmed.reconcile_commit(&mut changes);
+        assert_eq!(changes.message.context, "other · 12345678");
+        assert!(changes.paused_draft().is_none());
+    }
 
     #[test]
     fn a_stale_window_cannot_replace_or_discard_another_windows_newer_message() {

@@ -1,6 +1,6 @@
 use super::*;
 
-fn output(ui: &BranchUi, args: &[&str]) -> String {
+pub(super) fn output(ui: &BranchUi, args: &[&str]) -> String {
     let result = git(ui._dir.path()).args(args).output().unwrap();
     assert!(
         result.status.success(),
@@ -728,23 +728,35 @@ fn change_review_discard_line_preserves_staged_and_other_lines() {
     );
 }
 
+pub(super) fn undo_last(ui: &mut BranchUi, first: &str) {
+    ui.app.tabs[0].changes.open = true;
+    ui.click("Actions ▾");
+    ui.click("Undo last commit…");
+    ui.wait(&format!("Proposed   {first}"));
+    assert_idle(ui);
+    ui.click("Undo last commit");
+    ui.wait_for_operation();
+    assert_eq!(output(ui, &["rev-parse", "HEAD"]), first);
+}
+
 #[test]
 fn change_review_undo_returns_tip_message_and_patch_to_composer() {
     let mut ui = BranchUi::new();
     let first = ui.commit_id("Start");
     ui.app.tabs[0].changes.open = true;
-    ui.click("Actions ▾");
-    ui.click("Undo last commit…");
-    ui.wait(&format!("Proposed   {first}"));
-    assert_idle(&ui);
-    ui.click("Undo last commit");
-    ui.wait_for_operation();
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Separate draft".into())]);
+    undo_last(&mut ui, &first);
     ui.wait("1 file staged");
     assert_eq!(
         ui.app.tabs[0].changes.message_draft().as_deref(),
         Some("Print")
     );
-    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), first);
+    assert_eq!(
+        ui.app.tabs[0].changes.paused_draft().as_deref(),
+        Some("Separate draft")
+    );
+    assert_eq!(output(&ui, &["show", ":toolbar.toml"]), "Print");
 }
 
 #[test]

@@ -5,6 +5,8 @@ use luxogit_core::{
 };
 use std::{fs, path::Path, process::Command};
 
+mod support;
+
 fn git(root: &Path, args: &[&str]) -> Vec<u8> {
     let output = Command::new("git")
         .arg("-C")
@@ -19,7 +21,7 @@ fn git(root: &Path, args: &[&str]) -> Vec<u8> {
         .unwrap();
     assert_eq!(
         output.status.code(),
-        Some(i32::from(args[0] == "merge")),
+        Some(i32::from(args[0] == "merge" && args[1] != "--abort")),
         "{args:?} {}",
         String::from_utf8_lossy(&output.stderr)
     );
@@ -263,6 +265,120 @@ fn changed_destinations_and_unexpected_files_block_saving_and_staging() {
     repo.commit_staged(&repo.working_changes().unwrap(), "Merge topic", "")
         .unwrap();
     assert!(git(root, &["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn saved_rename_rechecks_merge_identity_even_when_the_parent_ids_are_unchanged() {
+    let (dir, repo) = conflict(true);
+    let root = dir.path();
+    let path = Path::new("guide.txt");
+    let review = repo.rename_conflict(path).unwrap();
+    repo.save_rename_conflict(&review, Current, Incoming)
+        .unwrap();
+    let version = repo.working_changes().unwrap();
+    let index = fs::read(root.join(".git/index")).unwrap();
+    let marker = root.join(".git/MERGE_HEAD");
+    let old = fs::metadata(&marker).unwrap().modified().unwrap();
+    // Simulate another merge of the same parents starting during the
+    // private updates. The saved result belongs only to the original stop.
+    support::install_hook(
+        root,
+        "post-index-change",
+        "touch -t 202001010000.00 .git/MERGE_HEAD",
+    );
+    let (result, warnings) = luxogit_core::with_hook_permissions(
+        |_| Ok(()),
+        || repo.stage_file(&version, path, Unstaged),
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_ne!(fs::metadata(marker).unwrap().modified().unwrap(), old);
+    assert!(result.is_err());
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    assert_eq!(
+        fs::read(root.join(path)).unwrap(),
+        review.version(Incoming).1
+    );
+    assert!(!root.join("notes.txt").exists());
+    assert!(!root.join("manual.txt").exists());
+    assert!(!repo.resolution_saved(path).unwrap());
+}
+
+#[test]
+fn saved_rename_rejects_an_external_partial_stage_even_after_refresh() {
+    let (dir, repo) = conflict(true);
+    let root = dir.path();
+    let path = Path::new("guide.txt");
+    let review = repo.rename_conflict(path).unwrap();
+    repo.save_rename_conflict(&review, Current, Incoming)
+        .unwrap();
+    let seen = repo.working_changes().unwrap();
+    assert_eq!(repo.reviewed_resolutions(&seen).unwrap().pending, [path]);
+    git(
+        root,
+        &["update-index", "--force-remove", "--", "manual.txt"],
+    );
+    let changed = fs::read(root.join(".git/index")).unwrap();
+    let fresh = repo.working_changes().unwrap();
+    assert!(
+        repo.reviewed_resolutions(&fresh)
+            .unwrap()
+            .pending
+            .is_empty()
+    );
+    assert!(repo.stage_file(&seen, path, Unstaged).is_err());
+    assert!(repo.stage_file(&fresh, path, Unstaged).is_err());
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), changed);
+    assert_eq!(
+        fs::read(root.join(path)).unwrap(),
+        review.version(Incoming).1
+    );
+}
+
+#[test]
+fn multiple_merge_bases_leave_competing_renames_for_external_review() {
+    let (dir, _) = conflict(false);
+    let root = dir.path();
+    git(root, &["merge", "--abort"]);
+    let id = |args: &[&str]| {
+        String::from_utf8(git(root, args))
+            .unwrap()
+            .trim()
+            .to_owned()
+    };
+    // Keep the exact same three file trees but give the two sides two
+    // equally good merge bases. Never pick an arbitrary one for staging.
+    let tree = id(&["rev-parse", "HEAD~^{tree}"]);
+    let a = id(&["commit-tree", &tree, "-p", "HEAD~", "-m", "A"]);
+    let b = id(&["commit-tree", &tree, "-p", "HEAD~", "-m", "B"]);
+    for (branch, first, second) in [("main", &a, &b), ("topic", &b, &a)] {
+        let tree = id(&["rev-parse", &format!("{branch}^{{tree}}")]);
+        let tip = id(&[
+            "commit-tree",
+            &tree,
+            "-p",
+            first,
+            "-p",
+            second,
+            "-m",
+            branch,
+        ]);
+        git(root, &["update-ref", &format!("refs/heads/{branch}"), &tip]);
+    }
+    assert_eq!(
+        id(&["merge-base", "--all", "HEAD", "topic"])
+            .lines()
+            .count(),
+        2
+    );
+    git(root, &["merge", "topic"]);
+    let repo = Repository::open(root).unwrap();
+    let index = fs::read(root.join(".git/index")).unwrap();
+    let seen = repo.working_changes().unwrap();
+    assert_eq!(seen.files.iter().filter(|f| f.unmerged).count(), 3);
+    assert!(seen.rename_paths(Path::new("guide.txt")).is_none());
+    assert!(repo.rename_conflict(Path::new("guide.txt")).is_err());
+    assert!(repo.stage_group(&seen, Unstaged).is_err());
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
 }
 
 #[test]

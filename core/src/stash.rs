@@ -5,7 +5,7 @@ use crate::{
     checkout::WriteGuard,
     git::{diagnostic, git, lookup, run},
     inspect::path,
-    review::git_path,
+    review::{check_hidden_entries, git_path},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -286,24 +286,15 @@ fn overlaps(affected: &BTreeSet<PathBuf>, name: &Path) -> bool {
 /// paths need protection from the hard reset inside `git stash push`.
 pub(crate) fn check_stash_flags(cmd: &mut Command, files: &[PathBuf]) -> Result<bool> {
     let affected = files.iter().cloned().map(path_key).collect();
-    let mut other_flags = false;
-    for record in run(cmd.args(["ls-files", "-v", "-z"]))?.split(|&b| b == 0) {
-        let flag = match record.first() {
-            Some(b'h') => "assume-unchanged",
-            Some(b'S') => "skip-worktree",
-            Some(b's') => "assume-unchanged and skip-worktree",
-            _ => continue,
-        };
-        let name = path(record.get(2..).ok_or_else(stale)?)?;
+    check_hidden_entries(cmd, |name, flag| {
         if overlaps(&affected, &path_key(name.clone())) {
             return Err(Error::other(format!(
                 "Git can hide edits to {}. Clear {flag} in Git and review the file again before saving or restoring a stash.",
                 name.display()
             )));
         }
-        other_flags = true;
-    }
-    Ok(other_flags)
+        Ok(())
+    })
 }
 
 /// Stash apply can follow a rename in the current checkout. When Git
