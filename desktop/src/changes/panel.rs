@@ -4,44 +4,52 @@ use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub(super) struct Picked {
+    side: Option<ChangeSide>,
     paths: BTreeSet<PathBuf>,
     anchor: Option<PathBuf>,
 }
 
 impl Picked {
-    pub(super) fn retain_unstaged(&mut self, files: &[WorkingFile]) {
-        if self.paths.is_empty() {
-            return;
-        }
-        let mut keep = BTreeSet::new();
-        for file in files.iter().filter(|file| file.unstaged.is_some()) {
-            if let Some(path) = self.paths.take(&file.path) {
-                keep.insert(path);
-            }
-        }
-        self.paths = keep;
-        self.anchor = self.anchor.take().filter(|path| self.paths.contains(path));
+    pub(super) fn multiple(&self) -> bool {
+        self.paths.len() > 1
     }
 
-    pub(super) fn only(&mut self, path: &Path) {
+    fn contains(&self, path: &Path, side: ChangeSide) -> bool {
+        self.side == Some(side) && self.paths.contains(path)
+    }
+
+    fn request(&self, status: &Arc<WorkingChanges>, side: ChangeSide) -> Request {
+        Request::Changes(Box::new(Write::Files(
+            status.clone(),
+            side,
+            self.paths.iter().cloned().collect(),
+        )))
+    }
+
+    pub(super) fn only(&mut self, path: &Path, side: ChangeSide) {
+        self.side = Some(side);
         self.paths.clear();
         self.paths.insert(path.to_owned());
         self.anchor = Some(path.to_owned());
     }
 
-    fn toggle(&mut self, path: &Path) {
+    fn toggle(&mut self, path: &Path, side: ChangeSide) {
+        if self.side != Some(side) {
+            self.only(path, side);
+            return;
+        }
         if !self.paths.remove(path) {
             self.paths.insert(path.to_owned());
         }
         self.anchor = Some(path.to_owned());
     }
 
-    fn range(&mut self, visible: &[&PathBuf], end: usize) {
+    fn range(&mut self, visible: &[&PathBuf], end: usize, side: ChangeSide) {
         let Some(start) = visible
             .iter()
-            .position(|p| Some(*p) == self.anchor.as_ref())
+            .position(|p| self.side == Some(side) && Some(*p) == self.anchor.as_ref())
         else {
-            self.only(visible[end]);
+            self.only(visible[end], side);
             return;
         };
         self.paths = visible[start.min(end)..=start.max(end)]
@@ -61,20 +69,44 @@ struct Rows<'a> {
     range_end: Option<usize>,
 }
 
-fn discard_menu(hit: &Response, session: &mut Session, status: &Arc<WorkingChanges>, path: &Path) {
+fn file_menu(
+    hit: &Response,
+    session: &mut Session,
+    status: &Arc<WorkingChanges>,
+    path: &Path,
+    side: ChangeSide,
+) {
     let picked = &mut session.changes.picked;
-    if hit.secondary_clicked() && !picked.paths.contains(path) {
-        picked.only(path);
+    if hit.secondary_clicked() && !picked.contains(path, side) {
+        picked.only(path, side);
     }
     hit.context_menu(|ui| {
-        if !picked.paths.contains(path) {
+        if !picked.contains(path, side) {
+            return;
+        }
+        let count = picked.paths.len();
+        if count > 1 {
+            ui.weak(format!("{count} files selected"));
+        }
+        let move_label = format!("{} selected ({count})", verb(side));
+        if ui
+            .add_enabled(
+                !session.changes.paused && !session.viewer.as_ref().is_some_and(|v| v.busy()),
+                Button::new(move_label),
+            )
+            .on_hover_text("Space")
+            .clicked()
+        {
+            session.branches.request = Some(picked.request(status, side));
+            ui.close();
+        }
+        if side == Staged {
             return;
         }
         let mut files = status
             .files
             .iter()
             .filter(|f| picked.paths.contains(&f.path));
-        let count = picked.paths.len();
         let untracked = files.clone().filter(|f| f.unstaged == Some('?')).count();
         let label = if untracked == 0 {
             "Discard changes…"
@@ -94,9 +126,6 @@ fn discard_menu(hit: &Response, session: &mut Session, status: &Arc<WorkingChang
         } else {
             None
         };
-        if count > 1 {
-            ui.weak(format!("{count} files selected"));
-        }
         if ui
             .add_enabled(blocked.is_none(), Button::new(label))
             .on_disabled_hover_text(blocked.unwrap_or_default())
@@ -340,18 +369,12 @@ fn path_line<'a>(
     let side = rows.side;
     let status = rows.status;
     let path = &file.path;
-    if side == Unstaged {
-        rows.visible.push(path);
-    }
+    rows.visible.push(path);
     let key = (path.clone(), side);
     let changes = &mut session.changes;
     let saved = changes.saved.contains(path);
     let reviewing = changes.selection.as_ref() == Some(&key);
-    let selected = if side == Unstaged {
-        changes.picked.paths.contains(path)
-    } else {
-        reviewing
-    };
+    let selected = changes.picked.contains(path, side);
     let unresolved = file.unmerged && !saved;
     let partial = file.staged.is_some() && file.unstaged.is_some();
     let label = if depth > 0 {
@@ -453,8 +476,14 @@ fn path_line<'a>(
             incoming.display()
         ));
     }
-    if side == Unstaged && !changes.paused {
-        tip.push_str("\nCtrl-click or Shift-click to select files · Right-click to discard");
+    if !changes.paused {
+        tip.push_str("\nCtrl-click or Ctrl+Space to toggle · Shift-click for a range");
+        if selected && changes.picked.multiple() {
+            tip.push_str(&format!(
+                "\nSpace moves all {} selected files",
+                changes.picked.paths.len()
+            ));
+        }
     }
     hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &tip));
     if !unresolved {
@@ -467,7 +496,11 @@ fn path_line<'a>(
     if hit.gained_focus() || (reviewing && changes.reveal_file) {
         hit.scroll_to_me(None);
     }
-    let move_key = if hit.has_focus() && hit.enabled() && !unresolved {
+    let keyboard_toggle = hit.has_focus()
+        && hit.enabled()
+        && !changes.paused
+        && ui.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::Space));
+    let move_key = if hit.has_focus() && hit.enabled() && !unresolved && !keyboard_toggle {
         ui.input_mut(|input| {
             let fresh = input.events.iter().any(|e| {
                 matches!(
@@ -489,23 +522,24 @@ fn path_line<'a>(
     };
     if let Some(fresh) = move_key {
         // A held Space must not move the same file back after refresh.
-        if fresh {
+        if fresh && !session.viewer.as_ref().is_some_and(|v| v.busy()) {
             changes.focus_file = Some(key.clone());
-            session.branches.request = Some(Request::Changes(Box::new(Write::File(
-                status.clone(),
-                key.clone(),
-            ))));
+            session.branches.request = Some(if selected && changes.picked.multiple() {
+                changes.picked.request(status, side)
+            } else {
+                Request::Changes(Box::new(Write::File(status.clone(), key.clone())))
+            });
         }
-    } else if side == Unstaged
-        && hit.clicked()
-        && !changes.paused
-        && ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift)
+    } else if keyboard_toggle
+        || (hit.clicked()
+            && !changes.paused
+            && ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift))
     {
         hit.request_focus();
         if ui.input(|i| i.modifiers.shift) {
             rows.range_end = Some(rows.visible.len() - 1);
         } else {
-            changes.picked.toggle(path);
+            changes.picked.toggle(path, side);
         }
     } else if hit.clicked()
         || (hit.enabled() && hit.has_focus() && ui.input(|k| k.key_pressed(Key::Enter)))
@@ -523,10 +557,8 @@ fn path_line<'a>(
         } else {
             if !reviewing {
                 changes.select(ui.ctx(), &session.repo, key.clone());
-            } else if side == Unstaged {
-                changes.picked.only(path);
             } else {
-                changes.picked = Default::default();
+                changes.picked.only(path, side);
             }
             if open {
                 if let Some(viewer) = &mut session.viewer {
@@ -537,9 +569,7 @@ fn path_line<'a>(
             }
         }
     }
-    if side == Unstaged {
-        discard_menu(&hit, session, status, path);
-    }
+    file_menu(&hit, session, status, path, side);
     hit.on_hover_cursor(if unresolved {
         CursorIcon::PointingHand
     } else {
@@ -781,7 +811,20 @@ fn group(
         ui.label(job);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let clear = session.changes.filter.is_empty();
-            if !files.is_empty()
+            let picked = &session.changes.picked;
+            if picked.side == Some(side) && picked.multiple() {
+                let label = format!("{} selected ({})", verb(side), picked.paths.len());
+                if ui
+                    .add_enabled(
+                        !session.viewer.as_ref().is_some_and(|v| v.busy()),
+                        Button::new(RichText::new(label).size(12.).color(TEAL)).frame(false),
+                    )
+                    .on_hover_text("Space on a selected file")
+                    .clicked()
+                {
+                    session.branches.request = Some(picked.request(status, side));
+                }
+            } else if !files.is_empty()
                 && clear
                 && resolved(&session.changes, files)
                 && ui
@@ -861,7 +904,7 @@ fn group(
             };
             if tree {
                 tree_lines(ui, session, &mut rows, files, 0, 0);
-                if side == Unstaged {
+                if session.changes.picked.side == Some(side) {
                     // Tree rows are sorted by path. Drop hidden targets even
                     // when switching from List into a previously folded tree.
                     session
@@ -876,7 +919,7 @@ fn group(
                 }
             }
             if let Some(end) = rows.range_end {
-                session.changes.picked.range(&rows.visible, end);
+                session.changes.picked.range(&rows.visible, end, side);
             }
             if side == Staged {
                 for path in &session.changes.saved {

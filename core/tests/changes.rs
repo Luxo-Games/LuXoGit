@@ -914,3 +914,65 @@ fn hook_stage_uses_one_approval_and_passes_index_flags() {
     );
     assert_eq!(git(p, &["show", ":toolbar"]), "changed");
 }
+
+#[test]
+fn selected_files_move_across_folders_without_touching_other_index_or_working_content() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original\n");
+    let paths = ["left/a", "right/d"].map(Into::into);
+    for folder in ["left", "right"] {
+        fs::create_dir(p.join(folder)).unwrap();
+    }
+    for file in ["left/a", "left/b", "right/c", "right/d"] {
+        fs::write(p.join(file), file).unwrap();
+    }
+    repo.stage_files(&repo.working_changes().unwrap(), Unstaged, &paths)
+        .unwrap();
+    assert_eq!(
+        git(p, &["diff", "--cached", "--name-only"]),
+        "left/a\nright/d"
+    );
+    git(p, &["add", "left/b"]);
+    fs::write(p.join("left/a"), "edited after staging").unwrap();
+    repo.stage_files(&repo.working_changes().unwrap(), Staged, &paths)
+        .unwrap();
+    assert_eq!(git(p, &["diff", "--cached", "--name-only"]), "left/b");
+    assert_eq!(git(p, &["show", ":left/b"]), "left/b");
+    assert_eq!(
+        fs::read_to_string(p.join("left/a")).unwrap(),
+        "edited after staging"
+    );
+    for file in ["left/b", "right/c", "right/d"] {
+        assert_eq!(fs::read_to_string(p.join(file)).unwrap(), file);
+    }
+}
+
+#[test]
+fn selected_files_refuse_stale_wrong_side_missing_and_filtered_paths_as_one_batch() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original\n");
+    fs::write(p.join("toolbar"), "new").unwrap();
+    fs::write(p.join("z"), "blocked").unwrap();
+    fs::write(p.join(".gitattributes"), "z filter=external\n").unwrap();
+    let first = repo.working_changes().unwrap();
+    git(p, &["add", ".gitattributes"]);
+    let both = ["toolbar", "z"].map(Into::into);
+    let error = repo.stage_files(&first, Unstaged, &both).unwrap_err();
+    assert!(error.to_string().contains("changed"), "{error}");
+    let current = repo.working_changes().unwrap();
+    let error = repo.stage_files(&current, Unstaged, &both).unwrap_err();
+    assert!(error.to_string().contains("content filter"), "{error}");
+    for other in ["toolbar", "missing", ".gitattributes"] {
+        assert!(
+            repo.stage_files(&current, Unstaged, &["toolbar".into(), other.into()])
+                .is_err()
+        );
+    }
+    assert_eq!(
+        git(p, &["diff", "--cached", "--name-only"]),
+        ".gitattributes"
+    );
+    assert_eq!(git(p, &["show", ":toolbar"]), "original");
+}

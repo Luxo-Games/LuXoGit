@@ -7,7 +7,7 @@ use crate::{
     review::{active_operations, filter_overrides, git_path},
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{Error, ErrorKind, Result, Seek, Write},
     path::{Path, PathBuf},
@@ -471,6 +471,45 @@ impl Repository {
     /// transaction. An obstruction on any path leaves every entry intact.
     pub fn stage_group(&self, changes: &WorkingChanges, side: ChangeSide) -> Result<()> {
         self.stage_matching(changes, side, |_| true)
+    }
+
+    /// Validate every selected name and side before staging any of them.
+    /// The group writer checks the snapshot again under the real index lock.
+    pub fn stage_files(
+        &self,
+        changes: &WorkingChanges,
+        side: ChangeSide,
+        paths: &[PathBuf],
+    ) -> Result<()> {
+        let selected = paths.iter().map(|p| p.as_os_str()).collect::<BTreeSet<_>>();
+        if selected.is_empty() || selected.len() != paths.len() {
+            return Err(Error::other(
+                "Choose distinct files from one side of Changes.",
+            ));
+        }
+        let mut count = 0;
+        for file in changes
+            .files
+            .iter()
+            .filter(|f| selected.contains(f.path.as_os_str()))
+        {
+            if file.unmerged {
+                return Err(Error::other(
+                    "Resolve conflicts separately before staging selected files.",
+                ));
+            }
+            if match side {
+                ChangeSide::Staged => file.staged.is_none(),
+                ChangeSide::Unstaged => file.unstaged.is_none(),
+            } {
+                return Err(stale());
+            }
+            count += 1;
+        }
+        if count != paths.len() {
+            return Err(stale());
+        }
+        self.stage_matching(changes, side, |p| selected.contains(p.as_os_str()))
     }
 
     /// Include only reviewed descendants on this side, even if a deleted

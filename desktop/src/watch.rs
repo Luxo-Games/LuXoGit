@@ -179,7 +179,9 @@ impl Update {
             if let Some(viewer) = &mut tab.viewer {
                 viewer.check_staged(ctx, &self.status.0);
             }
-            tab.changes.update(ctx, &tab.repo, self.status);
+            if tab.changes.update(ctx, &tab.repo, self.status) {
+                tab.warning = Some("The index or working files changed. Select the files again before staging or unstaging.".into());
+            }
             if !had_changes && tab.has_changes_row() && tab.top >= 1. {
                 tab.top += 1.;
             }
