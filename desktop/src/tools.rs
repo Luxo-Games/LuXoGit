@@ -135,6 +135,7 @@ struct Form {
     error: String,
     permissions: Option<String>,
     requests: requests::Browser,
+    comments: requests::Comments,
     open_after: Option<PathBuf>,
 }
 

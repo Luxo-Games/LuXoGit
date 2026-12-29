@@ -811,9 +811,9 @@ impl Form {
                         self.output.clear();
                         self.error.clear();
                     }
-                    let selected = match account {
+                    let selected = match &account {
                         Ok(access) if access.connection.is_some() => {
-                            self.requests.show(ui, session, &access)
+                            self.requests.show(ui, session, access)
                         }
                         Ok(_) => {
                             sheet::note(ui, "Connect a verified HTTPS account to browse requests.");
@@ -839,17 +839,19 @@ impl Form {
                     if ui.button("Load request and diff").clicked() || selected.is_some() {
                         let access = self.account(session, profile)?;
                         self.task(ui, session, move |r| {
-                            access.inspect_request(r, number).map(Loaded::Text)
+                            requests::Provider::inspect_request(&access, r, number)
+                                .map(Loaded::Text)
                         });
                         return None;
                     }
-                    multi(ui, "Review comment", &mut self.message, 3);
+                    let account = account.ok()?;
+                    let message = self.comments.edit(ui, &account, number);
                     if action(ui, "Preview review comment") {
                         return Some(Action::Hosted(
-                            self.account(session, profile)?,
+                            account,
                             Hosted::Comment {
                                 number,
-                                message: self.message.clone(),
+                                message: message.to_owned(),
                             },
                         ));
                     }

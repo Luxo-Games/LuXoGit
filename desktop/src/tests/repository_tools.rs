@@ -302,3 +302,80 @@ fn automatic_fetch_can_be_enabled_and_paused_per_worktree() {
     ui.frame(vec![]);
     assert!(ui.app.operation.is_none());
 }
+
+#[test]
+fn browse_open_requests_pages_and_keeps_comments_with_their_request_and_account() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(1280., 1120.);
+    let root = ui.app.tabs[0].repo.root.clone();
+    let endpoint = "https://git.example/studio/Folio.git";
+    assert!(
+        git(&root)
+            .args(["remote", "add", "origin", endpoint])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.app.settings.view.accounts = serde_json::from_value(serde_json::json!({
+        "hosts": {"https://git.example": ["sam", "alex"]},
+        "connected": {"https://git.example@sam": 7, "https://git.example@alex": 8},
+        "checkouts": {}, "projects": {}
+    }))
+    .unwrap();
+    ui.app.settings.view.accounts.assign(&root, endpoint, "sam");
+    let open = |ui: &mut BranchUi| {
+        ui.click_icon("More");
+        press(ui, "Repository tools…");
+        press(ui, "Integrations");
+        press(ui, "Pull / merge requests");
+        press(ui, "Inspect and review");
+        ui.wait("Browse open requests");
+    };
+    open(&mut ui);
+    press(&mut ui, "Browse open requests");
+    ui.wait("Page 1");
+    press(&mut ui, "Next");
+    press(&mut ui, "#21   Change 21\ndev   ·   work → main");
+    ui.wait("+diff for sam #21");
+    press(&mut ui, "Browse open requests");
+    press(&mut ui, "Previous");
+    press(&mut ui, "#1   Change 1\ndev   ·   work → main");
+    ui.wait("+diff for sam #1");
+    enter(&mut ui, "Review comment", "For one");
+    ui.wait("For one");
+
+    enter(&mut ui, "Request number", "42");
+    press(&mut ui, "Load request and diff");
+    ui.wait("+diff for sam #42");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "For one"));
+    enter(&mut ui, "Review comment", "For forty-two");
+    press(&mut ui, "Browse open requests");
+    press(&mut ui, "#1   Change 1\ndev   ·   work → main");
+    ui.wait("+diff for sam #1");
+    ui.wait("For one");
+    enter(&mut ui, "Request number", "42");
+    ui.wait("For forty-two");
+
+    ui.app
+        .settings
+        .view
+        .accounts
+        .assign(&root, endpoint, "alex");
+    ui.wait("alex");
+    enter(&mut ui, "Request number", "42");
+    press(&mut ui, "Load request and diff");
+    ui.wait("+diff for alex #42");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "For forty-two"));
+    ui.app.settings.view.accounts.assign(&root, endpoint, "sam");
+    ui.wait("sam");
+    enter(&mut ui, "Request number", "42");
+    ui.wait("For forty-two");
+    assert!(ui.app.operation.is_none());
+
+    press(&mut ui, "Close");
+    open(&mut ui);
+    enter(&mut ui, "Request number", "42");
+    ui.wait("Review comment");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "For forty-two"));
+}
