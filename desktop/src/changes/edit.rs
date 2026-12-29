@@ -76,10 +76,7 @@ impl Action {
                 let mut lines = review.message.lines();
                 let summary = lines.next().unwrap_or_default().into();
                 let description = lines.collect::<Vec<_>>().join("\n").trim().to_owned();
-                // Preserve any pending draft separately. The next ordinary
-                // commit will restore it, just as when finishing a merge.
-                changes.paused_message = std::mem::take(&mut changes.message);
-                changes.recovery.flush_soon();
+                changes.pause_message();
                 changes.message = CommitMessage {
                     summary,
                     description,

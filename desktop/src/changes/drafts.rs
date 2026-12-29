@@ -72,6 +72,16 @@ impl Recovery {
         self.due = Some(Instant::now());
     }
 
+    fn set_aside(&mut self, message: &mut CommitMessage) {
+        let draft = std::mem::take(message);
+        if draft.is_draft() {
+            self.reviewing = false;
+            self.selected = 0;
+            self.pending.insert(0, draft);
+            self.flush_soon();
+        }
+    }
+
     fn attach(&mut self, file: DraftFile) -> io::Result<()> {
         self.stored = file.read()?;
         // A checkout can happen while the keyring is still opening.
@@ -141,17 +151,25 @@ impl Recovery {
 }
 
 impl Changes {
-    pub(super) fn change_checkout(&mut self, before: &Repository, after: &Repository) {
-        self.record_context(before);
+    // Only the most recently paused message is restored automatically. Older
+    // drafts need an explicit review before they can enter the composer again.
+    pub(super) fn pause_message(&mut self) {
+        if self.parents.is_empty() && self.source.is_none() {
+            self.recovery.set_aside(&mut self.paused_message);
+            self.paused_message = std::mem::take(&mut self.message);
+        } else {
+            // A different operation replaced this one. Keep any edits to its
+            // generated message without displacing the ordinary draft.
+            self.recovery.set_aside(&mut self.message);
+        }
+        self.recovery.flush_soon();
+    }
+
+    pub(super) fn change_checkout(&mut self, after: &Repository) {
         let recovery = &mut self.recovery;
         recovery.reviewing = false;
-        for message in [&mut self.paused_message, &mut self.message] {
-            let draft = std::mem::take(message);
-            if draft.draft().is_some() {
-                recovery.pending.insert(0, draft);
-                recovery.flush_soon();
-            }
-        }
+        recovery.set_aside(&mut self.paused_message);
+        recovery.set_aside(&mut self.message);
         self.parents.clear();
         self.source = None;
         // Prefer a draft for the returning branch, even if its tip advanced.
@@ -186,7 +204,7 @@ impl Changes {
         self.recovery.reviewing
     }
 
-    fn record_context(&mut self, repo: &Repository) -> bool {
+    pub(super) fn record_context(&mut self, repo: &Repository) -> bool {
         let mut active = self.recovery.pending.iter().any(|m| m.edited);
         for message in [&mut self.message, &mut self.paused_message] {
             if message.edited && message.summary.is_empty() && message.description.is_empty() {
