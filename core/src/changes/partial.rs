@@ -64,9 +64,41 @@ fn read_entry(root: &Path, entry: Option<&Entry>, limit: u64) -> Result<Vec<u8>>
     blob(root, &e.id, None)
 }
 
-// Read exactly what git add would store, including the repository's EOL
-// conversion. Keep the temporary blob outside the checkout's object store.
-fn read_work(root: &Path, file: &WorkingFile, disk: &mut Option<Vec<u8>>) -> Result<Vec<u8>> {
+// Automatic line conversion can depend on CRLF already present in the index.
+// hash-object --path alone can normalize those bytes even when git add
+// would retain them. Preview the exact path in a private, hook-free index.
+fn convert_with_index(root: &Path, path: &Path, scratch: &Path) -> Result<Vec<u8>> {
+    let real = git_path(root, &["--path-format=absolute", "--git-path", "index"])?;
+    let index = scratch.join("index");
+    copy_index(&real, &fs::File::create_new(&index)?)?;
+    let objects = git_path(root, &["--path-format=absolute", "--git-path", "objects"])?;
+    let alternate = std::env::join_paths([objects]).map_err(Error::other)?;
+    let filters = filter_overrides(root)?;
+    let command = || {
+        let mut cmd = git(root);
+        cmd.env("GIT_INDEX_FILE", &index)
+            .env("GIT_OBJECT_DIRECTORY", scratch)
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &alternate)
+            .args(&filters)
+            .args(["-c", "core.splitIndex=false", "-c"])
+            .arg(format!("core.hooksPath={}", scratch.display()));
+        cmd
+    };
+    run(command()
+        .args(["update-index", "--add", "--remove", "--"])
+        .arg(path))?;
+    let mut name = std::ffi::OsString::from(":0:");
+    name.push(path);
+    run(command().args(["cat-file", "blob"]).arg(name))
+}
+
+// Keep temporary blobs outside the checkout's object store.
+fn read_work(
+    root: &Path,
+    file: &WorkingFile,
+    before: &[u8],
+    disk: &mut Option<Vec<u8>>,
+) -> Result<Vec<u8>> {
     if file.work_mode == "000000" {
         return Ok(vec![]);
     }
@@ -78,9 +110,17 @@ fn read_work(root: &Path, file: &WorkingFile, disk: &mut Option<Vec<u8>>) -> Res
         ));
     }
     let scratch = tempfile::tempdir()?;
-    let raw = fs::read(full)?;
+    let raw = fs::read(&full)?;
     file.content
         .check(Content::File(Sha256::digest(&raw).into()))?;
+    if file.index.is_some() && before.windows(2).any(|line| line == b"\r\n") {
+        let converted = convert_with_index(root, &file.path, scratch.path())?;
+        if crate::file::checked(root, &file.path, false)?.is_none() || fs::read(&full)? != raw {
+            return Err(stale());
+        }
+        *disk = Some(raw);
+        return Ok(converted);
+    }
     let id = run(git(root)
         .args(filter_overrides(root)?)
         .env("GIT_OBJECT_DIRECTORY", scratch.path())
@@ -203,7 +243,7 @@ impl Repository {
         let before = read_entry(&self.root, old, LIMIT)?;
         let after = match side {
             ChangeSide::Staged => read_entry(&self.root, file.index.as_ref(), LIMIT)?,
-            ChangeSide::Unstaged => read_work(&self.root, file, &mut diff.disk)?,
+            ChangeSide::Unstaged => read_work(&self.root, file, &before, &mut diff.disk)?,
         };
         if [&before, &after]
             .iter()
@@ -227,6 +267,8 @@ impl Repository {
         let out = git(temp.path())
             .env("LC_ALL", "C")
             .args([
+                "-c",
+                "core.autocrlf=false",
                 "diff",
                 "--no-index",
                 "--no-color",
