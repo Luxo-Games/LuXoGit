@@ -173,6 +173,16 @@ fn failed_graph_read_retains_both_commit_and_push_outcomes() {
                     .iter()
                     .any(|(s, _)| s.contains("server branch changed"))
             );
+            ui.wait("Close this dialog and press F5 to refresh before comparing tips.");
+            assert!(!ui.labels.iter().any(|(label, _)| matches!(
+                label.as_str(),
+                "Compare last fetched tips" | "Fetch and compare"
+            )));
+            ui.click("Close");
+            let tab = &ui.app.tabs[0];
+            assert!(!tab.sync.busy() && tab.branches.review.is_none());
+            assert!(ui.app.operation.is_none());
+            assert_eq!(tab.unrefreshed_commit.as_ref(), Some(&id));
         } else {
             assert_eq!(output(&ui, &["rev-parse", "trunk"]), id);
             assert!(receipt.contains("Pushed") && receipt.contains("origin/trunk"));

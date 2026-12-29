@@ -1121,6 +1121,15 @@ pub fn dialogs(
             ui.colored_label(AMBER, message);
             // Commit & Push prefixes the provider error with the local commit receipt.
             crate::setup::for_error(ui, message.lines().last().unwrap_or_default());
+            if session.unrefreshed_commit.is_some() {
+                // Both comparisons require the new local tip in the repository snapshot.
+                sheet::note(
+                    ui,
+                    "Close this dialog and press F5 to refresh before comparing tips.",
+                );
+                done = sheet::footer(ui, "Close", true, false) == sheet::Reply::Accept;
+                return;
+            }
             sheet::note(
                 ui,
                 "Local commits remain in history. Fetch the latest remote changes and compare both tips before retrying.",
