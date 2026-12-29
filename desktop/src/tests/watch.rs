@@ -164,6 +164,38 @@ fn returning_to_a_tab_refreshes_local_routes_without_fetching_or_rebuilding_hist
 }
 
 #[test]
+fn returning_to_a_tab_detects_same_size_stash_replacement_with_restored_mtimes() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let _other = add_other_tab(&mut ui);
+    let save = |name: &str| {
+        fs::write(root.join("toolbar.toml"), name).unwrap();
+        external(&root, &["stash", "push", "-q", "-m", name]);
+    };
+    save("First");
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    let old = graph_stashes(&ui.app.tabs[0]);
+    activate(&mut ui, 1);
+    let before = [".git/logs/refs/stash", ".git/refs/stash"].map(|name| {
+        let path = root.join(name);
+        let meta = path.metadata().unwrap();
+        (path, meta.len(), meta.modified().unwrap())
+    });
+    external(&root, &["stash", "drop", "-q", "stash@{0}"]);
+    save("Later");
+    for (path, size, modified) in before {
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(modified).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), size);
+    }
+    activate(&mut ui, 0);
+    caught_up(&mut ui);
+    let new = graph_stashes(&ui.app.tabs[0]);
+    assert_ne!(new, old);
+    assert_eq!(new, graph_stashes(&Session::open(root).unwrap()));
+}
+
+#[test]
 fn linked_registration_catches_shared_stashes_and_per_worktree_included_routes() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();
