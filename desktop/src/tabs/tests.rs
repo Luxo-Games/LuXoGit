@@ -30,6 +30,136 @@ fn opened(ui: &mut BranchUi, root: &Path) {
     assert_eq!(ui.app.tabs[ui.app.active].repo.root, root);
 }
 
+fn delayed_f5(ui: &mut BranchUi) -> (Session, std::sync::mpsc::Sender<std::io::Result<Session>>) {
+    let f5 = |pressed| Event::Key {
+        key: Key::F5,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    ui.frame(vec![f5(true)]);
+    let pending = ui.app.opening.as_mut().unwrap().job.hold_result();
+    ui.frame(vec![f5(false)]);
+    ui.wait("Reading repository…");
+    pending
+}
+
+#[test]
+fn delayed_refresh_updates_the_requesting_tab_without_stealing_focus() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let first = ui.app.tabs[0].repo.root.clone();
+    let second = add_tab(&mut ui, dir.path(), "other");
+    ui.app.tabs[0].changes.open = true;
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Before".into())]);
+    let (fresh, release) = delayed_f5(&mut ui);
+    let refreshed = fresh.repo.clone();
+    ui.frame(vec![Event::Text(" and after F5".into())]);
+    ui.app.tabs[0].select(&ui.ctx, 1, false);
+    ui.click("Folio");
+    assert_eq!(ui.app.active, 1);
+    ui.key(Key::ArrowLeft, Modifiers::SHIFT);
+    assert_eq!(ui.app.tabs[0].repo.root, second);
+    ui.app.tabs[0].changes.open = true;
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Keep typing".into())]);
+    let focus = ui.ctx.memory(|m| m.focused()).unwrap();
+
+    release.send(Ok(fresh)).unwrap();
+    opened(&mut ui, &second);
+    assert_eq!(ui.app.active, 0);
+    assert_eq!(ui.app.tabs.len(), 2);
+    assert_eq!(ui.app.tabs[0].selected, Some(3));
+    assert_eq!(ui.app.tabs[1].selected, Some(1));
+    assert!(std::sync::Arc::ptr_eq(&ui.app.tabs[1].repo, &refreshed));
+    assert_eq!(
+        ui.app.tabs[1].changes.message_draft().as_deref(),
+        Some("Before and after F5")
+    );
+    assert!(ui.ctx.memory(|m| m.has_focus(focus)));
+    ui.frame(vec![Event::Text(" here".into())]);
+    ui.wait("Keep typing here");
+
+    ui.app.open(&ui.ctx, first.clone());
+    opened(&mut ui, &first);
+    assert_eq!(ui.app.tabs.len(), 2);
+    assert!(std::sync::Arc::ptr_eq(&ui.app.tabs[1].repo, &refreshed));
+    let (fresh, release) = delayed_f5(&mut ui);
+    close(&mut ui, &second);
+    release.send(Ok(fresh)).unwrap();
+    opened(&mut ui, &first);
+    assert_eq!(ui.app.tabs.len(), 1);
+    assert!(!std::sync::Arc::ptr_eq(&ui.app.tabs[0].repo, &refreshed));
+    ui.app.tabs[0].changes.open = true;
+    ui.wait("Before and after F5");
+}
+
+#[test]
+fn delayed_refresh_cannot_reopen_a_closed_tab_or_reach_a_reopened_session() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let first = ui.app.tabs[0].repo.root.clone();
+    let second = add_tab(&mut ui, dir.path(), "other");
+    let reopen = |ui: &mut BranchUi| {
+        ui.key(Key::T, Modifiers::CTRL | Modifiers::SHIFT);
+        opened(ui, &first);
+    };
+    for (reopen_first, late_error) in [(false, false), (true, false), (true, true)] {
+        let (fresh, release) = delayed_f5(&mut ui);
+        let id = Id::new("worktree tab").with(&first);
+        let pos = ui.ctx.read_response(id).unwrap().rect.center();
+        for pressed in [true, false] {
+            ui.frame(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Middle,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        assert_eq!(ui.app.tabs.len(), 1);
+        assert_eq!(ui.app.tabs[0].repo.root, second);
+        assert!(ui.app.opening.is_none());
+        if reopen_first {
+            reopen(&mut ui);
+        }
+        let result = if late_error {
+            Err(std::io::Error::other("Old refresh"))
+        } else {
+            Ok(fresh)
+        };
+        assert!(release.send(result).is_err());
+        ui.frame(vec![]);
+        assert!(ui.app.error.is_none());
+        if !reopen_first {
+            assert_eq!(ui.app.tabs.len(), 1);
+            reopen(&mut ui);
+        }
+        assert_eq!(ui.app.tabs.len(), 2);
+        assert_eq!(ui.app.active, 1);
+    }
+}
+
+#[test]
+fn delayed_refresh_error_belongs_to_the_inactive_tab() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let first = ui.app.tabs[0].repo.root.clone();
+    let second = add_tab(&mut ui, dir.path(), "other");
+    let (_, release) = delayed_f5(&mut ui);
+    ui.click("Folio");
+    release
+        .send(Err(std::io::Error::other("Refresh failed")))
+        .unwrap();
+    opened(&mut ui, &second);
+    ui.click(&first.file_name().unwrap().to_string_lossy());
+    ui.wait("Refresh failed");
+}
+
 #[test]
 fn cycling_wraps_and_reopen_restores_in_reverse_close_order() {
     let mut ui = BranchUi::new();
