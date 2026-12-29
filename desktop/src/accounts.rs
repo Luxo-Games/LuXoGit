@@ -829,6 +829,7 @@ impl Picker {
         session: &crate::Session,
         hooks: &mut crate::hooks::Policies,
         pulls: &mut BTreeMap<PathBuf, crate::profile::PullPreference>,
+        fast_forward_on_fetch: &mut BTreeSet<PathBuf>,
     ) -> bool {
         let result = sheet::body(ui, "repository account", |ui| {
             let enabled = self.repository_fields(ui, store, session);
@@ -853,6 +854,23 @@ impl Picker {
                 sheet::note(
                     ui,
                     "Saved for this repository. You can switch reviews before confirming. Fast-forwards follow your Git and Merges settings.",
+                );
+            });
+            sheet::panel(ui, |ui| {
+                let root = &session.repo.root;
+                let mut enabled = fast_forward_on_fetch.contains(root);
+                if sheet::toggle(ui, "Fast-forward branches on manual fetch", &mut enabled)
+                    .changed()
+                {
+                    if enabled {
+                        fast_forward_on_fetch.insert(root.clone());
+                    } else {
+                        fast_forward_on_fetch.remove(root);
+                    }
+                }
+                sheet::note(
+                    ui,
+                    "Update branches strictly behind their upstream. Fetch can update files in a clean checkout when Pull immediately is on and Always preview merges is off. Other worktrees and scheduled fetches stay unchanged.",
                 );
             });
             crate::hooks::settings(ui, &session.repo.root, hooks);
@@ -1292,6 +1310,7 @@ impl App {
                             session,
                             &mut self.settings.view.git_hooks,
                             &mut self.settings.view.pull_preferences,
+                            &mut self.settings.view.fast_forward_on_fetch,
                         )
                     }),
                     Section::Cloning => picker.cloning(ui, default),

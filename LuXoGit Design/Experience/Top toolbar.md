@@ -14,7 +14,7 @@ Keep **Pull**, **Push**, **Stash** and **Pop** visible at the top. Each has an i
 
 | Action | First click | What to check |
 | --- | --- | --- |
-| **Fetch** | Fetch the configured remote, or choose one if ambiguous. | Update remote-tracking refs. Put incoming and outgoing counts in branch details. Keep local files and the current branch in place. |
+| **Fetch** | Fetch all branches from the configured remote, or choose one if ambiguous. | Update remote-tracking refs. **Settings → Repository → Fast-forward branches on manual fetch** optionally advances local branches strictly behind their upstream. Skip branches in other worktrees. The current checkout follows the Pull and Merges settings. Show updated and skipped counts. |
 | **Pull** | Show the upstream and checked-out branch. Fetch before planning integration. | Fast-forward when possible. For divergence, **Settings → Repository** defaults to **Ask every time**. A saved **Merge** or **Rebase** opens that review. Switch reviews for this pull before confirming. |
 | **Push** | Push immediately when the destination and account are known and fully visible. | Review a clipped or uncertain route first. A missing linked account opens the repository picker. On rejection, offer **Compare**. |
 | **Stash** | Review the changes to set aside, add a message and choose whether to include untracked files. | Include tracked staged and unstaged edits by default. Keep ignored files out. Show what remains on disk. |
@@ -42,7 +42,7 @@ Try [the clean merge in Folio](../Prototype/LuXoGit.html#clean). Choose **Start 
 - **Merge…** names a source and destination. The named action follows D38 in [[Decision log]]. Hold Shift to open the [[Merge preview]] for a clean merge.
 - **Rebase…** names the branch to replay and the new base. Show the affected commits in [[Rebase preview]].
 - **Compare…** opens two revisions. **Refresh** rereads the local repository. Fetch contacts the remote.
-- **Repository tools…** groups repository settings, advanced Git operations and integrations. Under **Automatic fetch**, choose a remote and an interval from 1 to 1440 minutes. The schedule belongs to this worktree and runs while its tab is open. Pause it in the same view. If the destination changes, review the new address before enabling it again.
+- **Repository tools…** groups repository settings, advanced Git operations and integrations. Under **Automatic fetch**, choose a remote and an interval from 1 to 1440 minutes. The schedule belongs to this worktree and runs while its tab is open. Scheduled fetches only update remote-tracking refs, even when manual fast-forwards are enabled. Pause the schedule in the same view. If the destination changes, review the new address before enabling it again.
 - **Terminal** opens this worktree’s command line. Type beside `>` and press **Enter**. Use **Up** and **Down** to recall commands. **Ctrl+C** copies selected text or interrupts the command when the prompt has focus. Hide the panel to keep the shell and history, or choose **End session** to clear them. Local changes refresh automatically. Press **F5** for an immediate refresh.
 
 ## Pop a specific stash

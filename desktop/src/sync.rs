@@ -12,7 +12,7 @@ use eframe::egui::*;
 use luxogit_core::{
     Repository, Revision,
     hosting::Connection,
-    sync::{Destination, Remote, Routes},
+    sync::{Destination, FetchSummary, Remote, Routes},
 };
 use std::{io, sync::Arc, time::Duration};
 
@@ -461,8 +461,9 @@ impl SyncView {
                 .as_deref()
                 .unwrap_or("Create a commit before pushing.");
             let fetchable = self.routes.as_ref().is_some_and(|r| !r.remotes.is_empty());
+            let fetch = Next::manual_fetch(repo, settings);
             if icons::tool(ui, "Fetch", "Fetch", false, fetchable)
-                .on_hover_text("Update remote-tracking branches without changing local files")
+                .on_hover_text(fetch.description())
                 .on_disabled_hover_text(reason)
                 .clicked()
             {
@@ -475,7 +476,7 @@ impl SyncView {
                         &routes.remotes[0].name,
                         self.account.clone(),
                         self.connection.clone(),
-                        Next::Receipt,
+                        fetch,
                     ));
                 } else {
                     self.review(Purpose::Fetch);
@@ -616,8 +617,42 @@ impl SyncView {
 
 enum Next {
     Receipt,
+    FastForward {
+        include_current: bool,
+        summary: FetchSummary,
+    },
     Pull(String, bool),
     Compare(String),
+}
+
+impl Next {
+    fn manual_fetch(repo: &Repository, profile: &crate::profile::Profile) -> Self {
+        if profile.fast_forward_on_fetch.contains(&repo.root) {
+            Self::FastForward {
+                include_current: profile.pull_immediately && !profile.always_preview_merges,
+                summary: FetchSummary::default(),
+            }
+        } else {
+            Self::Receipt
+        }
+    }
+
+    fn description(&self) -> &'static str {
+        match self {
+            Self::FastForward {
+                include_current: true,
+                ..
+            } => {
+                "Fetch all branches on this remote and fast-forward eligible local branches. This can update files in a clean checkout."
+            }
+            Self::FastForward { .. } => {
+                "Fetch all branches on this remote and fast-forward eligible local branches. Checked-out branches stay in place."
+            }
+            _ => {
+                "Only remote-tracking branches will update. Local files and commits stay in place."
+            }
+        }
+    }
 }
 
 enum Task {
@@ -673,6 +708,19 @@ impl Command {
             Task::Fetch(routes, name, account, connection, next) => {
                 let tracking = match next {
                     Next::Receipt => None,
+                    Next::FastForward {
+                        include_current,
+                        summary,
+                    } => {
+                        *summary = routes.fetch_and_fast_forward(
+                            repo,
+                            name,
+                            account.as_deref(),
+                            connection.as_ref(),
+                            *include_current,
+                        )?;
+                        return Ok(());
+                    }
                     Next::Pull(reference, _) | Next::Compare(reference) => Some(reference.as_str()),
                 };
                 routes.fetch_with(
@@ -701,6 +749,25 @@ impl Command {
                 Next::Receipt => {
                     session.branches.receipt =
                         Some(format!("Fetched {name} · Local files unchanged"))
+                }
+                Next::FastForward { summary, .. } => {
+                    let mut message = format!("Fetched {name} · {} updated", summary.updated);
+                    for (count, label) in [
+                        (summary.diverged, "diverged"),
+                        (summary.in_use, "in use"),
+                        (summary.skipped, "skipped"),
+                    ] {
+                        if count > 0 {
+                            message.push_str(&format!(" · {count} {label}"));
+                        }
+                    }
+                    if let Some(warning) = summary.warning {
+                        session.warning = Some(warning);
+                    } else if let Some((before, after)) = summary.current {
+                        session.branches.after =
+                            Some(crate::navigation::After::compare(&before, &after));
+                    }
+                    session.branches.receipt = Some(message);
                 }
                 Next::Pull(reference, immediate) => {
                     // A checkout switched outside the app while the transfer
@@ -749,7 +816,12 @@ impl SyncView {
         self.commit.is_some()
     }
 
-    fn route_dialog(&mut self, ui: &mut Ui, purpose: Purpose) -> bool {
+    fn route_dialog(
+        &mut self,
+        ui: &mut Ui,
+        purpose: Purpose,
+        profile: &crate::profile::Profile,
+    ) -> bool {
         let Some(routes) = &self.routes else {
             return false;
         };
@@ -891,16 +963,15 @@ impl SyncView {
                     false,
                 )
             } else {
-                Next::Receipt
+                Next::manual_fetch(&self.repo, profile)
             };
-            sheet::note(
-                ui,
-                "Only remote-tracking branches will update. Local files and commits stay in place.",
-            );
+            sheet::note(ui, next.description());
             if confirm(
                 ui,
                 if purpose == Purpose::Pull {
                     "Fetch and review"
+                } else if matches!(next, Next::FastForward { .. }) {
+                    "Fetch and fast-forward"
                 } else {
                     "Fetch"
                 },
@@ -1132,7 +1203,7 @@ pub fn dialogs(
     let mut review = None;
     let mut done = false;
     let closed = sheet::show(ctx, key, "Remote repository", title, |ui| match &dialog {
-        Dialog::Route(purpose) => done = session.sync.route_dialog(ui, *purpose),
+        Dialog::Route(purpose) => done = session.sync.route_dialog(ui, *purpose, profile),
         Dialog::Integrate(tracking, _) => {
             if let Some(mode) = integration(ui, session, tracking, always_preview) {
                 review = Some((tracking.clone(), mode));

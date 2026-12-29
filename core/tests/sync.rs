@@ -66,6 +66,137 @@ fn publish(local: &Path) -> String {
 }
 
 #[test]
+fn manual_fetch_only_advances_live_upstreams_of_the_selected_remote() {
+    let (fixture, local, _) = setup();
+    publish(&local);
+    let base = git(&local, &["rev-parse", "HEAD"]);
+    git(&local, &["push", "origin", "HEAD:stationary"]);
+    for branch in ["release", "topic/one", "busy", "changed"] {
+        git(&local, &["branch", "--track", branch, "origin/trunk"]);
+    }
+    git(&local, &["branch", "untracked"]);
+    git(
+        &local,
+        &["switch", "-c", "diverged", "--track", "origin/trunk"],
+    );
+    let private = commit(&local, "private");
+    git(&local, &["branch", "ahead"]);
+    git(
+        &local,
+        &["branch", "--set-upstream-to=origin/stationary", "ahead"],
+    );
+    git(&local, &["switch", "main"]);
+    git(&local, &["worktree", "add", "../linked", "busy"]);
+    let other = fixture.path().join("other");
+    git(fixture.path(), &["clone", "bare", "other"]);
+    let incoming = commit(&other, "incoming");
+    git(&other, &["push"]);
+    // Both tracking refs point to a descendant, but neither was advertised
+    // by this fetch. --no-prune deliberately keeps origin/deleted.
+    git(&local, &["fetch", "origin"]);
+    git(&local, &["remote", "add", "second", "."]);
+    for (branch, upstream) in [("elsewhere", "second/trunk"), ("gone", "origin/deleted")] {
+        git(
+            &local,
+            &["update-ref", &format!("refs/remotes/{upstream}"), &incoming],
+        );
+        git(&local, &["branch", branch]);
+        git(
+            &local,
+            &["branch", &format!("--set-upstream-to={upstream}"), branch],
+        );
+    }
+    let repo = Repository::open(&local).unwrap();
+    let routes = Routes::read(&repo).unwrap();
+    git(&local, &["branch", "--unset-upstream", "changed"]);
+    let summary = routes
+        .fetch_and_fast_forward(&repo, "origin", None, None, true)
+        .unwrap();
+    assert!(summary.warning.is_none(), "{summary:?}");
+    assert_eq!(
+        (
+            summary.updated,
+            summary.diverged,
+            summary.in_use,
+            summary.skipped
+        ),
+        (3, 1, 1, 2)
+    );
+    for branch in ["main", "release", "topic/one"] {
+        assert_eq!(git(&local, &["rev-parse", branch]), incoming);
+    }
+    for branch in ["changed", "gone", "busy", "untracked", "elsewhere"] {
+        assert_eq!(git(&local, &["rev-parse", branch]), base);
+    }
+    for branch in ["diverged", "ahead"] {
+        assert_eq!(git(&local, &["rev-parse", branch]), private);
+    }
+    assert!(local.join("incoming").exists());
+    assert!(!fixture.path().join("linked/incoming").exists());
+    assert_eq!(git(&local, &["status", "--short"]), "");
+}
+
+#[test]
+fn manual_fetch_preserves_branches_reserved_by_bisect_or_moved_since_loading() {
+    let (fixture, local, _) = setup();
+    commit(&local, "middle");
+    let base = commit(&local, "tip");
+    publish(&local);
+    for branch in ["reserved", "moved", "available"] {
+        git(&local, &["branch", "--track", branch, "origin/trunk"]);
+    }
+    git(&local, &["worktree", "add", "../bisect", "reserved"]);
+    let linked = fixture.path().join("bisect");
+    git(&linked, &["bisect", "start", "HEAD", "HEAD~2"]);
+    assert_eq!(git(&linked, &["branch", "--show-current"]), "");
+    git(fixture.path(), &["clone", "bare", "other"]);
+    let incoming = commit(&fixture.path().join("other"), "incoming");
+    git(&fixture.path().join("other"), &["push"]);
+    let repo = Repository::open(&local).unwrap();
+    git(&local, &["update-ref", "refs/heads/moved", "HEAD~1"]);
+    let summary = Routes::read(&repo)
+        .unwrap()
+        .fetch_and_fast_forward(&repo, "origin", None, None, false)
+        .unwrap();
+    assert!(summary.warning.is_none(), "{summary:?}");
+    assert_eq!(summary.in_use, 1);
+    assert_eq!(summary.updated, 1);
+    assert_eq!(git(&local, &["rev-parse", "available"]), incoming);
+    assert_eq!(git(&local, &["rev-parse", "reserved"]), base);
+    assert_eq!(
+        git(&local, &["rev-parse", "moved"]),
+        git(&local, &["rev-parse", "HEAD~1"])
+    );
+}
+
+#[test]
+fn manual_fetch_leaves_dirty_checkout_and_index_alone_while_advancing_idle_branch() {
+    let (fixture, local, _) = setup();
+    publish(&local);
+    git(&local, &["branch", "--track", "idle", "origin/trunk"]);
+    git(fixture.path(), &["clone", "bare", "other"]);
+    let incoming = commit(&fixture.path().join("other"), "incoming");
+    git(&fixture.path().join("other"), &["push"]);
+    fs::write(local.join("base"), "staged").unwrap();
+    git(&local, &["add", "base"]);
+    fs::write(local.join("base"), "unstaged").unwrap();
+    let repo = Repository::open(&local).unwrap();
+    let index = fs::read(local.join(".git/index")).unwrap();
+    let summary = Routes::read(&repo)
+        .unwrap()
+        .fetch_and_fast_forward(&repo, "origin", None, None, true)
+        .unwrap();
+    assert_eq!(summary.updated, 1, "{summary:?}");
+    assert_eq!(summary.skipped, 1);
+    assert!(summary.warning.unwrap().contains("Staged changes"));
+    assert_eq!(git(&local, &["rev-parse", "idle"]), incoming);
+    assert_eq!(git(&local, &["rev-parse", "HEAD"]), repo.head.unwrap());
+    assert_eq!(fs::read(local.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read_to_string(local.join("base")).unwrap(), "unstaged");
+    assert!(!local.join("incoming").exists());
+}
+
+#[test]
 fn first_push_sets_renamed_upstream_and_sends_only_reviewed_tip() {
     let (_fixture, local, remote) = setup();
     git(&local, &["branch", "feature"]);
