@@ -65,6 +65,12 @@ fn pull_with_options(diverged: bool, preview: bool, immediate: bool) -> (BranchU
 }
 
 fn start_pull(ui: &mut BranchUi) {
+    load_routes(ui);
+    ui.click_icon("Pull");
+    ui.wait_for_operation();
+}
+
+fn load_routes(ui: &mut BranchUi) {
     ui.app.tabs[0] = Session::open(ui._dir.path().into()).unwrap();
     let started = Instant::now();
     loop {
@@ -75,8 +81,6 @@ fn start_pull(ui: &mut BranchUi) {
         assert!(started.elapsed() < Duration::from_secs(8));
         std::thread::sleep(Duration::from_millis(10));
     }
-    ui.click_icon("Pull");
-    ui.wait_for_operation();
 }
 
 fn set_preference(ui: &mut BranchUi, label: &str) {
@@ -88,6 +92,90 @@ fn set_preference(ui: &mut BranchUi, label: &str) {
     }
     ui.click(label);
     ui.key(Key::Escape, Modifiers::NONE);
+}
+
+#[test]
+fn manual_fetch_opt_in_persists_and_never_changes_scheduled_fetch() {
+    use crate::profile::Profile;
+    let (mut ui, before, incoming) = local_upstream(false);
+    let root = ui.app.tabs[0].repo.root.clone();
+    output(&ui, &["branch", "--track", "idle", "origin/trunk"]);
+    load_routes(&mut ui);
+    let legacy: Profile = serde_json::from_str("{}").unwrap();
+    assert!(legacy.fast_forward_on_fetch.is_empty());
+    ui.click_icon("Fetch");
+    ui.wait_for_operation();
+    ui.wait("Fetched origin · Local files unchanged");
+    assert_eq!(output(&ui, &["rev-parse", "origin/trunk"]), incoming);
+    for branch in ["main", "idle"] {
+        assert_eq!(output(&ui, &["rev-parse", branch]), before);
+    }
+
+    let label = "Fast-forward branches on manual fetch";
+    set_preference(&mut ui, label);
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("graph.json");
+    ui.app.settings.view.save(&profile).unwrap();
+    ui.app.settings.view = Profile::load(&profile).unwrap();
+    assert!(ui.app.settings.view.fast_forward_on_fetch.contains(&root));
+    assert!(
+        !ui.app
+            .settings
+            .view
+            .fast_forward_on_fetch
+            .contains(dir.path())
+    );
+
+    // Make the scheduled fetch do real work while both locals can advance.
+    output(&ui, &["update-ref", "refs/remotes/origin/trunk", &before]);
+    load_routes(&mut ui);
+    ui.app.settings.view.fetch_schedules.insert(
+        root.clone(),
+        serde_json::from_str(r#"{"name":"origin","endpoint":".","minutes":5}"#).unwrap(),
+    );
+    ui.app.tools.fetch_now(root);
+    ui.frame(vec![]);
+    ui.wait_for_operation();
+    ui.wait("Fetched origin · Local files unchanged");
+    assert_eq!(output(&ui, &["rev-parse", "origin/trunk"]), incoming);
+    for branch in ["main", "idle"] {
+        assert_eq!(output(&ui, &["rev-parse", branch]), before);
+    }
+
+    load_routes(&mut ui);
+    ui.click_icon("Fetch");
+    ui.wait_for_operation();
+    ui.wait("Fetched origin · 2 updated");
+    ui.wait("Compare changes");
+    for branch in ["main", "idle"] {
+        assert_eq!(output(&ui, &["rev-parse", branch]), incoming);
+    }
+    assert!(ui._dir.path().join("guide.md").exists());
+    set_preference(&mut ui, label);
+    assert!(ui.app.settings.view.fast_forward_on_fetch.is_empty());
+}
+
+#[test]
+fn manual_fetch_chooser_respects_both_current_branch_review_preferences() {
+    for preview in [false, true] {
+        let (mut ui, before, incoming) = local_upstream(false);
+        output(&ui, &["remote", "add", "other", "."]);
+        output(&ui, &["branch", "--track", "idle", "origin/trunk"]);
+        let root = ui.app.tabs[0].repo.root.clone();
+        ui.app.settings.view.fast_forward_on_fetch.insert(root);
+        ui.app.settings.view.always_preview_merges = preview;
+        ui.app.settings.view.pull_immediately = preview;
+        load_routes(&mut ui);
+        ui.click_icon("Fetch");
+        ui.wait("Fetch remote branches");
+        ui.wait("Fetch all branches on this remote and fast-forward eligible local branches. Checked-out branches stay in place.");
+        ui.click("Fetch and fast-forward");
+        ui.wait_for_operation();
+        ui.wait("Fetched origin · 1 updated · 1 skipped");
+        assert_eq!(output(&ui, &["rev-parse", "idle"]), incoming);
+        assert_eq!(output(&ui, &["rev-parse", "HEAD"]), before);
+        assert!(!ui._dir.path().join("guide.md").exists());
+    }
 }
 
 #[test]

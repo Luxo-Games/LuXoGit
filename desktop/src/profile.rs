@@ -1,7 +1,7 @@
 use crate::{dates::Dates, workspace::Preferences};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs, io,
     path::{Path, PathBuf},
 };
@@ -159,6 +159,8 @@ pub struct Profile {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub owner_images: crate::history::owners::Images,
     pub fetch_immediately: bool,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub fast_forward_on_fetch: BTreeSet<PathBuf>,
     pub pull_immediately: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub pull_preferences: BTreeMap<PathBuf, PullPreference>,
@@ -199,6 +201,7 @@ impl Default for Profile {
             high_contrast: false,
             owner_images: Default::default(),
             fetch_immediately: true,
+            fast_forward_on_fetch: BTreeSet::new(),
             pull_immediately: true,
             pull_preferences: BTreeMap::new(),
             push_immediately: true,

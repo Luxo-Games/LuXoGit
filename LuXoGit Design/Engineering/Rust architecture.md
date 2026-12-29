@@ -67,7 +67,9 @@ Store the preference in LuXoGit’s local profile using the canonical checkout a
 
 For [[Commit panel#Commit or Commit & Push|Commit & Push]], validate the staged snapshot, route and account before committing. Capture the resulting commit ID. Push only if the same worktree and branch still point to that ID and the remote destination and account still match the choice. Report the two outcomes separately. On a failed or interrupted push, keep the local commit and follow [[Recovery and interruption]] before trying Push again.
 
-Keep fetch separate from integration. For Pop, pin the stash object and verify the current selector before applying. Refresh the stash list and index even on conflict. Never reuse a merge abort for a stash operation.
+Keep fetch separate from integration. When the user opts in, follow a manual fetch of all branches on the selected remote with a fast-forward check. Pin the advertised upstream tips, verify ancestry and update inactive branches in a conditional ref transaction. Use the existing guarded fast-forward for the current checkout when Pull settings permit it. Scheduled fetches never move local branches.
+
+For Pop, pin the stash object and verify the current selector before applying. Refresh the stash list and index even on conflict. Never reuse a merge abort for a stash operation.
 
 ## Planning a merge
 

@@ -12,6 +12,9 @@ use std::{
     process::Command,
 };
 
+mod fast_forward;
+pub use fast_forward::FetchSummary;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Remote {
     pub name: String,
@@ -378,6 +381,19 @@ impl Routes {
         tracking: Option<&str>,
         connection: Option<&Connection>,
     ) -> Result<()> {
+        self.fetch_refs(repo, name, account, tracking, connection, false)
+            .map(|_| ())
+    }
+
+    fn fetch_refs(
+        &self,
+        repo: &Repository,
+        name: &str,
+        account: Option<&str>,
+        tracking: Option<&str>,
+        connection: Option<&Connection>,
+        report: bool,
+    ) -> Result<Vec<u8>> {
         let remote = self
             .remote(name)
             .ok_or_else(|| Error::other("Choose a remote."))?;
@@ -399,11 +415,15 @@ impl Routes {
             self.verify(repo, false)?;
             credential.configure(&mut command, remote.endpoint(), identity.login());
         }
+        // Match Git's own errors consistently on localized desktops.
+        command.env("LC_ALL", "C").arg("fetch");
+        if report {
+            // Include unchanged tips, but never infer a live upstream from
+            // an old tracking ref left behind by --no-prune.
+            command.args(["--porcelain", "--verbose"]);
+        }
         let out = command
-            // Match Git's own errors consistently on localized desktops.
-            .env("LC_ALL", "C")
             .args([
-                "fetch",
                 "--atomic",
                 "--no-tags",
                 "--no-prune",
@@ -420,7 +440,8 @@ impl Routes {
             let hint = fetch_hint(&out.stderr, connection.is_some());
             return Err(Error::other(format!("Could not fetch {name}. {hint}")));
         }
-        repo.check_head()
+        repo.check_head()?;
+        Ok(out.stdout)
     }
 
     pub fn counts(&self, repo: &Repository) -> Option<(usize, usize)> {
