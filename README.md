@@ -216,7 +216,7 @@ Open **More → Repository tools…** in the current tab. The review shows the w
 
 **More → Terminal** opens a shell in the active worktree. Type after `>` and press **Enter** to run a command. Click beside the prompt to resume typing. Use **Up** and **Down** to recall and edit earlier commands. Moving past the newest command restores your unfinished line.
 
-Select text and press **Ctrl+C** to copy it. With the prompt focused and nothing selected, **Ctrl+C** interrupts the foreground command and keeps the shell in its current folder. **Hide** keeps the shell and command history in that tab. **End session** or closing the tab clears both. LuXoGit refreshes local changes automatically. Press **F5** to refresh immediately. Full-screen terminal programs and interactive credential prompts require a separate terminal.
+Select text and press **Ctrl+C** to copy it. With the prompt focused and nothing selected, **Ctrl+C** interrupts the foreground command and keeps the shell in its current folder. On Windows this includes commands running inside `cmd.exe`, such as a **FOR** loop. Programs can handle or ignore the interrupt. **Hide** keeps the shell and command history in that tab. **End session** or closing the tab clears both. LuXoGit refreshes local changes automatically. Press **F5** to refresh immediately. Full-screen terminal programs and interactive credential prompts require a separate terminal.
 
 See the [desktop roadmap and verification notes](LuXoGit%20Design/Product/Desktop%20feature%20roadmap.md) for scope and remaining checks.
 
@@ -257,8 +257,8 @@ Fast-forwarding requires a clean index and worktree, including no untracked file
 - If both branches renamed one file to different paths, choose **Resolve** to open **Competing renames**. Choose the destination and file contents independently. **Review removals…** lists what stays and what goes. **Cancel** leaves the files and index untouched. **Save result** updates the working files. Use **Edit result** to change your choice before staging, then **Stage** the chosen file to resolve all three paths together. If a destination changes, choose **Start fresh review**.
 - **Abort merge** lists the paths at risk. **Export work…** creates a new JSON file outside the checkout with tracked text, staging status and the edited message. It excludes untracked files. Binary or unsupported content, snapshots over 512 KiB and combined text over 16 MiB can prevent export. Keep the file private and use it for manual recovery.
 - When both sides add ordinary text, the editor shows the two additions without a common version. For binary files, other encodings and modify/delete conflicts, choose **Use current** or **Use incoming**. **Export version…** copies the original bytes to a new file outside the checkout. **Save deletion…** requires a second confirmation. Save first, then stage in Changes.
-- The whole-file chooser accepts ordinary non-executable files up to 8 MiB per version. For ambiguous renames, links, submodules, unsupported modes, unsafe transformations or unexpected disk changes, use **Copy details** to keep the list of unmerged paths, stages and file modes. Resolve externally and refresh.
-- Compare PNG and JPEG conflicts under **Current** and **Incoming**. Each preview shows its original pixel dimensions. **Fit**, **−** and **+** control both images together. Click the percentage for actual size. A missing or unreadable image has an explanation on its side. **Export version…** and **Save result** use the original bytes. **Back to Changes** cancels the selection.
+- The whole-file chooser accepts regular, non-executable PNG and JPEG files beyond the 8 MiB limit that applies to other files. For ambiguous renames, links, submodules, unsupported modes, unsafe transformations or unexpected disk changes, use **Copy details** to keep the list of unmerged paths, stages and file modes. Resolve externally and refresh.
+- Compare image conflicts under **Current** and **Incoming**. Each preview shows its original pixel dimensions. **Fit**, **−** and **+** control both images together. Click the percentage for actual size. Previews are unavailable above 32 MiB or when decoded images exceed the display limits. You can still use **Export version…** to inspect the original bytes, choose **Use current** or **Use incoming**, and **Save result**. Stage separately after checking the result. **Back to Changes** cancels the selection.
 
 ### Squash or cherry-pick
 
@@ -283,7 +283,11 @@ Fast-forwarding requires a clean index and worktree, including no untracked file
 
 LuXoGit remembers the split, pane sizes, sidebar, Tree or List preference and list sorting separately for each worktree. When you quit, LuXoGit checks all tabs for unsaved file edits, conflict resolutions and typed commit messages, including messages in recently closed tabs. Choose **Review** or **Reopen** to return to a draft, or copy a commit message directly. Save file and conflict edits first to enable **Keep drafts and quit** for messages. **Discard and quit** clears the listed drafts. Wait for any active writes to finish before quitting.
 
-After a short typing pause, LuXoGit saves commit messages as local plain text in the `commit-drafts` folder next to `session.json`. On reopening a worktree, select **Review saved draft** to see its original branch and commit. Choose **Restore draft**, **Replace current text** or **Discard saved draft**. Recovery changes only the message fields. Committing or clearing a message removes its saved copy.
+After a short typing pause, LuXoGit encrypts commit messages and their original branch and commit in the `commit-drafts` folder next to `session.json`. Windows uses your account’s Data Protection API. Linux stores the encryption key in your desktop’s Secret Service keyring. Keep the original account, profile and keyring available for recovery.
+
+LuXoGit upgrades older drafts when it opens your profile, including drafts from closed worktrees. If protection is unavailable, new messages stay in memory and older files may still contain plain text. Unlock your keyring and choose **Retry**, or copy your message before quitting. Damaged files are left untouched.
+
+On reopening a worktree, select **Review saved draft** to see its original branch and commit. Choose **Restore draft**, **Replace current text** or **Discard saved draft**. Recovery changes only the message fields. Committing or clearing a message removes its saved copy.
 
 ## Customize the graph
 

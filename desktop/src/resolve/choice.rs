@@ -18,15 +18,21 @@ pub(super) struct Chooser {
 }
 
 impl Chooser {
-    pub(super) fn new(input: FileConflict) -> Self {
+    pub(super) fn new(input: FileConflict, path: &Path) -> Self {
         let choices = [ConflictChoice::Current, ConflictChoice::Incoming];
         let previews = choices.map(|side| {
-            input.version(side).map(|(_, bytes)| {
+            if FileConflict::image_path(path) {
+                return None;
+            }
+            input.version(side).map(|_| {
+                let Ok(bytes) = input.preview_bytes(side) else {
+                    return "Preview unavailable".to_owned();
+                };
                 if bytes.is_empty() {
                     return "Empty file".to_owned();
                 }
                 if !bytes.contains(&0)
-                    && let Ok(text) = std::str::from_utf8(bytes)
+                    && let Ok(text) = std::str::from_utf8(&bytes)
                 {
                     text.lines()
                         .take(3)
@@ -104,9 +110,9 @@ impl Chooser {
                         .on_hover_text(name);
                     ui.separator();
                     match version {
-                        Some((id, data)) => {
+                        Some((id, size)) => {
                             ui.label(
-                                RichText::new(format!("{} bytes   ·   {}", data.len(), &id[..10]))
+                                RichText::new(format!("{size} bytes   ·   {}", &id[..10]))
                                     .monospace()
                                     .size(12.)
                                     .color(MUTED),
@@ -168,7 +174,7 @@ impl Chooser {
     ) -> Action {
         let area = ui.available_rect_before_wrap();
         let (body, footer) = area.split_top_bottom_at_y(area.bottom() - 50.);
-        if self.images.is_none() && crate::inspector::images::supported(path) {
+        if self.images.is_none() && FileConflict::image_path(path) {
             self.images = Some(images::Comparison::start(ui.ctx(), self.input.clone()));
         }
         let mut panel = pane(ui, body.shrink2(vec2(16., 8.)), "whole-file conflict");
@@ -235,12 +241,8 @@ impl Chooser {
             && let Some(destination) = destination(ui.ctx(), path, side)
         {
             let input = self.input.clone();
-            let root = repo.root.clone();
             self.export = Some(Job::spawn(ui.ctx(), move || {
-                let (_, bytes) = input
-                    .version(side)
-                    .ok_or_else(|| Error::other("This version was deleted."))?;
-                export_version(&root, &destination, bytes)?;
+                input.export_version(side, &destination)?;
                 Ok(destination)
             }));
             return Action::Stay;
@@ -338,63 +340,5 @@ fn destination(_ctx: &Context, _path: &Path, _side: ConflictChoice) -> Option<Pa
             .set_title("Export version outside this checkout")
             .set_file_name(format!("{name}.{version}.copy"))
             .save_file()
-    }
-}
-
-fn export_version(root: &Path, destination: &Path, bytes: &[u8]) -> Result<()> {
-    use std::{
-        fs::OpenOptions,
-        io::{ErrorKind, Write},
-    };
-    let parent = destination
-        .parent()
-        .ok_or_else(|| Error::other("Choose a destination folder."))?
-        .canonicalize()?;
-    let name = destination
-        .file_name()
-        .filter(|s| !s.eq_ignore_ascii_case(".git") && !s.to_string_lossy().contains(':'))
-        .ok_or_else(|| Error::other("Choose a new file name."))?;
-    if parent.starts_with(root.canonicalize()?)
-        || parent.iter().any(|name| name.eq_ignore_ascii_case(".git"))
-    {
-        return Err(Error::other("Choose a new file outside this checkout."));
-    }
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut output = options.open(parent.join(name)).map_err(|error| {
-        if error.kind() == ErrorKind::AlreadyExists {
-            Error::new(
-                ErrorKind::AlreadyExists,
-                "That file already exists. Choose a new name.",
-            )
-        } else {
-            error
-        }
-    })?;
-    output.write_all(bytes)?;
-    output.sync_all()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn version_export_preserves_original_bytes_and_refuses_existing_or_worktree_paths() {
-        let root = tempfile::tempdir().unwrap();
-        let outside = tempfile::tempdir().unwrap();
-        let bytes = b"\x00\xff\r\n";
-        let target = outside.path().join("version.copy");
-        export_version(root.path(), &target, bytes).unwrap();
-        let error = export_version(root.path(), &target, b"overwrite").unwrap_err();
-        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
-        assert_eq!(std::fs::read(&target).unwrap(), bytes);
-        let inside = root.path().join("version.copy");
-        assert!(export_version(root.path(), &inside, bytes).is_err());
-        assert!(!inside.exists());
     }
 }

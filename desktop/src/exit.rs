@@ -242,8 +242,7 @@ impl App {
         let mut review = None;
         let mut discard = false;
         let mut save = false;
-        let can_save =
-            self.resume.draft_dir().is_some() && drafts.iter().all(|row| row.message.is_some());
+        let can_save = self.resume.drafts.ready() && drafts.iter().all(|row| row.message.is_some());
         let title = match drafts.len() {
             1 => "Review 1 unsaved draft".to_owned(),
             count => format!("Review {count} unsaved drafts"),
@@ -252,7 +251,9 @@ impl App {
             sheet::note(
                 ui,
                 if can_save {
-                    "Keep commit messages locally for review when you reopen each worktree, or discard them."
+                    "Keep encrypted commit messages for review when you reopen each worktree, or discard them."
+                } else if drafts.iter().all(|row| row.message.is_some()) {
+                    "Encrypted recovery is not ready. Keep working or copy your messages before quitting."
                 } else {
                     "Review or save your work before quitting. Discard and quit removes the listed drafts."
                 },

@@ -88,6 +88,7 @@ struct Snapshot {
 #[derive(Default)]
 pub(super) struct Resume {
     file: Option<PathBuf>,
+    pub(super) drafts: crate::changes::DraftStore,
     incomplete: bool,
     window: Window,
     // Load the active worktree first, then prepend its left neighbors and

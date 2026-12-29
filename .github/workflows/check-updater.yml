@@ -9,6 +9,12 @@ on:
       - 'desktop/src/exit.rs'
       - 'desktop/src/resume.rs'
       - 'desktop/src/changes/drafts.rs'
+      - 'desktop/src/changes/drafts/**'
+      - 'desktop/src/resolve/choice.rs'
+      - 'desktop/src/resolve/choice/**'
+      - 'desktop/src/tests/conflict_images.rs'
+      - 'core/src/resolve/choice.rs'
+      - 'core/tests/file_conflicts.rs'
       - 'desktop/src/tests/restart.rs'
       - 'desktop/src/tools/terminal.rs'
       - 'desktop/src/tools/terminal/**'
@@ -52,12 +58,23 @@ jobs:
           sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev \
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev libgl1-mesa-dri \
             libglx-mesa0 libegl1 libegl-mesa0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 \
-            xvfb xauth fonts-dejavu-core
+            xvfb xauth fonts-dejavu-core gnome-keyring dbus-daemon
       - name: Test startup, updates, recovery, worktree refresh and terminal sessions
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: 'cargo test --locked -p luxogit -- --test-threads=1 setup:: updates tests::restart tests::exit tests::watch terminal'
+        run: 'cargo test --locked -p luxogit -- --test-threads=1 setup:: updates tests::restart tests::exit tests::watch terminal changes::drafts tests::conflict_images'
+      - name: Test large file conflict resolution with Git
+        run: cargo test --locked -p luxogit-core --test file_conflicts
+      - name: Test draft protection with an isolated Linux keyring
+        if: runner.os == 'Linux'
+        run: |
+          export XDG_DATA_HOME="$(mktemp -d)"
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          dbus-run-session -- bash -ec '
+            printf %s disposable | gnome-keyring-daemon --unlock --components=secrets
+            LUXOGIT_TEST_KEYRING=1 cargo test --locked -p luxogit -- --test-threads=1 changes::drafts tests::restart
+          '
       - run: cargo build --locked -p luxogit
       - if: runner.os == 'Windows'
         run: python tools/test-update-startup.py target/debug/luxogit.exe

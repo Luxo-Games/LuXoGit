@@ -27,6 +27,7 @@ mod drafts;
 mod edit;
 mod panel;
 mod patch;
+pub(crate) use drafts::DraftStore;
 pub use edit::EditReview;
 
 type FileKey = (PathBuf, ChangeSide);

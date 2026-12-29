@@ -163,21 +163,73 @@ fn unavailable_image_preserves_other_preview_export_and_deletion_checks() {
 }
 
 #[test]
-fn oversize_blob_stays_outside_the_chooser_and_identifies_the_side() {
-    let mut large = encoded(ImageFormat::Png, 48, [60, 200, 125]);
-    large.resize(8 * 1024 * 1024 + 1, 0);
-    let (mut ui, name, current) = conflict(ImageFormat::Png, Some(&large));
-    let root = ui.app.tabs[0].repo.root.clone();
-    let before = index(&root);
-    ui.wait("Could not safely open this conflict");
-    assert!(
-        ui.labels
+fn large_image_versions_allow_export_and_save_with_or_without_a_preview() {
+    use ::image::{
+        ExtendedColorType, ImageEncoder,
+        codecs::png::{CompressionType, FilterType, PngEncoder},
+    };
+
+    for (format, label) in [
+        (ImageFormat::Png, "2048 × 1024 px"),
+        (
+            ImageFormat::Jpeg,
+            "Incoming preview unavailable · encoded image exceeds 32 MiB",
+        ),
+    ] {
+        let mut large = Vec::new();
+        if format == ImageFormat::Png {
+            PngEncoder::new_with_quality(
+                &mut large,
+                CompressionType::Uncompressed,
+                FilterType::NoFilter,
+            )
+            .write_image(
+                &vec![128; 8 * 1024 * 1024],
+                2048,
+                1024,
+                ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        } else {
+            large = encoded(format, 48, [60, 200, 125]);
+            large.resize(32 * 1024 * 1024 + 1, 0);
+        }
+        assert!(large.len() > 8 * 1024 * 1024);
+        let (mut ui, name, current) = conflict(format, Some(&large));
+        let root = ui.app.tabs[0].repo.root.clone();
+        let before = index(&root);
+        ui.wait("32 × 24 px");
+        ui.wait(label);
+        let outside = tempfile::tempdir().unwrap();
+        let copy = outside.path().join("large.copy");
+        ui.ctx
+            .data_mut(|d| d.insert_temp(Id::new("test export conflict"), copy.clone()));
+        let export = ui
+            .labels
             .iter()
-            .any(|(s, _)| s.contains("Incoming preview unavailable") && s.contains("8 MiB"))
-    );
-    ui.click("Copy details");
-    assert!(ui.copied.as_deref().unwrap().contains(name));
-    assert!(!ui.labels.iter().any(|(s, _)| s == "Save result"));
-    assert_eq!(index(&root), before);
-    assert_eq!(fs::read(root.join(name)).unwrap(), current);
+            .rev()
+            .find(|(s, _)| s == "Export version…")
+            .unwrap()
+            .1;
+        ui.click_at(export);
+        ui.wait(&format!("Exported to {}", copy.display()));
+        assert_eq!(fs::read(copy).unwrap(), large);
+        ui.click("Use incoming");
+        assert_eq!(fs::read(root.join(name)).unwrap(), current);
+        assert_eq!(index(&root), before);
+        ui.click("Save result");
+        ui.wait("Edit result");
+        assert_eq!(fs::read(root.join(name)).unwrap(), large);
+        assert_eq!(index(&root), before);
+        ui.click("Stage");
+        ui.wait("Unstaged   0");
+        assert!(
+            git(&root)
+                .args(["ls-files", "-u"])
+                .output()
+                .unwrap()
+                .stdout
+                .is_empty()
+        );
+    }
 }
