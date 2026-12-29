@@ -122,12 +122,14 @@ enum Choice {
     Checkout,
     Pick,
     Create,
+    NewWorktree,
     Copy,
     Snapshot,
 }
 
 #[derive(Default)]
 pub struct Branches {
+    pub(crate) worktree_start: Option<Revision>,
     pub(crate) picks: picks::Picks,
     admin: Option<admin::Dialog>,
     click: Option<LabelClick>,
@@ -530,6 +532,9 @@ impl Branches {
                             Choice::Checkout => self.activate(branch, origin),
                             Choice::Pick => self.picker(ctx, repo, Some(&branch), Some(origin)),
                             Choice::Create => self.create_here(ctx, &branch.tip, origin),
+                            Choice::NewWorktree => {
+                                self.worktree_start = Some(Revision::Named(branch))
+                            }
                             Choice::Copy => ctx.copy_text(branch.tip[..7].to_owned()),
                             Choice::Snapshot => {
                                 self.commit = Some(commit::Menu::snapshot(branch.tip, origin))
@@ -724,6 +729,13 @@ impl Menu {
         if context {
             use admin::Action::*;
             ui.separator();
+            add(
+                ui,
+                "New branch in worktree…",
+                "Plus",
+                Choice::NewWorktree,
+                true,
+            );
             if let Revision::Named(r) = &self.pair.source {
                 if r.kind == RefKind::Local {
                     add(ui, "Push branch…", "Push", Choice::Manage(Push), true);

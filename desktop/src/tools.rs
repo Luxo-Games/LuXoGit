@@ -112,6 +112,7 @@ enum Loaded {
 #[derive(Default)]
 struct Form {
     create: bool,
+    new_worktree: Option<form::NewWorktree>,
     graph_picks: bool,
     page: Page,
     part: usize,
@@ -297,6 +298,15 @@ fn access(session: &Session, accounts: &Accounts, remote: &str) -> io::Result<Ac
 impl App {
     pub(super) fn show_tools(&mut self, ctx: &Context) {
         if let Some(session) = self.tabs.get_mut(self.active)
+            && let Some(start) = session.branches.worktree_start.take()
+        {
+            self.tools.open(session);
+            if let Some(form) = &mut self.tools.form {
+                form.page = Worktree;
+                form.new_worktree = Some(form::NewWorktree::new(&session.repo, start));
+            }
+        }
+        if let Some(session) = self.tabs.get_mut(self.active)
             && std::mem::take(&mut session.branches.picks.requested)
         {
             self.tools.open(session);
@@ -403,7 +413,11 @@ impl App {
                     if form.create {
                         form.create_fields(ui);
                     } else if let Some(session) = session {
-                        if form.graph_picks {
+                        if let Some(worktree) = &mut form.new_worktree {
+                            if let Some(action) = worktree.show(ui, &session.repo) {
+                                form.review(ui, session, action);
+                            }
+                        } else if form.graph_picks {
                             if let Some(sequence) = session.branches.picks.show(ui, &session.repo) {
                                 form.review(ui, session, Action::Sequence(sequence));
                             }

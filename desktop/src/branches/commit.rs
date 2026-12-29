@@ -31,6 +31,7 @@ enum Action {
     Open(Page),
     Switch(Checkout),
     CreateOnly,
+    NewWorktree,
     CherryPick(Ref),
     AddPick,
     EditPicks,
@@ -103,7 +104,7 @@ impl Branches {
             let pos = visuals::place(
                 ctx.content_rect(),
                 Rect::from_min_size(anchor, Vec2::ZERO),
-                vec2(372.0, 517.0),
+                vec2(372.0, 552.0),
             );
             modal = modal.area(
                 Area::new(id)
@@ -129,6 +130,7 @@ impl Branches {
                 Some(Action::Switch(request)) => {
                     self.request = Some(super::Request::Checkout(request))
                 }
+                Some(Action::NewWorktree) => self.worktree_start = Some(menu.at),
                 Some(Action::CreateOnly) => {
                     self.request = Some(super::Request::CreateBranch {
                         name: menu.name,
@@ -301,6 +303,9 @@ impl Menu {
         }
         if item(ui, "New branch here…", Icon::New, true).clicked() {
             choice = Some(Action::Open(Page::Create));
+        }
+        if item(ui, "New branch in worktree…", Icon::New, true).clicked() {
+            choice = Some(Action::NewWorktree);
         }
         ui.separator();
         let current = repo.refs.iter().find(|r| {
