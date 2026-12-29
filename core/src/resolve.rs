@@ -15,6 +15,7 @@ use tempfile::NamedTempFile;
 
 mod choice;
 mod rename;
+mod validation;
 pub use choice::{ConflictChoice, FileConflict};
 pub(crate) use rename::RenameCache;
 pub use rename::RenameConflict;
@@ -376,9 +377,22 @@ fn stages(root: &Path, path: &Path) -> Result<Vec<u8>> {
         .arg(path))
 }
 
+enum IndexVersion<'a> {
+    Missing,
+    Staged(&'a str),
+    Conflict([String; 3]),
+}
+
 fn inputs(index: &[u8], path: &Path) -> Result<Option<[String; 3]>> {
+    Ok(match index_version(index, path)? {
+        IndexVersion::Conflict(ids) => Some(ids),
+        IndexVersion::Missing | IndexVersion::Staged(_) => None,
+    })
+}
+
+fn index_version<'a>(index: &'a [u8], path: &Path) -> Result<IndexVersion<'a>> {
     let mut ids = [String::new(), String::new(), String::new()];
-    let mut unmerged = false;
+    let mut staged = None;
     for entry in index.split(|b| *b == 0).filter(|s| !s.is_empty()) {
         let (info, raw) = std::str::from_utf8(entry)
             .map_err(Error::other)?
@@ -393,23 +407,34 @@ fn inputs(index: &[u8], path: &Path) -> Result<Option<[String; 3]>> {
                 "Unsupported path or mode {mode} at {raw}. Resolve externally."
             )));
         }
-        if stage != "0" {
+        if parts.next().is_some() {
+            return Err(invalid());
+        }
+        if stage == "0" {
+            if staged.replace(id).is_some() {
+                return Err(invalid());
+            }
+        } else {
             let slot = match stage {
                 "1" => 0,
                 "2" => 1,
                 "3" => 2,
                 _ => return Err(invalid()),
             };
+            if !ids[slot].is_empty() {
+                return Err(invalid());
+            }
             ids[slot] = id.to_owned();
-            unmerged = true;
         }
     }
-    if unmerged && ids.iter().filter(|id| !id.is_empty()).count() < 2 {
-        return Err(Error::other(
+    match (staged, ids.iter().filter(|id| !id.is_empty()).count()) {
+        (None, 0) => Ok(IndexVersion::Missing),
+        (Some(id), 0) => Ok(IndexVersion::Staged(id)),
+        (None, 2 | 3) => Ok(IndexVersion::Conflict(ids)),
+        _ => Err(Error::other(
             "Ambiguous deletion or rename. Resolve externally.",
-        ));
+        )),
     }
-    Ok(unmerged.then_some(ids))
 }
 
 // Start with the current side of each unresolved region, retaining Git's
@@ -560,13 +585,13 @@ impl Repository {
         }
         let records = self.saved_records()?;
         let mut results = ResolutionStatus::default();
-        let renames = RenameCache::default();
+        let valid = self.pending_results(&records, status)?;
         for record in records {
             if let Some(file) = status
                 .file_status(&record.path)
                 .filter(|f| f.unstaged.is_some())
             {
-                if matches!(self.checked_resolution(&record, &renames), Ok(Some(_))) {
+                if valid.contains_key(&record.path) {
                     results.pending.push(record.path.clone());
                 } else if file.unmerged {
                     continue;

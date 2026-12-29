@@ -176,6 +176,182 @@ fn external_edit_survives_and_old_merge_cannot_resume() {
 }
 
 #[test]
+fn commit_rejects_an_externally_swapped_stage_zero_even_if_git_hides_the_edit() {
+    use luxogit_core::ChangeSide::Unstaged;
+    let (dir, repo, source, target) = fixture(true);
+    let root = dir.path();
+    let path = Path::new("toolbar");
+    repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+    repo.save_resolution(&repo.resolution(path).unwrap(), "reviewed\n")
+        .unwrap();
+    let seen = repo.working_changes().unwrap();
+    assert_eq!(repo.reviewed_resolutions(&seen).unwrap().pending, [path]);
+    repo.stage_group(&seen, Unstaged).unwrap();
+    let staged = repo.working_changes().unwrap();
+    assert_eq!(staged.commit_blocker(), None);
+    assert!(repo.resolution_saved(path).unwrap());
+
+    // A replacement stage zero and assume-unchanged can make status look
+    // ready to commit. The approved working bytes alone are insufficient.
+    let other = git(root, &["rev-parse", "feature/share:toolbar"]);
+    git(
+        root,
+        &["update-index", "--cacheinfo", "100644", &other, "toolbar"],
+    );
+    git(root, &["update-index", "--assume-unchanged", "toolbar"]);
+    let replaced = repo.working_changes().unwrap();
+    assert_eq!(replaced.commit_blocker(), None);
+    let index = fs::read(root.join(".git/index")).unwrap();
+    assert!(repo.commit_staged(&replaced, "Merge", "").is_err());
+    assert_eq!(git(root, &["rev-parse", "HEAD"]), target.id());
+    assert_eq!(git(root, &["rev-parse", "MERGE_HEAD"]), source.id());
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read(root.join(path)).unwrap(), b"reviewed\n");
+}
+
+#[test]
+fn saved_group_keeps_independent_decisions_and_rechecks_raw_bytes_and_stage_inputs() {
+    use luxogit_core::{ChangeSide::Unstaged, ConflictChoice::Incoming};
+    use std::{io::Write, process::Stdio};
+    let (dir, _, _, _) = fixture(false);
+    let root = dir.path();
+    // Save in a different order than Git emits. Include a literal pathspec,
+    // a non-ASCII name, a binary choice and an explicit deletion.
+    let text = [
+        "z ü.txt",
+        "-todo [1].txt",
+        #[cfg(unix)]
+        "two\tlines\nhere.txt",
+    ];
+    fs::write(root.join(".gitattributes"), "*.txt text eol=crlf\n").unwrap();
+    let write = |version: &str| {
+        for name in text {
+            fs::write(root.join(name), format!("{version} {name}\r\n")).unwrap();
+        }
+        fs::write(root.join("picture.bin"), format!("\0{version}")).unwrap();
+        if version == "incoming" {
+            fs::remove_file(root.join("obsolete")).unwrap();
+        } else {
+            fs::write(root.join("obsolete"), version).unwrap();
+        }
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-m", version]);
+        git(root, &["rev-parse", "HEAD"])
+    };
+    write("base");
+    git(root, &["switch", "-c", "incoming"]);
+    let theirs = write("incoming");
+    git(root, &["switch", "main"]);
+    let ours = write("current");
+    let repo = Repository::open(root).unwrap();
+    let branch = |short| {
+        Revision::Named(
+            repo.refs
+                .iter()
+                .find(|r| r.short() == short)
+                .unwrap()
+                .clone(),
+        )
+    };
+    repo.merge_step(&branch("incoming"), &branch("main"), MergeStep::Merge)
+        .unwrap();
+    let count = text.len() + 2;
+    let check = |saved: usize, pending: usize, unresolved: usize| {
+        let changes = repo.working_changes().unwrap();
+        let state = repo.reviewed_resolutions(&changes).unwrap();
+        assert_eq!(state.saved.len(), saved, "{:?}", state.saved);
+        assert_eq!(state.pending.len(), pending);
+        assert_eq!(
+            changes
+                .reviews(&state.saved)
+                .filter(|f| f.unmerged && !state.saved.contains(&f.path))
+                .count(),
+            unresolved
+        );
+        changes
+    };
+    check(0, 0, count);
+    for (i, name) in text.iter().enumerate() {
+        let review = repo.resolution(Path::new(name)).unwrap();
+        repo.save_resolution(&review, &format!("choice {i}\r\n"))
+            .unwrap();
+    }
+    check(text.len(), text.len(), 2);
+    for name in ["picture.bin", "obsolete"] {
+        let file = repo.file_conflict(Path::new(name)).unwrap();
+        repo.save_file_conflict(&file, Incoming).unwrap();
+    }
+    let seen = check(count, count, 0);
+    let index = fs::read(root.join(".git/index")).unwrap();
+    let file = root.join(text[0]);
+    let stamp = file.metadata().unwrap().modified().unwrap();
+    fs::write(&file, "change 0\r\n").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    let edited = check(count - 1, count - 1, 1);
+    assert!(repo.stage_group(&seen, Unstaged).is_err());
+    assert!(repo.stage_group(&edited, Unstaged).is_err());
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read(&file).unwrap(), b"change 0\r\n");
+    fs::write(&file, "choice 0\r\n").unwrap();
+
+    let update_ours = |id: &str| {
+        let mut child = Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["update-index", "-z", "--index-info"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        write!(child.stdin.take().unwrap(), "100644 {id} 2\t{}\0", text[0]).unwrap();
+        assert!(child.wait().unwrap().success());
+    };
+    let original = git(root, &["rev-parse", &format!(":2:{}", text[0])]);
+    update_ours(&git(root, &["rev-parse", "HEAD:toolbar"]));
+    let changed = check(count - 1, count - 1, 1);
+    let replaced = fs::read(root.join(".git/index")).unwrap();
+    assert!(repo.stage_group(&changed, Unstaged).is_err());
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), replaced);
+    update_ours(&original);
+    repo.stage_group(&check(count, count, 0), Unstaged).unwrap();
+    let ready = check(count, 0, 0);
+    assert!(git(root, &["ls-files", "-u"]).is_empty());
+    assert_eq!(ready.commit_blocker(), None);
+    repo.commit_staged(&ready, "Finish merge", "").unwrap();
+    assert_eq!(
+        git(root, &["show", "-s", "--format=%P"]),
+        format!("{ours} {theirs}")
+    );
+    for (i, name) in text.iter().enumerate() {
+        assert_eq!(
+            fs::read(root.join(name)).unwrap(),
+            format!("choice {i}\r\n").as_bytes()
+        );
+        assert_eq!(
+            git(root, &["show", &format!("HEAD:{name}")]),
+            format!("choice {i}")
+        );
+    }
+    assert_eq!(fs::read(root.join("picture.bin")).unwrap(), b"\0incoming");
+    assert!(!root.join("obsolete").exists());
+    assert!(git(root, &["status", "--porcelain"]).is_empty());
+    let merged = Repository::open(root).unwrap();
+    let clean = merged.working_changes().unwrap();
+    assert!(clean.files.is_empty());
+    assert!(
+        merged
+            .reviewed_resolutions(&clean)
+            .unwrap()
+            .saved
+            .is_empty()
+    );
+}
+
+#[test]
 fn explicit_stage_and_finish_after_reopening_and_resaving() {
     use luxogit_core::ChangeSide::Unstaged;
     let (dir, repo, source, target) = fixture(true);

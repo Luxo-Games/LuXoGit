@@ -4,7 +4,7 @@ use crate::{
     checkout::WriteGuard,
     git::{git, lookup, run},
     inspect::path,
-    resolve::RenameCache,
+    resolve::{RenameCache, Saved},
     review::{GitOperation, filter_overrides, git_path, operation_markers},
 };
 use std::{
@@ -101,6 +101,10 @@ fn entry(mode: &str, id: &str) -> Option<Entry> {
         mode: mode.into(),
         id: id.into(),
     })
+}
+
+fn unsaved() -> Error {
+    Error::other("Resolve and save this conflict before staging.")
 }
 
 fn stale() -> Error {
@@ -766,6 +770,21 @@ impl Repository {
         if files.is_empty() && conflicts.is_empty() {
             return Err(Error::other("No changes in this group."));
         }
+        let mut results = self.stage_results(
+            &conflicts.iter().map(|file| file.path.as_path()).collect(),
+            &index.renames,
+        )?;
+        // Validate the entire selection before any private writes. Text uses
+        // the same literal-path batch as other reviewed regular files.
+        let mut choices = Vec::new();
+        for file in conflicts {
+            let saved = results.remove(&file.path).ok_or_else(unsaved)?;
+            if matches!(saved, Saved::Text) {
+                files.push(file);
+            } else {
+                choices.push((file, saved));
+            }
+        }
         for file in &files {
             file.check_stage()?;
         }
@@ -783,8 +802,8 @@ impl Repository {
             let paths = names(files.into_iter());
             crate::checkout::check_path_filters(&self.root, &paths, None)?;
             // Saved resolutions can name pinned blobs and multiple removals.
-            for file in conflicts {
-                self.update_file(&index, changes, file, side, None)?;
+            for (file, saved) in choices {
+                self.update_file(&index, changes, file, side, None, Some(saved))?;
             }
             if !paths.is_empty() {
                 run(index
@@ -809,7 +828,15 @@ impl Repository {
         let index = Index::new(root, self.changes_guard(&[])?)?;
         self.check_stage(&index, changes, side, |p| p == path)?;
         let file = changes.file(path, side)?;
-        self.update_file(&index, changes, file, side, partial)?;
+        let saved = if file.unmerged {
+            Some(
+                self.resolution_for_stage(path, &index.renames)?
+                    .ok_or_else(unsaved)?,
+            )
+        } else {
+            None
+        };
+        self.update_file(&index, changes, file, side, partial, saved)?;
         self.check_stage(&index, changes, side, |p| p == path)?;
         index.install()
     }
@@ -821,19 +848,10 @@ impl Repository {
         file: &WorkingFile,
         side: ChangeSide,
         partial: Option<(&WorkingDiff, StageSelection)>,
+        saved: Option<Saved>,
     ) -> Result<()> {
         let path = &file.path;
         let root = &self.root;
-        let saved = if file.unmerged {
-            Some(
-                self.resolution_for_stage(path, &index.renames)?
-                    .ok_or_else(|| {
-                        Error::other("Resolve and save this conflict before staging.")
-                    })?,
-            )
-        } else {
-            None
-        };
         file.check_stage()?;
         if side == ChangeSide::Unstaged {
             check_attributes(root, path)?;
@@ -968,14 +986,7 @@ impl Repository {
             return Err(Error::other(reason));
         }
         if !changes.merge_parents.is_empty() || changes.transplant.is_some() {
-            for saved in self.saved_resolutions()? {
-                if !self.resolution_saved(&saved)? {
-                    return Err(Error::other(format!(
-                        "{} changed after saving. Review and save the result again.",
-                        saved.display()
-                    )));
-                }
-            }
+            self.check_commit_results(&index.guard, &index.renames)?;
         }
         let message = format!("{}\n\n{}", summary.trim(), description);
         // Keep the reviewed index locked and give Git its own identical
