@@ -1390,6 +1390,7 @@ mod inspection;
 mod integration;
 mod layout_preview;
 mod navigation;
+mod profile_storage;
 mod pull;
 mod repository_tools;
 mod restart;

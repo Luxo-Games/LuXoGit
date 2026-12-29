@@ -255,6 +255,12 @@ fn remove<T>(map: &mut BTreeMap<PathBuf, BTreeMap<String, T>>, root: &Path, name
     }
 }
 
+pub fn reset(ctx: &Context) {
+    if let Ok(mut state) = cache(ctx).lock() {
+        *state = Cache::default();
+    }
+}
+
 pub fn update(ctx: &Context, images: &mut Images) -> Option<String> {
     let store = cache(ctx);
     let mut state = store.lock().ok()?;

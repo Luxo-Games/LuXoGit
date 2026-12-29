@@ -320,6 +320,8 @@ On reopening a worktree, select **Review saved draft** to see its original branc
 
 The desktop app shares graph settings across repositories and restarts. On Windows, `%LOCALAPPDATA%\LuXoGit\graph.json` holds both the shared graph settings and per-worktree layout preferences keyed by checkout path.
 
+If another window changes the profile or the file fails to load, LuXoGit pauses saving and keeps your edits in this window. Choose **Review profile…** to **Load disk copy** and discard your unsaved settings, or **Back up and replace** to save this window’s entire profile. The backup sits beside `graph.json` as `graph-backup-*.json`. You can also repair the file and review it again. For a temporary write failure, choose **Retry save** after fixing the problem.
+
 ## Development
 
 `core` runs Git, parses history and file records, and assigns graph lanes. `desktop` uses egui as the first toolkit experiment. It requests 256 commits for normal browsing and up to 2,048 at a time for distant jumps and refreshes. The graph and sidebar draw only visible rows. The [design vault](LuXoGit%20Design/Start%20Here.md) covers the intended workflows beyond this build.
