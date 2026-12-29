@@ -163,6 +163,7 @@ pub struct Profile {
     pub clone_parent: Option<PathBuf>,
     pub columns: Columns,
     pub curve: Curve,
+    pub share_stash_lines: bool,
     pub row: f32,
     pub lane: f32,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -194,6 +195,7 @@ impl Default for Profile {
             clone_parent: None,
             columns: Columns::default(),
             curve: Curve::Rounded,
+            share_stash_lines: false,
             row: 24.0,
             lane: 29.0,
             workspaces: BTreeMap::new(),
@@ -295,6 +297,7 @@ mod tests {
         p.columns.dates.days = 3;
         p.columns.dates.pattern = Pattern::parse("yyyy-MM-dd").unwrap();
         p.curve = Curve::Bezier;
+        p.share_stash_lines = true;
         p.lane = 48.0;
         p.row = 32.0;
         p.high_contrast = true;
@@ -314,6 +317,7 @@ mod tests {
         assert!(!loaded.high_contrast);
         assert_eq!(loaded.lane, 50.0);
         assert_eq!(loaded.curve, Curve::Rounded);
+        assert!(!loaded.share_stash_lines);
         assert_eq!(loaded.columns.dates, Dates::default());
     }
 }

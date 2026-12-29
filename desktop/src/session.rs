@@ -80,6 +80,7 @@ pub struct Entries {
     stash_spans: HashMap<usize, Vec<std::ops::Range<usize>>>,
     // Lane and span index of the newest stash based on the checkout.
     head_stash: Option<(usize, usize)>,
+    shared_lines: timeline::SharedLines,
 }
 
 impl Entries {
@@ -285,6 +286,7 @@ impl Session {
         let mut slot = self.entries.len() + self.entries.stashes.len();
         for (offset, entry) in page.chunks.iter().flatten().enumerate() {
             while let Some(stash) = stashes.next_if(|s| s.slot == slot) {
+                self.entries.shared_lines.stash(slot, stash);
                 let lane = stash.entry.row.lane;
                 self.lane_count = self.lane_count.max(lane + 1);
                 let spans = self.entries.stash_spans.entry(lane).or_default();
@@ -300,6 +302,11 @@ impl Session {
                 self.head_row = Some(self.entries.len() + offset);
             }
             let row = &entry.row;
+            let last = row.parents.iter().copied().max().unwrap_or(0).max(row.lane);
+            self.lane_count = self.lane_count.max(last + 1);
+            self.entries
+                .shared_lines
+                .commit(slot, &entry.commit.id, last);
             // A base can inherit the stash lane or absorb it from the side.
             // Close the span before that lane is reused for a real parent.
             if !self.entries.stash_spans.is_empty() {
@@ -316,10 +323,6 @@ impl Session {
                 }
             }
             slot += 1;
-            self.lane_count = self.lane_count.max(row.lane + 1);
-            if let Some(last) = row.parents.iter().max() {
-                self.lane_count = self.lane_count.max(last + 1);
-            }
         }
         debug_assert!(self.entries.len().is_multiple_of(PAGE_SIZE));
         self.entries.chunks.extend(page.chunks);
@@ -676,6 +679,7 @@ impl Session {
         self.entries.stashes.clear();
         self.entries.stash_spans.clear();
         self.entries.head_stash = None;
+        self.entries.shared_lines = Default::default();
         self.find.close();
         if let Some(load) = self.scope_load.take()
             && matches!(load.jump, Some((_, Jump::Restore { .. })))

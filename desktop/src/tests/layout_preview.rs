@@ -50,6 +50,31 @@ fn layout_preview_anchors_the_selected_commit_and_restores_scroll_on_cancel() {
 }
 
 #[test]
+fn shared_stash_lines_preview_cancel_and_persist() {
+    let mut ui = BranchUi::new();
+    let label = "Share stash lines by commit";
+    assert!(!ui.app.settings.view.share_stash_lines);
+    ui.click_icon("Layout");
+    ui.click(label);
+    assert!(ui.app.settings.view.share_stash_lines);
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(!ui.app.settings.view.share_stash_lines);
+
+    ui.click_icon("Layout");
+    ui.click(label);
+    ui.click("Apply");
+    assert!(!ui.app.settings.editing());
+    let path = ui._dir.path().join("graph.json");
+    ui.app.settings.view.save(&path).unwrap();
+    assert!(Profile::load(&path).unwrap().share_stash_lines);
+
+    ui.click_icon("Layout");
+    ui.click(label);
+    ui.click("Cancel");
+    assert!(ui.app.settings.view.share_stash_lines);
+}
+
+#[test]
 fn layout_rejects_bad_spacing_and_cancels_outside_the_popup() {
     let mut ui = BranchUi::new();
     ui.size = vec2(760., 480.);

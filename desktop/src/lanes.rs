@@ -116,7 +116,9 @@ pub fn draw(
     height: f32,
 ) {
     let first = range.start;
-    let rows = session.graph_rows();
+    let rows = session
+        .graph_rows()
+        .with_shared_lines(view.share_stash_lines);
     let clip = p.clip_rect().expand(9.0);
     let visible = ((clip.left() - origin.x) / view.lane).floor() as usize
         ..((clip.right() - origin.x) / view.lane).ceil() as usize + 1;
@@ -158,6 +160,9 @@ pub fn draw(
         let row = &entry.row;
         let next = rows.entry(i + 1).map(|entry| &entry.row);
         edges(row, next, source_lanes.clone(), |from, to, lane, outer| {
+            if rows.hidden_edge(i, lane) {
+                return;
+            }
             let edge = bend(
                 view.curve,
                 pos(i, from),

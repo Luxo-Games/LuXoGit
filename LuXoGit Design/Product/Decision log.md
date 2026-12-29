@@ -52,6 +52,7 @@ tags:
 | D39 | 2026-12-27 · Offer the existing checkout for a branch in use. | The product owner requested a new tab from the [[Checkout]] warning. Identify the path, recheck the branch, then open or focus its tab. Keep the original checkout intact. See T4 in [[Acceptance scenarios]]. |
 | D40 | 2026-12-29 · Show Working Changes first and include stashes in [[History and files]]. | The product owner treats uncommitted edits as the latest event. A dashed line identifies their checkout. Each stash connects to its base with dots matching its icon. See S12 in [[Acceptance scenarios]]. |
 | D41 | 2026-12-29 · Use the free checkout lane for the latest stash based on HEAD. | The product owner requested a straight dotted connection when the working tree is clean. Keep other stashes on their own lanes in [[History and files]]. See S13 in [[Acceptance scenarios]]. |
+| D42 | 2026-12-29 · Keep separate stash lines by default and offer [[Workspace layouts#Stash lines|Share stash lines by commit]]. | The optional shared view saves horizontal space while preserving a selectable row for every stash. Only stashes based on the same commit can share a line. See S14 in [[Acceptance scenarios]]. |
 
 ## Proposed defaults
 

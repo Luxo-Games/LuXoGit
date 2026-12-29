@@ -577,7 +577,12 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
     // Also check for a changed clock or local offset while idle.
     let mut refresh = 10;
     ui.spacing_mut().item_spacing.y = 0.0;
-    let extent = (session.lane_count - 1) as f32 * settings.view.lane;
+    let share = settings.view.share_stash_lines;
+    let lanes = session
+        .graph_rows()
+        .with_shared_lines(share)
+        .lane_count(session.lane_count);
+    let extent = (lanes - 1) as f32 * settings.view.lane;
     let width = ui.available_width().max(extent + 360.0);
     let mut selected = None;
     let mut next = false;
@@ -648,7 +653,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                         columns.first_lane,
                         ui.next_widget_position().y + height / 2.0,
                     );
-                    let rows = session.entries.graph_rows(session.has_changes_row());
+                    let rows = session.entries.graph_rows(session.has_changes_row()).with_shared_lines(share);
                     let node_x = |item, lane| columns.first_lane + rows.lane(item, lane) as f32 * settings.view.lane;
                     for item in range.clone() {
                         if rows.changes && item == 0 {

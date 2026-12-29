@@ -158,6 +158,48 @@ fn clean_checkout_draws_the_matching_stash_straight_down_to_head() {
 }
 
 #[test]
+fn sharing_stacks_only_stashes_with_the_same_base_and_keeps_each_clickable() {
+    let mut ui = BranchUi::new();
+    let dir = ui._dir.path();
+    run(dir, &["switch", "-q", "feature/share"]);
+    save(dir, "Other");
+    save(dir, "Another");
+    run(dir, &["switch", "-q", "main"]);
+    save(dir, "First");
+    save(dir, "Second");
+    save(dir, "Third");
+    ui.app.tabs[0] = Session::open(dir.to_owned()).unwrap();
+    ui.wait("stash@{4}");
+    let tab = &ui.app.tabs[0];
+    for changes in [false, true] {
+        let start = usize::from(changes);
+        let separate = tab.entries.graph_rows(changes);
+        let shared = separate.with_shared_lines(true);
+        assert!(shared.lane_count(tab.lane_count) < tab.lane_count);
+        let mut original = std::collections::HashSet::new();
+        let mut positions = Vec::new();
+        for i in 0..5 {
+            let item = start + i;
+            let stash = shared.stash(item).unwrap();
+            let raw = stash.entry.row.lane;
+            assert_eq!(stash.index, i);
+            assert!(original.insert(separate.lane(item, raw)));
+            assert!(!separate.hidden_edge(item, raw));
+            assert_eq!(shared.hidden_edge(item, raw), matches!(i, 1 | 2 | 4));
+            positions.push(shared.lane(item, raw));
+        }
+        assert_eq!(positions, [start, start, start, start + 1, start + 1]);
+        let last = shared.visual(tab.entries.len() - 1);
+        assert!((0..tab.lane_count).all(|lane| !shared.hidden_edge(last, lane)));
+    }
+
+    ui.app.settings.view.share_stash_lines = true;
+    let second = ui.wait("stash@{1}");
+    ui.click_at(second);
+    ui.wait("Second.txt");
+}
+
+#[test]
 fn timeline_reviews_the_clicked_object_even_after_stash_numbers_change() {
     let mut ui = BranchUi::new();
     save(ui._dir.path(), "First");
@@ -256,6 +298,11 @@ fn distant_head_and_dated_stash_keep_real_commit_pages_intact() {
     assert!(!rows.stash_edge(257, lane));
     assert!(rows.stash_edge(258, lane));
     assert!(rows.stash_edge(258, long_lane));
+    let grouped = rows.with_shared_lines(true);
+    assert_eq!(grouped.lane(258, lane), grouped.lane(1, long_lane));
+    assert!(!grouped.hidden_edge(257, lane));
+    assert!(grouped.hidden_edge(258, lane));
+    assert!(!grouped.hidden_edge(rows.visual(tab.head_row.unwrap()), lane));
     assert!(!rows.stash_edge(rows.visual(tab.head_row.unwrap()), long_lane));
     let clean = tab.entries.graph_rows(false);
     let base = clean.visual(tab.head_row.unwrap());

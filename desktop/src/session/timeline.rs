@@ -170,11 +170,69 @@ impl Session {
     }
 }
 
+/// Only stash arrivals and their base commits change which lanes are
+/// redundant. Keep those transitions across pages so a layout preview
+/// can switch immediately without walking history or changing row IDs.
+#[derive(Default)]
+pub(super) struct SharedLines {
+    first: HashMap<String, usize>,
+    // At each transition, sorted pairs of (hidden lane, first stash lane).
+    changes: BTreeMap<usize, Vec<(usize, usize)>>,
+    max_lane: usize,
+    max_hidden: usize,
+}
+
+impl SharedLines {
+    pub(super) fn stash(&mut self, slot: usize, stash: &StashRow) {
+        let lane = stash.entry.row.lane;
+        let base = &stash.entry.commit.parents[0];
+        if let Some(&first) = self.first.get(base) {
+            let mut hidden = self.at(slot).to_vec();
+            hidden.insert(hidden.partition_point(|&(n, _)| n < lane), (lane, first));
+            self.max_hidden = self.max_hidden.max(hidden.len());
+            self.changes.insert(slot, hidden);
+        } else {
+            self.first.insert(base.clone(), lane);
+            self.measure(lane);
+        }
+    }
+
+    pub(super) fn commit(&mut self, slot: usize, id: &str, last: usize) {
+        if !self.first.is_empty()
+            && let Some(first) = self.first.remove(id)
+            && self.at(slot).iter().any(|&(_, target)| target == first)
+        {
+            let mut hidden = self.at(slot).to_vec();
+            hidden.retain(|&(_, target)| target != first);
+            self.changes.insert(slot, hidden);
+        }
+        self.measure(last);
+    }
+
+    fn measure(&mut self, lane: usize) {
+        if lane > self.max_lane {
+            let removed = self
+                .changes
+                .last_key_value()
+                .map_or(0, |(_, hidden)| hidden.partition_point(|&(n, _)| n < lane));
+            self.max_lane = self.max_lane.max(lane - removed);
+        }
+    }
+
+    fn at(&self, slot: usize) -> &[(usize, usize)] {
+        self.changes
+            .range(..=slot)
+            .next_back()
+            .map_or(&[], |(_, v)| v)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct GraphRows<'a> {
     pub changes: bool,
     entries: &'a Entries,
     head_stash: Option<(usize, &'a Range<usize>)>,
+    shared: Option<&'a SharedLines>,
 }
 
 impl Entries {
@@ -182,6 +240,7 @@ impl Entries {
         GraphRows {
             changes,
             entries: self,
+            shared: None,
             head_stash: self
                 .head_stash
                 .filter(|_| !changes)
@@ -191,24 +250,60 @@ impl Entries {
 }
 
 impl<'a> GraphRows<'a> {
+    pub fn with_shared_lines(mut self, share: bool) -> Self {
+        let lines = &self.entries.shared_lines;
+        self.shared = (share && !lines.changes.is_empty()).then_some(lines);
+        self
+    }
+
+    pub fn lane_count(self, separate: usize) -> usize {
+        self.shared.map_or(separate, |lines| lines.max_lane + 1)
+    }
+
+    fn hidden(self, visual: usize) -> &'a [(usize, usize)] {
+        let Some(lines) = self.shared else { return &[] };
+        let Some(slot) = visual.checked_sub(usize::from(self.changes)) else {
+            return &[];
+        };
+        lines.at(slot)
+    }
+
+    pub fn hidden_edge(self, visual: usize, lane: usize) -> bool {
+        self.hidden(visual)
+            .binary_search_by_key(&lane, |&(n, _)| n)
+            .is_ok()
+    }
+
     /// Status arrives independently of Git history. Project the stash into
     /// the reserved HEAD lane only while that lane is free. Close its old
     /// gap for the duration of the edge, including across page boundaries.
     pub fn lane(self, visual: usize, lane: usize) -> usize {
+        let hidden = self.hidden(visual);
+        let (lane, removed) = match hidden.binary_search_by_key(&lane, |&(n, _)| n) {
+            Ok(i) => {
+                let first = hidden[i].1;
+                (first, hidden.partition_point(|&(n, _)| n < first))
+            }
+            Err(i) => (lane, i),
+        };
+        let mut projected = lane - removed;
         if let Some((source, span)) = self.head_stash
             && span.contains(&visual)
         {
             if lane == source {
                 return 0;
             }
-            return lane - usize::from(lane > source);
+            projected -= usize::from(lane > source);
         }
-        lane
+        projected
     }
 
     /// Edge lookup uses the original lane numbers. Include any lane that
     /// moves into view, even when the stash started outside the viewport.
     pub fn source_lanes(self, mut visible: Range<usize>) -> Range<usize> {
+        if let Some(lines) = self.shared {
+            visible.end += lines.max_hidden;
+        }
         if let Some((source, _)) = self.head_stash {
             visible.end += 1;
             if visible.start == 0 {
