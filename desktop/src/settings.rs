@@ -7,6 +7,7 @@ use crate::{
 };
 mod accessibility;
 mod layout;
+mod storage;
 use chrono::{DateTime, FixedOffset, Local, Utc};
 use eframe::egui::*;
 
@@ -16,6 +17,7 @@ pub struct Settings {
     pub transient: bool,
     pub view: Profile,
     saved: Profile,
+    storage: storage::Storage,
     columns: Option<ColumnEditor>,
     pattern: Option<PatternEditor>,
     layout: Option<layout::Preview>,
@@ -44,67 +46,11 @@ enum Action {
 }
 
 impl Settings {
-    pub fn load() -> (Self, Option<String>) {
-        let Some(path) = profile::path() else {
-            return (
-                Self::default(),
-                Some("Couldn't locate your desktop profile.".into()),
-            );
-        };
-        match Profile::load(&path) {
-            Ok(view) => (
-                Self {
-                    saved: view.clone(),
-                    view,
-                    ..Self::default()
-                },
-                None,
-            ),
-            Err(error) => (
-                Self::default(),
-                Some(format!("Couldn't read graph settings. {error}")),
-            ),
-        }
-    }
-
     pub fn editing(&self) -> bool {
         self.columns.is_some()
             || self.pattern.is_some()
             || self.layout.is_some()
             || self.accessibility.is_some()
-    }
-
-    pub fn persist(&mut self, ctx: &Context) -> Option<String> {
-        #[cfg(any(test, feature = "g4"))]
-        if self.transient {
-            return None;
-        }
-        if self.editing() || ctx.input(|i| i.pointer.any_down()) || self.saved == self.view {
-            return None;
-        }
-        // Save once per completed edit, including direct header gestures.
-        let path = profile::path()?;
-        match self.view.save(&path) {
-            Ok(()) => {
-                self.saved = self.view.clone();
-                None
-            }
-            Err(e) => Some(format!("Couldn't save graph settings. {e}")),
-        }
-    }
-
-    pub fn flush_for_restart(&mut self, path: &std::path::Path) -> std::io::Result<()> {
-        // Never overwrite another instance's account or workspace changes.
-        if Profile::load(path)? != self.saved {
-            return Err(std::io::Error::other(
-                "Settings changed on disk. Reopen LuXoGit before updating.",
-            ));
-        }
-        if self.saved != self.view {
-            self.view.save(path)?;
-            self.saved = self.view.clone();
-        }
-        Ok(())
     }
 
     pub fn open_columns(&mut self) {

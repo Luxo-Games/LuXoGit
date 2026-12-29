@@ -121,7 +121,6 @@ fn main() -> DesktopResult {
             ColorImage::from_rgba_unmultiplied([128, 128], &icon.rgba),
             TextureOptions::LINEAR,
         );
-        let (settings, error) = Settings::load();
         let app = App {
             accounts: Default::default(),
             clone: Default::default(),
@@ -141,8 +140,8 @@ fn main() -> DesktopResult {
             operation: None,
             watch: None,
             tools: Default::default(),
-            error: error.or(restore_error),
-            settings,
+            error: restore_error,
+            settings: Settings::load(),
         };
         #[cfg(feature = "g4")]
         if benchmark {
@@ -673,7 +672,7 @@ impl Client for App {
             return;
         }
         self.resume.observe_window(ctx);
-        if self.handle_quit(ctx) {
+        if self.handle_quit(ctx) || self.review_profile(ctx) {
             return;
         }
         self.settings.apply_accessibility(ctx);
@@ -794,6 +793,7 @@ impl Client for App {
         }
         self.settings
             .finish_layout(ctx, &mut self.tabs, self.active);
+        self.profile_warning(ctx);
         self.worktree_offer(ctx);
         if let Some(session) = self.tabs.get_mut(self.active) {
             navigation::notices(
@@ -927,9 +927,7 @@ impl Client for App {
         }
         let Some(session) = self.tabs.get_mut(self.active) else {
             CentralPanel::default().show(ctx, |ui| self.welcome(ui));
-            if let Some(error) = self.settings.persist(ctx) {
-                self.error = Some(error);
-            }
+            self.settings.persist(ctx);
             return;
         };
         if session.loading() || session.seeking() || self.operation.is_some() {
@@ -1036,9 +1034,7 @@ impl Client for App {
             }
         }
         self.settings.dialogs(ctx, session);
-        if let Some(error) = self.settings.persist(ctx) {
-            self.error = Some(error);
-        }
+        self.settings.persist(ctx);
         if !working
             && !editing
             && let Some(cmd) = sync::dialogs(ctx, session, &self.settings.view)
