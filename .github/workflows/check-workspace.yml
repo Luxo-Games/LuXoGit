@@ -1,0 +1,56 @@
+name: Check Rust workspace
+
+on:
+  push:
+    branches: ['**']
+    paths: &inputs
+      - '.github/workflows/check-workspace.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'core/**'
+      - 'desktop/**'
+      - 'LuXoGit Design/Figures/LuXoGit cup.svg'
+      - 'LuXoGit Design/Prototype/LuXoGit.html'
+      - 'tools/setup.cmd'
+      - 'tools/setup.sh'
+      - 'tools/sync-icons.py'
+  pull_request:
+    paths: *inputs
+
+permissions:
+  contents: read
+
+jobs:
+  workspace:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config \
+            libwayland-dev libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libssl-dev libgl1-mesa-dri libglx-mesa0 libegl1 \
+            libegl-mesa0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 fonts-dejavu-core
+      - name: Check every target and feature
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Test the workspace
+        # The desktop harness polls Git jobs with timeouts. Avoid competing fixtures
+        # and the runner account's short Windows alias for temporary directories.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: cargo test --workspace --locked -- --test-threads=1
