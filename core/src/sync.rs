@@ -628,6 +628,26 @@ impl Destination {
         self.observed.is_some()
     }
 
+    /// A comparison after a failed push uses the active local branch. After
+    /// Commit & Push its expected tip is the new commit, not the preflight tip.
+    pub fn matches_source(&self, repo: &Repository, committed: Option<&str>) -> bool {
+        let Some(branch) = &repo.branch else {
+            return false;
+        };
+        let tip = self
+            .selected_tip
+            .as_deref()
+            .or(committed)
+            .or(self.routes.head.as_deref());
+        self.routes.root == repo.root
+            && branch.strip_prefix("refs/heads/") == Some(self.local.as_str())
+            && repo.head.as_deref() == tip
+            && repo
+                .refs
+                .iter()
+                .any(|r| r.name == *branch && Some(r.tip.as_str()) == tip)
+    }
+
     pub fn validate(&self, repo: &Repository) -> Result<()> {
         self.routes.verify(repo, false)?;
         Transfer::new(&repo.root, true)?;

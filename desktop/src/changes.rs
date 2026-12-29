@@ -184,7 +184,7 @@ impl Write {
                 if let (Err(error), Some(route)) = (result, &route) {
                     let local = format!("{committed} locally");
                     let msg = format!("{local}. Check publication to {}.\n{error}", route.label());
-                    session.sync.push_failed(route, msg);
+                    session.sync.push_failed(route, msg, Some(&id));
                     session.branches.receipt = Some(local);
                 } else {
                     if let Some(route) = &route

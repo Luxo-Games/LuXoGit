@@ -122,15 +122,18 @@ fn rejected_publication_keeps_fetch_and_compare_without_a_setup_scan() {
         .unwrap()
         .destination(&tab.repo, "studio", "main", None)
         .unwrap();
-    tab.sync
-        .push_failed(&route, "Push rejected. Fetch and compare the tips.".into());
+    tab.sync.push_failed(
+        &route,
+        "Push rejected. Fetch and compare the tips.".into(),
+        None,
+    );
     ui.wait("Fetch and compare");
     no_shortcut(&ui);
     ui.key(Key::Escape, Modifiers::NONE);
     ui.frame(vec![]);
     let tab = &mut ui.app.tabs[0];
     tab.sync
-        .push_failed(&route, luxogit_core::dependency::CURL.into());
+        .push_failed(&route, luxogit_core::dependency::CURL.into(), None);
     ui.wait("Check dependencies");
     ui.wait("Fetch and compare");
 }

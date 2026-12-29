@@ -133,6 +133,75 @@ fn refused_commit_with_a_failed_reload_keeps_the_saved_message() {
 }
 
 #[test]
+fn rejected_publication_compares_only_the_branch_and_tip_that_were_committed() {
+    for changed in ["branch", "tip", "neither"] {
+        let mut ui = staged();
+        output(&ui, &["remote", "add", "origin", "."]);
+        output(&ui, &["branch", "trunk", "feature/share"]);
+        output(&ui, &["update-ref", "refs/remotes/origin/trunk", "HEAD"]);
+        output(&ui, &["branch", "--set-upstream-to=origin/trunk"]);
+        let repo = Repository::open(ui._dir.path()).unwrap();
+        let route = luxogit_core::sync::Routes::read(&repo)
+            .unwrap()
+            .destination(&repo, "origin", "trunk", None)
+            .unwrap();
+        let mut write = crate::changes::Write::Commit {
+            snapshot: Arc::new(repo.working_changes().unwrap()),
+            summary: "Publish the staged file".into(),
+            description: String::new(),
+            context: String::new(),
+            route: Some(Box::new(route)),
+            created: None,
+            receipt: None,
+        };
+        let error = write.perform(&repo).unwrap_err();
+        assert!(
+            error.to_string().contains("server branch changed"),
+            "{error}"
+        );
+        let id = output(&ui, &["rev-parse", "HEAD"]);
+        // Change just the branch or just the tip between the rejected push
+        // and the separate session read. Both reads of the graph succeed.
+        match changed {
+            "branch" => {
+                output(&ui, &["switch", "-qc", "another"]);
+            }
+            "tip" => {
+                output(&ui, &["commit", "--allow-empty", "-qm", "Later"]);
+            }
+            _ => {}
+        }
+        ui.app.tabs[0] = Session::open(repo.root).unwrap();
+        write.apply(&mut ui.app.tabs[0], Err(error));
+        ui.wait("Check publication");
+        let tab = &ui.app.tabs[0];
+        assert!(tab.unrefreshed_commit.is_none());
+        assert_eq!(
+            tab.branches.receipt.as_ref().unwrap(),
+            &format!("Committed {} locally", &id[..8])
+        );
+        if changed == "neither" {
+            ui.wait("Compare last fetched tips");
+            ui.wait("Fetch and compare");
+        } else {
+            assert!(
+                !ui.labels.iter().any(|(label, _)| matches!(
+                    label.as_str(),
+                    "Compare last fetched tips" | "Fetch and compare"
+                )),
+                "{changed} changed"
+            );
+            ui.wait(
+                "The local branch or tip changed. Review the original branch before comparing.",
+            );
+            ui.click("Close");
+            assert!(!ui.app.tabs[0].sync.busy());
+            assert!(ui.app.tabs[0].branches.review.is_none() && ui.app.operation.is_none());
+        }
+    }
+}
+
+#[test]
 fn failed_graph_read_retains_both_commit_and_push_outcomes() {
     for rejected in [false, true] {
         let mut ui = staged();

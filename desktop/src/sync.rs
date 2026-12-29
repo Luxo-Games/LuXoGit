@@ -66,7 +66,11 @@ enum Purpose {
 enum Dialog {
     Route(Purpose),
     Integrate(String, bool),
-    Failed(String, Box<Destination>),
+    Failed {
+        message: String,
+        route: Box<Destination>,
+        same_source: bool,
+    },
 }
 
 pub struct SyncView {
@@ -321,9 +325,13 @@ impl SyncView {
         }
     }
 
-    pub fn push_failed(&mut self, route: &Destination, message: String) {
+    pub fn push_failed(&mut self, route: &Destination, message: String, committed: Option<&str>) {
         self.reset_commit();
-        self.dialog = Some(Dialog::Failed(message, Box::new(route.clone())));
+        self.dialog = Some(Dialog::Failed {
+            message,
+            route: Box::new(route.clone()),
+            same_source: route.matches_source(&self.repo, committed),
+        });
     }
 
     fn review(&mut self, purpose: Purpose) {
@@ -682,7 +690,7 @@ impl Command {
     pub fn apply(self, session: &mut Session, result: io::Result<()>) {
         match (*self.0, result) {
             (Task::Push(route, _), Err(error)) => {
-                session.sync.push_failed(&route, error.to_string())
+                session.sync.push_failed(&route, error.to_string(), None)
             }
             (_, Err(error)) => session.warning = Some(error.to_string()),
             (Task::Push(route, message), Ok(())) => {
@@ -703,7 +711,13 @@ impl Command {
                         session.sync.dialog = Some(Dialog::Integrate(reference, immediate));
                     }
                 }
-                Next::Compare(reference) => session.sync.compare = Some(reference),
+                Next::Compare(reference) => {
+                    if routes.same_checkout(&session.repo) {
+                        session.sync.compare = Some(reference);
+                    } else {
+                        session.warning = Some("The checkout changed during fetch. Review the original branch before comparing.".into());
+                    }
+                }
             },
         }
     }
@@ -1113,7 +1127,7 @@ pub fn dialogs(
             },
         ),
         Dialog::Integrate(..) => ("incoming commits", "Pull · Review incoming commits"),
-        Dialog::Failed(..) => ("publication error", "Check publication"),
+        Dialog::Failed { .. } => ("publication error", "Check publication"),
     };
     let mut review = None;
     let mut done = false;
@@ -1124,18 +1138,27 @@ pub fn dialogs(
                 review = Some((tracking.clone(), mode));
             }
         }
-        Dialog::Failed(message, route) => {
+        Dialog::Failed {
+            message,
+            route,
+            same_source,
+        } => {
             endpoint(ui, route.remote());
             route_line(ui, &route.label());
             ui.colored_label(AMBER, message);
             // Commit & Push prefixes the provider error with the local commit receipt.
             crate::setup::for_error(ui, message.lines().last().unwrap_or_default());
-            if session.unrefreshed_commit.is_some() {
-                // Both comparisons require the new local tip in the repository snapshot.
-                sheet::note(
-                    ui,
-                    "Close this dialog and press F5 to refresh before comparing tips.",
-                );
+            let blocked = if session.unrefreshed_commit.is_some() {
+                Some("Close this dialog and press F5 to refresh before comparing tips.")
+            } else if !same_source {
+                Some(
+                    "The local branch or tip changed. Review the original branch before comparing.",
+                )
+            } else {
+                None
+            };
+            if let Some(reason) = blocked {
+                sheet::note(ui, reason);
                 done = sheet::footer(ui, "Close", true, false) == sheet::Reply::Accept;
                 return;
             }
@@ -1260,6 +1283,56 @@ mod tests {
     }
 
     #[test]
+    fn fetch_for_a_failed_push_never_compares_a_different_checkout() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        assert!(
+            crate::tests::git(dir.path())
+                .args(["remote", "add", "origin", "."])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let repo = Repository::open(dir.path()).unwrap();
+        let routes = Routes::read(&repo).unwrap();
+        let tracking = "refs/remotes/origin/main";
+        let fetch = || {
+            let mut command = Command::fetch(
+                &routes,
+                "origin",
+                None,
+                None,
+                Next::Compare(tracking.into()),
+            );
+            command.perform(&repo).unwrap();
+            command
+        };
+        let first = fetch();
+        let mut original = Session::open(dir.path().into()).unwrap();
+        first.apply(&mut original, Ok(()));
+        assert_eq!(original.sync.compare.as_deref(), Some(tracking));
+        let second = fetch();
+        assert!(
+            crate::tests::git(dir.path())
+                .args(["switch", "-qc", "another"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut changed = Session::open(dir.path().into()).unwrap();
+        assert_eq!(changed.repo.head, repo.head);
+        second.apply(&mut changed, Ok(()));
+        assert!(changed.sync.compare.is_none());
+        assert!(
+            changed
+                .warning
+                .as_deref()
+                .unwrap()
+                .contains("changed during fetch")
+        );
+    }
+
+    #[test]
     fn toolbar_request_shortcut_requires_confirmed_publication() {
         let dir = tempfile::tempdir().unwrap();
         crate::tests::fixture(dir.path());
@@ -1283,7 +1356,7 @@ mod tests {
             Command::push(route.clone()).apply(&mut failed, Err(io::Error::other(reason)));
             assert!(failed.branches.receipt.is_none() && failed.branches.published.is_none());
             assert!(
-                matches!(failed.sync.dialog, Some(Dialog::Failed(message, _)) if message == reason)
+                matches!(failed.sync.dialog, Some(Dialog::Failed { message, same_source: true, .. }) if message == reason)
             );
         }
         let mut tab = Session::open(dir.path().into()).unwrap();
