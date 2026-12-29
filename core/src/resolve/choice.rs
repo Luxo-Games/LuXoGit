@@ -137,35 +137,58 @@ fn ambiguous() -> Error {
 pub(super) fn verify_paths(
     repo: &Repository,
     op: &str,
-    incoming: &str,
+    source: &str,
     path: &Path,
     ids: &[String; 3],
 ) -> Result<()> {
     let head = repo.head.as_deref().ok_or_else(invalid)?;
     let root = &repo.root;
-    let base = if matches!(op, "Merge" | "Squash merge") {
-        let raw = run(git(root).args(["merge-base", "--all", head, incoming]))?;
+    let comparison = if matches!(op, "Merge" | "Squash merge") {
+        let raw = run(git(root).args(["merge-base", "--all", head, source]))?;
         String::from_utf8(raw)
             .map_err(Error::other)?
             .trim()
             .to_owned()
     } else {
-        let raw = run(git(root).args(["rev-list", "--parents", "-1", incoming, "--"]))?;
+        let raw = run(git(root).args(["rev-list", "--parents", "-1", source, "--"]))?;
         let line = std::str::from_utf8(&raw).map_err(Error::other)?;
         let mut words = line.split_whitespace();
-        if words.next() != Some(incoming) {
+        if words.next() != Some(source) {
             return Err(ambiguous());
         }
-        let parent = words.next().ok_or_else(ambiguous)?;
-        if op != "Stash" && words.next().is_some() {
-            return Err(ambiguous());
+        let parents = words.map(str::to_owned).collect::<Vec<_>>();
+        if op == "Stash" {
+            parents.first().ok_or_else(ambiguous)?.clone()
+        } else {
+            if let Some(reason) = crate::changes::ancestry_blocker(root, source, &parents)? {
+                return Err(Error::other(reason));
+            }
+            let mainline = if parents.len() > 1 {
+                let pending = crate::transplant::pending(repo)?
+                    .filter(|p| p.id == source)
+                    .ok_or_else(ambiguous)?;
+                match (op, pending.op) {
+                    ("Revert", crate::Transplant::Revert(n))
+                    | ("Cherry-pick", crate::Transplant::CherryPick(n)) => n,
+                    _ => return Err(ambiguous()),
+                }
+            } else {
+                None
+            };
+            crate::transplant::patch_parent(root, &parents, mainline)?
         }
-        parent.to_owned()
     };
-    if !oid(&base) {
+    if !oid(&comparison) {
         return Err(ambiguous());
     }
-    for (tree, id) in [base.as_str(), head, incoming].into_iter().zip(ids) {
+    // REVERT_HEAD is the patch base. Its selected parent is the incoming
+    // version, including for rename checks on absent sides.
+    let (base, incoming) = if op == "Revert" {
+        (source, comparison.as_str())
+    } else {
+        (comparison.as_str(), source)
+    };
+    for (tree, id) in [base, head, incoming].into_iter().zip(ids) {
         let entry = run(git(root).args(["ls-tree", "-z", tree, "--"]).arg(path))?;
         let expected = if id.is_empty() {
             String::new()
@@ -191,7 +214,7 @@ pub(super) fn verify_paths(
                 "--no-textconv",
                 "--find-renames",
                 "--diff-filter=R",
-                &base,
+                base,
                 tip,
                 "--",
             ]))?;

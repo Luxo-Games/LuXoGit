@@ -80,6 +80,26 @@ fn stale() -> Error {
     )
 }
 
+// Git's %P deliberately hides every parent at a shallow boundary. Only an
+// actual root can safely be treated as a patch against the empty tree.
+pub(crate) fn ancestry_blocker(
+    root: &Path,
+    id: &str,
+    parents: &[String],
+) -> Result<Option<String>> {
+    if !parents.is_empty() {
+        return Ok(None);
+    }
+    let raw = run(git(root).args(["cat-file", "commit", id]))?;
+    let hidden = raw
+        .split(|&b| b == b'\n')
+        .take_while(|line| !line.is_empty())
+        .any(|line| line.starts_with(b"parent "));
+    Ok(hidden.then(|| {
+        "Git hides this commit's parents at a shallow boundary. Deepen the clone with git fetch --deepen=1 and refresh history.".into()
+    }))
+}
+
 impl WorkingChanges {
     pub fn rename_paths(&self, path: &Path) -> Option<&[PathBuf; 3]> {
         self.rename_groups
@@ -787,6 +807,11 @@ impl Repository {
             index.set(root, path, entry.as_ref())?;
         } else if side == ChangeSide::Staged {
             index.set(root, path, file.head.as_ref())?;
+        } else if file.unmerged {
+            // Only a saved regular text file can reach this branch. Git add
+            // carries its unmerged mode forward on core.filemode=false,
+            // whereas update-index would replace 100755 with 100644.
+            run(index.command(root).args(["add", "--"]).arg(path))?;
         } else {
             // update-index accepts an exact filename, never a recursive
             // pathspec if a directory replaced the selected file.

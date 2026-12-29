@@ -50,6 +50,7 @@ pub struct Resolution {
     pub draft: String,
     path: PathBuf,
     disk: String,
+    marker_width: usize,
     inputs: [String; 3],
     index: Vec<u8>,
     identity: String,
@@ -61,6 +62,12 @@ impl Resolution {
         &self.disk
     }
 
+    pub fn has_conflict_markers(&self, draft: &str) -> bool {
+        draft
+            .lines()
+            .any(|line| marker(line, self.marker_width).is_some())
+    }
+
     /// The worktree text can change during editing. Only reuse line choices
     /// and history when Git still describes exactly the same conflict.
     pub fn same_inputs(&self, other: &Self) -> bool {
@@ -68,6 +75,7 @@ impl Resolution {
             && self.operation == other.operation
             && self.progress == other.progress
             && self.identity == other.identity
+            && self.marker_width == other.marker_width
             && self.inputs == other.inputs
             && self.index == other.index
     }
@@ -325,6 +333,7 @@ fn stages(root: &Path, path: &Path) -> Result<Vec<u8>> {
 fn inputs(index: &[u8], path: &Path) -> Result<Option<[String; 3]>> {
     let mut ids = [String::new(), String::new(), String::new()];
     let mut unmerged = false;
+    let mut reviewed_mode = None;
     for entry in index.split(|b| *b == 0).filter(|s| !s.is_empty()) {
         let (info, raw) = std::str::from_utf8(entry)
             .map_err(Error::other)?
@@ -340,6 +349,14 @@ fn inputs(index: &[u8], path: &Path) -> Result<Option<[String; 3]>> {
             )));
         }
         if stage != "0" {
+            if reviewed_mode
+                .replace(mode)
+                .is_some_and(|previous| previous != mode)
+            {
+                return Err(Error::other(
+                    "The conflict includes a file mode change. Resolve the file and its executable bit externally.",
+                ));
+            }
             let slot = match stage {
                 "1" => 0,
                 "2" => 1,
@@ -358,24 +375,46 @@ fn inputs(index: &[u8], path: &Path) -> Result<Option<[String; 3]>> {
     Ok(unmerged.then_some(ids))
 }
 
+// A path marked binary can still contain only UTF-8 bytes. Honor its merge
+// driver and use the same path-specific marker width as Git.
+fn text_marker_width(root: &Path, path: &Path) -> Result<usize> {
+    let attrs = run(git(root)
+        .args(["check-attr", "-z", "merge", "conflict-marker-size", "--"])
+        .arg(path))?;
+    let mut values = attrs.split(|b| *b == 0).skip(2).step_by(3);
+    if matches!(values.next().ok_or_else(invalid)?, b"unset" | b"binary") {
+        return Err(Error::other("Git treats this file as binary."));
+    }
+    match values.next().ok_or_else(invalid)? {
+        b"unspecified" | b"unset" => Ok(7),
+        value => std::str::from_utf8(value)
+            .ok()
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|&n| (1..=LIMIT as usize).contains(&n))
+            .ok_or_else(|| {
+                Error::other("Unsupported conflict-marker-size. Resolve this path externally.")
+            }),
+    }
+}
+
 // Start with the current side of each unresolved region, retaining Git's
 // automatic changes elsewhere. A file without markers is an external edit.
-fn initial_draft(disk: &str) -> Result<String> {
+fn initial_draft(disk: &str, width: usize) -> Result<String> {
     let mut draft = String::new();
     let mut state = 0;
     for line in disk.split_inclusive('\n') {
         let trimmed = line.trim_end_matches(['\n', '\r']);
-        match state {
-            0 if trimmed.starts_with("<<<<<<< ") => state = 1,
-            1 if trimmed.starts_with("||||||| ") => state = 2,
-            1 | 2 if trimmed == "=======" => state = 3,
-            3 if trimmed.starts_with(">>>>>>> ") => state = 0,
-            _ if marker(trimmed) => {
+        match (state, marker(trimmed, width)) {
+            (0, Some(b'<')) => state = 1,
+            (1, Some(b'|')) => state = 2,
+            (1 | 2, Some(b'=')) => state = 3,
+            (3, Some(b'>')) => state = 0,
+            (_, Some(_)) => {
                 return Err(Error::other(
                     "Unexpected conflict markers. Resolve externally.",
                 ));
             }
-            0 | 1 => draft.push_str(line),
+            (0 | 1, None) => draft.push_str(line),
             _ => {}
         }
     }
@@ -387,10 +426,14 @@ fn initial_draft(disk: &str) -> Result<String> {
     Ok(draft)
 }
 
-fn marker(line: &str) -> bool {
-    ["<<<<<<<", "|||||||", "=======", ">>>>>>>"]
-        .iter()
-        .any(|prefix| line.starts_with(prefix))
+fn marker(line: &str, width: usize) -> Option<u8> {
+    let bytes = line.as_bytes();
+    let &ch @ (b'<' | b'|' | b'=' | b'>') = bytes.first()? else {
+        return None;
+    };
+    let label = bytes.get(width..)?;
+    (bytes[..width].iter().all(|&b| b == ch) && (label.is_empty() || label.starts_with(b" ")))
+        .then_some(ch)
 }
 
 fn manifest(dir: &Path, identity: &str, record: Record) -> Result<NamedTempFile> {
@@ -620,15 +663,8 @@ impl Repository {
             .then(|| blob(root, &ids[0]))
             .transpose()?;
         let disk = text(fs::read(checked_file(root, path)?)?)?;
-        // A path marked binary can still contain only UTF-8 bytes. Honor
-        // the merge driver instead of opening a destructive text draft.
-        let attrs = run(git(root)
-            .args(["check-attr", "-z", "merge", "--"])
-            .arg(path))?;
-        if matches!(attrs.split(|b| *b == 0).nth(2), Some(b"unset" | b"binary")) {
-            return Err(Error::other("Git treats this file as binary."));
-        }
-        let draft = initial_draft(&disk)?;
+        let marker_width = text_marker_width(root, path)?;
+        let draft = initial_draft(&disk, marker_width)?;
         let progress = if operation == "Rebase" {
             self.replay_state()?.map(|s| (s.current, s.total))
         } else {
@@ -644,6 +680,7 @@ impl Repository {
             draft,
             path: path.to_owned(),
             disk,
+            marker_width,
             current_name,
             incoming_name,
             inputs: ids,
@@ -653,7 +690,10 @@ impl Repository {
     }
 
     pub fn save_resolution(&self, resolution: &Resolution, draft: &str) -> Result<()> {
-        if draft.len() as u64 > LIMIT || draft.contains('\0') || draft.lines().any(marker) {
+        if draft.len() as u64 > LIMIT
+            || draft.contains('\0')
+            || resolution.has_conflict_markers(draft)
+        {
             return Err(Error::other(
                 "Remove conflict markers and keep the result UTF-8 text up to 512 KiB.",
             ));
@@ -681,6 +721,7 @@ impl Repository {
         self.check_head()?;
         if operation(self, &dir)? != Some(resolution.operation)
             || stages(root, path)? != resolution.index
+            || text_marker_width(root, path)? != resolution.marker_width
             || identity(self, &dir)?.0 != resolution.identity
         {
             return Err(invalid());
@@ -713,6 +754,7 @@ mod tests {
             draft: "ours".into(),
             path: "a.txt".into(),
             disk: "first".into(),
+            marker_width: 7,
             inputs: ["".into(), "a".into(), "b".into()],
             index: vec![1, 2],
             identity: "merge".into(),

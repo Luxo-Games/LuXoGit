@@ -28,6 +28,16 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .to_owned()
 }
 
+fn named(repo: &Repository, name: &str) -> Revision {
+    Revision::Named(
+        repo.refs
+            .iter()
+            .find(|r| r.short() == name)
+            .unwrap()
+            .clone(),
+    )
+}
+
 fn fixture(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -54,17 +64,203 @@ fn fixture(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision
     fs::write(root.join("toolbar"), "Open\nSave\nPrint\n").unwrap();
     git(root, &["commit", "-am", "Print"]);
     let repo = Repository::open(root).unwrap();
-    let get = |name| {
-        Revision::Named(
-            repo.refs
-                .iter()
-                .find(|r| r.short() == name)
-                .unwrap()
-                .clone(),
-        )
-    };
-    let (a, b) = (get("feature/share"), get("main"));
+    let (a, b) = (named(&repo, "feature/share"), named(&repo, "main"));
     (dir, repo, a, b)
+}
+
+fn binary_patch(linear: bool, extra: bool) -> (tempfile::TempDir, Repository, Revision, Revision) {
+    let (dir, _, _, _) = fixture(false);
+    let p = dir.path();
+    fs::write(p.join("toolbar"), b"start\0a\n").unwrap();
+    git(p, &["commit", "-am", "A"]);
+    git(p, &["switch", "-c", "change"]);
+    fs::write(p.join("toolbar"), b"second\0b\n").unwrap();
+    if extra {
+        fs::write(p.join("extra"), "extra\n").unwrap();
+        git(p, &["add", "extra"]);
+    }
+    git(p, &["commit", "-am", "B"]);
+    git(p, &["switch", "main"]);
+    if linear {
+        git(p, &["merge", "--ff-only", "change"]);
+    }
+    fs::write(p.join("toolbar"), b"third\0c\n").unwrap();
+    git(p, &["commit", "-am", "C"]);
+    let repo = Repository::open(p).unwrap();
+    let (source, target) = (named(&repo, "change"), named(&repo, "main"));
+    (dir, repo, source, target)
+}
+
+#[test]
+fn binary_conflict_is_actionable_even_when_the_preview_tree_keeps_our_version() {
+    for op in [Revert(None), CherryPick(None), Squash] {
+        let (dir, repo, branch, target) = binary_patch(op == Revert(None), false);
+        let p = dir.path();
+        let source = if op == Squash {
+            branch
+        } else {
+            Revision::Commit(branch.id().to_owned())
+        };
+        let plan = repo.transplant_preview(&source, &target, op).unwrap();
+        assert!(
+            matches!(&plan.forecast, luxogit_core::Forecast::Conflicts(paths)
+            if paths == &[Path::new("toolbar")])
+        );
+        assert!(plan.blockers.is_empty(), "{plan:?}");
+        repo.transplant(&source, &target, op, false).unwrap();
+        assert_eq!(git(p, &["ls-files", "-u", "toolbar"]).lines().count(), 3);
+        let changes = repo.working_changes().unwrap();
+        assert_eq!(changes.transplant, Some(op));
+        let file = repo.file_conflict(Path::new("toolbar")).unwrap();
+        let expected: &[u8] = if op == Revert(None) {
+            b"start\0a\n"
+        } else {
+            b"second\0b\n"
+        };
+        assert_eq!(
+            file.preview_bytes(luxogit_core::ConflictChoice::Incoming)
+                .unwrap(),
+            expected
+        );
+        repo.abort_transplant(&changes).unwrap();
+        assert_eq!(git(p, &["rev-parse", "HEAD"]), target.id());
+        assert_eq!(fs::read(p.join("toolbar")).unwrap(), b"third\0c\n");
+        assert!(git(p, &["status", "--short"]).is_empty());
+    }
+}
+
+#[test]
+fn revert_binary_choices_match_the_inverse_patch_and_require_separate_staging() {
+    use luxogit_core::ConflictChoice::{Current, Incoming};
+    for choice in [Current, Incoming] {
+        let (dir, repo, branch, target) = binary_patch(true, true);
+        let p = dir.path();
+        let source = Revision::Commit(branch.id().to_owned());
+        repo.transplant(&source, &target, Revert(None), false)
+            .unwrap();
+        let repo = Repository::open(p).unwrap();
+        let file = Path::new("toolbar");
+        let stages = git(p, &["ls-files", "-u"]);
+        let review = repo.file_conflict(file).unwrap();
+        assert_eq!(
+            review.base().unwrap(),
+            git(p, &["rev-parse", "change:toolbar"])
+        );
+        assert_eq!(review.preview_bytes(Current).unwrap(), b"third\0c\n");
+        assert_eq!(review.preview_bytes(Incoming).unwrap(), b"start\0a\n");
+        let expected = review.version(choice).unwrap().0;
+        repo.save_file_conflict(&review, choice).unwrap();
+        assert_eq!(
+            fs::read(p.join(file)).unwrap(),
+            review.preview_bytes(choice).unwrap()
+        );
+        assert_eq!(git(p, &["ls-files", "-u"]), stages);
+        repo.stage_file(&repo.working_changes().unwrap(), file, Unstaged)
+            .unwrap();
+        assert_eq!(git(p, &["rev-parse", ":toolbar"]), expected);
+        assert!(git(p, &["ls-files", "-u"]).is_empty());
+        assert!(repo.save_file_conflict(&review, choice).is_err());
+        repo.commit_staged(&repo.working_changes().unwrap(), "Revert B", "")
+            .unwrap();
+        assert_eq!(git(p, &["rev-parse", "HEAD:toolbar"]), expected);
+        assert!(!p.join("extra").exists());
+    }
+}
+
+#[test]
+fn revert_uses_selected_mainline_and_rejects_replaced_conflict_blobs() {
+    use luxogit_core::ConflictChoice::{Current, Incoming};
+    let (dir, _, _, _) = binary_patch(false, false);
+    let p = dir.path();
+    git(p, &["merge", "-s", "ours", "--no-edit", "change"]);
+    let merge = Revision::Commit(git(p, &["rev-parse", "HEAD"]));
+    fs::write(p.join("toolbar"), b"last\0d\n").unwrap();
+    git(p, &["commit", "-am", "D"]);
+    let repo = Repository::open(p).unwrap();
+    let target = named(&repo, "main");
+    repo.transplant(&merge, &target, Revert(Some(2)), false)
+        .unwrap();
+    let path = Path::new("toolbar");
+    let review = repo.file_conflict(path).unwrap();
+    assert_eq!(review.preview_bytes(Current).unwrap(), b"last\0d\n");
+    assert_eq!(review.preview_bytes(Incoming).unwrap(), b"second\0b\n");
+    let stale = git(p, &["rev-parse", "HEAD^^:toolbar"]);
+    git(
+        p,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            "100644",
+            &stale,
+            "toolbar",
+        ],
+    );
+    assert!(repo.save_file_conflict(&review, Incoming).is_err());
+    assert_eq!(fs::read(p.join(path)).unwrap(), b"last\0d\n");
+    assert_eq!(git(p, &["rev-parse", ":toolbar"]), stale);
+}
+
+#[test]
+fn revert_of_added_file_offers_deletion_but_rejects_renames() {
+    use luxogit_core::ConflictChoice::Incoming;
+    for renamed in [false, true] {
+        let (dir, _, _, _) = fixture(false);
+        let p = dir.path();
+        fs::write(p.join("asset"), b"asset\0").unwrap();
+        git(p, &["add", "asset"]);
+        git(p, &["commit", "-m", "New asset"]);
+        let added = Revision::Commit(git(p, &["rev-parse", "HEAD"]));
+        let path = if renamed {
+            git(p, &["mv", "asset", "moved"]);
+            Path::new("moved")
+        } else {
+            fs::write(p.join("asset"), b"changed\0").unwrap();
+            Path::new("asset")
+        };
+        git(p, &["commit", "-am", "Update"]);
+        let repo = Repository::open(p).unwrap();
+        let target = named(&repo, "main");
+        repo.transplant(&added, &target, Revert(None), false)
+            .unwrap();
+        let stages = git(p, &["ls-files", "-u"]);
+        assert!(!stages.is_empty());
+        if renamed {
+            assert!(repo.file_conflict(path).is_err());
+            assert_eq!(git(p, &["ls-files", "-u"]), stages);
+            assert!(p.join(path).exists());
+        } else {
+            let review = repo.file_conflict(path).unwrap();
+            assert!(review.version(Incoming).is_none());
+            repo.save_file_conflict(&review, Incoming).unwrap();
+            assert!(!p.join(path).exists());
+            assert_eq!(git(p, &["ls-files", "-u"]), stages);
+            repo.stage_file(&repo.working_changes().unwrap(), path, Unstaged)
+                .unwrap();
+            assert!(git(p, &["ls-files", "asset"]).is_empty());
+        }
+    }
+}
+
+#[test]
+fn clean_empty_patch_remains_blocked() {
+    let (dir, _, _, _) = fixture(false);
+    let p = dir.path();
+    git(p, &["switch", "-c", "empty"]);
+    git(p, &["commit", "--allow-empty", "-m", "Empty"]);
+    git(p, &["switch", "main"]);
+    let repo = Repository::open(p).unwrap();
+    let target = named(&repo, "main");
+    for op in [Revert(None), CherryPick(None), Squash] {
+        let source = if op == Squash {
+            named(&repo, "empty")
+        } else {
+            Revision::Commit(named(&repo, "empty").id().to_owned())
+        };
+        let plan = repo.transplant_preview(&source, &target, op).unwrap();
+        assert!(matches!(plan.forecast, luxogit_core::Forecast::Clean));
+        assert!(plan.blockers.iter().any(|b| b.contains("makes no changes")));
+    }
 }
 
 #[test]
@@ -245,6 +441,85 @@ fn root_pick_uses_the_empty_tree_and_retains_authorship() {
     repo.transplant(&root, &b, CherryPick(None), false).unwrap();
     assert_eq!(git(p, &["show", "-s", "--format=%an"]), "Folio Guest");
     assert_eq!(git(p, &["show", "-s", "--format=%P"]), b.id());
+}
+
+#[test]
+fn shallow_boundaries_are_not_roots_for_amend_pick_or_revert() {
+    use luxogit_core::TipEdit;
+    let source = tempfile::tempdir().unwrap();
+    let p = source.path();
+    git(p, &["init", "-b", "main"]);
+    for (name, value) in [
+        ("user.name", "Test"),
+        ("user.email", "test@example.org"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(p, &["config", name, value]);
+    }
+    for name in ["readme", "b"] {
+        fs::write(p.join(name), name).unwrap();
+        git(p, &["add", name]);
+        git(p, &["commit", "-m", name]);
+    }
+    let clone = tempfile::tempdir().unwrap();
+    let c = clone.path();
+    git(
+        c,
+        &["clone", "--no-local", "--depth=1", p.to_str().unwrap(), "."],
+    );
+    git(c, &["config", "user.name", "Test"]);
+    git(c, &["config", "user.email", "test@example.org"]);
+    git(c, &["config", "commit.gpgsign", "false"]);
+    let repo = Repository::open(c).unwrap();
+    let tip = Revision::Commit(repo.head.clone().unwrap());
+    let target = named(&repo, "main");
+    let state = || {
+        (
+            git(c, &["rev-parse", "HEAD"]),
+            fs::read(c.join(".git/index")).unwrap(),
+            fs::read(c.join(".git/shallow")).unwrap(),
+            fs::read(c.join("readme")).unwrap(),
+            fs::read(c.join("b")).unwrap(),
+        )
+    };
+    let before = state();
+    let review = repo.review_tip(TipEdit::Amend).unwrap();
+    assert!(review.blocked.as_deref().unwrap().contains("--deepen"));
+    assert!(repo.plan_amendment(&review, "Revised", false).is_err());
+    for op in [CherryPick(None), Revert(None)] {
+        let plan = repo.transplant_preview(&tip, &target, op).unwrap();
+        assert!(
+            plan.blockers
+                .iter()
+                .any(|reason| reason.contains("--deepen"))
+        );
+        assert!(plan.diff.is_none());
+        assert!(repo.transplant(&tip, &target, op, false).is_err());
+    }
+    assert_eq!(before, state());
+    assert_eq!(repo.history().unwrap().next_page(10).unwrap().len(), 1);
+
+    // The branch and tip stay identical when a user changes clone depth.
+    // Refuse plans prepared on the deeper history after shortening it again.
+    git(c, &["fetch", "--deepen=1"]);
+    let review = repo.review_tip(TipEdit::Amend).unwrap();
+    let plan = repo.plan_amendment(&review, "Revised", false).unwrap();
+    assert!(
+        repo.transplant_preview(&tip, &target, Revert(None))
+            .unwrap()
+            .blockers
+            .is_empty()
+    );
+    git(c, &["fetch", "--depth=1"]);
+    let before = state();
+    assert!(repo.amend_tip(&review, &plan).is_err());
+    assert!(repo.transplant(&tip, &target, Revert(None), false).is_err());
+    assert_eq!(before, state());
+    assert_eq!(git(c, &["log", "--format=%H"]), tip.id());
+    git(c, &["fetch", "--deepen=1"]);
+    repo.transplant(&tip, &target, Revert(None), false).unwrap();
+    assert_eq!(git(c, &["ls-tree", "--name-only", "HEAD"]), "readme");
+    assert_eq!(fs::read(c.join("readme")).unwrap(), b"readme");
 }
 
 #[test]

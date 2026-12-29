@@ -27,6 +27,14 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 fn fixture(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision) {
+    fixture_with_modes(conflict, false, false)
+}
+
+fn fixture_with_modes(
+    conflict: bool,
+    executable: bool,
+    change_mode: bool,
+) -> (tempfile::TempDir, Repository, Revision, Revision) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     git(root, &["init", "-b", "main"]);
@@ -40,6 +48,12 @@ fn fixture(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision
     }
     fs::write(root.join("toolbar"), "Open\nSave\n").unwrap();
     git(root, &["add", "."]);
+    if executable || change_mode {
+        git(root, &["config", "core.filemode", "false"]);
+    }
+    if executable {
+        git(root, &["add", "--chmod=+x", "toolbar"]);
+    }
     git(root, &["commit", "-m", "Base"]);
     git(root, &["switch", "-c", "feature/share"]);
     fs::write(root.join("share.rs"), "Share\n").unwrap();
@@ -47,6 +61,9 @@ fn fixture(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision
         fs::write(root.join("toolbar"), "Open\nSave\nShare\n").unwrap();
     }
     git(root, &["add", "."]);
+    if change_mode {
+        git(root, &["add", "--chmod=+x", "toolbar"]);
+    }
     git(root, &["commit", "-m", "Share"]);
     git(root, &["switch", "main"]);
     fs::write(root.join("toolbar"), "Open\nSave\nPrint\n").unwrap();
@@ -98,6 +115,116 @@ fn guarded_clean_merge_is_final_and_keeps_source() {
     );
     assert_eq!(git(p, &["rev-parse", "feature/share"]), source.id());
     assert!(git(p, &["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn staging_saved_text_preserves_executable_mode_without_filesystem_mode_bits() {
+    use luxogit_core::ChangeSide::Unstaged;
+    for (executable, mode) in [(true, "100755"), (false, "100644")] {
+        for all in [false, true] {
+            let (dir, repo, source, target) = fixture_with_modes(true, executable, false);
+            let p = dir.path();
+            git(p, &["config", "core.filemode", "false"]);
+            repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+            let path = Path::new("toolbar");
+            let stages = git(p, &["ls-files", "-u", "--", "toolbar"]);
+            assert_eq!(stages.lines().count(), 3);
+            assert!(stages.lines().all(|line| line.starts_with(mode)));
+            let conflict = repo.resolution(path).unwrap();
+            repo.save_resolution(&conflict, "resolved\n").unwrap();
+            let id = git(p, &["hash-object", "--no-filters", "toolbar"]);
+            let changes = repo.working_changes().unwrap();
+            if all {
+                repo.stage_group(&changes, Unstaged).unwrap();
+            } else {
+                repo.stage_file(&changes, path, Unstaged).unwrap();
+            }
+            assert_eq!(
+                git(p, &["ls-files", "-s", "toolbar"]),
+                format!("{mode} {id} 0\ttoolbar")
+            );
+            repo.commit_staged(&repo.working_changes().unwrap(), "Combined", "")
+                .unwrap();
+            assert_eq!(
+                git(p, &["ls-tree", "HEAD", "toolbar"]),
+                format!("{mode} blob {id}\ttoolbar")
+            );
+        }
+    }
+}
+
+#[test]
+fn conflicting_modes_require_external_resolution() {
+    let (dir, repo, source, target) = fixture_with_modes(true, false, true);
+    let p = dir.path();
+    repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+    let stages = git(p, &["ls-files", "-u"]);
+    assert!(stages.contains("100755") && stages.contains("100644"));
+    let path = Path::new("toolbar");
+    let err = repo.resolution(path).unwrap_err();
+    assert!(err.to_string().contains("file mode"));
+    assert!(
+        repo.stage_group(
+            &repo.working_changes().unwrap(),
+            luxogit_core::ChangeSide::Unstaged
+        )
+        .is_err()
+    );
+    assert_eq!(git(p, &["ls-files", "-u"]), stages);
+}
+
+#[test]
+fn configured_conflict_markers_are_parsed_and_cannot_be_saved() {
+    use luxogit_core::ChangeSide::Unstaged;
+    for (width, style) in [(5, "merge"), (7, "diff3"), (10, "diff3")] {
+        let (dir, repo, _, _) = fixture(true);
+        let p = dir.path();
+        let path = Path::new("toolbar");
+        let attrs = p.join(".git/info/attributes");
+        let rule = format!("toolbar conflict-marker-size={width}\n");
+        fs::write(&attrs, &rule).unwrap();
+        git(p, &["config", "merge.conflictStyle", style]);
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(p)
+            .args(["merge", "--no-edit", "feature/share"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let input = repo.resolution(path).unwrap();
+        assert_eq!(input.draft, "Open\nSave\nPrint\n");
+        assert!(
+            input
+                .disk_text()
+                .contains(&format!("{} HEAD", "<".repeat(width)))
+        );
+        assert_eq!(
+            input.disk_text().contains(&"|".repeat(width)),
+            style == "diff3"
+        );
+        assert!(input.has_conflict_markers(input.disk_text()));
+        assert!(repo.save_resolution(&input, input.disk_text()).is_err());
+        assert!(!repo.resolution_saved(path).unwrap());
+        assert!(
+            repo.stage_file(&repo.working_changes().unwrap(), path, Unstaged)
+                .is_err()
+        );
+        let result = "Open\nSave\nPrint\nShare\n";
+        fs::write(&attrs, "toolbar conflict-marker-size=8\n").unwrap();
+        assert!(repo.save_resolution(&input, result).is_err());
+        assert_eq!(fs::read_to_string(p.join(path)).unwrap(), input.disk_text());
+        fs::write(&attrs, rule).unwrap();
+        repo.save_resolution(&input, result).unwrap();
+        repo.stage_file(&repo.working_changes().unwrap(), path, Unstaged)
+            .unwrap();
+        repo.commit_staged(&repo.working_changes().unwrap(), "Combined", "")
+            .unwrap();
+        assert_eq!(
+            git(p, &["rev-parse", "HEAD:toolbar"]),
+            git(p, &["hash-object", "--no-filters", "toolbar"])
+        );
+        assert_eq!(fs::read_to_string(p.join(path)).unwrap(), result);
+    }
 }
 
 #[test]
