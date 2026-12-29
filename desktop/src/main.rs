@@ -543,6 +543,7 @@ impl App {
                 || s.branches.busy()
                 || s.stash.busy()
                 || s.sync.busy()
+                || s.changes.reviewing_draft()
                 || s.changes.editor.is_some()
         }) {
             return;
@@ -669,6 +670,7 @@ impl Client for App {
             self.error = Some(error);
         }
         self.poll(ctx);
+        self.track_commit_drafts(ctx);
         self.updates.poll(ctx);
         if self.setup.show(ctx, &self.updates) {
             if self.opening.is_some() || self.resume.restoring() {
@@ -961,6 +963,9 @@ impl Client for App {
                 });
         }
         self.tools.terminal(ctx, session, working || editing);
+        session
+            .changes
+            .recover_message(ctx, &session.repo, !working && !editing);
         let review_target = CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
             .show(ctx, |ui| {

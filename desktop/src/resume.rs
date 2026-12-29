@@ -99,6 +99,12 @@ pub(super) struct Resume {
 }
 
 impl Resume {
+    pub(super) fn draft_dir(&self) -> Option<PathBuf> {
+        self.file
+            .as_ref()
+            .map(|file| file.with_file_name("commit-drafts"))
+    }
+
     pub fn load(file: Option<PathBuf>) -> (Self, Vec<Closed>, Option<String>) {
         let mut resume = Self {
             file,

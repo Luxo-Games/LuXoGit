@@ -23,6 +23,7 @@ use std::{
 
 mod abort;
 mod composer;
+mod drafts;
 mod edit;
 mod panel;
 mod patch;
@@ -153,12 +154,15 @@ impl Write {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct CommitMessage {
     summary: String,
     description: String,
+    context: String,
+    #[serde(skip)]
     edited: bool,
     last_description: bool,
+    #[serde(skip)]
     refocus: bool,
 }
 
@@ -199,6 +203,7 @@ pub struct Changes {
     discard_mode: bool,
     message: CommitMessage,
     paused_message: CommitMessage,
+    recovery: drafts::Recovery,
     parents: Vec<String>,
     source: Option<String>,
     confirm_abort: bool,
@@ -286,6 +291,7 @@ impl Changes {
         self.paused_message.draft()
     }
     fn reset_draft(&mut self) {
+        self.recovery.flush_soon();
         self.source = None;
         self.parents.clear();
         self.message = std::mem::take(&mut self.paused_message);
@@ -306,6 +312,7 @@ impl Changes {
             self.paused_message = std::mem::take(&mut self.message);
         }
         self.source = status.transplant_source.clone();
+        self.recovery.flush_soon();
         self.parents = status.merge_parents.clone();
         let mut lines = status.merge_message.lines();
         self.message = CommitMessage {
