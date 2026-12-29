@@ -78,9 +78,25 @@ impl SyncView {
     }
 
     pub fn new(repo: &Arc<Repository>) -> Self {
+        Self::with_route_reader(repo, Routes::read)
+    }
+
+    pub(super) fn catch_up(&mut self, routes: io::Result<Routes>) {
+        if routes.as_ref().is_ok_and(|new| self.routes() == Some(new)) {
+            return;
+        }
+        // A changed or invalid route snapshot invalidates previously approved
+        // destinations. Keep the history reader and the rest of the tab intact.
+        *self = Self::with_route_reader(&self.repo, move |_| routes);
+    }
+
+    fn with_route_reader(
+        repo: &Arc<Repository>,
+        read: impl FnOnce(&Repository) -> io::Result<Routes> + Send + 'static,
+    ) -> Self {
         let snapshot = repo.clone();
         let job = Job::start(None, move || {
-            let routes = Routes::read(&snapshot)?;
+            let routes = read(&snapshot)?;
             let counts = routes.counts(&snapshot);
             Ok(Loaded { routes, counts })
         });

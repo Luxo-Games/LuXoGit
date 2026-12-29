@@ -228,6 +228,7 @@ pub struct Session {
     pub viewer: Option<crate::viewer::Viewer>,
     pub sync: crate::sync::SyncView,
     pub stash: crate::stash::StashView,
+    pub(super) stash_version: Option<crate::watch::StashVersion>,
     pub branches: Branches,
     pub repo: Arc<Repository>,
     pub entries: Entries,
@@ -254,6 +255,8 @@ impl Session {
     }
 
     pub fn from_repo(repo: Repository) -> io::Result<Self> {
+        // Sample before listing so a write during the read is visible at registration.
+        let stash_version = crate::watch::StashVersion::read(&repo).ok();
         let reader = Reader::new(&repo, None)?;
         let mut tips = HashMap::<_, Vec<usize>>::new();
         for (i, r) in repo.refs.iter().enumerate() {
@@ -267,6 +270,7 @@ impl Session {
             viewer: None,
             sync: crate::sync::SyncView::new(&repo),
             stash: Default::default(),
+            stash_version,
             branches: Branches::default(),
             repo,
             tips,
