@@ -476,9 +476,14 @@ mod tests {
         );
         let output = wait_for(&a, "retained");
         assert_eq!(output.matches("?? active.txt").count(), 1, "{output:?}");
-        interrupt(&a);
-        send(&a, "echo idle-ok");
-        wait_for(&a, "idle-ok");
+        // Do not wait between an idle Ctrl+C and the following line.
+        // Each echo is a shell builtin, so the shell owns the terminal.
+        for i in 0..8 {
+            let marker = format!("idle-ok-{i}");
+            interrupt(&a);
+            send(&a, &format!("echo {marker}"));
+            wait_for(&a, &marker);
+        }
         send(&b, "echo stopped");
         assert_still_running(&b, "stopped");
         interrupt(&b);
