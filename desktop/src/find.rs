@@ -79,6 +79,7 @@ struct Dialog {
     restoring: bool,
     scanned: usize,
     queued_step: isize,
+    resume_offset: Option<f32>,
     accept: bool,
     next: Option<Instant>,
     search: Option<Search>,
@@ -246,6 +247,7 @@ impl Dialog {
         }
         if fresh {
             self.cursor = 0;
+            self.resume_offset = None;
             self.search = None;
             self.accept = false;
             self.hits.clear();
@@ -271,7 +273,6 @@ impl Dialog {
         };
         let waiting = !initial && (self.search.is_some() || self.next.is_some());
         let row_height = 28. + ui.spacing().item_spacing.y;
-        let mut offset = fresh.then_some(0.);
         if self.restoring
             && let Some(previous) = &self.position
         {
@@ -285,7 +286,7 @@ impl Dialog {
             self.scanned = len;
             if let Some(i) = found {
                 self.cursor = i;
-                offset = Some((i as f32 * row_height - previous.screen_y).max(0.));
+                self.resume_offset = Some((i as f32 * row_height - previous.screen_y).max(0.));
                 self.restoring = false;
             } else if initial && session.more() {
                 session.load_more(&ctx);
@@ -335,10 +336,15 @@ impl Dialog {
             self.cursor = if moved < 0 { len - 1 } else { 0 };
         } else if !self.restoring {
             moved += std::mem::take(&mut self.queued_step);
-            self.cursor = self
-                .cursor
-                .saturating_add_signed(moved)
-                .min(len.saturating_sub(1));
+            let target = self.cursor.saturating_add_signed(moved);
+            if moved > 0 && target >= len && locating {
+                // Do not turn Down followed by Enter at a page boundary into
+                // another visit to the last row of the previous page.
+                self.queued_step = moved;
+                moved = 0;
+            } else {
+                self.cursor = target.min(len.saturating_sub(1));
+            }
         }
         let mut pick = None;
         let mut more = false;
@@ -352,8 +358,19 @@ impl Dialog {
             .min_scrolled_height(height)
             .max_height(height)
             .auto_shrink([false, true]);
-        if let Some(offset) = offset {
-            area = area.vertical_scroll_offset(offset);
+        if ui.input(|input| input.raw_scroll_delta.y != 0. || input.pointer.any_pressed()) {
+            self.resume_offset = None;
+        }
+        if let Some(offset) = self.resume_offset {
+            // Until enough rows arrive below the anchor, egui would clamp
+            // the offset to the temporary end of the list and forget it.
+            let max = (len as f32 * row_height - ui.spacing().item_spacing.y - height).max(0.);
+            area = area.vertical_scroll_offset(offset.min(max));
+            if !locating || moved != 0 || offset <= max {
+                self.resume_offset = None;
+            }
+        } else if fresh {
+            area = area.vertical_scroll_offset(0.);
         }
         let scrolled = area.show_rows(ui, 28.0, len, |ui, range| {
             more = initial && range.end + 20 >= len;
@@ -440,7 +457,7 @@ impl Dialog {
                 }
             }
         });
-        if more {
+        if more || (initial && (self.queued_step > 0 || self.resume_offset.is_some())) {
             session.load_more(&ctx);
         }
         if !self.restoring && len > 0 {
@@ -452,10 +469,11 @@ impl Dialog {
             if !self.branches {
                 self.position = Some(Position {
                     id: id.clone(),
-                    screen_y: self.cursor as f32 * row_height - scrolled.state.offset.y,
+                    screen_y: self.cursor as f32 * row_height
+                        - self.resume_offset.unwrap_or(scrolled.state.offset.y),
                 });
             }
-            if self.accept {
+            if self.accept && self.queued_step == 0 {
                 pick = Some(id.clone());
             }
         }
@@ -692,6 +710,71 @@ mod tests {
             head
         );
         assert_eq!(Repository::open(dir.path()).unwrap().head.unwrap(), head);
+    }
+
+    #[test]
+    fn resume_waits_for_the_next_page_before_accepting_a_keyboard_step() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let ctx = Context::default();
+        crate::theme::setup(&ctx);
+        let mut tab = Session::open(dir.path().into()).unwrap();
+        // Control page delivery independently of Git speed. The saved row was
+        // near the top of the viewport when the next page was visible.
+        let (sender, pages) = mpsc::channel();
+        let (_release, gate) = mpsc::channel::<()>();
+        let done = Job::spawn(&ctx, move || {
+            let _ = gate.recv();
+            Ok(())
+        });
+        let hit = |n| Hit {
+            id: format!("{n:040x}"),
+            title: format!("Match {n}"),
+            detail: String::new(),
+        };
+        let mut dialog = Dialog {
+            query: "Match".into(),
+            restoring: true,
+            position: Some(Position {
+                id: hit(512).id,
+                screen_y: 48.,
+            }),
+            search: Some(Search { pages, done }),
+            ..Default::default()
+        };
+        let mut frame = |key: Option<Key>| {
+            let events = key
+                .into_iter()
+                .map(|key| Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                })
+                .collect();
+            let mut selected = None;
+            let _ = ctx.run(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| {
+                        selected = dialog.show(ui, &mut tab);
+                    });
+                },
+            );
+            selected
+        };
+        assert_eq!(frame(Some(Key::ArrowDown)), None);
+        sender.send((1..=512).map(hit).collect()).unwrap();
+        assert_eq!(frame(None), None);
+        assert_eq!(frame(Some(Key::Enter)), None);
+        sender.send((513..=530).map(hit).collect()).unwrap();
+        assert_eq!(frame(None), Some(hit(513).id));
+        let position = dialog.position.unwrap();
+        assert!(position.screen_y > 48. && position.screen_y < 100.);
     }
 
     #[test]
