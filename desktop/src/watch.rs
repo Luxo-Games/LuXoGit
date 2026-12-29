@@ -8,7 +8,8 @@ use eframe::egui::Context;
 use luxogit_core::{Repository, WorkingChanges, sync::Routes};
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read},
     path::Path,
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
@@ -141,30 +142,59 @@ fn listen(repo: &Repository, ctx: Context, pending: Pending) -> io::Result<Recom
     Ok(watcher)
 }
 
-/// Dropping an older stash changes the reflog but leaves refs/stash alone.
-/// Check the backing files without reading the full log on every activation.
+/// The graph needs every stash base before starting its single history walk.
+/// A normal files checkout with no possible stash storage can skip listing.
+/// Other backends and ambiguous file states stay on Git's normal read path.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct StashVersion {
+    ordinary: bool,
     log: Option<(u64, SystemTime)>,
-    tip: Option<(u64, SystemTime)>,
+    tip: Option<[u8; 66]>,
+    packed: Option<(u64, SystemTime)>,
     tables: Option<(u64, SystemTime)>,
 }
 
 impl StashVersion {
+    pub(super) fn known_empty(self) -> bool {
+        self.ordinary && self.log.is_none() && self.tip.is_none() && self.packed.is_none()
+    }
+
     pub(super) fn read(repo: &Repository) -> io::Result<Self> {
         let mut common = repo.root.join(".git");
-        if !common.is_dir() || common.join("commondir").try_exists()? {
+        let direct =
+            common.symlink_metadata()?.is_dir() && !common.join("commondir").try_exists()?;
+        if !direct {
             common = repo.common_directory()?;
         }
-        let stamp = |name: &str| match fs::metadata(common.join(name)) {
-            Ok(meta) => Ok(Some((meta.len(), meta.modified()?))),
+        let stamp = |name: &str| match fs::symlink_metadata(common.join(name)) {
+            Ok(meta) if meta.is_file() => Ok(Some((meta.len(), meta.modified()?))),
+            Ok(_) => Err(io::Error::other("Unexpected Git metadata file type.")),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         };
+        // The loose object ID catches a replacement even if size and mtime
+        // match. Never open a special file or read more than a SHA-256 + CRLF.
+        let tip = match stamp("refs/stash")? {
+            None => None,
+            Some((len @ (40..=42 | 64..=66), _)) => {
+                let mut id = [0; 66];
+                fs::File::open(common.join("refs/stash"))?.read_exact(&mut id[..len as usize])?;
+                Some(id)
+            }
+            Some(_) => return Err(io::Error::other("Unexpected loose stash reference.")),
+        };
+        let reftable = common.join("reftable").try_exists()?;
         Ok(Self {
+            ordinary: direct && !reftable,
+            // Dropping an older stash changes the reflog but leaves the tip alone.
             log: stamp("logs/refs/stash")?,
-            tip: stamp("refs/stash")?,
-            tables: stamp("reftable/tables.list")?,
+            tip,
+            packed: stamp("packed-refs")?,
+            tables: if reftable {
+                stamp("reftable/tables.list")?
+            } else {
+                None
+            },
         })
     }
 }

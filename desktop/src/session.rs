@@ -14,6 +14,7 @@ use std::{
 use crate::{
     branches::Branches,
     inspector::{Inspection, Inspector},
+    watch::StashVersion,
     workspace::{Dock, View, Workspace},
 };
 
@@ -160,12 +161,20 @@ enum Jump {
 }
 
 impl Reader {
-    fn new(repo: &Repository, scope: Option<&str>) -> io::Result<Self> {
+    fn new(
+        repo: &Repository,
+        scope: Option<&str>,
+        version: Option<StashVersion>,
+    ) -> io::Result<Self> {
         let mut warning = None;
-        let stashes = repo.stashes().unwrap_or_else(|e| {
-            warning = Some(format!("Could not show stashes in history. {e}"));
+        let stashes = if version.is_some_and(StashVersion::known_empty) {
             Vec::new()
-        });
+        } else {
+            repo.stashes().unwrap_or_else(|e| {
+                warning = Some(format!("Could not show stashes in history. {e}"));
+                Vec::new()
+            })
+        };
         Ok(Self {
             history: repo.graph_history(scope, &stashes)?,
             layout: Layout::with_head(repo.head.clone()),
@@ -228,7 +237,7 @@ pub struct Session {
     pub viewer: Option<crate::viewer::Viewer>,
     pub sync: crate::sync::SyncView,
     pub stash: crate::stash::StashView,
-    pub(super) stash_version: Option<crate::watch::StashVersion>,
+    pub(super) stash_version: Option<StashVersion>,
     pub branches: Branches,
     pub repo: Arc<Repository>,
     pub entries: Entries,
@@ -259,8 +268,8 @@ impl Session {
 
     pub fn from_repo(repo: Repository) -> io::Result<Self> {
         // Sample before listing so a write during the read is visible at registration.
-        let stash_version = crate::watch::StashVersion::read(&repo).ok();
-        let reader = Reader::new(&repo, None)?;
+        let stash_version = StashVersion::read(&repo).ok();
+        let reader = Reader::new(&repo, None, stash_version)?;
         let mut tips = HashMap::<_, Vec<usize>>::new();
         for (i, r) in repo.refs.iter().enumerate() {
             tips.entry(r.tip.clone()).or_default().push(i);
@@ -438,7 +447,8 @@ impl Session {
         let repo = self.repo.clone();
         let name = branch.clone();
         let page = Job::spawn(ctx, move || {
-            Reader::new(&repo, name.as_deref())?.page(PAGE_SIZE)
+            // A branch switch must not reuse a possibly stale empty snapshot.
+            Reader::new(&repo, name.as_deref(), None)?.page(PAGE_SIZE)
         });
         self.scope_load = Some(ScopeLoad { page, branch, jump });
     }
