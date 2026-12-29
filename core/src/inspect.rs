@@ -80,7 +80,12 @@ impl Diff {
         Ok(Self::between(base, &commit.id))
     }
 
-    fn comparison(&self, repo: &Repository, options: &[&str], file: Option<&Change>) -> Command {
+    fn comparison(
+        &self,
+        repo: &Repository,
+        options: &[&str],
+        file: Option<&Change>,
+    ) -> Result<Command> {
         let mut cmd = git(&repo.root);
         if file.is_some() {
             cmd.arg("--no-literal-pathspecs");
@@ -111,30 +116,49 @@ impl Diff {
             .arg(&self.tip)
             .arg("--");
         if let Some(change) = file {
-            // Even a literal path includes its children on the side where
-            // it was a directory. Exclude those children unless the rename
-            // itself moves a file into or out of that directory.
+            // A literal path also matches its children on the side where
+            // it was a directory. Keep only the selected rename endpoints.
             let paths = change.from.iter().chain([&change.path]);
-            for path in paths.clone() {
-                let mut include = std::ffi::OsString::from(":(top,literal)");
-                include.push(path);
-                cmd.arg(include);
-                if !paths
+            for name in paths.clone() {
+                if paths
                     .clone()
-                    .any(|other| other != path && other.starts_with(path))
+                    .any(|other| other != name && other.starts_with(name))
                 {
-                    let mut exclude = std::ffi::OsString::from(":(top,exclude,literal)");
-                    exclude.push(path);
-                    exclude.push("/");
-                    cmd.arg(exclude);
+                    // For dir/b -> dir (or the reverse), excluding dir/
+                    // would also drop dir/b. Force Git's full-path glob
+                    // match by escaping the first byte and all metacharacters.
+                    // Otherwise Git can pair dir with a sibling of dir/b.
+                    let mut escaped = Vec::new();
+                    for (i, &byte) in name.as_os_str().as_encoded_bytes().iter().enumerate() {
+                        if i == 0 || matches!(byte, b'*' | b'?' | b'[' | b'\\') {
+                            escaped.push(b'\\');
+                        }
+                        escaped.push(byte);
+                    }
+                    // Git also tries the pattern as a literal path. A name
+                    // containing those extra backslashes is a different file.
+                    let escaped = path(&escaped)?;
+                    for magic in [":(top,glob)", ":(top,exclude,literal)"] {
+                        let mut spec = std::ffi::OsString::from(magic);
+                        spec.push(&escaped);
+                        cmd.arg(spec);
+                    }
+                    continue;
                 }
+                let mut include = std::ffi::OsString::from(":(top,literal)");
+                include.push(name);
+                cmd.arg(include);
+                let mut exclude = std::ffi::OsString::from(":(top,exclude,literal)");
+                exclude.push(name);
+                exclude.push("/");
+                cmd.arg(exclude);
             }
         }
-        cmd
+        Ok(cmd)
     }
 
     pub fn changes(&self, repo: &Repository) -> Result<Vec<Change>> {
-        let bytes = run(&mut self.comparison(repo, &["--name-status", "-z"], None))?;
+        let bytes = run(&mut self.comparison(repo, &["--name-status", "-z"], None)?)?;
         Self::parse_changes(&bytes, &AtomicBool::new(false))
     }
 
@@ -144,7 +168,7 @@ impl Diff {
         cancel: &AtomicBool,
     ) -> Result<Vec<Change>> {
         let bytes = read::run(
-            &mut self.comparison(repo, &["--name-status", "-z"], None),
+            &mut self.comparison(repo, &["--name-status", "-z"], None)?,
             cancel,
         )?;
         Self::parse_changes(&bytes, cancel)
@@ -186,7 +210,7 @@ impl Diff {
         cancel: &AtomicBool,
     ) -> Result<HashMap<PathBuf, Option<[usize; 2]>>> {
         let bytes = read::run(
-            &mut self.comparison(repo, &["--numstat", "-z"], None),
+            &mut self.comparison(repo, &["--numstat", "-z"], None)?,
             cancel,
         )?;
         let mut fields = bytes.split(|&b| b == 0);
@@ -233,7 +257,7 @@ impl Diff {
         file: &Change,
         cancel: &AtomicBool,
     ) -> Result<(String, Option<u64>)> {
-        let mut cmd = self.comparison(repo, &["--numstat", "-p"], Some(file));
+        let mut cmd = self.comparison(repo, &["--numstat", "-p"], Some(file))?;
         let mut data = read::preview(&mut cmd, "patch", cancel)?;
         let Some((stats, _)) = data.split_once("\n\n") else {
             return Ok((data, None));
@@ -266,7 +290,7 @@ impl Diff {
     }
 
     pub fn patch(&self, repo: &Repository, file: &Change) -> Result<String> {
-        let mut cmd = self.comparison(repo, &["-p"], Some(file));
+        let mut cmd = self.comparison(repo, &["-p"], Some(file))?;
         read::preview(&mut cmd, "patch", &AtomicBool::new(false))
     }
 }

@@ -144,6 +144,54 @@ fn simultaneous_renames_do_not_leak_a_second_path_or_lose_the_original_name() {
 }
 
 #[test]
+fn nested_rename_patches_keep_the_selected_sibling_in_both_directions() {
+    for (name, binary) in [("dir", false), ("dir [1]", true)] {
+        let f = Fixture::new();
+        let a = format!("{name}/a");
+        let b = format!("{name}/b");
+        let prefix = if binary { "\0" } else { "" };
+        let contents = |last: &str| format!("{prefix}same0\nsame1\nsame2\nsame3\n{last}\n");
+        let directory = || {
+            fs::create_dir(f.0.path().join(name)).unwrap();
+            f.write(&a, contents("abcde"));
+            f.write(&b, contents("fghij"));
+        };
+        directory();
+        f.commit("Two similar files");
+        // The full comparison pairs a with c. A comparison that includes
+        // both siblings but omits c would incorrectly choose a over b.
+        f.git(&["--literal-pathspecs", "rm", "-r", "--", name]);
+        f.write("c", contents("abcde"));
+        f.write(name, contents("klmno"));
+        let collapsed = f.commit("Directory to file");
+        f.git(&["--literal-pathspecs", "rm", "--", name, "c"]);
+        directory();
+        let expanded = f.commit("File to directory");
+
+        let repo = f.repo();
+        for (id, from, to, removed, added) in [
+            (&collapsed, b.as_str(), name, "fghij", "klmno"),
+            (&expanded, name, b.as_str(), "klmno", "fghij"),
+        ] {
+            let (diff, change) = repo.file_diff(id, Path::new(to)).unwrap();
+            assert_eq!(change.from.as_deref(), Some(Path::new(from)));
+            let (patch, size) = diff.inspect_patch(&repo, &change).unwrap();
+            assert_eq!(patch, diff.patch(&repo, &change).unwrap());
+            assert_eq!(patch.matches("diff --git ").count(), 1);
+            assert!(patch.contains(&format!("rename from {from}\n")));
+            assert!(patch.contains(&format!("rename to {to}\n")));
+            if binary {
+                assert_eq!(size, Some(contents(added).len() as u64));
+            } else {
+                assert_eq!(size, None);
+                assert!(patch.contains(&format!("-{removed}\n+{added}\n")));
+                assert!(!patch.contains("abcde"));
+            }
+        }
+    }
+}
+
+#[test]
 fn identical_child_content_does_not_turn_an_addition_into_a_rename() {
     let f = Fixture::new();
     fs::create_dir(f.0.path().join("foo")).unwrap();
