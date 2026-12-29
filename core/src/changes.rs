@@ -74,11 +74,20 @@ enum Content {
     #[default]
     None,
     File([u8; 32]),
+    Link([u8; 32]),
     Unreadable,
 }
 
 impl Content {
-    fn read(root: &Path, path: &Path) -> Self {
+    fn read(root: &Path, path: &Path, link: bool) -> Self {
+        if link {
+            // Git stores the literal target, even for a dangling link.
+            // Never open the target or normalize its path components.
+            use sha2::{Digest, Sha256};
+            return fs::read_link(root.join(path)).map_or(Self::Unreadable, |target| {
+                Self::Link(Sha256::digest(target.as_os_str().as_encoded_bytes()).into())
+            });
+        }
         working_hash(root, path).map_or(Self::Unreadable, Self::File)
     }
 
@@ -241,7 +250,8 @@ fn parse_status(
                 if file.unstaged == Some('?') {
                     file.work_mode = untracked_mode(&meta).into();
                 }
-                if meta.is_file() {
+                let link = meta.is_symlink() && file.work_mode == "120000";
+                if meta.is_file() || link {
                     // The status map and the previous snapshot are both
                     // sorted by Git path. Reuse an existing review on a
                     // background poll, never to authorize staging.
@@ -249,10 +259,13 @@ fn parse_status(
                         let prior = old.file_status(&file.path)?;
                         (prior.work_stamp == file.work_stamp
                             && prior.work_mode == file.work_mode
-                            && matches!(prior.content, Content::File(_)))
+                            && matches!(
+                                (prior.content, link),
+                                (Content::File(_), false) | (Content::Link(_), true)
+                            ))
                         .then_some(prior.content)
                     });
-                    file.content = cached.unwrap_or_else(|| Content::read(root, &file.path));
+                    file.content = cached.unwrap_or_else(|| Content::read(root, &file.path, link));
                 }
             }
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => (),
@@ -458,7 +471,9 @@ impl Repository {
                 .filter(|f| f.unstaged.is_some() && include(&f.path))
             {
                 if file.content != Content::None {
-                    file.content.check(Content::read(&self.root, &file.path))?;
+                    let link = matches!(file.content, Content::Link(_));
+                    file.content
+                        .check(Content::read(&self.root, &file.path, link))?;
                 }
             }
         }

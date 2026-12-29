@@ -287,6 +287,58 @@ fn reviewing_a_literal_unix_name_never_expands_a_pathspec_or_hides_a_replacement
     assert_eq!(git(p, &["ls-files", "--others"]), "another");
 }
 
+#[cfg(unix)]
+#[test]
+fn whole_file_staging_rechecks_the_literal_target_of_a_tracked_symlink() {
+    use std::os::unix::fs::symlink;
+
+    let dir = fixture();
+    let p = dir.path();
+    let link = p.join("link");
+    git(p, &["config", "core.symlinks", "true"]);
+    symlink("original", &link).unwrap();
+    git(p, &["add", "link"]);
+    let repo = start(p, "original");
+    let replace = |target: &str| {
+        fs::remove_file(&link).unwrap();
+        symlink(target, &link).unwrap();
+        assert!(
+            Command::new("touch")
+                .args(["-h", "-t", "202001010000.00"])
+                .arg(&link)
+                .status()
+                .unwrap()
+                .success()
+        );
+        fs::symlink_metadata(&link).unwrap().modified().unwrap()
+    };
+
+    // Both targets are dangling and compare equal as Paths. Git stores the
+    // literal spelling, including every slash.
+    let stamp = replace("a//b/c");
+    fs::write(p.join("another"), "outside the selection").unwrap();
+    let seen = repo.working_changes().unwrap();
+    let index = fs::read(p.join(".git/index")).unwrap();
+    assert_eq!(replace("a/b//c"), stamp);
+    let path = Path::new("link");
+    for action in [
+        repo.stage_file(&seen, path, Unstaged),
+        repo.stage_group(&seen, Unstaged),
+    ] {
+        let error = action.unwrap_err().to_string();
+        assert!(error.contains("Refresh Changes"), "{error}");
+        assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+        assert!(!p.join(".git/index.lock").exists());
+        assert_eq!(fs::read_link(&link).unwrap().as_os_str(), "a/b//c");
+    }
+
+    let fresh = repo.working_changes().unwrap();
+    assert_ne!(seen, fresh);
+    repo.stage_file(&fresh, path, Unstaged).unwrap();
+    assert_eq!(git(p, &["show", ":link"]), "a/b//c");
+    assert_eq!(git(p, &["ls-files", "--others"]), "another");
+}
+
 #[test]
 fn private_index_keeps_same_size_edits_with_a_matching_timestamp() {
     use std::time::{Duration, SystemTime};
