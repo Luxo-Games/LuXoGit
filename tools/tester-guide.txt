@@ -23,6 +23,10 @@ Choose Add LuXoGit to search for a personal Start shortcut, or Continue
 to skip setup. Reopen Check dependencies from the welcome screen, the
 + menu or an error message. Restart LuXoGit after a PATH change.
 
+If Difftastic is missing, choose Install Difftastic for Structural
+view. Setup verifies the download and installs it for your user.
+Unified diffs work without it.
+
 You can also run .\setup.cmd --shortcut in PowerShell. Press the Windows
 key and type LuXoGit. Keep this folder in place. If you switch folders,
 add the shortcut again. To remove it, open shell:Programs with Win+R

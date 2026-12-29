@@ -16,7 +16,11 @@ env:
   LUXOGIT_UPDATE_BASE: ${{ vars.LUXOGIT_UPDATE_BASE }}
   LUXOGIT_UPDATE_KEY: ${{ vars.LUXOGIT_UPDATE_KEY }}
   # Never put private commit subjects or GitHub-generated notes in a public package.
-  LUXOGIT_UPDATE_NOTES: ${{ vars.LUXOGIT_UPDATE_NOTES || format('LuXoGit {0} preview for Windows and Linux.', github.ref_name) }}
+  # Older Linux launchers require the old GCM layout, even if a user skips releases.
+  LUXOGIT_UPDATE_NOTES: |
+    Linux users on LuXoGit v0.1.0-alpha.9 or earlier need one manual upgrade. Choose Download in browser, verify the SHA-256, extract into a fresh folder and quit the old app. Launch ./luxogit there and update your shortcut. For sign-in, open Check dependencies.
+
+    ${{ vars.LUXOGIT_UPDATE_NOTES || format('LuXoGit {0} preview for Windows and Linux.', github.ref_name) }}
 
 jobs:
   windows:
@@ -93,7 +97,7 @@ jobs:
         shell: pwsh
         run: ./tools/package-portable.ps1 -Tag $env:GITHUB_REF_NAME
 
-      - name: Check the bundled GitLab prompt, desktop and Folio merge
+      - name: Check optional tool setup, desktop and Folio merge
         run: xvfb-run -a sh tools/test-linux-package.sh "target/portable/LuXoGit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -126,7 +130,9 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "$zip" "$zip.sha256" "$linux" "$linux.sha256" \
             --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --latest=false \
             --title "LuXoGit $GITHUB_REF_NAME" --generate-notes \
-            --notes "Extract the whole archive. On Windows x64, check prerequisites with setup.cmd and open LuXoGit.exe. On Linux x86-64, use glibc 2.39+ and an OpenGL desktop. Run ./setup.sh and then ./luxogit. Both builds use Git 2.45+ on PATH. Pass --install to review missing packages or --accounts to check optional sign-in. Linux includes Git Credential Manager for that sign-in. These unsigned test builds change real files and Git history. Try the included SampleRepository first."
+            --notes "$LUXOGIT_UPDATE_NOTES
+
+          On Windows x64, check prerequisites with setup.cmd and open LuXoGit.exe. On Linux x86-64, use glibc 2.39+ and an OpenGL desktop. Run ./setup.sh and then ./luxogit. Both builds use Git 2.45+ on PATH. On first launch or in Check dependencies, you can install Difftastic and review optional sign-in tools including Git Credential Manager on Linux. These unsigned test builds change real files and Git history. Try the included SampleRepository first."
 
   distribution:
     needs: publish

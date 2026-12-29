@@ -9,6 +9,8 @@ The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample da
 Extract LuXoGit into a folder you want to keep. On first launch, **Set up LuXoGit** checks Git, desktop requirements and optional account sign-in. It also checks for Difftastic 0.72.0, which enables **Structural** view. You can use local Git features and Unified diffs without signing in or installing Difftastic.
 
 - If setup lists missing packages, choose **Review installation…** to see the proposed changes in a separate window. Confirm there to run WinGet on Windows or the distribution’s package manager on Linux. For requirements that need manual setup, follow the instructions in the check results. Restart LuXoGit after changes to PATH.
+- On Linux, **Review installation…** also offers a separate, optional download of Git Credential Manager for account sign-in if it’s missing. Confirm in the terminal and choose **Check again** when it finishes.
+- When Difftastic is missing, choose **Install Difftastic** to download and verify it for your account. The button disappears once the tool is detected. Setup reports any incompatible version or invalid override so you can correct it.
 - Choose **Add LuXoGit to search** to create or update a personal shortcut. Press the Windows key or open your Linux applications menu and type **LuXoGit**. An older launcher may ask you to locate your original extracted folder.
 - Choose **Continue** to finish or skip setup. LuXoGit records completion in `setup.json` beside `session.json`. Both installation and the shortcut are optional.
 
@@ -24,11 +26,13 @@ Open **Updates…** on the welcome screen or **+ → Settings → Updates** in a
 
 Select **Update available** to review the release notes and size. **Later** pauses the reminder for a day. **Skip this version** hides that release until you undo the choice or a newer release arrives.
 
+**Linux users on v0.1.0-alpha.9 or earlier need one manual upgrade.** Older launchers expect bundled credential files. Choose **Download in browser**, compare `sha256sum` with **Copy SHA-256**, extract into a fresh folder and quit the old app. Run `./luxogit` there and update your shortcut. Open **Check dependencies** for account sign-in, even if you previously completed setup.
+
 1. Select **Download update**. You can cancel, retry or discard the verified download. Keep working until you're ready to restart.
 2. Finish Git operations and unsaved edits, including drafts in recently closed tabs. Use **End session** in each terminal, even hidden ones. Close other LuXoGit windows.
 3. Choose **Install and restart**. The old window stays open until the new version has restored the same settings, accounts and tabs. If it fails, keep working in the original window. Keep using the same shortcut. Your repositories, sample edits, staged files and OS credentials stay in place.
 
-For builds through v0.1.0-alpha.7, or when in-app installation is unavailable, choose **Download in browser**. Compare the archive with **Copy SHA-256**, extract into a fresh folder and quit the old app before launching the new one.
+For Windows builds through v0.1.0-alpha.7, or when in-app installation is unavailable, choose **Download in browser**. Compare the archive with **Copy SHA-256**, extract into a fresh folder and quit the old app before launching the new one.
 
 The checker uses system curl and sends no Git account or checkout details. Preferences and the signed response are stored in `updates.json` beside `session.json`. See [Desktop updates](LuXoGit%20Design/Engineering/Desktop%20updates.md) for distribution setup, signing and testing.
 
@@ -55,7 +59,7 @@ Use the **LuXoGit-v…-linux-x86_64.tar.gz** archive and its **.sha256** file. Y
 Run these commands in the download directory, replacing the example version with the one in your filename. Extract into a fresh directory to keep previous samples intact.
 
 ```sh
-build=LuXoGit-v0.1.0-alpha.5-linux-x86_64
+build=LuXoGit-v0.1.0-alpha.10-linux-x86_64
 sha256sum -c "$build.tar.gz.sha256"
 tar -xzf "$build.tar.gz"
 cd "$build"
@@ -70,7 +74,7 @@ From a desktop terminal, `./setup.sh` checks the CPU, glibc, Git, graphics libra
 
 If Git rejects `--no-lazy-fetch`, [upgrade Git](https://git-scm.com/install/linux) before opening a checkout. This unsigned build changes real files and history. Follow `README.txt` to try the included merge first. The sample has no remote. LuXoGit stores settings and tabs in `$XDG_CONFIG_HOME/LuXoGit` or `~/.config/LuXoGit`.
 
-Linux packages with a `libexec/gcm` directory include [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/releases/tag/v3.0.2) for LuXoGit account sign-in. Keep `libexec` beside `luxogit`. Run `./libexec/gcm/git-credential-manager --version` to check the bundled copy. LuXoGit leaves your shell and Git configuration alone. Sign-in still uses `curl`, libsecret and an unlocked [Secret Service keyring](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/credstores.md) in the desktop session.
+Linux account sign-in can use an existing `git credential-manager`. If it’s missing, run `./setup.sh --install --accounts` and confirm the optional [Git Credential Manager 3.0.2](https://github.com/git-ecosystem/git-credential-manager/releases/tag/v3.0.2) download. Setup verifies the archive and license with SHA-256 and installs under `$XDG_DATA_HOME/LuXoGit/tools/gcm/3.0.2` (normally `~/.local/share/LuXoGit/tools/gcm/3.0.2`). LuXoGit uses this copy across updates and leaves your shell and Git configuration alone. Sign-in still uses `curl`, libsecret and an unlocked [Secret Service keyring](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/credstores.md) in the desktop session.
 
 The extracted binary launched on Debian 13 with Git 2.47.3 under virtual X11 and Wayland displays using Mesa software rendering. Hardware acceleration, interactive portal dialogs and hosted sign-in still need desktop testing. See the [Linux build and validation notes](LuXoGit%20Design/Engineering/Linux%20build.md) for native build commands and remaining checks.
 
@@ -148,7 +152,9 @@ Select **Structural** beside the filename in a commit, branch comparison or merg
 
 **Unified** is the default and shows the complete Git patch, including whitespace and final newlines. LuXoGit remembers the choice per worktree. Counts always come from Git. Working Changes, staging and conflict resolution use their existing views.
 
-On Windows x64, run `./tools/install-difftastic.ps1` from the workspace root in PowerShell to install the optional [Difftastic 0.72.0](https://github.com/Wilfred/difftastic/releases/tag/0.72.0) helper. The script verifies the download and puts `difft.exe` under `%LOCALAPPDATA%\LuXoGit\tools\difftastic\0.72.0`. You can also put that version of `difft` on PATH or set `LUXOGIT_DIFFT` to its absolute path before launching the client. The override takes priority. The supported version is pinned because the JSON format is experimental.
+Choose **Install Difftastic** on first launch or in **Check dependencies** to get [Difftastic 0.72.0](https://github.com/Wilfred/difftastic/releases/tag/0.72.0) for Windows x64 or Linux x86-64. The installer verifies the SHA-256 before extraction. On Windows, the same installer is available as `./tools/install-difftastic.ps1` from the source checkout. On Linux, use `./setup.sh --install --difftastic` from the extracted folder.
+
+LuXoGit checks `LUXOGIT_DIFFT` first, then its private copy under `%LOCALAPPDATA%\LuXoGit\tools\difftastic\0.72.0` or `$XDG_DATA_HOME/LuXoGit/tools/difftastic/0.72.0`, then PATH. Set the override to an absolute executable path or unset it and restart. The version is pinned because the JSON format is experimental.
 
 Structural compares two local Git snapshots in a temporary directory, up to 512 KiB per side. The Git patch stays available during loading and takes over for unsupported files, formatting-only edits, a missing helper or a timeout. Switch back to Unified to inspect every change.
 

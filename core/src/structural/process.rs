@@ -37,9 +37,10 @@ fn locate(
         .map(|dir| dir.join(NAME))
         .find(|path| path.is_file())
         .ok_or_else(|| {
-            Error::other(format!(
-                "Missing Difftastic {VERSION}. Install {NAME} or set LUXOGIT_DIFFT."
-            ))
+            Error::new(
+                ErrorKind::NotFound,
+                format!("Missing Difftastic {VERSION}. Install {NAME} or set LUXOGIT_DIFFT."),
+            )
         })
 }
 
@@ -63,15 +64,7 @@ fn validate(version: &[u8]) -> Result<()> {
 /// Never cache a successful probe. A helper may have been replaced or removed
 /// since the last comparison, even if PATH has not changed.
 pub(super) fn executable(cancel: &AtomicBool) -> Result<PathBuf> {
-    let managed = if cfg!(windows) {
-        env::var_os("LOCALAPPDATA").map(|dir| {
-            PathBuf::from(dir)
-                .join("LuXoGit/tools/difftastic")
-                .join(VERSION)
-        })
-    } else {
-        None
-    };
+    let managed = crate::dependency::tools_dir().map(|dir| dir.join("difftastic").join(VERSION));
     let search = env::var_os("PATH").unwrap_or_default();
     let path = locate(
         env::var_os("LUXOGIT_DIFFT").map(PathBuf::from),
@@ -244,11 +237,12 @@ mod tests {
         fs::remove_file(managed.join(NAME)).unwrap();
         assert_eq!(find(None).unwrap(), bin.join(NAME));
         fs::remove_file(bin.join(NAME)).unwrap();
-        assert!(
-            find(None)
-                .unwrap_err()
-                .to_string()
-                .contains("Missing Difftastic")
+        let absent = find(None).unwrap_err();
+        assert_eq!(absent.kind(), ErrorKind::NotFound);
+        assert!(absent.to_string().contains("Missing Difftastic"));
+        assert_ne!(
+            find(Some(bin.join(NAME))).unwrap_err().kind(),
+            ErrorKind::NotFound
         );
     }
 

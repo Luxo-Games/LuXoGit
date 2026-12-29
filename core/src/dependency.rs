@@ -5,13 +5,32 @@ use std::io::{Error, ErrorKind};
 
 pub const GIT: &str = "Could not start Git. Check that Git 2.45 or newer is executable on PATH.";
 pub const OLD_GIT: &str = "This Git version lacks --no-lazy-fetch. Install Git 2.45 or newer.";
-pub const MANAGER: &str =
-    "Git Credential Manager is missing. Extract the complete LuXoGit archive.";
+pub const MANAGER: &str = "The per-user Git Credential Manager installation is incomplete. Check dependencies to repair it.";
 pub const MANAGER_PATH: &str =
     "Git could not find Git Credential Manager. Install it and check Git’s executable path.";
-pub const MANAGER_START: &str = "Could not start Git Credential Manager. Extract the full archive and check executable permissions.";
+pub const MANAGER_START: &str =
+    "Could not start Git Credential Manager. Check its installation and executable permissions.";
 pub const CURL: &str =
     "Could not start curl. Install curl with HTTPS support on PATH for account verification.";
+
+// Keep optional tools outside versioned app folders. Never resolve a relative
+// environment setting against the active repository.
+pub(crate) fn tools_dir() -> Option<std::path::PathBuf> {
+    use std::{env, path::PathBuf};
+    let absolute = |name| {
+        env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    let root = if cfg!(windows) {
+        absolute("LOCALAPPDATA")
+    } else if cfg!(target_os = "linux") {
+        absolute("XDG_DATA_HOME").or_else(|| absolute("HOME").map(|p| p.join(".local/share")))
+    } else {
+        None
+    };
+    root.map(|p| p.join("LuXoGit/tools"))
+}
 
 pub fn diagnosed(message: &str) -> bool {
     matches!(

@@ -23,13 +23,13 @@ impl Report {
         difftastic: io::Result<PathBuf>,
     ) -> Self {
         let output = String::from_utf8_lossy(stdout);
-        let mut proposal = None;
+        let mut proposals = Vec::new();
         let mut lines = Vec::new();
         if !success {
             for line in output.lines().map(str::trim).filter(|s| !s.is_empty()) {
                 if let Some(command) = line.strip_prefix("Proposed command: ") {
                     // For display only. The installer recomputes its own fixed arguments.
-                    proposal = Some(command.to_owned());
+                    proposals.push(command);
                 } else if !line.starts_with("git version ")
                     && !line.starts_with("Run .")
                     && !line.starts_with("Checking optional")
@@ -40,7 +40,7 @@ impl Report {
                     lines.push(line);
                 }
             }
-            if lines.is_empty() && proposal.is_none() {
+            if lines.is_empty() && proposals.is_empty() {
                 lines.push(
                     "The check could not finish. Run setup from the extracted folder for details.",
                 );
@@ -51,7 +51,7 @@ impl Report {
             accounts: core && success,
             difftastic,
             details: lines.join("\n"),
-            proposal,
+            proposal: (!proposals.is_empty()).then(|| proposals.join("\n")),
         }
     }
 }
@@ -70,6 +70,49 @@ pub(super) fn check() -> io::Result<Report> {
         &optional.stdout,
         difftastic,
     ))
+}
+
+#[cfg(windows)]
+fn difftastic_command() -> io::Result<Command> {
+    use std::os::windows::process::CommandExt;
+    let system = env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|root| root.is_absolute())
+        .ok_or_else(|| io::Error::other("Missing Windows system directory."))?
+        .join("System32");
+    let shell = system.join(r"WindowsPowerShell\v1.0");
+    let mut command = Command::new(shell.join("powershell.exe"));
+    // Embed the same pinned installer as the standalone Windows tool. Only
+    // constant script text goes to PowerShell, never paths from the UI.
+    command
+        .current_dir(system)
+        // A PowerShell 7 parent can pass incompatible module search paths to 5.1.
+        .env("PSModulePath", shell.join("Modules"))
+        .args(["-NoProfile", "-NonInteractive", "-Command"])
+        .arg(include_str!("../../../tools/install-difftastic.ps1"))
+        .creation_flags(0x08000000)
+        .stdin(Stdio::null());
+    Ok(command)
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+pub(super) fn install_difftastic() -> io::Result<PathBuf> {
+    use luxogit_core::structural::check_difftastic;
+    // A PATH tool may have appeared since the dialog opened.
+    match check_difftastic() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        result => return result,
+    }
+    #[cfg(windows)]
+    let output = difftastic_command()?.output()?;
+    #[cfg(target_os = "linux")]
+    let output = run(&env::current_exe()?, &["--install", "--difftastic"])?;
+    if !output.status.success() {
+        return Err(io::Error::other(
+            "Couldn’t install Difftastic. Check your connection to GitHub and write access to the tools folder, or use Difftastic releases.",
+        ));
+    }
+    check_difftastic()
 }
 
 pub(super) fn shortcut(exe: &Path) -> io::Result<()> {
@@ -246,6 +289,12 @@ mod tests {
         assert!(optional.core && !optional.accounts);
         assert_eq!(optional.details, "Missing curl with HTTPS");
         assert!(optional.proposal.is_none());
+        let both = Report::from_check(true, false,
+            b"Proposed command: Download Git Credential Manager\nProposed command: sudo dnf install curl\n", Ok("difft".into()));
+        assert_eq!(
+            both.proposal.as_deref(),
+            Some("Download Git Credential Manager\nsudo dnf install curl")
+        );
         let ready = Report::from_check(
             true,
             true,
@@ -254,6 +303,44 @@ mod tests {
         );
         assert!(ready.core && ready.difftastic.is_err());
         assert!(ready.accounts && ready.details.is_empty() && ready.proposal.is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "downloads the pinned release to a disposable Windows profile"]
+    fn embedded_difftastic_installer_downloads_and_reuses_the_verified_tool() {
+        let dir = tempfile::Builder::new()
+            .prefix("Git & tools ")
+            .tempdir()
+            .unwrap();
+        let exe = dir
+            .path()
+            .join("LuXoGit/tools/difftastic")
+            .join(luxogit_core::structural::DIFFTASTIC_VERSION)
+            .join("difft.exe");
+        let install = || {
+            difftastic_command()
+                .unwrap()
+                .env("LOCALAPPDATA", dir.path())
+                .output()
+                .unwrap()
+        };
+        let output = install();
+        assert!(output.status.success(), "{output:?}");
+        let version = Command::new(&exe).arg("--version").output().unwrap();
+        assert!(version.status.success());
+        assert!(
+            String::from_utf8_lossy(&version.stdout).starts_with(&format!(
+                "Difftastic {}",
+                luxogit_core::structural::DIFFTASTIC_VERSION
+            ))
+        );
+        let stamp = exe.metadata().unwrap().modified().unwrap();
+        assert!(install().status.success());
+        assert_eq!(exe.metadata().unwrap().modified().unwrap(), stamp);
+        std::fs::write(&exe, "unexpected file").unwrap();
+        assert!(!install().status.success());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"unexpected file");
     }
 
     #[cfg(windows)]

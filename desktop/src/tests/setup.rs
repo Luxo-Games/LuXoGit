@@ -46,6 +46,29 @@ fn first_launch_checks_once_and_continues_without_installing_or_registering() {
 }
 
 #[test]
+#[cfg(all(target_arch = "x86_64", any(windows, target_os = "linux")))]
+fn install_difftastic_is_only_offered_for_a_missing_tool() {
+    use std::io::{Error, ErrorKind};
+    let mut ui = BranchUi::new();
+    ui.size = vec2(1200., 1100.);
+    ui.app.setup = crate::setup::Setup::new(None);
+    wait_for_report(&mut ui);
+    for (result, offer) in [
+        (Err(Error::from(ErrorKind::NotFound)), true),
+        (Ok("tools/difftastic/0.72.0/difft".into()), false),
+        (Err(Error::other("Invalid LUXOGIT_DIFFT")), false),
+        (Err(Error::other("Incompatible Difftastic")), false),
+    ] {
+        ui.app.setup.set_difftastic_result(result);
+        ui.frame(vec![]);
+        assert_eq!(
+            ui.labels.iter().any(|(s, _)| s == "Install Difftastic"),
+            offer
+        );
+    }
+}
+
+#[test]
 fn checking_dependencies_preserves_the_error_and_open_tab() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();

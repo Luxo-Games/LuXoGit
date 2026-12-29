@@ -12,16 +12,7 @@ use std::{
 };
 
 const WINDOWS: &[&str] = &["LuXoGit.exe"];
-const LINUX: &[&str] = &[
-    "luxogit",
-    "libexec/gcm/git-credential-manager",
-    "libexec/gcm/libHarfBuzzSharp.so",
-    "libexec/gcm/libmsalruntime.so",
-    "libexec/gcm/libSkiaSharp.so",
-    "libexec/gcm/LICENSE",
-    "libexec/gcm/NOTICE",
-    "libexec/gcm/VERSION",
-];
+const LINUX: &[&str] = &["luxogit"];
 pub(super) const MAX_DOWNLOAD: u64 = 128 << 20;
 const MAX_EXPANDED: u64 = 384 << 20;
 pub(super) const PROGRAM: &str = if cfg!(windows) { WINDOWS[0] } else { LINUX[0] };
@@ -147,7 +138,7 @@ pub(super) fn extract(
             return Err(invalid());
         }
         #[cfg(unix)]
-        if index <= 1 {
+        if index == 0 {
             use std::os::unix::fs::PermissionsExt;
             out.set_permissions(fs::Permissions::from_mode(0o700))?;
         }
@@ -269,7 +260,7 @@ mod tests {
             if !windows {
                 use std::os::unix::fs::PermissionsExt;
                 assert_eq!(
-                    fs::metadata(dir.path().join(LINUX[1]))
+                    fs::metadata(dir.path().join(LINUX[0]))
                         .unwrap()
                         .permissions()
                         .mode()
@@ -283,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_escape_links_duplicates_missing_helpers_wrong_arch_and_interruption() {
+    fn rejects_escape_links_duplicates_missing_app_bundled_tools_wrong_arch_and_interruption() {
         let tmp = tempfile::tempdir().unwrap();
         let version = Version::new(1, 2, 3);
         for (data, windows, cancel) in [
@@ -291,7 +282,12 @@ mod tests {
             (zip(&["LuXoGit.exe", "malicious.dll"], true), true, false),
             (zip(WINDOWS, false), true, false),
             (zip(WINDOWS, true), true, true),
-            (linux(&["luxogit"], false), false, false),
+            (linux(&["setup.sh"], false), false, false),
+            (
+                linux(&["luxogit", "libexec/gcm/git-credential-manager"], false),
+                false,
+                false,
+            ),
             (linux(&["luxogit", "luxogit"], false), false, false),
             (linux(LINUX, true), false, false),
             (linux(LINUX, false), false, true),

@@ -45,6 +45,9 @@ on:
       - 'core/src/structural/**'
       - 'tools/setup.cmd'
       - 'tools/setup.sh'
+      - 'tools/install-difftastic.ps1'
+      - 'tools/package-portable.ps1'
+      - 'tools/test-linux-package.sh'
       - 'tools/test-update-startup.py'
 
 permissions:
@@ -76,7 +79,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends libwayland-dev libxkbcommon-dev \
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev libgl1-mesa-dri \
             libglx-mesa0 libegl1 libegl-mesa0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 \
-            xvfb xauth fonts-dejavu-core gnome-keyring dbus-daemon
+            xvfb xauth xdotool fonts-dejavu-core gnome-keyring dbus-daemon libsecret-1-0 \
+            libfontconfig1 libice6 libsm6 libicu74 xdg-desktop-portal xdg-desktop-portal-gtk
       - name: Test startup, updates, recovery, worktree refresh and terminal sessions
         env:
           TEMP: ${{ runner.temp }}
@@ -114,3 +118,10 @@ jobs:
         run: python tools/test-update-startup.py target/debug/luxogit.exe
       - if: runner.os == 'Linux'
         run: xvfb-run -a python3 tools/test-update-startup.py target/debug/luxogit
+      - name: Check the Linux archive and optional installs in an isolated profile
+        if: runner.os == 'Linux'
+        env:
+          LUXOGIT_UPDATE_NOTES: Setup smoke test
+        run: |
+          pwsh -File tools/package-portable.ps1 -Tag "$LUXOGIT_RELEASE_TAG" -Executable target/debug/luxogit
+          xvfb-run -a sh tools/test-linux-package.sh "target/portable/LuXoGit-$LUXOGIT_RELEASE_TAG-linux-x86_64.tar.gz"

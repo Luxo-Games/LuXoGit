@@ -31,6 +31,10 @@ terminal. Choose Add LuXoGit to search for a personal shortcut, or
 Continue to skip setup. Reopen Check dependencies from the welcome
 screen, the + menu or an error message. Check again after installation.
 
+If Difftastic is missing, choose Install Difftastic for Structural view
+or run ./setup.sh --install --difftastic. Setup verifies the download
+and installs it for your user. Unified diffs work without it.
+
 You can also run ./setup.sh --shortcut and search for LuXoGit. Keep
 this folder in place. If you switch folders, add the shortcut again.
 To remove the entry, delete applications/luxogit.desktop under
@@ -43,6 +47,10 @@ finish operations and end terminal sessions first. Keep launching ./luxogit
 in the original folder. For a manual update choose Download in browser,
 compare Copy SHA-256 with sha256sum, extract into a fresh directory and
 quit the old app before opening the new one.
+
+Upgrading from v0.1.0-alpha.9 or earlier requires that manual step once.
+Launch ./luxogit from the new folder, update your shortcut and open
+Check dependencies if you use account sign-in.
 
 Run ./luxogit without a folder argument to resume your tabs. LuXoGit
 saves the open folders, tab order and active tab to session.json under
@@ -71,10 +79,12 @@ private server details.
 
 Optional verified account sign-in
 
-Keep the bundled Git Credential Manager in libexec beside luxogit.
-Run ./setup.sh --accounts to check sign-in prerequisites. To review
-missing packages use ./setup.sh --install --accounts. Setup leaves
-your Git configuration and choice of desktop keyring alone.
+Run ./setup.sh --accounts to check sign-in prerequisites. If Git
+Credential Manager is missing, choose Review installation or run
+./setup.sh --install --accounts. Confirm the separate download to
+install a verified copy under $XDG_DATA_HOME/LuXoGit/tools (normally
+~/.local/share/LuXoGit/tools). Setup leaves your Git configuration
+and choice of desktop keyring alone.
 
 In Settings > Accounts > + Add account, select Self-hosted GitLab.
 Enter the HTTPS instance URL and username. Choose Browser sign-in

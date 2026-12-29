@@ -188,13 +188,12 @@ fn pipe_failure(diagnostic: Option<std::thread::JoinHandle<bool>>) -> Error {
     }
 }
 
-// Resolve against the running executable, never the active repository.
-// Only account operations use this helper. Leave PATH and Git config alone.
-fn manager_command(isolated: &Path, install: Option<&Path>) -> Result<Command> {
-    if let Some(dir) = install {
-        let bundle = dir.join("libexec/gcm");
-        if bundle.try_exists()? {
-            let helper = bundle.join("git-credential-manager");
+// Only account operations use the per-user helper. Leave PATH and Git config alone.
+fn manager_command(isolated: &Path, tools: Option<&Path>) -> Result<Command> {
+    if let Some(dir) = tools {
+        let managed = dir.join("gcm/3.0.2");
+        if managed.try_exists()? {
+            let helper = managed.join("git-credential-manager");
             if !helper.is_file() {
                 return Err(Error::other(crate::dependency::MANAGER));
             }
@@ -237,15 +236,12 @@ fn manager(
     } else {
         "gitlab"
     };
-    let executable = if cfg!(target_os = "linux") {
-        Some(std::env::current_exe()?)
+    let tools = if cfg!(all(target_os = "linux", not(test))) {
+        crate::dependency::tools_dir()
     } else {
         None
     };
-    let mut cmd = manager_command(
-        isolated.path(),
-        executable.as_deref().and_then(Path::parent),
-    )?;
+    let mut cmd = manager_command(isolated.path(), tools.as_deref())?;
     cmd.current_dir(isolated.path())
         .env("GIT_CEILING_DIRECTORIES", isolated.path().parent().unwrap())
         .env("GCM_NAMESPACE", namespace)
@@ -780,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn portable_manager_uses_only_the_install_directory_and_never_changes_path() {
+    fn per_user_manager_prefers_the_pinned_version_and_never_changes_path() {
         let package = tempfile::Builder::new()
             .prefix("LuXoGit test ")
             .tempdir()
@@ -791,18 +787,17 @@ mod tests {
         assert_eq!(fallback.get_program(), "git");
         assert_eq!(fallback.get_args().last().unwrap(), "credential-manager");
 
-        let bundle = package.path().join("libexec/gcm");
-        std::fs::create_dir_all(&bundle).unwrap();
+        let managed = package.path().join("gcm/3.0.2");
+        std::fs::create_dir_all(&managed).unwrap();
         assert!(manager_command(isolated.path(), install).is_err());
-        let helper = bundle.join("git-credential-manager");
+        let helper = managed.join("git-credential-manager");
         std::fs::write(&helper, b"fixture").unwrap();
-        let bundled = manager_command(isolated.path(), install).unwrap();
-        assert_eq!(bundled.get_program(), helper.as_os_str());
-        assert_eq!(bundled.get_args().count(), 0);
-        assert!(!bundled.get_envs().any(|(key, _)| key == "PATH"));
+        let cmd = manager_command(isolated.path(), install).unwrap();
+        assert_eq!(cmd.get_program(), helper.as_os_str());
+        assert_eq!(cmd.get_args().count(), 0);
+        assert!(!cmd.get_envs().any(|(key, _)| key == "PATH"));
         assert!(
-            bundled
-                .get_envs()
+            cmd.get_envs()
                 .any(|(key, value)| key == "GIT_DIR" && value.is_none())
         );
         assert_eq!(

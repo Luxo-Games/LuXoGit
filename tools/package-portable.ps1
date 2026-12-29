@@ -17,41 +17,6 @@ function Write-PackageText([string]$Path, [string[]]$Lines) {
     [IO.File]::WriteAllText($Path, ($Lines -join $eol) + $eol)
 }
 
-function Get-VerifiedDependency([string]$Url, [string]$Name, [string]$Sha256) {
-    $cache = New-Item -ItemType Directory -Force -Path 'target/package-deps'
-    $path = Join-Path $cache.FullName $Name
-    if (!(Test-Path -LiteralPath $path)) {
-        $download = Join-Path $temp.FullName $Name
-        Invoke-WebRequest -Uri $Url -OutFile $download -TimeoutSec 180 `
-            -MaximumRetryCount 3 -RetryIntervalSec 5
-        if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $Sha256) {
-            throw "Download checksum mismatch for $Name."
-        }
-        Copy-Item -LiteralPath $download -Destination $path
-    }
-    if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $Sha256) {
-        throw "Unexpected checksum for $path. Check the cached dependency."
-    }
-    return $path
-}
-
-function Add-LinuxCredentialManager([string]$Stage) {
-    # Keep the native runtime libraries and upstream notices with the executable.
-    $version = '3.0.2'
-    $name = "gcm-linux-x64-$version.tar.gz"
-    $archive = Get-VerifiedDependency `
-        "https://github.com/git-ecosystem/git-credential-manager/releases/download/v$version/$name" `
-        $name 'b8e59e22a830006ca4d93e34513effbb2d9fc0c45d9ccf40395eaab7c4c1b97e'
-    $license = Get-VerifiedDependency `
-        "https://raw.githubusercontent.com/git-ecosystem/git-credential-manager/v$version/LICENSE" `
-        "gcm-$version-LICENSE" 'b47f1a8a744ecdc7a3da35804f88552805d33f51a726b87a2105acdfae406b07'
-    $folder = New-Item -ItemType Directory -Force -Path "$Stage/libexec/gcm"
-    tar -xzf $archive -C $folder.FullName ./git-credential-manager ./libSkiaSharp.so `
-        ./libHarfBuzzSharp.so ./libmsalruntime.so ./NOTICE
-    Copy-Item -LiteralPath $license -Destination "$folder/LICENSE"
-    Write-PackageText "$folder/VERSION" @($version)
-}
-
 function New-LinuxArchive([string]$Source, [string]$Archive, [string]$Folder) {
     # Set POSIX modes explicitly, including when packaging a cross-build on Windows.
     $stream = [IO.File]::Create($Archive)
@@ -63,7 +28,7 @@ function New-LinuxArchive([string]$Source, [string]$Archive, [string]$Folder) {
             $entry = [System.Formats.Tar.PaxTarEntry]::new(
                 [System.Formats.Tar.TarEntryType]::RegularFile, "$Folder/$path"
             )
-            $mode = $path -cin @('luxogit', 'setup.sh', 'libexec/gcm/git-credential-manager') ? '755' : '644'
+            $mode = $path -cin @('luxogit', 'setup.sh') ? '755' : '644'
             $entry.Mode = [IO.UnixFileMode][Convert]::ToInt32($mode, 8)
             $entry.DataStream = $file.OpenRead()
             try { $tar.WriteEntry($entry) } finally { $entry.DataStream.Dispose() }
@@ -132,9 +97,7 @@ try {
     } else {
         $changes = git log --no-merges -20 --format='- %s (%h)'
     }
-    Write-PackageText "$stage/CHANGELOG.txt" @(
-        "LuXoGit $Tag ($revision)", '', 'Recent changes', $changes
-    )
+    Write-PackageText "$stage/CHANGELOG.txt" (@("LuXoGit $Tag ($revision)", '', 'Recent changes') + $changes)
     New-FolioRepository "$stage/SampleRepository"
 
     $name = "LuXoGit-$Tag-$Platform"
@@ -145,21 +108,13 @@ try {
         if ([Convert]::ToHexString([byte[]]$header) -notmatch '^7F454C460201.{20}(02|03)003E00$') {
             throw 'Expected an x86-64 Linux ELF executable.'
         }
-        Add-LinuxCredentialManager $stage.FullName
         $archive = "$temp/$name.tar.gz"
         New-LinuxArchive $stage.FullName $archive $name
         New-Item -ItemType Directory -Path $check | Out-Null
         tar -xzf $archive -C $check --strip-components=1
-        foreach ($file in Get-ChildItem -LiteralPath "$stage/libexec/gcm" -File) {
-            if ((Get-FileHash -LiteralPath "$check/libexec/gcm/$($file.Name)").Hash -ne
-                (Get-FileHash -LiteralPath $file.FullName).Hash) {
-                throw "Packaged GCM file differs from upstream: $($file.Name)"
-            }
-        }
         if ($IsLinux) {
             /usr/bin/test -x "$check/$binary"
             /usr/bin/test -x "$check/$setup"
-            /usr/bin/test -x "$check/libexec/gcm/git-credential-manager"
         }
     } else {
         # Compress-Archive can omit the hidden .git folder on Windows.
