@@ -15,6 +15,7 @@ use std::{
 use tempfile::{NamedTempFile, TempDir};
 
 pub(crate) const PROBE: &str = "--luxogit-restore-update";
+const PROFILE_V2: &str = "--profile-v2";
 const LAUNCHER: &str = "LUXOGIT_ORIGINAL_LAUNCHER";
 const TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -135,6 +136,7 @@ impl Runtime {
         if let Some(root) = parent {
             let trial = probe.then(|| Probe {
                 dir: dir.to_owned(),
+                legacy_profile: env::args_os().nth(2).as_deref() != Some(PROFILE_V2.as_ref()),
                 started: Instant::now(),
                 painted: false,
                 ready: false,
@@ -227,7 +229,10 @@ impl Trial {
         if matches_launcher(root, &exe) {
             command.env(LAUNCHER, exe);
         }
-        let child = command.arg(PROBE).current_dir(staged.dir.path()).spawn()?;
+        let child = command
+            .args([PROBE, PROFILE_V2])
+            .current_dir(staged.dir.path())
+            .spawn()?;
         Ok(Self {
             _guard: guard,
             child,
@@ -321,6 +326,7 @@ impl Drop for Trial {
 
 pub(super) struct Probe {
     dir: PathBuf,
+    pub legacy_profile: bool,
     started: Instant,
     painted: bool,
     ready: bool,
@@ -407,6 +413,7 @@ mod tests {
         }
         let mut probe = Probe {
             dir,
+            legacy_profile: false,
             started: Instant::now(),
             painted: false,
             ready: false,

@@ -1,11 +1,33 @@
 use super::{launcher::Trial, package, transfer};
-use crate::{App, exit::State};
+use crate::{App, exit::State, profile::Profile};
 use eframe::egui::{CentralPanel, Context, ViewportCommand};
 use semver::Version;
 use std::{
+    fs,
     io::{self, Error},
+    path::Path,
     time::Duration,
 };
+
+// Alpha.8 hashes the target version with the *incumbent's* settings schema.
+// Reproduce that view only for its read-only trial, keeping explicit choices.
+fn restart_profile(view: &Profile, legacy_graph: Option<&Path>) -> io::Result<serde_json::Value> {
+    let mut profile = serde_json::to_value(view)?;
+    if let Some(path) = legacy_graph {
+        let saved: serde_json::Value = match fs::read(path) {
+            Ok(data) => serde_json::from_slice(&data)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => serde_json::Value::Null,
+            Err(e) => return Err(e),
+        };
+        profile.as_object_mut().unwrap().remove("share_stash_lines");
+        for field in ["fetch_immediately", "pull_immediately", "push_immediately"] {
+            if saved.get(field).is_none() {
+                profile[field] = false.into();
+            }
+        }
+    }
+    Ok(profile)
+}
 
 impl App {
     // No account names or checkout paths go in the handoff files. Require
@@ -13,9 +35,17 @@ impl App {
     pub(crate) fn restart_fingerprint(&self, version: &Version) -> io::Result<String> {
         let tabs: Vec<_> = self.tabs.iter().map(|t| &t.repo.root).collect();
         let recent: Vec<_> = self.closed.iter().rev().take(5).map(|t| t.root()).collect();
+        let legacy_graph = self
+            .updates
+            .runtime
+            .as_ref()
+            .and_then(|r| r.probe.as_ref())
+            .filter(|probe| probe.legacy_profile)
+            .and(self.updates.file.as_ref())
+            .map(|file| file.with_file_name("graph.json"));
         let state = serde_json::to_value((
             version,
-            &self.settings.view,
+            restart_profile(&self.settings.view, legacy_graph.as_deref())?,
             &self.updates.prefs,
             tabs,
             self.active,
@@ -135,5 +165,36 @@ impl App {
         });
         ctx.request_repaint_after(Duration::from_millis(100));
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alpha8_trial_uses_old_defaults_only_for_missing_preferences() {
+        let dir = tempfile::tempdir().unwrap();
+        let graph = dir.path().join("graph.json");
+        let legacy = |view: &Profile| restart_profile(view, Some(&graph)).unwrap();
+        let defaults = legacy(&Profile::default());
+        assert!(defaults.get("share_stash_lines").is_none());
+        for key in ["fetch_immediately", "pull_immediately", "push_immediately"] {
+            assert_eq!(defaults[key], false);
+        }
+        let data = r#"{"fetch_immediately":true,"push_immediately":false,"zoom":120,"share_stash_lines":true}"#;
+        fs::write(&graph, data).unwrap();
+        let view = Profile::load(&graph).unwrap();
+        let old = legacy(&view);
+        assert_eq!(old["zoom"], 120);
+        assert_eq!(old["fetch_immediately"], true);
+        assert_eq!(old["pull_immediately"], false);
+        assert_eq!(old["push_immediately"], false);
+        assert!(old.get("share_stash_lines").is_none());
+        let current = restart_profile(&view, None).unwrap();
+        assert_eq!(current, serde_json::to_value(&view).unwrap());
+        assert_eq!(current["pull_immediately"], true);
+        assert_eq!(current["share_stash_lines"], true);
+        assert_eq!(fs::read_to_string(graph).unwrap(), data);
     }
 }

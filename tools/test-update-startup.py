@@ -49,9 +49,9 @@ def run(executable, home):
         watched.extend([root / "draft.txt", root / ".git/HEAD", root / ".git/index"])
     ready = folder / "ready.json"
 
-    def probe(success):
+    def probe(success, *args):
         before = {path: path.read_bytes() for path in watched}
-        process = subprocess.Popen([candidate, "--luxogit-restore-update"], cwd=folder, env=env)
+        process = subprocess.Popen([candidate, "--luxogit-restore-update", *args], cwd=folder, env=env)
         try:
             deadline = time.monotonic() + 45
             while process.poll() is None and not ready.exists() and time.monotonic() < deadline:
@@ -71,9 +71,13 @@ def run(executable, home):
         assert not (profile / "setup.json").exists(), "trial marked setup complete"
 
     probe(True)
+    legacy = ready.read_bytes()
+    ready.unlink()
+    probe(True, "--profile-v2")
+    assert ready.read_bytes() != legacy, "new trials must check the full current profile"
     ready.unlink()
     session.write_text(json.dumps({"tabs": [{"root": str(home / "missing")}]}), encoding="utf-8")
-    probe(False)
+    probe(False, "--profile-v2")
     print("Trial restored two repositories, rejected a missing tab and preserved profile and Git data.")
 
 
