@@ -43,6 +43,29 @@ fn valid(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
+// Use the same comparison tree for the preview and whole-file conflicts.
+// Callers verify that an empty parent list represents a true root first.
+pub(crate) fn patch_parent(
+    root: &Path,
+    parents: &[String],
+    mainline: Option<usize>,
+) -> Result<String> {
+    match (parents, mainline) {
+        ([], None) => Ok(String::from_utf8(run(git(root).args([
+            "hash-object",
+            "-t",
+            "tree",
+            "--stdin",
+        ]))?)
+        .map_err(Error::other)?
+        .trim()
+        .to_owned()),
+        ([single], None) => Ok(single.clone()),
+        ([_, _, ..], Some(n)) if n > 0 && n <= parents.len() => Ok(parents[n - 1].clone()),
+        _ => Err(stale()),
+    }
+}
+
 impl Transplant {
     fn file(self) -> &'static str {
         match self {
@@ -176,27 +199,14 @@ impl Repository {
                     body.trim().to_owned()
                 };
                 parents = list.split_whitespace().map(str::to_owned).collect();
-                match (parents.as_slice(), parent) {
-                    ([], None) => Some(
-                        String::from_utf8(run(git(root).args([
-                            "hash-object",
-                            "-t",
-                            "tree",
-                            "--stdin",
-                        ]))?)
-                        .map_err(Error::other)?
-                        .trim()
-                        .to_owned(),
-                    ),
-                    ([single], None) => Some(single.clone()),
-                    ([_, _, ..], Some(n)) if n > 0 && n <= parents.len() => {
-                        Some(parents[n - 1].clone())
-                    }
-                    ([_, _, ..], None) => {
-                        blockers.push("Choose the parent to compare against.".into());
-                        None
-                    }
-                    _ => return Err(stale()),
+                if let Some(reason) = crate::changes::ancestry_blocker(root, id, &parents)? {
+                    blockers.push(reason);
+                    None
+                } else if parents.len() > 1 && parent.is_none() {
+                    blockers.push("Choose the parent to compare against.".into());
+                    None
+                } else {
+                    Some(patch_parent(root, &parents, parent)?)
                 }
             }
             _ => return Err(stale()),
@@ -324,6 +334,28 @@ impl Repository {
         }
         self.check_head()?;
         self.verify_pair(source, target)?;
+        // A hook review can outlive a change to the shallow boundary even
+        // when neither commit ID has moved.
+        if op != Transplant::Squash
+            && lookup(
+                root,
+                &[
+                    "show",
+                    "-s",
+                    "--no-show-signature",
+                    "--no-notes",
+                    "--format=%P",
+                    id,
+                    "--",
+                ],
+            )?
+            .as_deref()
+                != Some(&plan.parents.join(" "))
+        {
+            return Err(Error::other(
+                "Commit ancestry changed. Deepen the clone if needed and refresh the preview.",
+            ));
+        }
         let out = command.output()?;
         if out.status.success() && op != Transplant::Squash {
             if lookup(root, &["symbolic-ref", "-q", "HEAD"])?.as_ref() != Some(&dest.name)

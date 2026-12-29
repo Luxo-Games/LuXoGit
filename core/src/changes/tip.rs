@@ -230,6 +230,9 @@ impl Repository {
         };
         review.published = published(root, &review.old, reset)?;
         match &review.edit {
+            TipEdit::Amend => {
+                review.blocked = ancestry_blocker(root, &review.old, &review.parents)?;
+            }
             TipEdit::Undo => {
                 review.blocked = if review.published > 0 {
                     Some("This tip is on a remote-tracking branch. Revert it to preserve shared history.".into())
