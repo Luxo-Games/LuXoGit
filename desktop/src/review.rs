@@ -44,6 +44,7 @@ enum Content {
 }
 
 pub struct ReviewView {
+    pull: bool,
     pair: Pair,
     mode: Mode,
     data: Read<Content>,
@@ -62,6 +63,7 @@ impl ReviewView {
 
     pub fn interrupted(pair: Pair, error: std::io::Error) -> Self {
         Self {
+            pull: false,
             pair,
             mode: Mode::Merge,
             data: Read::Ready(Err(error)),
@@ -74,6 +76,7 @@ impl ReviewView {
     pub fn new(ctx: &Context, repo: &Arc<Repository>, pair: Pair, mode: Mode) -> Self {
         let limit = if mode == Mode::Rebase { 32 } else { 100 };
         Self {
+            pull: false,
             data: Self::load(ctx, repo, &pair, mode, limit),
             pair,
             mode,
@@ -86,6 +89,18 @@ impl ReviewView {
                 Scope::Tips
             },
             files: None,
+        }
+    }
+
+    // Pull always starts from the same pinned upstream → local pair.
+    // Rebase replays local commits on upstream, reversing that direction.
+    pub fn pull(ctx: &Context, repo: &Arc<Repository>, mut pair: Pair, mode: Mode) -> Self {
+        if mode == Mode::Rebase {
+            pair.swap();
+        }
+        Self {
+            pull: true,
+            ..Self::new(ctx, repo, pair, mode)
         }
     }
 
@@ -158,7 +173,9 @@ impl ReviewView {
         let (summary, tabs_rect) = header.split_top_bottom_at_y(header.bottom() - 34.0);
         let mut tabs_ui = pane(ui, tabs_rect, "review scopes");
         let failed = self.mode == Mode::Merge && matches!(self.data, Read::Ready(Err(_)));
-        let head = controls(ui, summary, &self.pair, self.mode, failed, &self.data);
+        let head = controls(
+            ui, summary, &self.pair, self.mode, failed, &self.data, self.pull,
+        );
         match head {
             Control::Close => return Action::Close,
             Control::Keep => {}
@@ -181,6 +198,13 @@ impl ReviewView {
                 } else {
                     self.mode
                 };
+                if self.pull {
+                    if self.mode == Mode::Rebase {
+                        pair.swap();
+                    }
+                    *self = Self::pull(ui.ctx(), repo, pair, mode);
+                    return action;
+                }
                 let mode = if pair.supports(mode) {
                     mode
                 } else {
@@ -423,6 +447,7 @@ fn controls(
     mode: Mode,
     failed: bool,
     data: &Read<Content>,
+    pull: bool,
 ) -> Control {
     let mut result = Control::Keep;
     let narrow = area.width() < 900.0;
@@ -460,7 +485,7 @@ fn controls(
             result = Control::Recheck;
         }
         let picked = matches!(mode, Mode::CherryPick | Mode::Revert);
-        if !picked && ui.button("Swap sides").clicked() {
+        if !pull && !picked && ui.button("Swap sides").clicked() {
             result = Control::Swap;
         }
         let shortcut = if mode == Mode::Compare {
@@ -473,12 +498,27 @@ fn controls(
             (Mode::Merge, "Merge preview", TEAL),
             (Mode::Compare, "Compare", BLUE),
         ] {
-            if next == mode || (narrow && next != shortcut) || (picked && next != Mode::Compare) {
+            if next == mode
+                || (!pull && narrow && next != shortcut)
+                || (picked && next != Mode::Compare)
+            {
                 continue;
             }
+            let label = match (pull, next) {
+                (true, Mode::Merge) => "Review merge",
+                (true, Mode::Rebase) => "Review rebase",
+                _ => label,
+            };
+            let supported = if pull && (mode == Mode::Rebase) != (next == Mode::Rebase) {
+                let mut reversed = pair.clone();
+                reversed.swap();
+                reversed.supports(next)
+            } else {
+                pair.supports(next)
+            };
             if ui
                 .add_enabled(
-                    pair.supports(next),
+                    supported,
                     Button::new(RichText::new(label).color(accent)).frame_when_inactive(false),
                 )
                 .on_disabled_hover_text(details::unavailable(next))

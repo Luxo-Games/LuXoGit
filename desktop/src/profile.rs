@@ -141,6 +141,16 @@ impl Columns {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PullPreference {
+    Merge,
+    Rebase,
+    #[default]
+    #[serde(other)]
+    Ask,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
@@ -150,6 +160,8 @@ pub struct Profile {
     pub owner_images: crate::history::owners::Images,
     pub fetch_immediately: bool,
     pub pull_immediately: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub pull_preferences: BTreeMap<PathBuf, PullPreference>,
     pub push_immediately: bool,
     pub always_preview_merges: bool,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -188,6 +200,7 @@ impl Default for Profile {
             owner_images: Default::default(),
             fetch_immediately: true,
             pull_immediately: true,
+            pull_preferences: BTreeMap::new(),
             push_immediately: true,
             always_preview_merges: false,
             git_hooks: Default::default(),

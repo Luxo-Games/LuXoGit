@@ -984,7 +984,13 @@ fn integration(
     choice
 }
 
-pub fn dialogs(ctx: &Context, session: &mut Session, always_preview: bool) -> Option<Command> {
+pub fn dialogs(
+    ctx: &Context,
+    session: &mut Session,
+    profile: &crate::profile::Profile,
+) -> Option<Command> {
+    use crate::profile::PullPreference;
+    let always_preview = profile.always_preview_merges;
     session.sync.poll(ctx);
     if let Some(tracking) = session.sync.compare.take() {
         show_review(ctx, session, &tracking, Mode::Compare);
@@ -993,7 +999,7 @@ pub fn dialogs(ctx: &Context, session: &mut Session, always_preview: bool) -> Op
     let Some(dialog) = session.sync.dialog.take() else {
         return session.sync.queued.take();
     };
-    if let Dialog::Integrate(tracking, true) = &dialog {
+    if let Dialog::Integrate(tracking, immediate) = &dialog {
         // Wait for refreshed refs and counts before deciding whether review is needed.
         if session.sync.job.is_some() {
             session.sync.dialog = Some(dialog);
@@ -1004,13 +1010,32 @@ pub fn dialogs(ctx: &Context, session: &mut Session, always_preview: bool) -> Op
             && same_upstream(session, local.upstream.as_deref(), tracking)
         {
             match session.sync.counts {
-                Some((_, 0)) => {
+                Some((_, 0)) if *immediate => {
                     session.branches.receipt = Some("Already up to date.".into());
                     return None;
                 }
-                Some((0, _)) if !always_preview => {
+                Some((0, behind)) if behind > 0 && *immediate && !always_preview => {
                     session.branches.request = Some(crate::operation::Request::MergeIfClean(pair));
                     return None;
+                }
+                Some((ahead, behind)) if ahead > 0 && behind > 0 => {
+                    let preferred = profile
+                        .pull_preferences
+                        .get(&session.repo.root)
+                        .copied()
+                        .unwrap_or_default();
+                    let mode = match preferred {
+                        PullPreference::Ask => None,
+                        PullPreference::Merge => Some(Mode::Merge),
+                        PullPreference::Rebase => Some(Mode::Rebase),
+                    };
+                    if let Some(mode) = mode {
+                        // A saved choice selects a preview, never a write.
+                        session.branches.review =
+                            Some(ReviewView::pull(ctx, &session.repo, pair, mode));
+                        ctx.request_repaint();
+                        return None;
+                    }
                 }
                 _ => {}
             }
@@ -1197,7 +1222,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ctx| assert!(dialogs(ctx, session, false).is_none()),
+                |ctx| assert!(dialogs(ctx, session, &Default::default()).is_none()),
             );
             out.shapes
                 .into_iter()

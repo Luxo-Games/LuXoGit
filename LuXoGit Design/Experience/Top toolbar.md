@@ -15,7 +15,7 @@ Keep **Pull**, **Push**, **Stash** and **Pop** visible at the top. Each has an i
 | Action | First click | What to check |
 | --- | --- | --- |
 | **Fetch** | Fetch the configured remote, or choose one if ambiguous. | Update remote-tracking refs. Put incoming and outgoing counts in branch details. Keep local files and the current branch in place. |
-| **Pull** | Show the upstream and checked-out branch. Fetch before planning integration. | Offer a fast-forward when possible. For divergence, choose Merge or Rebase and review its direction. |
+| **Pull** | Show the upstream and checked-out branch. Fetch before planning integration. | Fast-forward when possible. For divergence, **Settings → Repository** defaults to **Ask every time**. A saved **Merge** or **Rebase** opens that review. Switch reviews for this pull before confirming. |
 | **Push** | Push immediately when the destination and account are known and fully visible. | Review a clipped or uncertain route first. A missing linked account opens the repository picker. On rejection, offer **Compare**. |
 | **Stash** | Review the changes to set aside, add a message and choose whether to include untracked files. | Include tracked staged and unstaged edits by default. Keep ignored files out. Show what remains on disk. |
 | **Pop** ▾ | Open the stash picker with the newest entry selected. | Verify the entry, destination and local edits before applying it. Offer **Apply** to keep a copy. |

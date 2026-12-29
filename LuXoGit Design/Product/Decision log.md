@@ -53,6 +53,7 @@ tags:
 | D40 | 2026-12-29 · Show Working Changes first and include stashes in [[History and files]]. | The product owner treats uncommitted edits as the latest event. A dashed line identifies their checkout. Each stash connects to its base with dots matching its icon. See S12 in [[Acceptance scenarios]]. |
 | D41 | 2026-12-29 · Use the free checkout lane for the latest stash based on HEAD. | The product owner requested a straight dotted connection when the working tree is clean. Keep other stashes on their own lanes in [[History and files]]. See S13 in [[Acceptance scenarios]]. |
 | D42 | 2026-12-29 · Keep separate stash lines by default and offer [[Workspace layouts#Stash lines|Share stash lines by commit]]. | The optional shared view saves horizontal space while preserving a selectable row for every stash. Only stashes based on the same commit can share a line. See S14 in [[Acceptance scenarios]]. |
+| D43 | 2026-12-29 · Remember which review to open for a diverged [[Top toolbar|Pull]] in each checkout. | [Issue 15](https://github.com/Luxo-Games/LuXoGit/issues/15) calls for an explicit preference. Ask every time stays the default. A saved Merge or Rebase choice opens a preview that can be changed for this pull. Integration still requires confirmation. See T11 in [[Acceptance scenarios]]. |
 
 ## Proposed defaults
 
@@ -78,7 +79,6 @@ These are working choices for the first prototype. They can change independently
 
 1. **Which operating system ships first?** Choose the first test platform before settling packaging, input shortcuts and filesystem edge cases.
 2. **Which Rust UI toolkit fits the graph?** Compare a small native Rust prototype with another candidate using the same lane layout, text selection and accessibility test. Let the measurements drive the choice.
-3. **How should Pull handle divergence?** The current proposal shows a choice of merge or rebase. Test whether a per-repository default helps after the first explicit choice.
 
 ## How to record a change
 
