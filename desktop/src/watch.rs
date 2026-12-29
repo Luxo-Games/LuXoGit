@@ -334,7 +334,16 @@ impl Initial {
         if self.root != repo.root {
             return None;
         }
-        let watcher = self.installing.poll()?.ok()?;
+        let Some(result) = self.installing.poll() else {
+            // Recursive registration can outlast the first page. Keep the
+            // original job and buffer instead of starting another tree walk.
+            self.pending.signal(Change::CatchUp);
+            let mut watch = Watch::start(ctx, repo, self.pending, None, Some(self.installing));
+            watch.provisional = true;
+            watch.retry = Some(Instant::now());
+            return Some(watch);
+        };
+        let watcher = result.ok()?;
         if self.covered.get() != Some(&true) {
             self.pending.signal(Change::CatchUp);
         }
@@ -368,6 +377,7 @@ pub(super) struct Watch {
     pub(super) error: Option<String>,
     pending: Pending,
     installing: Option<Job<RecommendedWatcher>>,
+    provisional: bool,
     watcher: Option<RecommendedWatcher>,
     retry: Option<Instant>,
     read: Option<(Change, Job<Update>)>,
@@ -411,6 +421,7 @@ impl Watch {
             error: None,
             pending,
             installing,
+            provisional: false,
             watcher,
             retry: None,
             read: None,
@@ -428,11 +439,28 @@ impl Watch {
     fn poll(&mut self, ctx: &Context, tab: &mut Session) {
         if let Some(result) = self.installing.as_ref().and_then(Job::poll) {
             self.installing = None;
-            self.watcher = result.ok();
-            self.pending.signal(Change::CatchUp);
-            if self.watcher.is_none() {
-                self.retry = Some(Instant::now());
+            if std::mem::take(&mut self.provisional) {
+                self.retry = None;
+                if result.is_err() {
+                    // Redirected and linked worktrees require Git discovery.
+                    self.restart(ctx, tab);
+                    return;
+                }
             }
+            self.watcher = match result {
+                Ok(watcher) => Some(watcher),
+                Err(error) => {
+                    self.error = Some(format!(
+                        "Could not watch this worktree. Retrying shortly. {error}"
+                    ));
+                    self.retry = Some(Instant::now());
+                    None
+                }
+            };
+            self.pending.signal(Change::CatchUp);
+        } else if self.provisional {
+            // The foreground job started before a repaint context was available.
+            ctx.request_repaint_after(SETTLE);
         }
         // Retry transient Git failures and watch registration (e.g. a
         // temporarily unavailable volume). Keep the last good view intact.
@@ -441,6 +469,10 @@ impl Watch {
         {
             if let Some(wait) = RETRY.checked_sub(since.elapsed()) {
                 ctx.request_repaint_after(wait);
+            } else if self.provisional {
+                // Keep checking Git during a slow install without replacing it.
+                self.retry = Some(Instant::now());
+                self.pending.signal(Change::CatchUp);
             } else {
                 self.restart(ctx, tab);
                 return;
@@ -474,9 +506,13 @@ impl Watch {
                     Ok(update) => {
                         update.install(ctx, tab);
                         self.repo = tab.repo.clone();
-                        self.error = None;
                         if self.watcher.is_some() {
+                            self.error = None;
                             self.retry = None;
+                        } else if let Some(since) = self.retry {
+                            // A Git read can succeed without a listener and may
+                            // have outlasted the repaint scheduled at failure.
+                            ctx.request_repaint_after(RETRY.saturating_sub(since.elapsed()));
                         }
                     }
                     Err(error) => {
@@ -493,7 +529,11 @@ impl Watch {
             return;
         };
         if change == Change::Reinstall {
-            self.restart(ctx, tab);
+            if self.provisional {
+                self.pending.signal(change);
+            } else {
+                self.restart(ctx, tab);
+            }
             return;
         }
         if let Some(viewer) = &mut tab.viewer {
@@ -531,6 +571,131 @@ impl App {
         // Writer results are tied to the exact Repository Arc they started on.
         if self.operation.is_none() && self.opening.is_none() {
             self.watch.as_mut().unwrap().poll(ctx, tab);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checkout() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            crate::tests::git(dir.path())
+                .args(["init", "-q", "-b", "main"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        dir
+    }
+
+    fn finish_registration(watch: &mut Watch, fail: bool) {
+        let (listener, send) = watch.installing.as_mut().unwrap().hold_result();
+        let result = if fail {
+            Err(io::Error::other("OS watch limit reached"))
+        } else {
+            Ok(listener)
+        };
+        assert!(send.send(result).is_ok());
+    }
+
+    fn finish_catch_up(watch: &mut Watch, ctx: &Context, tab: &mut Session) {
+        // Advance the debounce and deliver the real Git result deterministically.
+        watch.pending.events.lock().unwrap().as_mut().unwrap().0 -= SETTLE;
+        watch.poll(ctx, tab);
+        let (change, job) = watch.read.as_mut().unwrap();
+        assert!(*change == Change::CatchUp);
+        let (update, send) = job.hold_result();
+        assert!(send.send(Ok(update)).is_ok());
+        watch.poll(ctx, tab);
+    }
+
+    #[test]
+    fn successful_git_read_keeps_registration_warning_until_the_watch_recovers() {
+        let dir = checkout();
+        let root = dir.path();
+        let ctx = Context::default();
+        let mut tab = Session::open(root.to_owned()).unwrap();
+        fs::write(root.join("one"), "first").unwrap();
+        let mut watch = Watch::new(&ctx, &tab.repo);
+        finish_registration(&mut watch, true);
+        watch.poll(&ctx, &mut tab);
+        let warning = watch.error.clone().unwrap();
+        assert!(warning.contains("OS watch limit reached"));
+        let since = watch.retry.unwrap();
+        finish_catch_up(&mut watch, &ctx, &mut tab);
+        assert_eq!(tab.changes.counts(), Some((1, 0)));
+        assert!(watch.watcher.is_none());
+        assert_eq!(watch.retry, Some(since));
+        assert_eq!(watch.error.as_ref(), Some(&warning));
+
+        fs::write(root.join("two"), "second").unwrap();
+        watch.retry = Some(since - RETRY);
+        watch.poll(&ctx, &mut tab);
+        finish_registration(&mut watch, false);
+        watch.poll(&ctx, &mut tab);
+        assert!(watch.watcher.is_some());
+        assert_eq!(watch.error.as_ref(), Some(&warning));
+        finish_catch_up(&mut watch, &ctx, &mut tab);
+        assert_eq!(tab.changes.counts(), Some((2, 0)));
+        assert!(watch.error.is_none() && watch.retry.is_none());
+    }
+
+    #[test]
+    fn unfinished_foreground_registration_is_adopted_until_it_succeeds_or_fails() {
+        for fail in [false, true] {
+            let dir = checkout();
+            let root = dir.path();
+            assert!(
+                crate::tests::git(root)
+                    .args(["commit", "-q", "--allow-empty", "-m", "Initial"])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            let ctx = Context::default();
+            let (initial, register) = Initial::paused(root);
+            let events = initial.pending.events.clone();
+            let mut opening = crate::Opening::foreground(None, root.to_owned(), initial);
+            // The first page must arrive while listener creation is still paused.
+            let (mut tab, _) = opening.job.hold_result();
+            assert_eq!(tab.entries.len(), 1);
+            let mut watch = opening
+                .initial
+                .take()
+                .unwrap()
+                .attach(&ctx, &tab.repo)
+                .unwrap();
+            assert!(Arc::ptr_eq(&events, &watch.pending.events));
+            fs::write(root.join("one"), "first").unwrap();
+            finish_catch_up(&mut watch, &ctx, &mut tab);
+            assert_eq!(tab.changes.counts(), Some((1, 0)));
+
+            // A slow install uses the retry interval for Git reads, without
+            // replacing the original listener.
+            watch.retry = Some(Instant::now() - RETRY);
+            watch.poll(&ctx, &mut tab);
+            assert!(Arc::ptr_eq(&events, &watch.pending.events));
+            fs::write(root.join("two"), "second").unwrap();
+            finish_catch_up(&mut watch, &ctx, &mut tab);
+            assert_eq!(tab.changes.counts(), Some((2, 0)));
+
+            fs::write(root.join("three"), "third").unwrap();
+            register.send(()).unwrap();
+            finish_registration(&mut watch, fail);
+            watch.poll(&ctx, &mut tab);
+            assert_eq!(Arc::ptr_eq(&events, &watch.pending.events), !fail);
+            if fail {
+                // A failed probe must immediately use ordinary Git directory discovery.
+                finish_registration(&mut watch, false);
+                watch.poll(&ctx, &mut tab);
+            }
+            assert!(watch.watcher.is_some());
+            finish_catch_up(&mut watch, &ctx, &mut tab);
+            assert_eq!(tab.changes.counts(), Some((3, 0)));
+            assert!(watch.error.is_none() && watch.retry.is_none());
         }
     }
 }
