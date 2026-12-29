@@ -13,7 +13,15 @@ fn item_with_image(
     image: Option<TextureId>,
 ) -> Response {
     let (r, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::click());
-    hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), label));
+    hit.widget_info(|| {
+        let description = match name {
+            "Remote" => format!("Remote branch {label}"),
+            "Local" if selected => format!("Local branch {label}, checked out"),
+            "Local" => format!("Local branch {label}"),
+            _ => label.to_owned(),
+        };
+        WidgetInfo::labeled(WidgetType::Button, ui.is_enabled(), description)
+    });
     if hit.hovered() || hit.has_focus() {
         ui.painter()
             .rect_filled(r, 5, Color32::from_rgb(49, 68, 88));
@@ -83,17 +91,32 @@ impl Branches {
                         .font(bold(12.))
                         .color(MUTED),
                 );
-                let count = repo.refs.partition_point(|r| r.kind == RefKind::Local);
+                // Repository snapshots place locals first, then remote-tracking
+                // branches, then tags. Neither checkout search nor selection
+                // needs to fetch or change the history scope.
+                let count = repo.refs.partition_point(|r| r.kind != RefKind::Tag);
+                let filter = count > 8
+                    || repo.refs[..count]
+                        .last()
+                        .is_some_and(|r| r.kind == RefKind::Remote);
                 let search = hit.id.with(("filter", &repo.root));
                 let mut query = ui
                     .data(|d| d.get_temp::<String>(search))
                     .unwrap_or_default();
-                if hit.clicked() || count <= 8 {
+                if hit.clicked() || !filter {
                     query.clear();
                 }
-                if count > 8 {
+                let mut focus_first = false;
+                let mut enter = false;
+                if filter {
+                    if ui.memory(|m| m.has_focus(search)) {
+                        focus_first =
+                            ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowDown));
+                        enter = ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
+                    }
                     let field = ui.add(
                         TextEdit::singleline(&mut query)
+                            .id(search)
                             .hint_text("Filter branches…")
                             .desired_width(f32::INFINITY),
                     );
@@ -115,7 +138,10 @@ impl Branches {
                 };
                 let n = matches.as_ref().map_or(count, Vec::len);
                 if n == 0 {
-                    ui.colored_label(MUTED, "   No matching branches");
+                    ui.colored_label(
+                        MUTED,
+                        "No matching branches. Search covers locally known refs.",
+                    );
                 }
                 ScrollArea::vertical()
                     .max_height((ui.ctx().content_rect().height() - 245.).clamp(125., 350.))
@@ -124,11 +150,14 @@ impl Branches {
                             let r = matches
                                 .as_ref()
                                 .map_or_else(|| &repo.refs[i], |refs| refs[i]);
-                            let checked = repo.branch.as_ref() == Some(&r.name);
-                            if item(ui, "Local", r.short(), checked)
-                                .on_hover_text(&r.name)
-                                .clicked()
-                            {
+                            let local = r.kind == RefKind::Local;
+                            let checked = local && repo.branch.as_ref() == Some(&r.name);
+                            let icon = if local { "Local" } else { "Remote" };
+                            let row = item(ui, icon, r.short(), checked).on_hover_text(&r.name);
+                            if i == 0 && (focus_first || (enter && n > 1)) {
+                                row.request_focus();
+                            }
+                            if row.clicked() || (enter && n == 1) {
                                 if !checked {
                                     self.activate(r.clone(), hit.id);
                                 }
