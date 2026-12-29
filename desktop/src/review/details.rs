@@ -32,7 +32,7 @@ pub(super) fn button(ui: &mut Ui, pair: &Pair, mode: Mode, data: &Read<Content>)
                     for (role, side) in sides {
                         row(
                             ui,
-                            format!("{role}   {}   ·   {}", name(side), &side.id()[..8]),
+                            format!("{role}   {}   ·   {}", name(side), side.id()),
                             INK,
                         );
                     }

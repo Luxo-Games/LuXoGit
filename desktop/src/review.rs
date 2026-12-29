@@ -440,6 +440,51 @@ enum Control {
     Switch(Mode),
 }
 
+fn previews(ui: &mut Ui, pair: &Pair) -> Control {
+    let options = [
+        (Mode::Merge, "Merge preview", TEAL),
+        (Mode::Rebase, "Rebase preview", BLUE),
+    ];
+    if !options.iter().any(|(mode, ..)| pair.supports(*mode)) {
+        return Control::Keep;
+    }
+    let hit = ui
+        .button("Previews")
+        .on_hover_text("Choose an integration preview   F2");
+    let keyboard = hit.enabled() && ui.input_mut(|i| toggle_shortcut(i, Modifiers::NONE, Key::F2));
+    if keyboard {
+        Popup::toggle_id(ui.ctx(), Popup::default_response_id(&hit));
+    }
+    let mut result = Control::Keep;
+    Popup::from_toggle_button_response(&hit)
+        .width(330.)
+        .show(|ui| {
+            ui.set_width(314.);
+            let mut first = keyboard || hit.clicked();
+            for (next, label, color) in options {
+                if !pair.supports(next) {
+                    continue;
+                }
+                let choice = ui.add_sized(
+                    [ui.available_width(), 26.],
+                    Button::new(RichText::new(label).color(color)),
+                );
+                if first {
+                    choice.request_focus();
+                    first = false;
+                }
+                let direction = pair.title(next);
+                ui.add(Label::new(&direction).truncate())
+                    .on_hover_text(direction);
+                if choice.clicked() {
+                    result = Control::Switch(next);
+                    ui.close();
+                }
+            }
+        });
+    result
+}
+
 fn controls(
     ui: &mut Ui,
     area: Rect,
@@ -488,18 +533,19 @@ fn controls(
         if !pull && !picked && ui.button("Swap sides").clicked() {
             result = Control::Swap;
         }
-        let shortcut = if mode == Mode::Compare {
-            Mode::Merge
-        } else {
-            Mode::Compare
-        };
+        if !pull && narrow && mode == Mode::Compare {
+            let preview = previews(ui, pair);
+            if matches!(preview, Control::Switch(_)) {
+                result = preview;
+            }
+        }
         for (next, label, accent) in [
             (Mode::Rebase, "Rebase preview", BLUE),
             (Mode::Merge, "Merge preview", TEAL),
             (Mode::Compare, "Compare", BLUE),
         ] {
             if next == mode
-                || (!pull && narrow && next != shortcut)
+                || (!pull && narrow && next != Mode::Compare)
                 || (picked && next != Mode::Compare)
             {
                 continue;
@@ -516,6 +562,9 @@ fn controls(
             } else {
                 pair.supports(next)
             };
+            if !supported && !pull {
+                continue;
+            }
             if ui
                 .add_enabled(
                     supported,

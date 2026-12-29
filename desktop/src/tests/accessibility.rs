@@ -2,6 +2,121 @@
 use super::*;
 
 #[test]
+fn compact_comparison_keeps_both_keyboard_previews_and_exact_tips() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(1280., 480.);
+    ui.key(Key::H, Modifiers::COMMAND | Modifiers::SHIFT);
+    ui.frame(vec![]);
+    let root = ui.app.tabs[0].repo.root.clone();
+    let state = || {
+        (
+            git(&root).arg("show-ref").output().unwrap().stdout,
+            std::fs::read(root.join(".git/index")).unwrap(),
+            std::fs::read(root.join("toolbar.toml")).unwrap(),
+        )
+    };
+    let before = state();
+    let source = ui.pill("feature/share");
+    let target = ui.pill("main");
+    ui.drag(source, target);
+    ui.click("Compare branches");
+    ui.wait("Merge preview");
+    ui.wait("Rebase preview");
+    ui.size = vec2(760., 480.);
+    ui.wait("Previews");
+    ui.key(Key::F2, Modifiers::NONE);
+    ui.wait("Merge feature/share into main");
+    ui.wait("Rebase feature/share onto main");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(!Popup::is_any_open(&ui.ctx));
+    ui.wait("Previews");
+    for (down, label, expected) in [
+        (false, "Merge preview", "Source"),
+        (true, "Rebase preview", "Replay"),
+    ] {
+        ui.key(Key::F2, Modifiers::NONE);
+        ui.wait(label);
+        if down {
+            ui.key(Key::ArrowDown, Modifiers::NONE);
+        }
+        ui.key(Key::Enter, Modifiers::NONE);
+        ui.wait("Compare");
+        ui.key(Key::F1, Modifiers::NONE);
+        ui.wait(&format!(
+            "{expected}   feature/share   ·   {}",
+            ui.commit_id("Share")
+        ));
+        let target = if down { "Onto" } else { "Target" };
+        ui.wait(&format!("{target}   main   ·   {}", ui.commit_id("Print")));
+        ui.key(Key::Escape, Modifiers::NONE);
+        ui.click("Compare");
+        ui.wait("Previews");
+    }
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(ui.app.tabs[0].branches.review.is_none());
+    assert_eq!(before, state());
+    assert!(ui.app.operation.is_none());
+}
+
+#[test]
+fn compact_previews_keep_long_names_in_details_and_omit_bare_commit_actions() {
+    use crate::{
+        branches::{Mode, Pair},
+        review::ReviewView,
+    };
+    use luxogit_core::Revision;
+    let mut ui = BranchUi::new();
+    ui.size = vec2(760., 480.);
+    ui.key(Key::H, Modifiers::COMMAND | Modifiers::SHIFT);
+    let root = ui.app.tabs[0].repo.root.clone();
+    let name = "feature/this-is-a-long-name-that-should-be-readable-in-the-details-sheet";
+    assert!(
+        git(&root)
+            .args(["branch", "-m", "feature/share", name])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    let repo = ui.app.tabs[0].repo.clone();
+    let branch = |short| {
+        repo.refs
+            .iter()
+            .find(|r| r.short() == short)
+            .unwrap()
+            .clone()
+    };
+    let (a, b) = (branch(name), branch("main"));
+    let compare =
+        |source, target| ReviewView::new(&ui.ctx, &repo, Pair { source, target }, Mode::Compare);
+    let named = compare(Revision::Named(a.clone()), Revision::Named(b.clone()));
+    let commits = compare(
+        Revision::Commit(a.tip.clone()),
+        Revision::Commit(b.tip.clone()),
+    );
+    ui.app.tabs[0].branches.review = Some(named);
+    ui.click("Previews");
+    for label in ["Merge preview", "Rebase preview", "Close", "Details"] {
+        assert!(Rect::from_min_size(Pos2::ZERO, ui.size).contains(ui.wait(label)));
+    }
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.key(Key::F1, Modifiers::NONE);
+    ui.wait(&format!("To   {name}   ·   {}", a.tip));
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.app.tabs[0].branches.review = Some(commits);
+    for size in [vec2(760., 480.), vec2(1280., 480.)] {
+        ui.size = size;
+        ui.frame(vec![]);
+        assert!(
+            !ui.labels.iter().any(|(s, _)| matches!(
+                s.as_str(),
+                "Previews" | "Merge preview" | "Rebase preview"
+            ))
+        );
+    }
+}
+
+#[test]
 fn compact_accessibility_dialog_previews_cancels_and_applies() {
     let mut ui = BranchUi::new();
     ui.size = vec2(760., 480.);
