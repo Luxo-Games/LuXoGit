@@ -320,6 +320,16 @@ impl Sequence {
         }
     }
 
+    fn check_destination(&self, repo: &Repository) -> Result<()> {
+        if matches!(
+            self,
+            Self::CherryPick(_) | Self::Interactive { .. } | Self::BisectStart { .. }
+        ) {
+            clean(repo)?;
+        }
+        repo.check_head()
+    }
+
     pub(super) fn execute(&self, repo: &Repository, plan: &Plan) -> Result<String> {
         use Sequence::*;
         let state = &plan.state;
@@ -400,6 +410,9 @@ impl Sequence {
                 ]);
             }
         }
+        // The review and per-commit ignored-path checks can take long enough
+        // for another client to switch branches, even at the same tip.
+        self.check_destination(repo)?;
         let out = cmd.output()?;
         drop(input);
         let response = format!(
@@ -554,5 +567,53 @@ impl Flow {
         }
         integrate(&self.develop)?;
         Ok(format!("Integrated {topic} and kept the source branch."))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn final_pick_check_rejects_late_edits_and_a_switch_at_the_same_tip() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        initialize(root, "main")?;
+        for (key, value) in [
+            ("user.name", "Example"),
+            ("user.email", "tests@example.org"),
+            ("commit.gpgSign", "false"),
+            ("core.hooksPath", ".git/hooks"),
+        ] {
+            read(root, &["config", key, value])?;
+        }
+        read(root, &["commit", "--allow-empty", "-m", "base"])?;
+        read(root, &["switch", "-c", "topic"])?;
+        for file in ["first", "second"] {
+            fs::write(root.join(file), file)?;
+            read(root, &["add", file])?;
+            read(root, &["commit", "-m", file])?;
+        }
+        read(root, &["switch", "main"])?;
+        let repo = Repository::open(root)?;
+        let picks = Sequence::CherryPick(vec!["topic~".into(), "topic".into()]);
+        let plan = Action::Sequence(picks.clone()).review(&repo)?;
+        plan.recheck(&repo)?;
+        picks.check_destination(&repo)?;
+
+        fs::write(root.join("first"), "local edit")?;
+        let err = picks.check_destination(&repo).unwrap_err();
+        assert!(err.to_string().contains("Untracked files"), "{err}");
+        assert_eq!(fs::read_to_string(root.join("first"))?, "local edit");
+        fs::remove_file(root.join("first"))?;
+
+        read(root, &["switch", "-c", "other"])?;
+        assert_eq!(
+            read(root, &["rev-parse", "HEAD"])?,
+            repo.head.as_deref().unwrap()
+        );
+        let err = picks.check_destination(&repo).unwrap_err();
+        assert!(err.to_string().contains("HEAD changed"), "{err}");
+        Ok(())
     }
 }
