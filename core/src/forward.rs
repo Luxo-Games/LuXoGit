@@ -356,18 +356,22 @@ impl Repository {
                     &out.stderr
                 }));
             }
-            if lookup(root, &["symbolic-ref", "-q", "HEAD"])?.as_ref() != Some(&dest.name)
-                || lookup(
-                    root,
-                    &[
-                        "show",
-                        "-s",
-                        "--format=%P",
-                        "--no-show-signature",
-                        "--no-notes",
-                        "HEAD",
-                    ],
-                )? != Some(format!("{} {}", dest.tip, from.tip))
+            if lookup(root, &["symbolic-ref", "-q", "HEAD"])?.as_ref() != Some(&dest.name) {
+                return Err(Error::other(
+                    "HEAD changed during the merge. Check the refreshed history.",
+                ));
+            }
+            if lookup(
+                root,
+                &[
+                    "show",
+                    "-s",
+                    "--format=%P",
+                    "--no-show-signature",
+                    "--no-notes",
+                    "HEAD",
+                ],
+            )? != Some(format!("{} {}", dest.tip, from.tip))
             {
                 return Err(Error::other(
                     "The merge parents changed. Check the refreshed history.",
