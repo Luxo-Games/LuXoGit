@@ -486,3 +486,74 @@ fn change_review_ignore_and_untrack_are_independent() {
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), "Local\n");
 }
+
+#[test]
+fn tree_stages_nonadjacent_rows_and_keyboard_unstages_the_reviewed_selection() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 1100.;
+    let root = ui._dir.path().to_owned();
+    for folder in ["left", "right"] {
+        std::fs::create_dir(root.join(folder)).unwrap();
+    }
+    for path in ["left/a.txt", "left/b.txt", "right/c.txt", "right/d.txt"] {
+        std::fs::write(root.join(path), path).unwrap();
+    }
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.click("4 files · 0 staged");
+    ui.click("a.txt");
+    ui.wait("+left/a.txt");
+    pick(&mut ui, "d.txt", Modifiers::CTRL);
+    ui.click("Stage selected (2)");
+    ui.wait_for_operation();
+    ui.wait("Staged   2");
+    ui.wait("Unstage hunk");
+    ui.wait("+left/a.txt");
+    assert_eq!(
+        output(&ui, &["diff", "--cached", "--name-only"]),
+        "left/a.txt\nright/d.txt"
+    );
+    pick(&mut ui, "d.txt", Modifiers::CTRL);
+    ui.wait("Unstage selected (2)");
+    ui.key(Key::Space, Modifiers::CTRL);
+    ui.wait("Unstage all");
+    ui.key(Key::Space, Modifiers::CTRL);
+    ui.wait("Unstage selected (2)");
+    space(&mut ui, true, false);
+    ui.wait_for_operation();
+    ui.wait("Staged   0");
+    ui.wait("Stage hunk");
+    assert_eq!(output(&ui, &["diff", "--cached", "--name-only"]), "");
+}
+
+#[test]
+fn list_range_uses_only_filtered_rows_and_context_click_outside_targets_one() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 1100.;
+    let root = ui._dir.path().to_owned();
+    for name in ["a.txt", "b.md", "c.txt", "d.md", "e.txt", "f.md", "g.txt"] {
+        std::fs::write(root.join(name), name).unwrap();
+    }
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.click("7 files · 0 staged");
+    ui.click_icon("List");
+    ui.click_icon("Filter");
+    ui.click("Filter paths");
+    ui.frame(vec![Event::Text(".txt".into())]);
+    ui.wait("Unstaged   4");
+    pick(&mut ui, "a.txt", Modifiers::CTRL);
+    pick(&mut ui, "e.txt", Modifiers::SHIFT);
+    ui.wait("Stage selected (3)");
+    let pos = ui.wait("g.txt");
+    ui.context(pos);
+    ui.click("Stage selected (1)");
+    ui.wait_for_operation();
+    assert_eq!(output(&ui, &["diff", "--cached", "--name-only"]), "g.txt");
+    pick(&mut ui, "a.txt", Modifiers::CTRL);
+    pick(&mut ui, "e.txt", Modifiers::SHIFT);
+    ui.click("Stage selected (3)");
+    ui.wait_for_operation();
+    assert_eq!(
+        output(&ui, &["diff", "--cached", "--name-only"]),
+        "a.txt\nc.txt\ne.txt\ng.txt"
+    );
+}

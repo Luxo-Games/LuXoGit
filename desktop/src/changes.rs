@@ -36,6 +36,7 @@ pub(super) type Snapshot = (Arc<WorkingChanges>, Vec<PathBuf>, Option<ReplayStat
 pub enum Write {
     Edit(edit::Action),
     Group(Arc<WorkingChanges>, ChangeSide),
+    Files(Arc<WorkingChanges>, ChangeSide, Vec<PathBuf>),
     Folder(Arc<WorkingChanges>, FileKey),
     File(Arc<WorkingChanges>, FileKey),
     Partial(Arc<WorkingDiff>, StageSelection),
@@ -64,6 +65,8 @@ impl Write {
             }
             Self::Folder(_, (_, Staged)) => "Unstaging folder…",
             Self::Folder(_, (_, Unstaged)) => "Staging folder…",
+            Self::Files(_, Staged, _) => "Unstaging selected files…",
+            Self::Files(_, Unstaged, _) => "Staging selected files…",
             Self::Group(..) | Self::Partial(..) => "Updating index…",
             Self::Commit { route: Some(_), .. } => "Committing and pushing…",
             Self::Commit { .. } => "Committing…",
@@ -86,6 +89,7 @@ impl Write {
                 }
             }
             Self::Group(changes, side) => repo.stage_group(changes, *side),
+            Self::Files(changes, side, paths) => repo.stage_files(changes, *side, paths),
             Self::Folder(changes, (path, side)) => repo.stage_folder(changes, path, *side),
             Self::File(changes, (path, side)) => repo.stage_file(changes, path, *side),
             Self::Partial(diff, selection) => repo.stage_selection(diff, *selection),
@@ -547,11 +551,17 @@ impl Changes {
             && self.replay == status.2
     }
 
-    pub(super) fn update(&mut self, ctx: &Context, repo: &Arc<Repository>, status: Snapshot) {
-        let mut picked = std::mem::take(&mut self.picked);
-        picked.retain_unstaged(&status.0.files);
+    pub(super) fn update(
+        &mut self,
+        ctx: &Context,
+        repo: &Arc<Repository>,
+        status: Snapshot,
+    ) -> bool {
+        // A watcher refresh must never silently shrink a reviewed batch or
+        // replace it with newer index contents.
+        let invalidated = std::mem::take(&mut self.picked).multiple();
         self.install(ctx, repo, status);
-        self.picked = picked;
+        invalidated
     }
 
     pub fn marks(&self) -> Option<&crate::viewer::Marks> {
@@ -559,10 +569,7 @@ impl Changes {
     }
 
     fn load_file(&mut self, ctx: &Context, repo: &Arc<Repository>, key: FileKey) {
-        self.picked = Default::default();
-        if key.1 == Unstaged {
-            self.picked.only(&key.0);
-        }
+        self.picked.only(&key.0, key.1);
         self.discard_mode = false;
         self.layout.invalidate();
         self.diff = None;
