@@ -167,3 +167,219 @@ fn conflicted_pop_keeps_the_stash_until_explicit_drop() {
     assert_eq!(git(p, &["show", ":toolbar"]), "new\nsaved");
     assert!(repo.stash_review().unwrap().entries.is_empty());
 }
+
+#[test]
+fn selective_save_isolates_both_snapshots_and_restores_the_staging_split() {
+    let dir = fixture();
+    let p = dir.path();
+    let names = ["feature.txt", "unrelated.txt"];
+    for name in names {
+        fs::write(p.join(name), "base\n").unwrap();
+    }
+    git(p, &["add", "."]);
+    let repo = start(p, "unchanged");
+    for name in names {
+        fs::write(p.join(name), format!("index {name}\n")).unwrap();
+        git(p, &["add", name]);
+        fs::write(p.join(name), format!("disk {name}\n")).unwrap();
+    }
+    repo.stash_review()
+        .unwrap()
+        .save_selected(&repo, "Only feature", &["feature.txt".into()])
+        .unwrap();
+    assert_eq!(git(p, &["status", "--short"]), "MM unrelated.txt");
+    assert_eq!(git(p, &["show", ":unrelated.txt"]), "index unrelated.txt");
+    assert_eq!(
+        fs::read_to_string(p.join("unrelated.txt")).unwrap(),
+        "disk unrelated.txt\n"
+    );
+    assert_eq!(fs::read_to_string(p.join("feature.txt")).unwrap(), "base\n");
+    for tip in ["stash^2", "stash"] {
+        assert_eq!(
+            git(p, &["diff", "--name-only", "stash^1", tip]),
+            "feature.txt"
+        );
+    }
+    git(
+        p,
+        &[
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "unrelated.txt",
+        ],
+    );
+    let review = repo.stash_review().unwrap();
+    assert!(review.entries[0].message.contains("Only feature"));
+    review.restore(&repo, 0, Action::Apply).unwrap();
+    assert_eq!(git(p, &["status", "--short"]), "MM feature.txt");
+    assert_eq!(git(p, &["show", ":feature.txt"]), "index feature.txt");
+    assert_eq!(
+        fs::read_to_string(p.join("feature.txt")).unwrap(),
+        "disk feature.txt\n"
+    );
+}
+
+#[test]
+fn selected_untracked_and_literal_paths_never_include_ignored_or_other_files() {
+    let dir = fixture();
+    let p = dir.path();
+    for name in ["file[1]", "file1"] {
+        fs::write(p.join(name), "base").unwrap();
+    }
+    git(p, &["add", "."]);
+    let repo = start(p, "unchanged");
+    fs::write(p.join(".git/info/exclude"), "ignored\n").unwrap();
+    for name in ["ignored", "file[1]", "file1", "extra", "left"] {
+        fs::write(p.join(name), name).unwrap();
+    }
+    let review = repo.stash_review().unwrap();
+    assert!(
+        review
+            .save_selected(&repo, "", &["ignored".into()])
+            .is_err()
+    );
+    review
+        .save_selected(&repo, "", &["file[1]".into(), "extra".into()])
+        .unwrap();
+    assert_eq!(
+        git(p, &["diff", "--name-only", "stash^1", "stash"]),
+        "file[1]"
+    );
+    assert_eq!(
+        git(p, &["ls-tree", "-r", "--name-only", "stash^3"]),
+        "extra"
+    );
+    assert_eq!(git(p, &["show", "stash^3:extra"]), "extra");
+    assert_eq!(fs::read_to_string(p.join("file[1]")).unwrap(), "base");
+    assert!(!p.join("extra").exists());
+    for name in ["ignored", "file1", "left"] {
+        assert_eq!(fs::read_to_string(p.join(name)).unwrap(), name);
+    }
+}
+
+#[test]
+fn stale_same_size_edit_and_replaced_deletion_do_not_create_stashes() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "base");
+    let file = p.join("toolbar");
+    fs::write(&file, "then").unwrap();
+    let modified = file.metadata().unwrap().modified().unwrap();
+    let review = repo.stash_review().unwrap();
+    fs::write(&file, "next").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert!(
+        review
+            .save_selected(&repo, "", &["toolbar".into()])
+            .is_err()
+    );
+    git(p, &["rm", "--cached", "toolbar"]);
+    let error = repo
+        .stash_review()
+        .unwrap()
+        .save_selected(&repo, "", &["toolbar".into()])
+        .unwrap_err();
+    assert!(error.to_string().contains("isolate"), "{error}");
+    assert!(repo.stashes().unwrap().is_empty());
+    assert_eq!(fs::read_to_string(file).unwrap(), "next");
+    assert_eq!(git(p, &["diff", "--cached", "--name-status"]), "D\ttoolbar");
+}
+
+#[test]
+fn preview_pins_the_older_stash_and_preserves_a_dirty_checkout_after_renumbering() {
+    use luxogit_core::stash::Part;
+    let dir = fixture();
+    let p = dir.path();
+    start(p, "base\n");
+    let edit = |text| fs::write(p.join("toolbar"), text).unwrap();
+    edit("first index\n");
+    git(p, &["add", "toolbar"]);
+    edit("first disk\n");
+    git(p, &["stash", "push", "-m", "similar"]);
+    edit("newer\n");
+    git(p, &["stash", "push", "-m", "similar"]);
+    edit("advanced\n");
+    git(p, &["commit", "-am", "Advance"]);
+    let repo = Repository::open(p).unwrap();
+    let older = repo.stashes().unwrap().remove(1);
+    edit("external\n");
+    git(p, &["stash", "push"]);
+    edit("local index\n");
+    git(p, &["add", "toolbar"]);
+    edit("local work\n");
+    let before = repo.stash_review().unwrap();
+    let patches = older.preview(&repo, Path::new("toolbar")).unwrap();
+    assert_eq!(patches.len(), 2);
+    assert_eq!(patches[0].part, Part::Staged);
+    assert_eq!(patches[1].part, Part::Unstaged);
+    assert!(
+        patches[0]
+            .text
+            .as_ref()
+            .unwrap()
+            .contains("-base\n+first index")
+    );
+    assert!(
+        patches[1]
+            .text
+            .as_ref()
+            .unwrap()
+            .contains("-first index\n+first disk")
+    );
+    assert_eq!(repo.stash_review().unwrap(), before);
+}
+
+#[test]
+fn previews_show_index_only_edits_untracked_additions_and_deleted_binary_or_large_files() {
+    use luxogit_core::stash::Part;
+    let dir = fixture();
+    let p = dir.path();
+    fs::write(p.join("old.txt"), "gone\n").unwrap();
+    git(p, &["add", "old.txt"]);
+    let repo = start(p, "base\n");
+    fs::write(p.join("toolbar"), "saved index\n").unwrap();
+    git(p, &["add", "toolbar"]);
+    fs::write(p.join("toolbar"), "base\n").unwrap();
+    fs::remove_file(p.join("old.txt")).unwrap();
+    fs::write(p.join("bin"), [1, 0, 3]).unwrap();
+    fs::write(p.join("large"), "x".repeat(513 * 1024)).unwrap();
+    fs::write(p.join("notes[1]"), "scratch\n").unwrap();
+    git(p, &["stash", "push", "-u"]);
+    let entry = repo.stashes().unwrap().remove(0);
+    let read = |name: &str| entry.preview(&repo, Path::new(name)).unwrap();
+    assert!(entry.files(&repo).unwrap().contains(&"toolbar".into()));
+    let both = read("toolbar");
+    assert_eq!(both.len(), 2);
+    assert!(both[0].text.as_ref().unwrap().contains("+saved index"));
+    assert!(
+        both[1]
+            .text
+            .as_ref()
+            .unwrap()
+            .contains("-saved index\n+base")
+    );
+    let addition = read("notes[1]");
+    assert_eq!(addition[0].part, Part::Untracked);
+    assert_eq!(addition[0].status, 'A');
+    assert!(addition[0].text.as_ref().unwrap().contains("+scratch"));
+    let deleted = read("old.txt");
+    assert_eq!(deleted[0].status, 'D');
+    assert!(deleted[0].text.as_ref().unwrap().contains("-gone"));
+    for (name, reason) in [("bin", "Binary"), ("large", "512 KiB")] {
+        assert!(
+            read(name)[0]
+                .text
+                .as_ref()
+                .unwrap_err()
+                .to_string()
+                .contains(reason)
+        );
+    }
+}
