@@ -196,7 +196,7 @@ pub struct Changes {
     selection: Option<FileKey>,
     // The context menu can target several rows without switching the open diff.
     picked: panel::Picked,
-    open_viewer: bool,
+    open_viewer: Option<crate::viewer::Mode>,
     diff: Option<Arc<WorkingDiff>>,
     marks: crate::viewer::Marks,
     diff_job: Option<Job<WorkingDiff>>,
@@ -328,7 +328,7 @@ impl Changes {
 
     fn clear_file(&mut self) {
         self.picked = Default::default();
-        self.open_viewer = false;
+        self.open_viewer = None;
         self.discard_mode = false;
         self.layout.clear();
         self.focus_file = None;
@@ -497,26 +497,35 @@ impl Changes {
         self.load_file(ctx, repo, key);
     }
 
-    pub fn open_file(&mut self, ctx: &Context, repo: &Arc<Repository>, key: FileKey) {
+    pub fn open_file(
+        &mut self,
+        ctx: &Context,
+        repo: &Arc<Repository>,
+        key: FileKey,
+        mode: crate::viewer::Mode,
+    ) {
         self.select(ctx, repo, key);
-        self.open_viewer = true;
+        self.open_viewer = Some(mode);
         ctx.request_repaint();
     }
 
     // Saving and staging both refresh the status asynchronously. Use the
     // refreshed side and snapshot even if a switch was requested before it.
-    pub fn viewer_target(&mut self, active: bool) -> Option<(Arc<WorkingChanges>, FileKey)> {
-        if !self.open || (!active && !self.open_viewer) {
+    pub fn viewer_target(
+        &mut self,
+        active: Option<crate::viewer::Mode>,
+    ) -> Option<(Arc<WorkingChanges>, FileKey, crate::viewer::Mode)> {
+        if !self.open {
             return None;
         }
         let status = self.snapshot.as_ref()?;
         let key = self.selection.as_ref()?;
-        self.open_viewer = false;
+        let mode = self.open_viewer.take().or(active)?;
         if self.saved.contains(&key.0) || status.files.iter().any(|f| f.path == key.0 && f.unmerged)
         {
             return None;
         }
-        Some((status.clone(), key.clone()))
+        Some((status.clone(), key.clone(), mode))
     }
 
     pub fn refreshing_file(&self) -> bool {

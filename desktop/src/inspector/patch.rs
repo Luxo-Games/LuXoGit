@@ -277,7 +277,7 @@ impl Patch {
                 ui.ctx().copy_text(path.to_string());
                 ui.close();
             }
-            if can_open && ui.button("Open full file").clicked() {
+            if can_open && ui.button("Open large viewer").clicked() {
                 open = true;
                 ui.close();
             }

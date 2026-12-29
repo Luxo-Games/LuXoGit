@@ -769,9 +769,6 @@ impl FileView {
                     ui.ctx().request_repaint();
                     return None;
                 }
-                if result.open {
-                    viewer.full_file();
-                }
                 if changed {
                     self.open_file = Some(index);
                 }

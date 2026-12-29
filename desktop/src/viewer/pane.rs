@@ -15,7 +15,7 @@ impl Viewer {
         ui.painter()
             .hline(rect.x_range(), header.bottom() - 0.5, (1., LINE));
         let close = self.title(ui, header, compact);
-        if self.diff {
+        if self.mode == Mode::Diff {
             let mut patch = pane(ui, rect.with_min_y(header.bottom()), "full patch");
             if self.side.is_some() {
                 crate::changes::show_patch(&mut patch, session, !self.busy());
@@ -87,7 +87,8 @@ impl Viewer {
         let mut save = false;
         let mut close = false;
         let editable = self.document.as_ref().is_some_and(Snapshot::editable);
-        let revision = if self.diff {
+        let diff = self.mode == Mode::Diff;
+        let revision = if diff {
             if self.side == Some(ChangeSide::Unstaged) {
                 "Unstaged · saved on disk".into()
             } else {
@@ -124,23 +125,24 @@ impl Viewer {
                 .add_enabled(
                     !self.saving(),
                     Button::new(
-                        RichText::new(if self.diff { "Full file" } else { "Diff" })
+                        RichText::new(if diff { "Full file" } else { "Diff" })
                             .size(12.)
                             .color(TEAL),
                     )
                     .min_size(vec2(45., 29.)),
                 )
-                .on_hover_text(if self.diff {
-                    "Return to the full file"
+                .on_hover_text(if diff {
+                    "Read the full file or edit the working copy"
                 } else {
                     "Show the selected Git comparison. Unsaved edits are excluded."
                 })
                 .clicked()
             {
-                self.diff = !self.diff;
+                self.mode = if diff { Mode::FullFile } else { Mode::Diff };
+                self.focus = diff;
                 ui.ctx().request_repaint();
             }
-            if self.diff {
+            if self.mode == Mode::Diff {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                     if self.dirty() {
                         ui.colored_label(AMBER, "Unsaved edits excluded");

@@ -107,6 +107,7 @@ fn editor_warns_before_save_and_keeps_keyboard_focus() {
     let row = ui.wait("toolbar.toml");
     ui.click_at(row);
     ui.click_at(row);
+    ui.click("Full file");
     ui.click("Working\n");
     ui.key(Key::End, Modifiers::COMMAND);
     ui.frame(vec![Event::Text(" draft".into())]);
@@ -131,6 +132,7 @@ fn staged_full_file_tracks_the_index_without_following_unstaged_edits() {
     let row = ui.wait("toolbar.toml");
     ui.click_at(row);
     ui.click_at(row);
+    ui.click("Full file");
     ui.wait("First index\n");
     fs::write(&file, "Second index\n").unwrap();
     external(&root, &["add", "toolbar.toml"]);

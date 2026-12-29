@@ -751,7 +751,7 @@ impl ListState {
         hit.context_menu(|ui| {
             ui.set_max_width(360.0);
             ui.label(&detail);
-            if list.can_open && ui.button("Open full file").clicked() {
+            if list.can_open && ui.button("Open large viewer").clicked() {
                 selection.clicked = Some(index);
                 selection.open = true;
                 ui.close();

@@ -14,8 +14,7 @@ fn full_view_follows_working_files_and_keeps_drafts_safe() {
     let pos = ui.wait("toolbar.toml");
     ui.click_at(pos);
     ui.click_at(pos);
-    ui.wait("Print\nExport\n");
-    ui.click("Diff");
+    ui.wait("Full file");
     ui.wait("+Export");
     ui.click("notes.md");
     ui.wait("+Notes");
@@ -27,6 +26,11 @@ fn full_view_follows_working_files_and_keeps_drafts_safe() {
     ui.key(Key::End, Modifiers::COMMAND);
     ui.frame(vec![Event::Text("Draft".into())]);
     ui.wait("Unsaved edits");
+    ui.click("Diff");
+    ui.wait("Unsaved edits excluded");
+    ui.wait("+Export");
+    ui.click("Full file");
+    ui.wait("Print\nExportDraft\n");
     ui.click("notes.md");
     ui.click("Keep editing");
     ui.wait("Print\nExportDraft\n");
@@ -72,10 +76,9 @@ fn history_full_view_switches_files_and_shows_the_selected_commit_diff() {
     let pos = ui.wait("notes.md");
     ui.click_at(pos);
     ui.click_at(pos);
-    ui.wait("Notes\n");
+    ui.wait("Full file");
+    ui.wait("+Notes");
     ui.click("toolbar.toml");
-    ui.wait("Export\n");
-    ui.click("Diff");
     ui.wait("-Print");
     ui.wait("+Export");
     ui.click("notes.md");
@@ -89,6 +92,11 @@ fn history_full_view_switches_files_and_shows_the_selected_commit_diff() {
     ui.key(Key::Escape, Modifiers::NONE);
     assert!(ui.app.tabs[0].viewer.is_none());
     assert_eq!(ui.app.tabs[0].selected, Some(row));
+    ui.wait("+Export");
+    ui.click("toolbar.toml");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait("Full file");
+    ui.wait("-Print");
     ui.wait("+Export");
 }
 
@@ -107,6 +115,7 @@ fn history_viewer_switches_to_the_current_copy_and_preserves_a_tab_draft() {
     let pos = ui.wait("toolbar.toml");
     ui.click_at(pos);
     ui.click_at(pos);
+    ui.click("Full file");
     ui.wait("Edit working copy");
     ui.wait("Share\n");
     ui.click("Edit working copy");
@@ -174,6 +183,10 @@ fn changes_viewer_keeps_the_staged_snapshot_and_commit_message() {
         ui.click_at(p);
     };
     row(&mut ui, 0);
+    ui.wait("Full file");
+    ui.wait("+Export");
+    ui.wait("Show staged");
+    ui.click("Full file");
     ui.wait("Working copy · main");
     ui.click("Print\nShare\nExport\n");
     ui.key(Key::End, Modifiers::COMMAND);
@@ -210,6 +223,9 @@ fn changes_viewer_keeps_the_staged_snapshot_and_commit_message() {
     }
     ui.wait("Commit Share");
     row(&mut ui, 1);
+    ui.wait("Full file");
+    ui.wait("+Share");
+    ui.click("Full file");
     ui.wait("Staged · read-only");
     ui.wait("Print\nShare\n");
     ui.click("Diff");

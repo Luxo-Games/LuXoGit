@@ -260,6 +260,7 @@ mod tests {
             file.clone(),
             ChangeSide::Unstaged,
         );
+        view.mode = Mode::FullFile;
         settle(&ctx, &mut view, &mut tab);
         view.draft.push_str("Share\n");
         fs::write(&path, "Disk version\r\n").unwrap();
