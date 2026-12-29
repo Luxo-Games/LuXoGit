@@ -274,6 +274,131 @@ fn selective_save_protects_files_with_both_flags() {
     hidden_edit(&["--skip-worktree", "--assume-unchanged"], "s");
 }
 
+#[test]
+fn selective_save_protects_unlisted_edits_when_stashing_every_visible_file() {
+    for include_untracked in [false, true] {
+        let dir = fixture();
+        let p = dir.path();
+        let hidden = "folder/hidden.txt";
+        fs::create_dir(p.join("folder")).unwrap();
+        fs::write(p.join(hidden), "original").unwrap();
+        git(p, &["add", hidden]);
+        let repo = start(p, "base");
+        git(p, &["update-index", "--assume-unchanged", "--", hidden]);
+        fs::write(p.join(hidden), "invisible edit").unwrap();
+        fs::write(p.join("toolbar"), "staged").unwrap();
+        git(p, &["add", "toolbar"]);
+        fs::write(p.join("toolbar"), "working").unwrap();
+        fs::write(p.join("scratch.txt"), "scratch").unwrap();
+        let review = repo.stash_review().unwrap();
+        assert!(
+            review
+                .changes
+                .files
+                .iter()
+                .all(|f| f.path != Path::new(hidden))
+        );
+        review
+            .save(&repo, "All visible", include_untracked)
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(p.join(hidden)).unwrap(),
+            "invisible edit"
+        );
+        assert!(git(p, &["ls-files", "-v", "--", hidden]).starts_with("h "));
+        for tree in [":", "stash:", "stash^2:"] {
+            assert_eq!(git(p, &["show", &format!("{tree}{hidden}")]), "original");
+        }
+        assert_eq!(git(p, &["show", "stash^2:toolbar"]), "staged");
+        assert_eq!(git(p, &["show", "stash:toolbar"]), "working");
+        assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "base");
+        if include_untracked {
+            assert!(!p.join("scratch.txt").exists());
+            assert_eq!(git(p, &["show", "stash^3:scratch.txt"]), "scratch");
+            repo.stash_review()
+                .unwrap()
+                .restore(&repo, 0, Action::Apply)
+                .unwrap();
+            assert_eq!(
+                fs::read_to_string(p.join(hidden)).unwrap(),
+                "invisible edit"
+            );
+            assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "working");
+            assert_eq!(git(p, &["show", ":toolbar"]), "staged");
+        } else {
+            assert_eq!(
+                fs::read_to_string(p.join("scratch.txt")).unwrap(),
+                "scratch"
+            );
+        }
+    }
+}
+
+#[test]
+fn restore_protects_hidden_edits_without_blocking_inspection_or_drop() {
+    hidden_restore(false, "assume-unchanged");
+}
+
+#[test]
+fn restore_protects_hidden_edits_at_renamed_destinations() {
+    for flag in ["assume-unchanged", "skip-worktree"] {
+        hidden_restore(true, flag);
+    }
+}
+
+fn hidden_restore(renamed: bool, flag: &str) {
+    let dir = fixture();
+    let p = dir.path();
+    start(p, "base");
+    fs::write(p.join("toolbar"), "saved").unwrap();
+    git(p, &["stash", "push", "-m", "Earlier version"]);
+    let name = if renamed {
+        git(p, &["mv", "toolbar", "new.txt"]);
+        git(p, &["commit", "-m", "Rename after stashing"]);
+        "new.txt"
+    } else {
+        "toolbar"
+    };
+    let repo = Repository::open(p).unwrap();
+    git(p, &["update-index", &format!("--{flag}"), "--", name]);
+    // Keep size and mtime identical. A stat-only check cannot see this edit.
+    let target = p.join(name);
+    let modified = target.metadata().unwrap().modified().unwrap();
+    fs::write(&target, "mine").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&target)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let review = repo.stash_review().unwrap();
+    assert!(review.changes.files.is_empty());
+    assert_eq!(
+        review.entries[0].files(&repo).unwrap(),
+        [Path::new("toolbar")]
+    );
+    let patches = review.entries[0]
+        .preview(&repo, Path::new("toolbar"))
+        .unwrap();
+    assert!(
+        patches
+            .iter()
+            .any(|patch| patch.text.as_ref().is_ok_and(|s| s.contains("+saved")))
+    );
+    let before = fs::read(p.join(".git/index")).unwrap();
+    for action in [Action::Apply, Action::Pop] {
+        let result = review.restore(&repo, 0, action);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "mine");
+        let reason = result.unwrap_err().to_string();
+        assert!(reason.contains(name) && reason.contains(flag), "{reason}");
+        assert_eq!(fs::read(p.join(".git/index")).unwrap(), before);
+        assert_eq!(repo.stashes().unwrap(), review.entries);
+    }
+    review.restore(&repo, 0, Action::Drop).unwrap();
+    assert!(repo.stashes().unwrap().is_empty());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "mine");
+}
+
 fn hidden_edit(flags: &[&str], tag: &str) {
     let dir = fixture();
     let p = dir.path();

@@ -71,7 +71,7 @@ impl Review {
         }
         let index = Index::new(root, guard)?;
         repo.check_changes(&self.changes)?;
-        check_stash_flags(&mut index.command(root), &selected)?;
+        check_stash_flags(&mut index.command(root), paths)?;
         let paths = self
             .changes
             .files

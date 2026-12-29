@@ -95,7 +95,7 @@ jobs:
       - name: Protect hidden working edits and recheck the cherry-pick destination
         run: >-
           cargo test --locked -p luxogit-core --lib --test stash --
-          --test-threads=1 selective_save_protects final_pick_check
+          --test-threads=1 selective_save_protects restore_protects_hidden final_pick_check
       - name: Check optional Structural helper discovery and version reporting
         run: 'cargo test --locked -p luxogit-core --lib structural::'
       - name: Test large file conflict resolution with Git

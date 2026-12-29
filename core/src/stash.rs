@@ -268,9 +268,25 @@ impl Entry {
     }
 }
 
-// Git can report a staged edit but hide newer working bytes. Even stash
-// push can publish an incomplete entry before its cleanup refuses to run.
-pub(crate) fn check_stash_flags(cmd: &mut Command, selected: &BTreeSet<&[u8]>) -> Result<()> {
+fn path_key(p: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    let p = PathBuf::from(p.to_string_lossy().to_lowercase());
+    p
+}
+
+fn overlaps(affected: &BTreeSet<PathBuf>, name: &Path) -> bool {
+    name.ancestors().any(|a| affected.contains(a))
+        || affected
+            .range(name.to_path_buf()..)
+            .next()
+            .is_some_and(|p| p.starts_with(name))
+}
+
+/// Reject hidden edits on affected paths. Return whether other flagged
+/// paths need protection from the hard reset inside `git stash push`.
+pub(crate) fn check_stash_flags(cmd: &mut Command, files: &[PathBuf]) -> Result<bool> {
+    let affected = files.iter().cloned().map(path_key).collect();
+    let mut other_flags = false;
     for record in run(cmd.args(["ls-files", "-v", "-z"]))?.split(|&b| b == 0) {
         let flag = match record.first() {
             Some(b'h') => "assume-unchanged",
@@ -278,13 +294,58 @@ pub(crate) fn check_stash_flags(cmd: &mut Command, selected: &BTreeSet<&[u8]>) -
             Some(b's') => "assume-unchanged and skip-worktree",
             _ => continue,
         };
-        let name = record.get(2..).ok_or_else(stale)?;
-        if selected.contains(name) {
+        let name = path(record.get(2..).ok_or_else(stale)?)?;
+        if overlaps(&affected, &path_key(name.clone())) {
             return Err(Error::other(format!(
-                "Git can hide edits to {}. Clear {flag} in Git and review the file again before stashing it.",
-                path(name)?.display()
+                "Git can hide edits to {}. Clear {flag} in Git and review the file again before saving or restoring a stash.",
+                name.display()
             )));
         }
+        other_flags = true;
+    }
+    Ok(other_flags)
+}
+
+/// Stash apply can follow a rename in the current checkout. When Git
+/// hides a path, include possible destinations even if diff and merge
+/// have different rename thresholds or limits.
+fn check_restore_flags(
+    repo: &Repository,
+    guard: &WriteGuard,
+    entry: &Entry,
+    files: &[PathBuf],
+) -> Result<()> {
+    let root = &repo.root;
+    let head = repo.head.as_deref().ok_or_else(stale)?;
+    if !check_stash_flags(&mut guard.command(root), files)? || entry.base() == head {
+        return Ok(());
+    }
+    let raw = run(git(root).args([
+        "diff-tree",
+        "-r",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--name-status",
+        "--diff-filter=AD",
+        "-z",
+        entry.base(),
+        head,
+        "--",
+    ]))?;
+    let mut fields = raw.split(|&b| b == 0);
+    let mut removed = false;
+    let mut added = Vec::new();
+    while let Some(status) = fields.next().filter(|s| !s.is_empty()) {
+        let name = fields.next().ok_or_else(stale)?;
+        match status {
+            b"D" => removed = true,
+            b"A" => added.push(path(name)?),
+            _ => return Err(stale()),
+        }
+    }
+    if removed && !added.is_empty() {
+        check_stash_flags(&mut guard.command(root), &added)?;
     }
     Ok(())
 }
@@ -348,12 +409,7 @@ pub(crate) fn guard(
             }
         }
     }
-    let key = |p: PathBuf| {
-        #[cfg(windows)]
-        let p = PathBuf::from(p.to_string_lossy().to_lowercase());
-        p
-    };
-    let affected = files.iter().cloned().map(key).collect::<BTreeSet<_>>();
+    let affected = files.iter().cloned().map(path_key).collect::<BTreeSet<_>>();
     let ignored = run(git(root).args([
         "ls-files",
         "-z",
@@ -362,13 +418,8 @@ pub(crate) fn guard(
         "--exclude-standard",
     ]))?;
     for item in paths(&ignored) {
-        let name = key(item?);
-        if name.ancestors().any(|a| affected.contains(a))
-            || affected
-                .range(name.clone()..)
-                .next()
-                .is_some_and(|p| p.starts_with(&name))
-        {
+        let name = path_key(item?);
+        if overlaps(&affected, &name) {
             return Err(Error::other(format!(
                 "Move the ignored file {} out of the way first.",
                 name.display()
@@ -424,11 +475,11 @@ impl Review {
         }
         let guard = guard(repo, &files, None)?;
         self.verify(repo)?;
-        let selected = files
-            .iter()
-            .map(|p| p.as_os_str().as_encoded_bytes())
-            .collect();
-        check_stash_flags(&mut guard.command(&repo.root), &selected)?;
+        if check_stash_flags(&mut guard.command(&repo.root), &files)? {
+            // A tracked file can be absent from status yet still be reset by
+            // Git. Limit cleanup to the files the user could actually review.
+            return self.save_selected(repo, message, &files);
+        }
         let mut cmd = guard.command(&repo.root);
         // No path arguments here. Git's internal clean invokes its own pathspec.
         cmd.args(["--no-literal-pathspecs", "stash", "push"]);
@@ -487,8 +538,10 @@ impl Review {
                 "Commit or stash local changes before restoring a stash.",
             ));
         }
-        let guard = guard(repo, &entry.files(repo)?, Some(entry))?;
+        let files = entry.files(repo)?;
+        let guard = guard(repo, &files, Some(entry))?;
         self.verify(repo)?;
+        check_restore_flags(repo, &guard, entry, &files)?;
         let output = guard
             .command(root)
             .args([
