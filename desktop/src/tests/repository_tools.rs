@@ -354,12 +354,16 @@ fn published_request_follows_push_destination_and_requires_confirmation() {
         assert!(failed.branches.published.is_none() && failed.branches.receipt.is_none());
     }
     branch_push(Some("Pushed".into())).apply(tab, Ok(()));
+    assert_eq!(tab.repo.branch.as_deref(), Some("refs/heads/main"));
     press(&mut ui, "Create or view request…");
-    ui.wait("@sam   ·   studio / published/topic");
-    press(
-        &mut ui,
-        "Inspect matching request #16   ·   published/topic → trunk\nChanges",
-    );
+    let matching = "Inspect matching request #16   ·   published/topic → trunk\nChanges";
+    ui.wait(matching);
+    // Reselecting the current page or section must retain the push receipt.
+    for label in ["Pull / merge requests", "Integrations"] {
+        press(&mut ui, label);
+        ui.wait("@sam   ·   studio / published/topic");
+    }
+    press(&mut ui, matching);
     ui.wait("+diff for sam #16");
     press(&mut ui, "Open new request");
     enter(&mut ui, "Target branch", "release");

@@ -242,13 +242,14 @@ impl Form {
         due: &mut BTreeMap<PathBuf, Instant>,
     ) {
         if let Some(i) = sheet::sections(ui, self.tab, &["Repository", "Advanced", "Integrations"])
+            && i != self.tab
         {
             self.tab = i;
             self.select(SECTIONS[i][0].0, profile);
         }
         ui.horizontal_wrapped(|ui| {
             for &(page, label) in SECTIONS[self.tab] {
-                if ui.selectable_label(page == self.page, label).clicked() {
+                if ui.selectable_label(page == self.page, label).clicked() && page != self.page {
                     self.select(page, profile);
                 }
             }
