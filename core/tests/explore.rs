@@ -127,6 +127,51 @@ fn binary_sides_are_immutable_and_size_bounded() {
 }
 
 #[test]
+fn history_search_includes_only_reachable_stash_bases_once() {
+    let f = Fixture::new();
+    f.write("file", "base\n");
+    f.commit("Root");
+    f.git(&["switch", "--detach"]);
+    f.write("file", "detached\n");
+    let base = f.commit("Stash-only base");
+    f.write("file", "saved\n");
+    f.write("extra", "untracked\n");
+    f.git(&["stash", "push", "-u"]);
+    f.git(&["switch", "main"]);
+    let repo = f.repo();
+    let graph = repo.graph_history(None, &repo.stashes().unwrap()).unwrap();
+    let hits = |repo: &Repository, scope: Option<&str>, query: &str| {
+        let mut ids = Vec::new();
+        repo.search_history(scope, query, |page| {
+            ids.extend(page.into_iter().map(|row| row.id));
+            true
+        })
+        .unwrap();
+        ids
+    };
+    for query in [&base[..], "Stash-only base"] {
+        assert_eq!(hits(&repo, None, query), [base.as_str()]);
+        assert!(hits(&repo, Some("refs/heads/main"), query).is_empty());
+    }
+    for snapshot in ["stash", "stash^2", "stash^3"] {
+        let id = f.git(&["rev-parse", snapshot]);
+        assert!(hits(&repo, None, &id).is_empty());
+    }
+    f.git(&["branch", "also-reachable", &base]);
+    assert_eq!(hits(&f.repo(), None, &base), [base.as_str()]);
+    f.git(&["branch", "-D", "also-reachable"]);
+    f.git(&["stash", "drop"]);
+    let mut pinned = Vec::new();
+    repo.search_graph(graph.tips(), &base, &Filters::default(), |page| {
+        pinned.extend(page.into_iter().map(|row| row.id));
+        true
+    })
+    .unwrap();
+    assert_eq!(pinned, [base.as_str()]);
+    assert!(hits(&f.repo(), None, &base).is_empty());
+}
+
+#[test]
 fn reflog_recovery_pins_the_reviewed_tip_across_later_moves() {
     let f = Fixture::new();
     f.write("file", "before");

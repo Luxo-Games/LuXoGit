@@ -3,6 +3,7 @@ use std::{
     io::{BufRead, BufReader, Error, Read, Result, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdout, Command, Stdio},
+    sync::Arc,
     thread::{self, JoinHandle},
 };
 
@@ -216,7 +217,7 @@ impl Repository {
     /// The scope is a full local branch name from this snapshot. Pin its
     /// observed commit just like the unfiltered history walk.
     pub fn history_for(&self, scope: Option<&str>) -> Result<History> {
-        self.filtered_history(scope, &Default::default(), &[])
+        self.graph_history(scope, &[])
     }
 
     /// Keep a stash's base reachable even after its original branch was
@@ -226,18 +227,15 @@ impl Repository {
         scope: Option<&str>,
         stashes: &[crate::stash::Entry],
     ) -> Result<History> {
-        self.filtered_history(scope, &Default::default(), stashes)
+        let tips = self.graph_tips(scope, stashes)?;
+        self.filtered_history(tips, &Default::default())
     }
 
-    fn filtered_history(
+    fn graph_tips(
         &self,
         scope: Option<&str>,
-        filter: &crate::explore::Filters,
         stashes: &[crate::stash::Entry],
-    ) -> Result<History> {
-        let mut command = git(&self.root);
-        command.arg("log");
-        filter.configure(&mut command)?;
+    ) -> Result<GraphTips> {
         let mut tips = Vec::new();
         if let Some(name) = scope {
             let branch = self
@@ -260,8 +258,19 @@ impl Repository {
                 }
             }
         }
-        if tips.is_empty() {
-            return Ok(History(None));
+        Ok(GraphTips(tips.into()))
+    }
+
+    fn filtered_history(
+        &self,
+        tips: GraphTips,
+        filter: &crate::explore::Filters,
+    ) -> Result<History> {
+        let mut command = git(&self.root);
+        command.arg("log");
+        filter.configure(&mut command)?;
+        if tips.0.is_empty() {
+            return Ok(History { stream: None, tips });
         }
         let mut child = command
             .args([
@@ -292,8 +301,11 @@ impl Repository {
             reader,
             errors: Some(errors),
         };
-        stream.child.stdin.take().unwrap().write_all(&tips)?;
-        Ok(History(Some(stream)))
+        stream.child.stdin.take().unwrap().write_all(&tips.0)?;
+        Ok(History {
+            stream: Some(stream),
+            tips,
+        })
     }
 }
 
@@ -314,6 +326,23 @@ impl Repository {
         scope: Option<&str>,
         text: &str,
         filter: &crate::explore::Filters,
+        emit: impl FnMut(Vec<Commit>) -> bool,
+    ) -> Result<()> {
+        let stashes = if scope.is_none() {
+            self.stashes()?
+        } else {
+            Vec::new()
+        };
+        self.search_graph(self.graph_tips(scope, &stashes)?, text, filter, emit)
+    }
+
+    /// Reuse the displayed walk's exact tips, including stash bases on
+    /// unloaded pages. Do not reread the stash reflog on each keystroke.
+    pub fn search_graph(
+        &self,
+        graph: GraphTips,
+        text: &str,
+        filter: &crate::explore::Filters,
         mut emit: impl FnMut(Vec<Commit>) -> bool,
     ) -> Result<()> {
         let query = text.trim().to_lowercase();
@@ -323,7 +352,7 @@ impl Repository {
             .filter(|r| r.short().to_lowercase().contains(&query))
             .map(|r| r.tip.as_str())
             .collect();
-        let mut history = self.filtered_history(scope, filter, &[])?;
+        let mut history = self.filtered_history(graph, filter)?;
         loop {
             let mut page = history.next_page(512)?;
             let last = page.len() < 512;
@@ -346,7 +375,14 @@ struct Stream {
     errors: Option<JoinHandle<Result<Vec<u8>>>>,
 }
 
-pub struct History(Option<Stream>);
+/// Pinned log input shared by the graph and its filtered searches.
+#[derive(Clone, Default)]
+pub struct GraphTips(Arc<[u8]>);
+
+pub struct History {
+    stream: Option<Stream>,
+    tips: GraphTips,
+}
 
 impl Drop for Stream {
     fn drop(&mut self) {
@@ -356,9 +392,13 @@ impl Drop for Stream {
 }
 
 impl History {
+    pub fn tips(&self) -> GraphTips {
+        self.tips.clone()
+    }
+
     pub fn next_page(&mut self, limit: usize) -> Result<Vec<Commit>> {
         let mut commits = vec![];
-        let Some(stream) = self.0.as_mut() else {
+        let Some(stream) = self.stream.as_mut() else {
             return Ok(commits);
         };
         let mut buf = Vec::new();
@@ -368,7 +408,7 @@ impl History {
                 buf.clear();
                 let n = stream.reader.read_until(0, &mut buf)?;
                 if n == 0 && i == 0 {
-                    let mut stream = self.0.take().unwrap();
+                    let mut stream = self.stream.take().unwrap();
                     let status = stream.child.wait()?;
                     if !status.success() {
                         return Err(diagnostic(&stream.errors.take().unwrap().join().unwrap()?));

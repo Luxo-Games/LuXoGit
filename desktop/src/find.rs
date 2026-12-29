@@ -35,14 +35,14 @@ impl Search {
     fn start(
         ctx: &Context,
         repo: Arc<Repository>,
-        scope: Option<String>,
+        tips: luxogit_core::GraphTips,
         query: String,
         filters: luxogit_core::explore::Filters,
     ) -> Self {
         let (sender, pages) = mpsc::channel();
         let wake = ctx.clone();
         let done = Job::spawn(ctx, move || {
-            repo.search_filtered(scope.as_deref(), &query, &filters, |page| {
+            repo.search_graph(tips, &query, &filters, |page| {
                 let update = !page.is_empty();
                 let sent = sender.send(page.iter().map(Hit::commit).collect()).is_ok();
                 if update && sent {
@@ -130,7 +130,7 @@ impl Dialog {
             self.search = Some(Search::start(
                 ctx,
                 session.repo.clone(),
-                session.find.scope.clone(),
+                session.entries.tips.clone(),
                 self.query.clone(),
                 filters,
             ));
