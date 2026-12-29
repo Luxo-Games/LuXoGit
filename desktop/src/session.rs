@@ -545,6 +545,7 @@ impl Session {
 
     pub fn restore(&mut self, ctx: &Context, previous: &mut Self) {
         self.viewer = previous.viewer.take();
+        self.branches.picks = std::mem::take(&mut previous.branches.picks);
         self.find.trail = std::mem::take(&mut previous.find.trail);
         let location = previous.location();
         self.changes

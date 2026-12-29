@@ -1,5 +1,5 @@
 use super::*;
-use luxogit_core::RefKind;
+use luxogit_core::{RefKind, Revision};
 
 fn field(ui: &mut Ui, label: &str, value: &mut String) {
     ui.label(RichText::new(label).size(12.).color(MUTED));
@@ -176,9 +176,11 @@ impl Form {
         let repo = Arc::clone(&session.repo);
         self.job = Some(Job::spawn(ui.ctx(), move || job(&repo)));
     }
-    fn review(&mut self, ui: &Ui, session: &Session, op: Action) {
+    pub(super) fn review(&mut self, ui: &Ui, session: &Session, op: Action) {
         self.open_after = match &op {
-            Action::AddWorktree { path, .. } => Some(path.clone()),
+            Action::AddWorktree { path, .. } | Action::NewWorktree { path, .. } => {
+                Some(path.clone())
+            }
             _ => None,
         };
         self.task(ui, session, move |repo| {
@@ -528,6 +530,16 @@ impl Form {
                         }
                     }
                     0 => {
+                        let queued = session.branches.picks.len();
+                        if queued > 0
+                            && ui
+                                .button(format!("Edit cherry-pick sequence ({queued})"))
+                                .clicked()
+                        {
+                            self.graph_picks = true;
+                            self.error.clear();
+                            return;
+                        }
                         multi(
                             ui,
                             "Commit IDs in replay order, one per line",
@@ -967,6 +979,102 @@ impl Form {
                 }
             }
             _ => {}
+        }
+        None
+    }
+}
+
+pub(super) struct NewWorktree {
+    start: Revision,
+    branch: String,
+    parent: String,
+    folder: String,
+    suggested: String,
+}
+
+impl NewWorktree {
+    pub(super) fn new(repo: &Repository, start: Revision) -> Self {
+        Self {
+            start,
+            branch: String::new(),
+            parent: repo
+                .root
+                .parent()
+                .and_then(Path::to_str)
+                .unwrap_or_default()
+                .into(),
+            folder: String::new(),
+            suggested: String::new(),
+        }
+    }
+
+    pub(super) fn show(&mut self, ui: &mut Ui, repo: &Repository) -> Option<Action> {
+        sheet::heading(ui, "New branch in worktree");
+        ui.label(format!(
+            "Starting point · {}",
+            crate::branches::name(&self.start)
+        ));
+        ui.monospace(self.start.id());
+        sheet::note(
+            ui,
+            "Open a linked checkout in a new tab. Your current files, staging and commit draft stay here.",
+        );
+        ui.label("New branch name");
+        if ui
+            .add(
+                TextEdit::singleline(&mut self.branch)
+                    .hint_text("hotfix/example")
+                    .desired_width(f32::INFINITY),
+            )
+            .changed()
+        {
+            let suggest = self.folder.is_empty() || self.folder == self.suggested;
+            self.suggested = self.branch.replace('/', "-");
+            if suggest {
+                self.folder.clone_from(&self.suggested);
+            }
+        }
+        field(ui, "Parent folder", &mut self.parent);
+        if ui.small_button("Choose parent folder…").clicked()
+            && let Some(path) = crate::folders::pick(
+                ui.ctx(),
+                "Choose parent folder",
+                Some(Path::new(&self.parent)),
+            )
+        {
+            self.parent = path.display().to_string();
+        }
+        field(ui, "New subfolder", &mut self.folder);
+        let path = Path::new(&self.parent).join(&self.folder);
+        let valid = if let Err(e) = repo.check_new_branch(&self.branch) {
+            if !self.branch.is_empty() {
+                ui.colored_label(AMBER, e.to_string());
+            }
+            false
+        } else if self.folder.trim().is_empty()
+            || self.folder.contains(['/', '\\', ':'])
+            || self.folder.chars().any(char::is_control)
+            || matches!(self.folder.as_str(), "." | "..")
+            || self.folder.ends_with(['.', ' '])
+        {
+            ui.colored_label(AMBER, "Enter one new folder name without a path.");
+            false
+        } else {
+            sheet::path(ui, &path.display().to_string());
+            true
+        };
+        if ui
+            .add_enabled(
+                valid,
+                Button::new(RichText::new("Review worktree").color(TEAL)),
+            )
+            .clicked()
+        {
+            return Some(Action::NewWorktree {
+                path,
+                branch: self.branch.clone(),
+                start: self.start.clone(),
+            });
         }
         None
     }

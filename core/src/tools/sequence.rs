@@ -191,6 +191,8 @@ fn bisect_paths(root: &Path, head: &str, bad: &str, good: &[&str]) -> Result<()>
 }
 
 impl Sequence {
+    pub const MAX_PICKS: usize = 256;
+
     pub(super) fn review(&self, repo: &Repository, state: &mut State) -> Result<String> {
         use Sequence::*;
         let root = &repo.root;
@@ -220,20 +222,30 @@ impl Sequence {
             }
             CherryPick(ids) => {
                 clean(repo)?;
-                if ids.len() < 2 || ids.len() > 256 {
+                if !(2..=Self::MAX_PICKS).contains(&ids.len()) {
                     return Err(invalid("Choose 2–256 commits in replay order."));
                 }
-                let mut summary = format!("Cherry-pick onto {head} in this order\n");
+                let destination = repo
+                    .branch
+                    .as_deref()
+                    .and_then(|b| b.strip_prefix("refs/heads/"))
+                    .unwrap_or("detached HEAD");
+                let mut summary =
+                    format!("Cherry-pick onto {destination} at {head} in this order\n");
                 let mut seen = BTreeSet::new();
                 for value in ids {
                     let id = commit(root, value)?;
-                    if !seen.insert(id.clone())
-                        || read(root, &["show", "-s", "--format=%P", &id])?
-                            .split_whitespace()
-                            .count()
-                            > 1
+                    if !seen.insert(id.clone()) {
+                        return Err(invalid(
+                            "Duplicate commit. Choose distinct non-merge commits.",
+                        ));
+                    }
+                    if read(root, &["show", "-s", "--format=%P", &id])?
+                        .split_whitespace()
+                        .count()
+                        > 1
                     {
-                        return Err(invalid("Choose distinct non-merge commits."));
+                        return Err(invalid("Merge commit. Choose distinct non-merge commits."));
                     }
                     summary.push_str(&read(root, &["show", "-s", "--format=%H %s", &id])?);
                     summary.push('\n');

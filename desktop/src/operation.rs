@@ -227,8 +227,11 @@ impl Completed {
                 | Request::Transplant(_, _, true)
         ) && self.result.is_ok();
         match self.request {
-            Request::Tool(_) => {
+            Request::Tool(tool) => {
                 fresh.restore(ctx, tab);
+                if tool.graph_picks && self.result.is_ok() {
+                    fresh.branches.picks = Default::default();
+                }
                 *tab = self.session;
                 return;
             }
@@ -458,6 +461,7 @@ impl Completed {
                 fresh.branches.after = Some(crate::navigation::After::compare(before, &head));
             }
             fresh.find.trail = std::mem::take(&mut tab.find.trail);
+            fresh.branches.picks = std::mem::take(&mut tab.branches.picks);
             fresh.changes.restore(&mut tab.changes, &tab.repo, repo);
             fresh.changes.open = false;
             fresh.workspace.prefs = tab.workspace.prefs.clone();

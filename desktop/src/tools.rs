@@ -83,6 +83,7 @@ impl Preview {
 
 pub struct Write {
     input: Option<Preview>,
+    pub graph_picks: bool,
     pub output: String,
 }
 impl Write {
@@ -112,6 +113,8 @@ enum Loaded {
 #[derive(Default)]
 struct Form {
     create: bool,
+    new_worktree: Option<form::NewWorktree>,
+    graph_picks: bool,
     page: Page,
     part: usize,
     tab: usize,
@@ -271,6 +274,7 @@ impl Workbench {
                 if form.published.is_some() {
                     form.matches = None;
                 }
+                form.graph_picks = false;
                 form.output = if msg.is_empty() {
                     "Completed.".into()
                 } else {
@@ -309,16 +313,35 @@ pub(super) fn access(session: &Session, accounts: &Accounts, remote: &str) -> io
 
 impl App {
     pub(super) fn show_tools(&mut self, ctx: &Context) {
+        if let Some(session) = self.tabs.get_mut(self.active)
+            && let Some(start) = session.branches.worktree_start.take()
+        {
+            self.tools.open(session);
+            if let Some(form) = &mut self.tools.form {
+                form.page = Worktree;
+                form.new_worktree = Some(form::NewWorktree::new(&session.repo, start));
+            }
+        }
+        if let Some(session) = self.tabs.get_mut(self.active)
+            && std::mem::take(&mut session.branches.picks.requested)
+        {
+            self.tools.open(session);
+            if let Some(form) = &mut self.tools.form {
+                form.tab = 1;
+                form.page = Picks;
+                form.graph_picks = true;
+            }
+        }
         let Some(mut form) = self.tools.form.take() else {
             return;
         };
-        let session = self.tabs.get(self.active);
-        if !form.create && session.is_none_or(|s| s.repo.root != form.root) {
+        let session = self.tabs.get_mut(self.active);
+        if !form.create && session.as_ref().is_none_or(|s| s.repo.root != form.root) {
             return;
         }
         // Never poll a previous account's lookup or submit its preview.
         if let Some(bound) = &form.published
-            && let Some(tab) = session
+            && let Some(tab) = session.as_deref()
             && !tab.sync.loading_routes()
             && access(tab, &self.settings.view.accounts, &form.remote)
                 .as_ref()
@@ -432,7 +455,17 @@ impl App {
                     if form.create {
                         form.create_fields(ui);
                     } else if let Some(session) = session {
-                        form.show(ui, session, &mut self.settings.view, &mut self.tools.due);
+                        if let Some(worktree) = &mut form.new_worktree {
+                            if let Some(action) = worktree.show(ui, &session.repo) {
+                                form.review(ui, session, action);
+                            }
+                        } else if form.graph_picks {
+                            if let Some(sequence) = session.branches.picks.show(ui, &session.repo) {
+                                form.review(ui, session, Action::Sequence(sequence));
+                            }
+                        } else {
+                            form.show(ui, session, &mut self.settings.view, &mut self.tools.due);
+                        }
                     }
                     if !form.error.is_empty() {
                         ui.colored_label(CORAL, &form.error);
@@ -460,6 +493,7 @@ impl App {
                     ctx,
                     Request::Tool(Box::new(Write {
                         input: Some(input),
+                        graph_picks: form.graph_picks,
                         output: String::new(),
                     })),
                 );
@@ -555,8 +589,7 @@ fn output(ui: &mut Ui, value: &str, height: f32) {
                 .auto_shrink([false, true])
                 .show_rows(ui, row_height, lines.len(), |ui, range| {
                     for line in &lines[range] {
-                        ui.add_sized(
-                            [0., row_height],
+                        ui.add(
                             Label::new(RichText::new(*line).monospace().size(12.).color(TEXT))
                                 .extend()
                                 .selectable(true),

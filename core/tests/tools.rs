@@ -773,3 +773,139 @@ fn flow_preview_and_bisect_return_to_the_selected_branch() {
     );
     assert_eq!(git(&p, &["branch", "--show-current"]), "main");
 }
+
+#[test]
+fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_destination() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "topic"]);
+    let a = change(&p, "a", "first");
+    change(&p, "ignored", "skip");
+    let b = change(&p, "b", "second");
+    git(&p, &["switch", "-c", "combined", "main"]);
+    git(&p, &["merge", "--no-ff", "-m", "combined", "topic"]);
+    let merge = git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["switch", "main"]);
+    let repo = Repository::open(&p).unwrap();
+    let sequence = |ids| Action::Sequence(Sequence::CherryPick(ids));
+    for ids in [
+        vec![a.clone()],
+        vec![a.clone(), a.clone()],
+        vec![a.clone(), merge],
+        vec![a.clone(); Sequence::MAX_PICKS + 1],
+    ] {
+        assert!(sequence(ids).review(&repo).is_err());
+    }
+    let review = || sequence(vec![b.clone(), a.clone()]).review(&repo).unwrap();
+    let plan = review();
+    let summary = plan.summary();
+    assert!(summary.contains("onto main at"));
+    assert!(
+        summary.ends_with(&format!("{b} second\n{a} first\n")),
+        "{summary}"
+    );
+    git(&p, &["switch", "-c", "also-main"]);
+    assert!(plan.apply(&repo).is_err());
+    assert_eq!(
+        git(&p, &["rev-parse", "HEAD"]),
+        repo.head.as_deref().unwrap()
+    );
+    assert_eq!(git(&p, &["status", "--short"]), "");
+    git(&p, &["switch", "main"]);
+    review().apply(&repo).unwrap();
+    assert_eq!(
+        git(&p, &["log", "--reverse", "--format=%s"]),
+        "hello\nsecond\nfirst"
+    );
+    assert_eq!(fs::read_to_string(p.join("a")).unwrap(), "first\n");
+    assert_eq!(fs::read_to_string(p.join("b")).unwrap(), "second\n");
+    assert!(!p.join("ignored").exists());
+}
+
+#[test]
+fn new_worktree_preserves_original_files_index_and_branch_at_an_older_start() {
+    use luxogit_core::Revision;
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    let head = change(&p, "next", "advance");
+    fs::write(p.join("readme"), "staged\n").unwrap();
+    git(&p, &["add", "readme"]);
+    fs::write(p.join("readme"), "later\n").unwrap();
+    let index = fs::read(p.join(".git/index")).unwrap();
+    let repo = Repository::open(&p).unwrap();
+    let linked = tmp.path().join("linked café [1]");
+    let plan = Action::NewWorktree {
+        path: linked.clone(),
+        branch: "hotfix/older".into(),
+        start: Revision::Commit(base.clone()),
+    }
+    .review(&repo)
+    .unwrap();
+    assert!(plan.summary().contains(&base));
+    assert!(plan.summary().contains("hotfix/older"));
+    plan.apply(&repo).unwrap();
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    assert_eq!(git(&p, &["branch", "--show-current"]), "main");
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&p, &["show", ":readme"]), "staged");
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "later\n");
+    assert_eq!(git(&linked, &["rev-parse", "HEAD"]), base);
+    assert_eq!(git(&linked, &["branch", "--show-current"]), "hotfix/older");
+    assert!(
+        git(&p, &["worktree", "list", "--porcelain"]).contains("branch refs/heads/hotfix/older")
+    );
+    assert!(!linked.join("next").exists());
+}
+
+#[test]
+fn new_worktree_rejects_moved_labels_existing_branches_and_late_folder_collisions() {
+    use luxogit_core::Revision;
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["branch", "topic"]);
+    change(&p, "next", "advance");
+    let repo = Repository::open(&p).unwrap();
+    let topic = repo.refs.iter().find(|r| r.short() == "topic").unwrap();
+    let linked = tmp.path().join("linked");
+    let action = |branch: &str| Action::NewWorktree {
+        path: linked.clone(),
+        branch: branch.into(),
+        start: Revision::Named(topic.clone()),
+    };
+    assert!(action("main").review(&repo).is_err());
+    let before = tools::worktrees(&repo).unwrap();
+    let canceled = action("canceled").review(&repo).unwrap();
+    assert!(canceled.summary().contains(&topic.tip));
+    drop(canceled);
+    assert!(!linked.exists());
+    let collision = action("existing").review(&repo).unwrap();
+    git(&p, &["branch", "existing"]);
+    assert!(collision.apply(&repo).is_err());
+    assert!(!linked.exists());
+    let occupied = action("occupied").review(&repo).unwrap();
+    fs::create_dir(&linked).unwrap();
+    assert!(occupied.apply(&repo).is_err());
+    assert!(linked.is_dir());
+    fs::write(linked.join("marker"), "keep").unwrap();
+    assert!(action("occupied").review(&repo).is_err());
+    assert_eq!(fs::read_to_string(linked.join("marker")).unwrap(), "keep");
+    let moved = Action::NewWorktree {
+        path: tmp.path().join("fresh"),
+        branch: "moved".into(),
+        start: Revision::Named(topic.clone()),
+    }
+    .review(&repo)
+    .unwrap();
+    git(&p, &["branch", "-f", "topic", "main"]);
+    let error = moved.apply(&repo).unwrap_err();
+    assert!(error.to_string().contains("moved"), "{error}");
+    assert!(!tmp.path().join("fresh").exists());
+    assert_eq!(tools::worktrees(&repo).unwrap(), before);
+    assert_eq!(
+        git(&p, &["branch", "--format=%(refname:short)"]),
+        "existing\nmain\ntopic"
+    );
+}

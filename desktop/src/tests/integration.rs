@@ -203,3 +203,131 @@ fn shared_tip_remote_and_tag_still_require_confirmation() {
         assert_eq!(output(&ui, &["branch", "--show-current"]), "main");
     }
 }
+
+#[test]
+fn graph_cherry_pick_sequence_uses_search_keyboard_reordering_and_explicit_review() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(1500., 960.);
+    let root = ui._dir.path().to_owned();
+    output(&ui, &["config", "user.name", "Folio Tester"]);
+    output(&ui, &["config", "user.email", "test@example.org"]);
+    output(&ui, &["switch", "-c", "topic"]);
+    for name in ["Alpha", "Spacer one", "Beta", "Spacer two", "Gamma"] {
+        std::fs::write(root.join(name), name).unwrap();
+        output(&ui, &["add", name]);
+        output(&ui, &["commit", "-m", name]);
+    }
+    output(&ui, &["switch", "main"]);
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    let before = output(&ui, &["rev-parse", "HEAD"]);
+    let a = ui.commit_id("Alpha");
+    let b = ui.commit_id("Beta");
+    let c = ui.commit_id("Gamma");
+    let menu = |ui: &mut BranchUi, subject| {
+        let p = ui.wait(subject);
+        ui.context(p);
+        ui.wait("Commit actions");
+    };
+    menu(&mut ui, "Alpha");
+    ui.click("Add to cherry-pick sequence");
+    ui.wait(&format!("Destination · main · {}", &before[..8]));
+    ui.wait(&format!("1. {}", &a[..8]));
+    ui.click("Close");
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in history");
+    ui.frame(vec![Event::Text("Beta".into())]);
+    ui.wait("1 matches");
+    ui.key(Key::Enter, Modifiers::NONE);
+    let tab = &ui.app.tabs[0];
+    let row = tab.selected.unwrap();
+    assert_eq!(tab.entries[row].commit.id, b);
+    ui.ctx.memory_mut(|m| m.request_focus(tab.row_id(row)));
+    ui.key(Key::F10, Modifiers::SHIFT);
+    ui.click("Add to cherry-pick sequence");
+    ui.wait(&format!("2. {}", &b[..8]));
+    ui.click("Close");
+    menu(&mut ui, "Gamma");
+    ui.click("Add to cherry-pick sequence");
+    ui.wait(&format!("3. {}", &c[..8]));
+    ui.click("Close");
+    menu(&mut ui, "Gamma");
+    ui.click("Add to cherry-pick sequence");
+    ui.wait(&format!("{} is already in this sequence.", &c[..8]));
+    ui.click("Remove");
+    ui.wait(&format!("1. {}", &b[..8]));
+    ui.click("Down");
+    ui.wait(&format!("1. {}", &c[..8]));
+    ui.wait(&format!("2. {}", &b[..8]));
+    ui.click("Review sequence");
+    ui.wait("Start cherry-picks");
+    ui.frame(vec![]);
+    let order = ui
+        .labels
+        .iter()
+        .filter_map(|(text, _)| {
+            text.split_once(' ')
+                .filter(|(id, _)| id.len() == 40 || id.len() == 64)
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(order, [(c.as_str(), "Gamma"), (b.as_str(), "Beta")]);
+    assert!(!ui.labels.iter().any(|(s, _)| s.contains(&a)));
+    ui.click("Close");
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), before);
+    assert_eq!(output(&ui, &["status", "--short"]), "");
+    menu(&mut ui, "Alpha");
+    ui.click("Edit cherry-pick sequence (2)");
+    ui.click("Review sequence");
+    ui.click("Start cherry-picks");
+    ui.wait_for_operation();
+    ui.click("Close");
+    assert_eq!(output(&ui, &["log", "-2", "--format=%s"]), "Beta\nGamma");
+    assert_eq!(ui.app.tabs[0].branches.picks.len(), 0);
+    assert!(root.join("Beta").exists() && root.join("Gamma").exists());
+    assert!(!root.join("Alpha").exists());
+}
+
+#[test]
+fn graph_cherry_pick_sequence_survives_checkout_and_requires_its_original_destination() {
+    let mut ui = BranchUi::new();
+    output(&ui, &["config", "core.autocrlf", "false"]);
+    ui.size.y = 980.;
+    let main = ui.commit_id("Print");
+    let share = ui.commit_id("Share");
+    let start = ui.commit_id("Start");
+    for subject in ["Share", "Start"] {
+        let row = ui.wait(subject);
+        ui.context(row);
+        ui.click("Add to cherry-pick sequence");
+        ui.wait("Review sequence");
+        ui.click("Close");
+    }
+    let warning = "The destination branch or its tip changed. Return to the original checkout or clear this sequence and start again.";
+    for branch in ["feature/share", "main"] {
+        ui.frame(vec![]);
+        let point = ui.pill(branch);
+        ui.context(point);
+        ui.click(&format!("Checkout {branch}"));
+        ui.wait_for_operation();
+        ui.wait_for_branch(branch);
+        assert_eq!(ui.app.tabs[0].branches.picks.len(), 2);
+        let row = ui.wait("Start");
+        ui.context(row);
+        ui.click("Edit cherry-pick sequence (2)");
+        ui.wait(&format!("Destination · main · {}", &main[..8]));
+        ui.wait(&format!("1. {}", &share[..8]));
+        ui.wait(&format!("2. {}", &start[..8]));
+        if branch == "main" {
+            assert!(!ui.labels.iter().any(|(s, _)| s == warning));
+            ui.click("Review sequence");
+            ui.wait("Start cherry-picks");
+        } else {
+            ui.wait(warning);
+            ui.click("Review sequence");
+            assert!(!ui.app.tools.running());
+            ui.wait(warning);
+        }
+        ui.click("Close");
+    }
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), main);
+    assert_eq!(output(&ui, &["status", "--short"]), "");
+}

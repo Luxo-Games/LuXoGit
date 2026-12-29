@@ -23,13 +23,18 @@ pub(super) struct Menu {
     fresh: bool,
     name: String,
     checkout: bool,
+    merge: bool,
+    queued: usize,
 }
 
 enum Action {
     Open(Page),
     Switch(Checkout),
     CreateOnly,
+    NewWorktree,
     CherryPick(Ref),
+    AddPick,
+    EditPicks,
     Revert,
     Reset,
     Compare(String),
@@ -53,6 +58,8 @@ impl Branches {
             Page::Actions,
         );
         menu.anchor = anchor;
+        menu.merge = commit.parents.len() > 1;
+        menu.queued = self.picks.len();
         menu.locals = repo
             .refs
             .iter()
@@ -97,7 +104,7 @@ impl Branches {
             let pos = visuals::place(
                 ctx.content_rect(),
                 Rect::from_min_size(anchor, Vec2::ZERO),
-                vec2(372.0, 449.0),
+                vec2(372.0, 552.0),
             );
             modal = modal.area(
                 Area::new(id)
@@ -123,6 +130,7 @@ impl Branches {
                 Some(Action::Switch(request)) => {
                     self.request = Some(super::Request::Checkout(request))
                 }
+                Some(Action::NewWorktree) => self.worktree_start = Some(menu.at),
                 Some(Action::CreateOnly) => {
                     self.request = Some(super::Request::CreateBranch {
                         name: menu.name,
@@ -136,6 +144,10 @@ impl Branches {
                     };
                     self.review = Some(ReviewView::new(ctx, repo, pair, Mode::CherryPick));
                 }
+                Some(Action::AddPick) => {
+                    self.picks.add(repo, menu.at.id(), menu.subject, menu.merge)
+                }
+                Some(Action::EditPicks) => self.picks.requested = true,
                 Some(Action::Revert) => self.review_revert(ctx, repo, menu.at.id()),
                 Some(Action::Reset) => {
                     use luxogit_core::{ResetMode, TipEdit};
@@ -178,6 +190,8 @@ impl Menu {
             fresh: true,
             name: String::new(),
             checkout: true,
+            merge: false,
+            queued: 0,
         }
     }
 
@@ -290,6 +304,9 @@ impl Menu {
         if item(ui, "New branch here…", Icon::New, true).clicked() {
             choice = Some(Action::Open(Page::Create));
         }
+        if item(ui, "New branch in worktree…", Icon::New, true).clicked() {
+            choice = Some(Action::NewWorktree);
+        }
         ui.separator();
         let current = repo.refs.iter().find(|r| {
             r.kind == RefKind::Local
@@ -308,6 +325,23 @@ impl Menu {
             choice = Some(Action::CherryPick(branch.clone()));
         }
         let local = repo.branch.is_some() && repo.head.is_some();
+        if item(ui, "Add to cherry-pick sequence", Icon::Commit, local)
+            .on_hover_text("Collect commits for this tab in replay order")
+            .clicked()
+        {
+            choice = Some(Action::AddPick);
+        }
+        if self.queued > 0
+            && item(
+                ui,
+                &format!("Edit cherry-pick sequence ({})", self.queued),
+                Icon::Commit,
+                true,
+            )
+            .clicked()
+        {
+            choice = Some(Action::EditPicks);
+        }
         if item(ui, "Revert commit…", Icon::Commit, local)
             .on_hover_text("Review the inverse patch in a new commit on the current branch")
             .clicked()
