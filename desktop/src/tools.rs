@@ -1,6 +1,7 @@
 //! Less frequent operations share a review sheet and the same serialized
 //! writer and refresh path as toolbar actions.
 mod form;
+mod requests;
 mod terminal;
 
 use crate::{
@@ -130,6 +131,7 @@ struct Form {
     output: String,
     error: String,
     permissions: Option<String>,
+    requests: requests::Browser,
     open_after: Option<PathBuf>,
 }
 

@@ -757,6 +757,84 @@ mod tests {
     }
 
     #[test]
+    fn browse_open_requests_then_read_only_the_selected_diff() {
+        for (host, project_path, profile, list, detail, files) in [
+            (
+                GITHUB,
+                "studio/Folio",
+                USER,
+                (
+                    "https://api.github.com/repos/studio/Folio/pulls?state=open&per_page=20&page=2",
+                    r#"[{"number":42,"title":"Migrate","user":{"login":"dev"},"head":{"ref":"new"},"base":{"ref":"main"}}]200"#,
+                ),
+                (
+                    "https://api.github.com/repos/studio/Folio/pulls/42",
+                    r#"{"head":{"ref":"new","sha":"abc"},"base":{"ref":"main"},"title":"Migrate"}200"#,
+                ),
+                (
+                    "https://api.github.com/repos/studio/Folio/pulls/42/files?per_page=100&page=1",
+                    r#"[{"filename":"file","patch":"+migration"}]200"#,
+                ),
+            ),
+            (
+                GITLAB,
+                "group/studio/Folio",
+                (
+                    "https://gitlab.com/api/v4/user",
+                    r#"{"username":"sam","id":9}200"#,
+                ),
+                (
+                    "https://gitlab.com/api/v4/projects/group%2Fstudio%2FFolio/merge_requests?state=opened&scope=all&per_page=20&page=2",
+                    r#"[{"id":999,"iid":42,"title":"Migrate","author":{"username":"dev"},"source_branch":"new","target_branch":"main"}]200"#,
+                ),
+                (
+                    "https://gitlab.com/api/v4/projects/group%2Fstudio%2FFolio/merge_requests/42",
+                    r#"{"source_branch":"new","target_branch":"main","sha":"abc","title":"Migrate"}200"#,
+                ),
+                (
+                    "https://gitlab.com/api/v4/projects/group%2Fstudio%2FFolio/merge_requests/42/diffs?per_page=100&page=1",
+                    r#"[{"new_path":"file","diff":"+migration"}]200"#,
+                ),
+            ),
+        ] {
+            expect(&[GET, profile, list, detail, files]);
+            let account = Connection::from_profile(host, "sam", 9).unwrap();
+            let project =
+                reviews::Project::new(&account, &format!("{host}/{project_path}"), Some("sam"))
+                    .unwrap();
+            let rows = project.open_requests(2).unwrap();
+            assert_eq!(
+                rows,
+                [reviews::OpenRequest {
+                    number: 42,
+                    title: "Migrate".into(),
+                    author: "dev".into(),
+                    source: "new".into(),
+                    target: "main".into()
+                }]
+            );
+            let (diff, _) = project.inspect(rows[0].number).unwrap();
+            assert!(diff.starts_with("#42") && diff.contains("+migration"));
+            expect(&[]);
+        }
+    }
+
+    #[test]
+    fn open_requests_distinguish_errors_from_empty_results_and_allow_retry() {
+        let url = "https://api.github.com/repos/studio/Folio/pulls?state=open&per_page=20&page=1";
+        expect(&[GET, USER, (url, "{}403"), (url, "[{}]200"), (url, "[]200")]);
+        let account = Connection::from_profile(GITHUB, "sam", 9).unwrap();
+        let project =
+            reviews::Project::new(&account, "https://github.com/studio/Folio", Some("sam"))
+                .unwrap();
+        assert!(project.open_requests(0).is_err());
+        assert!(project.open_requests(1).is_err());
+        assert!(project.open_requests(1).is_err());
+        assert!(project.open_requests(1).unwrap().is_empty());
+        expect(&[]);
+    }
+
+    #[test]
     fn provider_reviews_and_protection_use_the_bound_project_and_reread_the_rules() {
         let account = Connection::from_profile(GITHUB, "sam", 9).unwrap();
         let info = (

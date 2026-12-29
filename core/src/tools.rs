@@ -19,6 +19,7 @@ use std::{
     process::Command,
 };
 
+pub use crate::hosting::reviews::{OpenRequest, REQUESTS_PER_PAGE};
 pub use extensions::{External, Hosted, MergeResult, lfs_files, submodules};
 pub use sequence::{Flow, Sequence, todo};
 
@@ -67,7 +68,7 @@ pub enum Target {
     ForceBranch(String),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Access {
     pub name: String,
     pub endpoint: String,
