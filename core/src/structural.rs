@@ -59,7 +59,7 @@ impl Diff {
                 Error::other(DifftasticUnavailable(error))
             }
         })?;
-        let [before, after] = self.texts(repo, file)?;
+        let [before, after] = self.texts(repo, file, cancel)?;
         let json = process::compare(&tool, &file.path, &before, &after, cancel)?;
         parse(&before, &after, &json)
     }

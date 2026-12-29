@@ -201,6 +201,10 @@ pub(super) struct PatchOptions<'a> {
 }
 
 impl Patch {
+    pub(super) fn pause(&mut self) {
+        self.structural.pause();
+    }
+
     pub(super) fn load(
         ctx: &Context,
         repo: &Arc<Repository>,
@@ -208,6 +212,7 @@ impl Patch {
         index: usize,
         file: &Change,
         id: Id,
+        reads: &Reads,
     ) -> Self {
         let file_id = path_id(id, file);
         let (repo, range, file) = (repo.clone(), range.clone(), file.clone());
@@ -218,14 +223,18 @@ impl Patch {
             file_id,
             position: DiffPosition::default(),
             selection: Default::default(),
-            structural: structural::Preview::new(repo.clone(), range.clone()),
-            data: Read::Loading(Job::spawn(ctx, move || {
-                let (patch, binary_size) = range.inspect_patch(&repo, &file)?;
+            structural: structural::Preview::new(
+                repo.clone(),
+                range.clone(),
+                reads.structural.clone(),
+            ),
+            data: Read::Loading(reads.patch.submit(ctx, move |cancel| {
+                let (patch, binary_size) = range.inspect_patch_cancellable(&repo, &file, cancel)?;
                 let mut lines = PatchLines::new(&patch);
                 lines.marks.deleted_file = file.status == 'D';
                 lines.binary_size = binary_size;
                 if binary_size.is_some() {
-                    lines.images = images::Images::load(&textures, &repo, &range, &file);
+                    lines.images = images::Images::load(&textures, &repo, &range, &file, cancel);
                 }
                 Ok(lines)
             })),

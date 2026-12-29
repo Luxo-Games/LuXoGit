@@ -1,5 +1,7 @@
 use super::*;
 
+mod navigation;
+
 #[test]
 fn line_totals_exclude_headers_across_file_sections() {
     let patch = PatchLines::new(

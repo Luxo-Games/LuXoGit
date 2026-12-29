@@ -3,6 +3,7 @@
 use super::*;
 use ::image::{ImageError, ImageFormat, ImageReader, Limits};
 use std::io::Cursor;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) fn decode(ctx: &Context, bytes: &[u8]) -> Option<TextureHandle> {
     preview(ctx, bytes).ok()
@@ -75,12 +76,19 @@ impl Images {
         repo: &Repository,
         range: &Diff,
         change: &Change,
+        cancel: &AtomicBool,
     ) -> Option<Self> {
         if !luxogit_core::FileConflict::image_path(&change.path) {
             return None;
         }
         let mut sides = [None, None];
-        for (slot, blob) in sides.iter_mut().zip(range.binary_sides(repo, change)) {
+        for (slot, blob) in sides
+            .iter_mut()
+            .zip(range.binary_sides_cancellable(repo, change, cancel))
+        {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
             if let Some(result) = blob {
                 *slot = Some(decode(ctx, &result.ok()?)?);
             }
