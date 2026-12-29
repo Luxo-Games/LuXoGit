@@ -1448,6 +1448,7 @@ mod repository_tools;
 mod restart;
 mod setup;
 mod staging_keys;
+mod sync_restore;
 #[path = "tabs/tests.rs"]
 mod tab_navigation;
 mod timeline;
