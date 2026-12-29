@@ -1,5 +1,5 @@
 //! Native close requests and in-app quit decisions share a guard on both renderers.
-use crate::{App, Session, accounts::sheet, resume::Closed, tabs, theme::*};
+use crate::{App, Session, accounts::sheet, profile::Source, resume::Closed, tabs, theme::*};
 use eframe::egui::*;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,7 @@ pub(super) enum State {
     CloseTerminal(PathBuf),
     QuitTerminals,
     Review,
-    SaveFailed(String),
+    SaveFailed(String, Option<Source>),
     Approved,
 }
 
@@ -199,7 +199,7 @@ impl App {
 
     fn finish_quit(&mut self, ctx: &Context, explicit: bool) {
         if let Err(error) = self.save_session() {
-            self.exit = State::SaveFailed(error.to_string());
+            self.exit = State::SaveFailed(error.to_string(), self.resume.recovery_source());
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.request_repaint();
         } else if explicit {
@@ -271,9 +271,10 @@ impl App {
             self.terminal_warning(ctx, Some(&root));
             return true;
         }
-        if let State::SaveFailed(error) = &self.exit {
+        if let State::SaveFailed(error, reviewed) = &self.exit {
             let mut quit = false;
             let mut keep = false;
+            let mut replace = false;
             keep |= sheet::show(
                 ctx,
                 "save session",
@@ -281,12 +282,42 @@ impl App {
                 "Couldn't save the session",
                 |ui| {
                     sheet::note(ui, error);
+                    if let Some(source) = reviewed {
+                        let missing = *source == Source::Missing;
+                        if missing {
+                            sheet::note(
+                                ui,
+                                "The session file is missing. Create it from this window's tabs?",
+                            );
+                        } else {
+                            sheet::note(
+                                ui,
+                                "Replacing the session saves this window's tabs and keeps the previous file beside it as session-backup-*.json.",
+                            );
+                        }
+                        replace = ui
+                            .button(if missing {
+                                "Create session and quit"
+                            } else {
+                                "Back up, replace session and quit"
+                            })
+                            .clicked();
+                    }
                     ui.horizontal_wrapped(|ui| {
                         keep |= primary(ui, "Keep working").clicked();
                         quit = ui.button("Quit without saving session").clicked();
                     });
                 },
             );
+            if replace && let State::SaveFailed(_, Some(source)) = std::mem::take(&mut self.exit) {
+                match self.write_session(Some(&source)) {
+                    Ok(()) => quit = true,
+                    Err(error) => {
+                        self.exit = State::SaveFailed(error.to_string(), None);
+                        ctx.request_repaint();
+                    }
+                }
+            }
             if quit {
                 self.exit = State::Approved;
                 ctx.send_viewport_cmd(ViewportCommand::Close);
@@ -325,8 +356,10 @@ impl App {
         let drafts = self.drafts();
         if drafts.is_empty() {
             if let Err(error) = self.finish_messages(true) {
-                self.exit =
-                    State::SaveFailed(format!("Could not update saved commit drafts. {error}"));
+                self.exit = State::SaveFailed(
+                    format!("Could not update saved commit drafts. {error}"),
+                    None,
+                );
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 return true;
             }

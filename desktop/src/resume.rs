@@ -1,10 +1,10 @@
 //! Persist navigation only. Re-read Git state and file contents on each launch.
-use crate::{App, Job, Session, changes::ChangesView, profile, session::Location};
+use crate::{App, Job, Session, changes::ChangesView, profile::Source, session::Location};
 use eframe::egui::{Context, ViewportBuilder};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashSet, VecDeque},
-    fs, io,
+    io,
     path::{Path, PathBuf},
 };
 
@@ -98,6 +98,7 @@ struct Snapshot {
 #[derive(Default)]
 pub(super) struct Resume {
     file: Option<PathBuf>,
+    source: Source,
     pub(super) drafts: crate::changes::DraftStore,
     incomplete: bool,
     window: Window,
@@ -124,11 +125,18 @@ impl Resume {
         let Some(path) = &resume.file else {
             return (resume, vec![], None);
         };
-        let data = fs::read(path).and_then(|bytes| Ok(serde_json::from_slice::<Snapshot>(&bytes)?));
+        let data = Source::read(path).and_then(|source| {
+            let saved = match &source {
+                Source::Bytes(bytes) => serde_json::from_slice::<Snapshot>(bytes)?,
+                _ => Snapshot::default(),
+            };
+            resume.source = source;
+            Ok(saved)
+        });
         let mut saved = match data {
             Ok(saved) => saved,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return (resume, vec![], None),
             Err(e) => {
+                resume.source = Source::Unavailable;
                 resume.incomplete = true;
                 return (
                     resume,
@@ -210,6 +218,13 @@ impl Resume {
         self.file.is_some() && !self.incomplete && !self.restoring()
     }
 
+    // Only offer replacement for a recoverable conflict. Ordinary write
+    // failures and a file we still cannot read must not enable an overwrite.
+    pub(super) fn recovery_source(&self) -> Option<Source> {
+        let disk = Source::read(self.file.as_deref()?).ok()?;
+        (self.incomplete || disk != self.source).then_some(disk)
+    }
+
     pub fn cancel(&mut self) {
         self.reading = None;
         self.left.clear();
@@ -258,7 +273,16 @@ impl App {
         }
     }
 
-    pub(super) fn save_session(&self) -> io::Result<()> {
+    pub(super) fn save_session(&mut self) -> io::Result<()> {
+        if self.resume.incomplete {
+            return Err(io::Error::other(
+                "The previous session could not be fully restored. Its saved copy is unchanged.",
+            ));
+        }
+        self.write_session(None)
+    }
+
+    pub(super) fn write_session(&mut self, reviewed: Option<&Source>) -> io::Result<()> {
         let Some(file) = &self.resume.file else {
             return Ok(());
         };
@@ -278,15 +302,22 @@ impl App {
             .rev()
             .map(Closed::capture)
             .collect();
-        profile::save_json(
+        let expected = reviewed.unwrap_or(&self.resume.source);
+        if let Some(source) = expected.save(
             file,
-            &Snapshot {
+            Some(&Snapshot {
                 window: self.resume.window.clone(),
                 tabs,
                 active,
                 recent,
-            },
-        )
+            }),
+            reviewed.map(|_| "session-backup-"),
+            "The saved session changed on disk. This window's tabs have not been saved.",
+        )? {
+            self.resume.source = source;
+            self.resume.incomplete = false;
+        }
+        Ok(())
     }
 
     pub(super) fn prepare_tab(&mut self, ctx: &Context, session: &mut Session) {
