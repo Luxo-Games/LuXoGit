@@ -308,6 +308,8 @@ fn fields(ui: &mut Ui, session: &mut Session, compact: bool, local: bool) -> boo
         let id = ui.id().with((
             caption,
             &session.repo.root,
+            &session.repo.branch,
+            session.repo.branch.is_none().then_some(&session.repo.head),
             &session.changes.parents,
             &session.changes.source,
         ));

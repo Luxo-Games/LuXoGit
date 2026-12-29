@@ -118,6 +118,121 @@ fn keep_review_commit_and_discard_drafts_in_separate_worktrees() {
 }
 
 #[test]
+fn live_branch_switch_sets_aside_both_messages_and_never_submits_on_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    enable(&mut ui, &file);
+    let run = |args: &[&str]| {
+        let out = git(&root).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    let state = || {
+        (
+            run(&["show-ref", "--head"]),
+            run(&["ls-files", "-s"]),
+            fs::read(root.join("new")).unwrap(),
+        )
+    };
+    message(&mut ui, "For main only", "First line\nSecond line");
+    run(&["switch", "-q", "feature/share"]);
+    fs::write(root.join("new"), "staged").unwrap();
+    run(&["add", "new"]);
+    let before = state();
+    ui.key(Key::F5, Modifiers::NONE);
+    ui.wait("Review draft");
+    ui.click("Summary");
+    ui.key(Key::Z, Modifiers::COMMAND);
+    ui.key(Key::Enter, Modifiers::COMMAND);
+    assert!(ui.app.operation.is_none());
+    assert!(ui.app.tabs[0].changes.message_draft().is_none());
+    ui.click("Review draft");
+    ui.wait("Keep aside");
+    assert!(
+        ui.labels
+            .iter()
+            .any(|(s, _)| s.contains("Saved on main") && s.contains("feature/share"))
+    );
+    ui.click("Keep aside");
+    assert_eq!(before, state());
+    message(&mut ui, "On share", "A different draft");
+    run(&["switch", "-q", "main"]);
+    ui.wait_for_branch("main");
+    let before = state();
+    ui.click("Review draft");
+    ui.wait("For main only");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(ui.app.tabs[0].changes.message_draft().is_none());
+    assert_eq!(before, state());
+    ui.click("Review draft");
+    ui.click("Use here");
+    ui.wait("For main only");
+    assert_eq!(
+        ui.app.tabs[0].changes.message_draft().as_deref(),
+        Some("For main only\n\nFirst line\nSecond line")
+    );
+    assert_eq!(before, state());
+    assert!(ui.close_cancelled());
+    ui.click("Keep drafts and quit");
+    restart(&mut ui, &file, None);
+    ui.click("Review saved draft");
+    ui.wait("On share");
+    ui.click("Restore draft");
+    ui.wait("A different draft");
+    assert!(!ui.app.tabs[0].sync.is_commit_push());
+    assert_eq!(before, state());
+    ui.click("On share");
+    ui.key(Key::Enter, Modifiers::COMMAND);
+    ui.wait_for_operation();
+    assert!(run(&["log", "-1", "--format=%B"]).starts_with(b"On share\n\nA different draft"));
+    ui.click("Review saved draft");
+    ui.wait("For main only");
+}
+
+#[test]
+fn in_app_checkout_and_detaching_at_the_same_commit_start_empty() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    message(&mut ui, "Ordinary draft", "One\nTwo");
+    ui.app.tabs[0].changes.open = false;
+    ui.frame(vec![]);
+    let source = ui.pill("feature/share");
+    ui.click_at(source);
+    ui.click_at(source);
+    ui.wait_for_operation();
+    ui.wait_for_branch("feature/share");
+    ui.click("Review draft");
+    ui.click("Use here");
+    ui.wait("One\nTwo");
+    assert_eq!(
+        ui.app.tabs[0].changes.message_draft().as_deref(),
+        Some("Ordinary draft\n\nOne\nTwo")
+    );
+    assert!(
+        git(&root)
+            .args(["switch", "-q", "--detach", "HEAD"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.wait("Review draft");
+    assert!(ui.app.tabs[0].changes.message_draft().is_none());
+    ui.click("Review draft");
+    ui.wait("Use here");
+    assert!(
+        ui.labels
+            .iter()
+            .any(|(s, _)| s.contains("Saved on feature/share") && s.contains("Detached HEAD"))
+    );
+}
+
+#[test]
 fn crash_recovery_reviews_original_branch_before_replacing_new_text() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("session.json");

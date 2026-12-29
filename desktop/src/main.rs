@@ -963,9 +963,12 @@ impl Client for App {
                 });
         }
         self.tools.terminal(ctx, session, working || editing);
-        session
-            .changes
-            .recover_message(ctx, &session.repo, !working && !editing);
+        session.changes.recover_message(
+            ctx,
+            &session.repo,
+            &mut session.sync,
+            !working && !editing,
+        );
         let review_target = CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
             .show(ctx, |ui| {

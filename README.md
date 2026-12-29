@@ -287,7 +287,9 @@ After a short typing pause, LuXoGit encrypts commit messages and their original 
 
 LuXoGit upgrades older drafts when it opens your profile, including drafts from closed worktrees. If protection is unavailable, new messages stay in memory and older files may still contain plain text. Unlock your keyring and choose **Retry**, or copy your message before quitting. Damaged files are left untouched.
 
-On reopening a worktree, select **Review saved draft** to see its original branch and commit. Choose **Restore draft**, **Replace current text** or **Discard saved draft**. Recovery changes only the message fields. Committing or clearing a message removes its saved copy.
+Switching branches or entering detached HEAD sets your message aside and opens a fresh composer. Choose **Review draft** to check the original and current branches, then **Keep aside** or **Use here**. **Next draft** cycles through messages for the worktree.
+
+On reopening a worktree, select **Review saved draft** to see its original branch and commit. Choose **Restore draft**, **Replace current text** or **Discard saved draft**. Restoring resets the action to a local commit and leaves the index untouched. Committing or clearing a message removes its saved copy.
 
 ## Customize the graph
 

@@ -76,6 +76,14 @@ impl App {
                     Some(message),
                 );
             }
+            for message in session.changes.set_aside() {
+                let subject = message.lines().next().unwrap_or_default();
+                add(
+                    Target::Paused,
+                    format!("Set aside · {subject}"),
+                    Some(message),
+                );
+            }
         };
         for (index, session) in self.tabs.iter().enumerate() {
             collect(session, Target::Open(index));

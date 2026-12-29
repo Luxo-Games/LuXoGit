@@ -269,8 +269,11 @@ impl Changes {
         self.split = None;
     }
 
-    pub fn restore(&mut self, old: &mut Self) {
+    pub fn restore(&mut self, old: &mut Self, before: &Repository, after: &Repository) {
         *self = std::mem::take(old);
+        if before.branch != after.branch || (before.branch.is_none() && before.head != after.head) {
+            self.change_checkout(before, after);
+        }
         self.enter_conflict = false;
         self.confirm_abort = false;
         self.job = None;

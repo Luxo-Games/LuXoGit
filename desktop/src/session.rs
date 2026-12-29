@@ -547,7 +547,8 @@ impl Session {
         self.viewer = previous.viewer.take();
         self.find.trail = std::mem::take(&mut previous.find.trail);
         let location = previous.location();
-        self.changes.restore(&mut previous.changes);
+        self.changes
+            .restore(&mut previous.changes, &previous.repo, &self.repo);
         self.sync.restore(&previous.sync);
         self.workspace = std::mem::take(&mut previous.workspace);
         self.visible_rows = previous.visible_rows;
