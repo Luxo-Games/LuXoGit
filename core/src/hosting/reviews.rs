@@ -2,6 +2,17 @@
 use super::*;
 use serde_json::json;
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct OpenRequest {
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    pub source: String,
+    pub target: String,
+}
+
+pub const REQUESTS_PER_PAGE: usize = 20;
+
 pub(crate) struct Project {
     access: Credential,
     endpoint: String,
@@ -56,6 +67,53 @@ impl Project {
         } else {
             "/merge_requests"
         }
+    }
+
+    pub fn open_requests(&self, page: u32) -> Result<Vec<OpenRequest>> {
+        if page == 0 {
+            return Err(Error::other("Request pages start at 1."));
+        }
+        let filter = if self.github {
+            "state=open"
+        } else {
+            "state=opened&scope=all"
+        };
+        let path = format!(
+            "{}?{filter}&per_page={REQUESTS_PER_PAGE}&page={page}",
+            self.requests()
+        );
+        let response = self.call(&path, "GET", None)?;
+        let malformed = || Error::other("The host returned an invalid list of requests.");
+        let text = |value: &Value| value.as_str().map(str::to_owned).ok_or_else(malformed);
+        response
+            .as_array()
+            .ok_or_else(malformed)?
+            .iter()
+            .map(|item| {
+                let (id, author, source, target) = if self.github {
+                    (
+                        &item["number"],
+                        &item["user"]["login"],
+                        &item["head"]["ref"],
+                        &item["base"]["ref"],
+                    )
+                } else {
+                    (
+                        &item["iid"],
+                        &item["author"]["username"],
+                        &item["source_branch"],
+                        &item["target_branch"],
+                    )
+                };
+                Ok(OpenRequest {
+                    number: id.as_u64().filter(|n| *n > 0).ok_or_else(malformed)?,
+                    title: text(&item["title"])?,
+                    author: author.as_str().unwrap_or("Unknown author").to_owned(),
+                    source: text(source)?,
+                    target: text(target)?,
+                })
+            })
+            .collect()
     }
 
     pub fn create(&self, source: &str, target: &str, title: &str) -> Result<String> {
