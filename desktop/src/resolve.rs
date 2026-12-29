@@ -357,11 +357,7 @@ impl Document {
         {
             return Some("Two items keys. Combine them or edit the toolbar before saving.");
         }
-        if self.draft.text.lines().any(|line| {
-            ["<<<<<<<", "|||||||", "=======", ">>>>>>>"]
-                .iter()
-                .any(|prefix| line.starts_with(prefix))
-        }) {
+        if self.input.has_conflict_markers(&self.draft.text) {
             return Some("Remove conflict markers before saving.");
         }
         None

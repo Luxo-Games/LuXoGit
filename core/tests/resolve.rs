@@ -159,6 +159,60 @@ fn hook_merge_abort_preserves_resolution_edited_during_approval() {
 }
 
 #[test]
+fn configured_conflict_markers_are_parsed_and_cannot_be_saved() {
+    use luxogit_core::ChangeSide::Unstaged;
+    for (width, style) in [(5, "merge"), (7, "diff3"), (10, "diff3")] {
+        let (dir, repo, _, _) = fixture(true);
+        let p = dir.path();
+        let path = Path::new("toolbar");
+        let attrs = p.join(".git/info/attributes");
+        let rule = format!("toolbar conflict-marker-size={width}\n");
+        fs::write(&attrs, &rule).unwrap();
+        git(p, &["config", "merge.conflictStyle", style]);
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(p)
+            .args(["merge", "--no-edit", "feature/share"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let input = repo.resolution(path).unwrap();
+        assert_eq!(input.draft, "Open\nSave\nPrint\n");
+        assert!(
+            input
+                .disk_text()
+                .contains(&format!("{} HEAD", "<".repeat(width)))
+        );
+        assert_eq!(
+            input.disk_text().contains(&"|".repeat(width)),
+            style == "diff3"
+        );
+        assert!(input.has_conflict_markers(input.disk_text()));
+        assert!(repo.save_resolution(&input, input.disk_text()).is_err());
+        assert!(!repo.resolution_saved(path).unwrap());
+        assert!(
+            repo.stage_file(&repo.working_changes().unwrap(), path, Unstaged)
+                .is_err()
+        );
+        let result = "Open\nSave\nPrint\nShare\n";
+        fs::write(&attrs, "toolbar conflict-marker-size=8\n").unwrap();
+        assert!(repo.save_resolution(&input, result).is_err());
+        assert_eq!(fs::read_to_string(p.join(path)).unwrap(), input.disk_text());
+        fs::write(&attrs, rule).unwrap();
+        repo.save_resolution(&input, result).unwrap();
+        repo.stage_file(&repo.working_changes().unwrap(), path, Unstaged)
+            .unwrap();
+        repo.commit_staged(&repo.working_changes().unwrap(), "Combined", "")
+            .unwrap();
+        assert_eq!(
+            git(p, &["rev-parse", "HEAD:toolbar"]),
+            git(p, &["hash-object", "--no-filters", "toolbar"])
+        );
+        assert_eq!(fs::read_to_string(p.join(path)).unwrap(), result);
+    }
+}
+
+#[test]
 fn external_edit_survives_and_old_merge_cannot_resume() {
     let (dir, repo, source, target) = fixture(true);
     let root = dir.path();
