@@ -250,7 +250,7 @@ fn export(
         return Err(Error::other("Choose a new file outside this checkout."));
     }
     let verify = || -> io::Result<()> {
-        if repo.working_changes()? != *seen || repo.saved_resolutions()? != saved {
+        if repo.working_changes()? != *seen || repo.reviewed_resolutions(seen)? != saved {
             return Err(Error::other(
                 "Changes have moved. Refresh and review the files again.",
             ));

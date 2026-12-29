@@ -24,10 +24,12 @@ use std::{
 
 mod abort;
 mod composer;
+mod conflicts;
 mod drafts;
 mod edit;
 mod panel;
 mod patch;
+pub(crate) use conflicts::editor_header;
 pub(crate) use drafts::DraftStore;
 pub use edit::EditReview;
 
@@ -204,6 +206,7 @@ pub struct Changes {
     staged_count: usize,
     paused: bool,
     saved: Vec<PathBuf>,
+    conflicts: conflicts::Progress,
     job: Option<Job<Snapshot>>,
     error: Option<String>,
     selection: Option<FileKey>,
@@ -424,7 +427,7 @@ impl Changes {
             || !status.merge_parents.is_empty()
             || status.files.iter().any(|f| f.unmerged)
         {
-            repo.saved_resolutions()?
+            repo.reviewed_resolutions(&status)?
         } else {
             vec![]
         };
@@ -450,12 +453,9 @@ impl Changes {
             !status.operations.is_empty() || status.files.iter().any(|file| file.unmerged);
         self.snapshot = Some(status.clone());
         self.saved = saved;
+        self.conflicts.update(&status, &self.saved);
         if enter && self.open && self.editor.is_none() {
-            let paths = status
-                .reviews(&self.saved)
-                .filter(|f| f.unmerged && !self.saved.contains(&f.path))
-                .map(|f| f.path.clone())
-                .collect();
+            let paths = self.conflicts.unresolved.clone();
             self.editor = resolve::Editor::first(ctx, repo, paths);
         }
         if let Some(key) = self.selection.clone() {
@@ -779,6 +779,7 @@ fn replay_controls(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
 }
 
 pub fn show(ui: &mut Ui, area: Rect, session: &mut Session, settings: &mut Settings) {
+    let area = conflicts::header(ui, area, session);
     let reviewing = session.changes.selection.is_some();
     let outer = if reviewing {
         panel::header(ui, session, area, true)

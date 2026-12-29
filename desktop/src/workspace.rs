@@ -398,6 +398,9 @@ pub fn show(
     session: &mut Session,
     settings: &mut Settings,
 ) -> Option<luxogit_core::WorktreeInUse> {
+    if session.changes.editor.is_some() {
+        crate::changes::editor_header(ui, session);
+    }
     if let Some(editor) = &mut session.changes.editor {
         match editor.show(ui) {
             crate::resolve::Action::Stay => {}

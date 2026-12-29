@@ -1,6 +1,140 @@
 use super::*;
 
 #[test]
+fn navigation_counts_files_not_hunks_and_never_stages_or_replaces_a_live_draft() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 1040.;
+    let root = ui.app.tabs[0].repo.root.clone();
+    let run = |args: &[&str]| {
+        let out = git(&root).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    for branch in ["feature/share", "main"] {
+        run(&["switch", "-q", branch]);
+        std::fs::create_dir_all(root.join("tree")).unwrap();
+        std::fs::write(
+            root.join("toolbar.toml"),
+            format!("{branch}\nshared\n{branch} tools\n"),
+        )
+        .unwrap();
+        std::fs::write(root.join("tree/extra.txt"), format!("{branch}\n")).unwrap();
+        std::fs::write(root.join("z.bin"), format!("\0{branch}")).unwrap();
+        if branch == "feature/share" {
+            for n in 0..5 {
+                std::fs::write(root.join(format!("clean-{n}")), "clean").unwrap();
+            }
+        }
+        run(&["add", "."]);
+        run(&["commit", "-qm", "Prepare conflicts"]);
+    }
+    let head = run(&["rev-parse", "HEAD"]);
+    assert_eq!(
+        git(&root)
+            .args(["merge", "feature/share"])
+            .output()
+            .unwrap()
+            .status
+            .code(),
+        Some(1)
+    );
+    let initial = run(&["ls-files", "-su"]);
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.app.tabs[0].workspace.prefs.collapse_folders = true;
+    ui.app.tabs[0].changes.open_conflict();
+    ui.wait("Save result");
+    ui.wait("3 unresolved · 0 saved awaiting staging");
+    ui.key(Key::F7, Modifiers::NONE);
+    ui.wait("2 / 2");
+    ui.wait("3 unresolved · 0 saved awaiting staging");
+    ui.click("Save result");
+    ui.wait("2 unresolved · 1 saved awaiting staging");
+    ui.wait("Edit result");
+    ui.click_icon("Filter");
+    ui.click("Filter paths");
+    ui.frame(vec![Event::Text("clean-".into())]);
+    ui.wait("Unstaged   0 of 3 visible");
+    ui.key(Key::N, Modifiers::ALT);
+    ui.wait("Both added");
+    ui.wait("Path filter cleared");
+    assert_eq!(
+        ui.app.tabs[0].changes.editor.as_ref().unwrap().path(),
+        Path::new("tree/extra.txt")
+    );
+    assert_eq!(run(&["ls-files", "-su"]), initial);
+    assert_eq!(run(&["rev-parse", "HEAD"]), head);
+    ui.click("Use incoming");
+    ui.click("Copy draft");
+    let draft = ui.copied.take().unwrap();
+    assert!(draft.contains("feature/share"));
+    run(&["add", "toolbar.toml"]);
+    ui.key(Key::F5, Modifiers::NONE);
+    ui.wait("2 unresolved · 0 saved awaiting staging");
+    ui.click("Copy draft");
+    assert_eq!(ui.copied.take(), Some(draft));
+    ui.click("Save result");
+    ui.wait("1 unresolved · 1 saved awaiting staging");
+    ui.wait("extra.txt");
+    ui.click("Next unresolved file");
+    ui.wait("Choose a version");
+    ui.click("Use incoming");
+    ui.click("Save result");
+    ui.wait("0 unresolved · 2 saved awaiting staging");
+    ui.click("Review saved results");
+    ui.wait("Edit result");
+    assert!(!run(&["ls-files", "-u", "--", "tree/extra.txt"]).is_empty());
+    assert!(!run(&["ls-files", "-u", "--", "z.bin"]).is_empty());
+    run(&["add", "tree/extra.txt", "z.bin"]);
+    ui.key(Key::F5, Modifiers::NONE);
+    ui.wait("Unstaged   0");
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(s, _)| s == "Review saved results" || s == "Next unresolved file")
+    );
+    assert!(ui.app.tabs[0].changes.editor.is_none());
+    assert_eq!(run(&["rev-parse", "HEAD"]), head);
+}
+
+#[test]
+fn external_edits_invalidate_a_saved_result_and_staging_removes_the_conflict() {
+    let mut ui = open_conflict(false);
+    let root = ui.app.tabs[0].repo.root.clone();
+    ui.click("Use incoming");
+    ui.click("Save result");
+    ui.wait("1 unresolved · 1 saved awaiting staging");
+    std::fs::write(root.join("added.txt"), "edited outside\n").unwrap();
+    ui.key(Key::F5, Modifiers::NONE);
+    ui.wait("2 unresolved · 0 saved awaiting staging");
+    ui.wait("Resolve");
+    assert!(ui.app.tabs[0].changes.editor.is_none());
+    assert!(
+        git(&root)
+            .args(["add", "--", "added.txt"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.key(Key::F5, Modifiers::NONE);
+    ui.wait("1 unresolved · 0 saved awaiting staging");
+    assert!(ui.app.tabs[0].changes.editor.is_none());
+    ui.click("Next unresolved file");
+    ui.wait("Save result");
+    assert_eq!(
+        ui.app.tabs[0].changes.editor.as_ref().unwrap().path(),
+        Path::new("toolbar.toml")
+    );
+    assert_eq!(
+        std::fs::read(root.join("added.txt")).unwrap(),
+        b"edited outside\n"
+    );
+}
+
+#[test]
 fn no_unmerged_paths_leaves_normal_changes_open() {
     let mut ui = BranchUi::new();
     let tab = &mut ui.app.tabs[0];
@@ -319,6 +453,7 @@ fn competing_rename_reviews_one_group_cancels_then_stages_the_chosen_path() {
     ui.click("Cancel");
     ui.click("Back to Changes");
     ui.wait("Unstaged   1");
+    ui.wait("1 unresolved · 0 saved awaiting staging");
     assert_eq!(files(), original);
     assert_eq!(index(), before);
     ui.click("Resolve");
@@ -328,6 +463,7 @@ fn competing_rename_reviews_one_group_cancels_then_stages_the_chosen_path() {
     ui.click("Save result");
     ui.wait("Edit result");
     ui.wait("Unstaged   1");
+    ui.wait("0 unresolved · 1 saved awaiting staging");
     assert_eq!(index(), before);
     assert!(!root.join("guide.txt").exists());
     assert_eq!(

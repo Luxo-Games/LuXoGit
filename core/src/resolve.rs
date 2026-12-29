@@ -456,13 +456,40 @@ impl Repository {
         Ok((current, incoming))
     }
 
-    pub fn saved_resolutions(&self) -> Result<Vec<PathBuf>> {
+    fn saved_records(&self) -> Result<Vec<Record>> {
         let dir = git_path(&self.root, &["--absolute-git-dir"])?;
         if !dir.join(RECORD).try_exists()? || operation(self, &dir)?.is_none() {
             return Ok(vec![]);
         }
         let (key, _) = identity(self, &dir)?;
-        Ok(records(&dir, &key)?.into_iter().map(|r| r.path).collect())
+        records(&dir, &key)
+    }
+
+    pub fn saved_resolutions(&self) -> Result<Vec<PathBuf>> {
+        Ok(self.saved_records()?.into_iter().map(|r| r.path).collect())
+    }
+
+    /// Keep staged results available for editing, but never offer an
+    /// externally modified conflict as a saved result ready to stage.
+    pub fn reviewed_resolutions(&self, status: &crate::WorkingChanges) -> Result<Vec<PathBuf>> {
+        let pending: std::collections::HashSet<_> = status
+            .files
+            .iter()
+            .filter(|f| f.unstaged.is_some())
+            .map(|f| &f.path)
+            .collect();
+        Ok(self
+            .saved_records()?
+            .into_iter()
+            .filter_map(|record| {
+                if pending.contains(&record.path)
+                    && !matches!(self.checked_resolution(&record), Ok(Some(_)))
+                {
+                    return None;
+                }
+                Some(record.path)
+            })
+            .collect())
     }
 
     pub fn resolution_saved(&self, path: &Path) -> Result<bool> {
@@ -478,8 +505,13 @@ impl Repository {
         let Some(record) = records(&dir, &key)?.into_iter().find(|r| r.path == path) else {
             return Ok(None);
         };
+        self.checked_resolution(&record)
+    }
+
+    fn checked_resolution(&self, record: &Record) -> Result<Option<Saved>> {
+        let path = &record.path;
         if let Some(selected) = record.rename()? {
-            return self.saved_rename(&record, &selected).map(Some);
+            return self.saved_rename(record, &selected).map(Some);
         }
         let index = stages(&self.root, path)?;
         let live = inputs(&index, path)?;

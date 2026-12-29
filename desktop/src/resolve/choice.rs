@@ -91,8 +91,9 @@ impl Chooser {
         let accent = if version.is_none() { CORAL } else { accent };
         let selected = self.selected == Some(side);
         ui.push_id(caption, |ui| {
+            let compact = ui.ctx().content_rect().height() < 580.;
             Frame::new()
-                .inner_margin(12)
+                .inner_margin(if compact { 6 } else { 12 })
                 .corner_radius(7)
                 .stroke((1., if selected { accent } else { LINE }))
                 .fill(if selected { SELECTED } else { PANEL })
@@ -108,7 +109,9 @@ impl Chooser {
                     });
                     ui.add(Label::new(RichText::new(name).color(INK)).truncate())
                         .on_hover_text(name);
-                    ui.separator();
+                    if !compact {
+                        ui.separator();
+                    }
                     match version {
                         Some((id, size)) => {
                             ui.label(
@@ -139,7 +142,9 @@ impl Chooser {
                     if let Some(images) = &self.images {
                         images.side(ui, index, caption);
                     }
-                    ui.add_space(5.);
+                    if !compact {
+                        ui.add_space(5.);
+                    }
                     let (rect, _) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 31.), Sense::hover());
                     let mut choose = rect;
@@ -187,7 +192,7 @@ impl Chooser {
         ScrollArea::vertical()
             .auto_shrink(false)
             .show(&mut panel, |ui| {
-                ui.spacing_mut().item_spacing.y = 5.;
+                ui.spacing_mut().item_spacing.y = if body.height() < 320. { 2. } else { 5. };
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("Choose a version").font(bold(18.)).color(INK));
                     ui.colored_label(AMBER, format!("{} in progress", self.input.operation));
