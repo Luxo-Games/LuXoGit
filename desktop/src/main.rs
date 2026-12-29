@@ -989,7 +989,7 @@ impl Client for App {
         }
         if !working
             && !editing
-            && let Some(cmd) = sync::dialogs(ctx, session, self.settings.view.always_preview_merges)
+            && let Some(cmd) = sync::dialogs(ctx, session, &self.settings.view)
         {
             session.branches.request = Some(operation::Request::Sync(cmd));
         }

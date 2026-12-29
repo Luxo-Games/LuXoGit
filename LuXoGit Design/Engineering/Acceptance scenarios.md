@@ -67,6 +67,7 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | T8 | Complete the clean merge on main. Select a feature commit and press Push twice. | The toolbar shows origin/main throughout. The first click advances only that remote branch without a dialog. The second reports that it is up to date. |
 | T9 | Check out a branch without an upstream. Open Push, cancel, then publish to an explicit destination. Switch tabs and return. Narrow the window until the destination clips. | Cancelling leaves the remote unchanged. The chosen destination follows the correct branch and worktree. A clipped or ambiguous destination requires a full review before sending. |
 | T10 | Push with an account name too long for the toolbar. Repeat with an unverified SSH identity and with a rejected push. | Review shows the full account or explains the unknown identity alongside the host and destination. Cancelling leaves both tips unchanged. Rejection names the account and preserves the local commit. |
+| T11 | Save Merge and Rebase in two disposable repositories with diverged branches. Restart, pull in each, switch reviews and close. Restore Ask every time. Repeat on a clean fast-forward with Pull immediately, then with Always preview merges. | Each repository opens its saved preview. Closing preserves the branch tip, index, working files and saved choice. Ask every time offers both choices. Clean fast-forwards follow the confirmation settings. |
 
 ## Branch management
 

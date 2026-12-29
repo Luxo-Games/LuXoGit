@@ -45,19 +45,8 @@ fn pull(diverged: bool, preview: bool) -> (BranchUi, String, String) {
 fn pull_with_options(diverged: bool, preview: bool, immediate: bool) -> (BranchUi, String, String) {
     let (mut ui, before, incoming) = local_upstream(diverged);
     ui.app.settings.view.pull_immediately = immediate;
-    ui.app.tabs[0] = Session::open(ui._dir.path().into()).unwrap();
     ui.app.settings.view.always_preview_merges = preview;
-    let started = Instant::now();
-    loop {
-        ui.frame(vec![]);
-        if ui.app.tabs[0].sync.commit_disabled().is_none() {
-            break;
-        }
-        assert!(started.elapsed() < Duration::from_secs(8));
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    ui.click_icon("Pull");
-    ui.wait_for_operation();
+    start_pull(&mut ui);
     if immediate && !diverged && !preview {
         return (ui, before, incoming);
     }
@@ -73,6 +62,152 @@ fn pull_with_options(diverged: bool, preview: bool, immediate: bool) -> (BranchU
         incoming
     );
     (ui, before, incoming)
+}
+
+fn start_pull(ui: &mut BranchUi) {
+    ui.app.tabs[0] = Session::open(ui._dir.path().into()).unwrap();
+    let started = Instant::now();
+    loop {
+        ui.frame(vec![]);
+        if ui.app.tabs[0].sync.commit_disabled().is_none() {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(8));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ui.click_icon("Pull");
+    ui.wait_for_operation();
+}
+
+fn set_preference(ui: &mut BranchUi, label: &str) {
+    ui.size = vec2(1280., 900.);
+    ui.app.manage_accounts(true);
+    ui.wait("When branches diverge on pull");
+    for _ in 0..3 {
+        ui.frame(vec![]);
+    }
+    ui.click(label);
+    ui.key(Key::Escape, Modifiers::NONE);
+}
+
+#[test]
+fn repository_preferences_restore_and_switch_only_the_open_review() {
+    use crate::profile::{Profile, PullPreference};
+    let (mut merge, merge_tip, _) = local_upstream(true);
+    let (mut rebase, rebase_tip, _) = local_upstream(true);
+    let dir = tempfile::tempdir().unwrap();
+    let profile = dir.path().join("graph.json");
+    set_preference(&mut merge, "Merge");
+    merge.app.settings.view.save(&profile).unwrap();
+    rebase.app.settings.view = Profile::load(&profile).unwrap();
+    set_preference(&mut rebase, "Rebase");
+    rebase.app.settings.view.save(&profile).unwrap();
+    let saved = Profile::load(&profile).unwrap();
+    assert_eq!(
+        saved.pull_preferences[&merge.app.tabs[0].repo.root],
+        PullPreference::Merge
+    );
+    assert_eq!(
+        saved.pull_preferences[&rebase.app.tabs[0].repo.root],
+        PullPreference::Rebase
+    );
+
+    for (ui, tip, preferred, switch, alternate) in [
+        (
+            &mut merge,
+            merge_tip,
+            "Start merge",
+            "Review rebase",
+            "Start rebase",
+        ),
+        (
+            &mut rebase,
+            rebase_tip,
+            "Start rebase",
+            "Review merge",
+            "Start merge",
+        ),
+    ] {
+        ui.app.settings.view = Profile::load(&profile).unwrap();
+        ui.size = vec2(760., 480.);
+        let index = output(ui, &["ls-files", "--stage"]);
+        let file = ui._dir.path().join("toolbar.toml");
+        let contents = std::fs::read(&file).unwrap();
+        start_pull(ui);
+        ui.wait(preferred);
+        assert!(ui.app.operation.is_none());
+        let button = ui.wait(switch);
+        assert!(Rect::from_min_size(Pos2::ZERO, ui.size).contains(button));
+        ui.click_at(button);
+        ui.wait(alternate);
+        ui.key(Key::Escape, Modifiers::NONE);
+        assert!(ui.app.tabs[0].branches.review.is_none());
+        assert_eq!(output(ui, &["rev-parse", "HEAD"]), tip);
+        assert_eq!(output(ui, &["ls-files", "--stage"]), index);
+        assert_eq!(std::fs::read(file).unwrap(), contents);
+        assert_eq!(output(ui, &["status", "--porcelain"]), "");
+        assert_eq!(
+            ui.app.settings.view.pull_preferences,
+            saved.pull_preferences
+        );
+    }
+    set_preference(&mut merge, "Ask every time");
+    merge.app.settings.view.save(&profile).unwrap();
+    merge.app.settings.view = Profile::load(&profile).unwrap();
+    assert_eq!(merge.app.settings.view.pull_preferences.len(), 1);
+    start_pull(&mut merge);
+    merge.wait("Review rebase");
+    merge.wait("Merge");
+    assert!(merge.app.tabs[0].branches.review.is_none());
+}
+
+#[test]
+fn preferred_rebase_does_not_change_clean_fast_forward_controls() {
+    for preview in [false, true] {
+        let (mut ui, before, incoming) = local_upstream(false);
+        set_preference(&mut ui, "Rebase");
+        ui.app.settings.view.always_preview_merges = preview;
+        start_pull(&mut ui);
+        if preview {
+            ui.wait("Review fast-forward");
+            assert_eq!(output(&ui, &["rev-parse", "HEAD"]), before);
+        } else {
+            ui.wait(&format!(
+                "Fast-forwarded main   {} → {}",
+                &before[..8],
+                &incoming[..8]
+            ));
+            assert_eq!(output(&ui, &["rev-parse", "HEAD"]), incoming);
+        }
+    }
+}
+
+#[test]
+fn preferred_rebase_keeps_non_linear_history_compare_only() {
+    let (mut ui, _, _) = local_upstream(true);
+    output(
+        &ui,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-s",
+            "ours",
+            "-m",
+            "Local merge",
+            "feature/share",
+        ],
+    );
+    let tip = output(&ui, &["rev-parse", "HEAD"]);
+    set_preference(&mut ui, "Rebase");
+    start_pull(&mut ui);
+    ui.wait("Compare only");
+    assert!(!ui.labels.iter().any(|(label, _)| label == "Start rebase"));
+    ui.click("Review merge");
+    ui.wait("Start merge");
+    ui.click("Review rebase");
+    ui.wait("Compare only");
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), tip);
 }
 
 #[test]
