@@ -5,6 +5,8 @@ use luxogit_core::{
 };
 use std::{fs, path::Path, process::Command};
 
+mod support;
+
 fn git(root: &Path, args: &[&str]) -> Vec<u8> {
     let output = Command::new("git")
         .arg("-C")
@@ -259,6 +261,42 @@ fn changed_destinations_and_unexpected_files_block_saving_and_staging() {
     repo.commit_staged(&repo.working_changes().unwrap(), "Merge topic", "")
         .unwrap();
     assert!(git(root, &["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn saved_rename_rechecks_merge_identity_even_when_the_parent_ids_are_unchanged() {
+    let (dir, repo) = conflict(true);
+    let root = dir.path();
+    let path = Path::new("guide.txt");
+    let review = repo.rename_conflict(path).unwrap();
+    repo.save_rename_conflict(&review, Current, Incoming)
+        .unwrap();
+    let version = repo.working_changes().unwrap();
+    let index = fs::read(root.join(".git/index")).unwrap();
+    let marker = root.join(".git/MERGE_HEAD");
+    let old = fs::metadata(&marker).unwrap().modified().unwrap();
+    // Simulate another merge of the same parents starting during the
+    // private updates. The saved result belongs only to the original stop.
+    support::install_hook(
+        root,
+        "post-index-change",
+        "touch -t 202001010000.00 .git/MERGE_HEAD",
+    );
+    let (result, warnings) = luxogit_core::with_hook_permissions(
+        |_| Ok(()),
+        || repo.stage_file(&version, path, Unstaged),
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_ne!(fs::metadata(marker).unwrap().modified().unwrap(), old);
+    assert!(result.is_err());
+    assert_eq!(fs::read(root.join(".git/index")).unwrap(), index);
+    assert_eq!(
+        fs::read(root.join(path)).unwrap(),
+        review.version(Incoming).1
+    );
+    assert!(!root.join("notes.txt").exists());
+    assert!(!root.join("manual.txt").exists());
+    assert!(!repo.resolution_saved(path).unwrap());
 }
 
 #[test]

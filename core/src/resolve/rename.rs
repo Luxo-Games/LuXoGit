@@ -128,8 +128,45 @@ fn groups(root: &Path, base: &str, head: &str, tip: &str) -> Result<Vec<[PathBuf
     Ok(groups)
 }
 
-pub(crate) fn rename_groups(root: &Path, head: &str, tip: &str) -> Result<Vec<[PathBuf; 3]>> {
-    groups(root, &base(root, head, tip)?, head, tip)
+// One private index transaction, one immutable pair of parent trees. Never
+// store this on a Repository or a UI snapshot. Index stages, AUTO_MERGE,
+// attributes, saved records and both destinations always come from disk.
+#[derive(Default)]
+pub(crate) struct RenameCache(std::cell::OnceCell<Result<Analysis>>);
+
+struct Analysis {
+    root: PathBuf,
+    head: String,
+    tip: String,
+    base: String,
+    groups: Vec<[PathBuf; 3]>,
+}
+
+impl RenameCache {
+    fn read(&self, root: &Path, head: &str, tip: &str) -> Result<&Analysis> {
+        let analysis = self
+            .0
+            .get_or_init(|| {
+                let base = base(root, head, tip)?;
+                Ok(Analysis {
+                    groups: groups(root, &base, head, tip)?,
+                    base,
+                    root: root.into(),
+                    head: head.into(),
+                    tip: tip.into(),
+                })
+            })
+            .as_ref()
+            .map_err(|error| Error::other(error.to_string()))?;
+        if analysis.root != root || analysis.head != head || analysis.tip != tip {
+            return Err(invalid());
+        }
+        Ok(analysis)
+    }
+
+    pub(crate) fn groups(&self, root: &Path, head: &str, tip: &str) -> Result<&[[PathBuf; 3]]> {
+        Ok(&self.read(root, head, tip)?.groups)
+    }
 }
 
 // Each tree must contain exactly its own path, with no second tracked
@@ -299,6 +336,10 @@ impl Repository {
     }
 
     pub fn rename_conflict(&self, path: &Path) -> Result<RenameConflict> {
+        self.read_rename(path, &RenameCache::default())
+    }
+
+    fn read_rename(&self, path: &Path, renames: &RenameCache) -> Result<RenameConflict> {
         self.check_head()?;
         let root = &self.root;
         let dir = git_path(root, &["--absolute-git-dir"])?;
@@ -307,16 +348,17 @@ impl Repository {
         }
         let (identity, tip) = identity(self, &dir, ResolutionSource::Merge)?;
         let head = self.head.as_deref().ok_or_else(invalid)?;
-        let base = base(root, head, &tip)?;
-        let mut matches = groups(root, &base, head, &tip)?
-            .into_iter()
+        let analysis = renames.read(root, head, &tip)?;
+        let mut matches = analysis
+            .groups
+            .iter()
             .filter(|paths| paths.iter().any(|name| name == path));
-        let paths = matches.next().ok_or_else(ambiguous)?;
+        let paths = matches.next().ok_or_else(ambiguous)?.clone();
         if matches.next().is_some() {
             return Err(ambiguous());
         }
         let inputs = [
-            source(root, &base, &paths, 0)?,
+            source(root, &analysis.base, &paths, 0)?,
             source(root, head, &paths, 1)?,
             source(root, &tip, &paths, 2)?,
         ];
@@ -440,8 +482,13 @@ impl Repository {
         })
     }
 
-    pub(super) fn saved_rename(&self, record: &Record, selected: &Selection) -> Result<Saved> {
-        let review = self.rename_conflict(&record.path)?;
+    pub(super) fn saved_rename(
+        &self,
+        record: &Record,
+        selected: &Selection,
+        renames: &RenameCache,
+    ) -> Result<Saved> {
+        let review = self.read_rename(&record.path, renames)?;
         if review.saved.as_ref() != Some(selected) || review.inputs != record.inputs {
             return Err(invalid());
         }

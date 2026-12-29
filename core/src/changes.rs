@@ -4,6 +4,7 @@ use crate::{
     checkout::WriteGuard,
     git::{git, lookup, run},
     inspect::path,
+    resolve::RenameCache,
     review::{GitOperation, filter_overrides, git_path, operation_markers},
 };
 use std::{
@@ -39,6 +40,9 @@ pub struct WorkingChanges {
     pub operations: Vec<String>,
     pub resolution_source: Option<ResolutionSource>,
     pub merge_parents: Vec<String>,
+    // Resolution records are scoped to one merge, even if a later
+    // operation happens to use the same parent IDs.
+    merge_started: Option<SystemTime>,
     pub merge_message: String,
     pub transplant: Option<crate::Transplant>,
     pub transplant_source: Option<String>,
@@ -278,6 +282,14 @@ impl Repository {
         &self,
         previous: Option<&WorkingChanges>,
     ) -> Result<WorkingChanges> {
+        self.read_changes(previous, &RenameCache::default())
+    }
+
+    fn read_changes(
+        &self,
+        previous: Option<&WorkingChanges>,
+        renames: &RenameCache,
+    ) -> Result<WorkingChanges> {
         self.check_head()?;
         let root = &self.root;
         let dir = git_path(root, &["--absolute-git-dir"])?;
@@ -285,11 +297,14 @@ impl Repository {
         let (resolution_source, pending) =
             crate::resolve::resolution_source(self, &dir, &operations)?;
         let mut merge_parents = vec![];
+        let mut merge_started = None;
         let mut merge_message = String::new();
         if operations.contains(&GitOperation::Merge) {
             let head = self.head.as_ref().ok_or_else(stale)?;
             merge_parents.push(head.clone());
-            let other = fs::read_to_string(dir.join("MERGE_HEAD"))?;
+            let marker = dir.join("MERGE_HEAD");
+            merge_started = Some(marker.metadata()?.modified()?);
+            let other = fs::read_to_string(marker)?;
             for id in other.lines() {
                 if id.len() != head.len() || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return Err(Error::other("Invalid merge parent."));
@@ -367,9 +382,10 @@ impl Repository {
         {
             // Inconclusive detection still leaves all paths available for
             // read-only inspection and external resolution.
-            rename_groups = crate::resolve::rename_groups(root, head, incoming)
+            rename_groups = renames
+                .groups(root, head, incoming)
                 .unwrap_or_default()
-                .into_iter()
+                .iter()
                 .filter(|paths| {
                     paths
                         .iter()
@@ -380,6 +396,7 @@ impl Repository {
                                 .any(|f| &f.path == path && f.conflict.starts_with(kind))
                         })
                 })
+                .cloned()
                 .collect();
         }
         // The stash marker can outlive the conflict until its retained
@@ -396,6 +413,7 @@ impl Repository {
             operations: operations.into_iter().map(GitOperation::message).collect(),
             resolution_source,
             merge_parents,
+            merge_started,
             merge_message,
             root: root.clone(),
             head: self.head.clone(),
@@ -414,11 +432,14 @@ impl Repository {
     // before preparation and just before publishing the private index.
     fn check_stage(
         &self,
+        index: &Index,
         seen: &WorkingChanges,
         side: ChangeSide,
         include: impl Fn(&Path) -> bool,
     ) -> Result<()> {
-        self.check_changes(seen)?;
+        if self.read_changes(Some(seen), &index.renames)? != *seen {
+            return Err(stale());
+        }
         if side == ChangeSide::Unstaged {
             for file in seen
                 .files
@@ -447,6 +468,7 @@ impl Repository {
 // entry intact. Only successful staging replaces the real index.
 struct Index {
     guard: WriteGuard,
+    renames: RenameCache,
     lock: tempfile::NamedTempFile,
     real: PathBuf,
     work: tempfile::TempDir,
@@ -484,6 +506,7 @@ impl Index {
         }
         Ok(Self {
             guard,
+            renames: RenameCache::default(),
             lock,
             real,
             work,
@@ -628,7 +651,7 @@ impl Repository {
     ) -> Result<()> {
         self.check_head()?;
         let index = Index::new(&self.root, self.changes_guard(&[])?)?;
-        self.check_stage(changes, side, &include)?;
+        self.check_stage(&index, changes, side, &include)?;
         let mut count = 0;
         let saved = if side == ChangeSide::Staged || changes.rename_groups.is_empty() {
             vec![]
@@ -655,7 +678,7 @@ impl Repository {
         if count == 0 {
             return Err(Error::other("No changes in this group."));
         }
-        self.check_stage(changes, side, include)?;
+        self.check_stage(&index, changes, side, include)?;
         index.install()
     }
 
@@ -669,10 +692,10 @@ impl Repository {
         self.check_head()?;
         let root = &self.root;
         let index = Index::new(root, self.changes_guard(&[])?)?;
-        self.check_stage(changes, side, |p| p == path)?;
+        self.check_stage(&index, changes, side, |p| p == path)?;
         let file = changes.file(path, side)?;
         self.update_file(&index, changes, file, side, partial)?;
-        self.check_stage(changes, side, |p| p == path)?;
+        self.check_stage(&index, changes, side, |p| p == path)?;
         index.install()
     }
 
@@ -686,14 +709,16 @@ impl Repository {
     ) -> Result<()> {
         let path = &file.path;
         let root = &self.root;
-        let saved =
-            if file.unmerged {
-                Some(self.resolution_state(path)?.ok_or_else(|| {
-                    Error::other("Resolve and save this conflict before staging.")
-                })?)
-            } else {
-                None
-            };
+        let saved = if file.unmerged {
+            Some(
+                self.resolution_for_stage(path, &index.renames)?
+                    .ok_or_else(|| {
+                        Error::other("Resolve and save this conflict before staging.")
+                    })?,
+            )
+        } else {
+            None
+        };
         if file.work_mode == "unsupported"
             || file.work_mode == "160000"
             || file.index.as_ref().is_some_and(|e| e.mode == "160000")

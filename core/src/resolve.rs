@@ -16,8 +16,8 @@ use tempfile::NamedTempFile;
 mod choice;
 mod rename;
 pub use choice::{ConflictChoice, FileConflict};
+pub(crate) use rename::RenameCache;
 pub use rename::RenameConflict;
-pub(crate) use rename::rename_groups;
 
 pub(crate) enum Saved {
     Text,
@@ -560,12 +560,13 @@ impl Repository {
         }
         let records = self.saved_records()?;
         let mut results = ResolutionStatus::default();
+        let renames = RenameCache::default();
         for record in records {
             if let Some(file) = status
                 .file_status(&record.path)
                 .filter(|f| f.unstaged.is_some())
             {
-                if matches!(self.checked_resolution(&record), Ok(Some(_))) {
+                if matches!(self.checked_resolution(&record, &renames), Ok(Some(_))) {
                     results.pending.push(record.path.clone());
                 } else if file.unmerged {
                     continue;
@@ -581,6 +582,14 @@ impl Repository {
     }
 
     pub(crate) fn resolution_state(&self, path: &Path) -> Result<Option<Saved>> {
+        self.resolution_for_stage(path, &RenameCache::default())
+    }
+
+    pub(crate) fn resolution_for_stage(
+        &self,
+        path: &Path,
+        renames: &RenameCache,
+    ) -> Result<Option<Saved>> {
         let dir = git_path(&self.root, &["--absolute-git-dir"])?;
         let Some(source) = operation(self, &dir)? else {
             return Ok(None);
@@ -592,13 +601,13 @@ impl Repository {
         else {
             return Ok(None);
         };
-        self.checked_resolution(&record)
+        self.checked_resolution(&record, renames)
     }
 
-    fn checked_resolution(&self, record: &Record) -> Result<Option<Saved>> {
+    fn checked_resolution(&self, record: &Record, renames: &RenameCache) -> Result<Option<Saved>> {
         let path = &record.path;
         if let Some(selected) = record.rename()? {
-            return self.saved_rename(record, &selected).map(Some);
+            return self.saved_rename(record, &selected, renames).map(Some);
         }
         let index = stages(&self.root, path)?;
         let live = inputs(&index, path)?;
