@@ -7,6 +7,8 @@ on:
       - 'desktop/src/updates.rs'
       - 'desktop/src/updates/**'
       - 'desktop/src/exit.rs'
+      - 'desktop/src/tabs.rs'
+      - 'desktop/src/tests/exit.rs'
       - 'desktop/src/resume.rs'
       - 'desktop/src/changes/drafts.rs'
       - 'desktop/src/changes/drafts/**'
@@ -25,6 +27,8 @@ on:
       - 'desktop/src/setup.rs'
       - 'desktop/src/setup/**'
       - 'desktop/src/tests/setup.rs'
+      - 'core/src/structural.rs'
+      - 'core/src/structural/**'
       - 'tools/setup.cmd'
       - 'tools/setup.sh'
       - 'tools/test-update-startup.py'
@@ -64,6 +68,8 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: 'cargo test --locked -p luxogit -- --test-threads=1 setup:: updates tests::restart tests::exit tests::watch terminal changes::drafts tests::conflict_images'
+      - name: Check optional Structural helper discovery and version reporting
+        run: cargo test --locked -p luxogit-core --lib structural::
       - name: Test large file conflict resolution with Git
         run: cargo test --locked -p luxogit-core --test file_conflicts
       - name: Test draft protection with an isolated Linux keyring
