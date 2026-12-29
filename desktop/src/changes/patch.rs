@@ -558,6 +558,11 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, interactive: bool) {
         );
         return;
     }
+    if let Some(images) = &c.images {
+        let mut preview = pane(ui, body.shrink(8.), "working images");
+        images.show(&mut preview, ui.id().with((&path, side)), &mut c.image_zoom);
+        return;
+    }
     if let Some(note) = diff.notice.as_ref() {
         let msg = if saved && conflict && note.starts_with("No text changes") {
             "The saved result matches the current file. Stage it to confirm the resolution."

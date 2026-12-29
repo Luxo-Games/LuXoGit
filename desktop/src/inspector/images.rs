@@ -1,4 +1,4 @@
-//! Decode committed PNG/JPEG bytes on the patch worker. Limit compressed
+//! Decode PNG/JPEG bytes on the patch worker. Limit compressed
 //! input in core, then bound dimensions, allocation and texture upload here.
 use super::*;
 use ::image::{ImageError, ImageFormat, ImageReader, Limits};
@@ -42,9 +42,34 @@ pub(crate) fn preview(ctx: &Context, bytes: &[u8]) -> Result<TextureHandle, &'st
     ))
 }
 
-pub(super) struct Images([Option<TextureHandle>; 2]);
+pub(crate) struct Images {
+    textures: [Option<TextureHandle>; 2],
+    names: [&'static str; 2],
+    notices: [Option<&'static str>; 2],
+}
 
 impl Images {
+    pub(crate) fn working(ctx: &Context, diff: &luxogit_core::WorkingDiff) -> Option<Self> {
+        let sides = diff.image_sides()?;
+        let names = match diff.side {
+            luxogit_core::ChangeSide::Staged => ["HEAD", "Index"],
+            luxogit_core::ChangeSide::Unstaged => ["Index", "Working copy"],
+        };
+        let mut result = Self {
+            textures: [None, None],
+            names,
+            notices: [None, None],
+        };
+        for (i, side) in sides.into_iter().enumerate() {
+            match side.map(|bytes| preview(ctx, bytes)) {
+                Some(Ok(texture)) => result.textures[i] = Some(texture),
+                Some(Err(message)) => result.notices[i] = Some(message),
+                None => result.notices[i] = Some("absent"),
+            }
+        }
+        Some(result)
+    }
+
     pub(super) fn load(
         ctx: &Context,
         repo: &Repository,
@@ -60,26 +85,47 @@ impl Images {
                 *slot = Some(decode(ctx, &result.ok()?)?);
             }
         }
-        sides.iter().any(Option::is_some).then_some(Self(sides))
+        sides.iter().any(Option::is_some).then_some(Self {
+            textures: sides,
+            names: ["Before", "After"],
+            notices: [None, None],
+        })
     }
 
-    pub(super) fn show(&self, ui: &mut Ui, id: Id, zoom: &mut Option<f32>) {
+    pub(crate) fn show(&self, ui: &mut Ui, id: Id, zoom: &mut Option<f32>) {
         let available = ui.available_size();
-        let columns = self.0.iter().flatten().count();
+        let columns =
+            self.textures.iter().flatten().count() + self.notices.iter().flatten().count();
         let width = ((available.x - 12.) / columns as f32).max(1.);
         let height = (available.y - 56.).max(1.);
-        let fit = self.0.iter().flatten().fold(1_f32, |scale, texture| {
-            let size = texture.size_vec2();
-            scale.min(width / size.x).min(height / size.y)
-        });
+        let fit = self
+            .textures
+            .iter()
+            .flatten()
+            .fold(1_f32, |scale, texture| {
+                let size = texture.size_vec2();
+                scale.min(width / size.x).min(height / size.y)
+            });
         ui.horizontal(|ui| {
             ui.add_space(5.);
-            zoom_controls(ui, zoom, fit);
+            if self.textures.iter().any(Option::is_some) {
+                zoom_controls(ui, zoom, fit);
+            } else {
+                ui.colored_label(MUTED, "Preview unavailable · use the whole-file action.");
+            }
         });
         let scale = zoom.unwrap_or(fit);
         ui.columns(columns, |panes| {
             let mut panes = panes.iter_mut();
-            for (name, image) in ["Before", "After"].into_iter().zip(&self.0) {
+            for (i, name) in self.names.into_iter().enumerate() {
+                if let Some(reason) = self.notices[i] {
+                    let color = if reason == "absent" { MUTED } else { AMBER };
+                    panes.next().unwrap().add(
+                        Label::new(RichText::new(format!("{name} · {reason}")).color(color)).wrap(),
+                    );
+                    continue;
+                }
+                let image = &self.textures[i];
                 let Some(texture) = image else { continue };
                 let panel = panes.next().unwrap();
                 let [w, h] = texture.size();

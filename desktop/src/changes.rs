@@ -2,6 +2,7 @@
 //! worktree snapshot. Never apply an action to a newer snapshot implicitly.
 use crate::{
     Job, Session, history,
+    inspector::images::Images,
     operation::Request,
     resolve,
     settings::Settings,
@@ -199,7 +200,9 @@ pub struct Changes {
     open_viewer: Option<crate::viewer::Mode>,
     diff: Option<Arc<WorkingDiff>>,
     marks: crate::viewer::Marks,
-    diff_job: Option<Job<WorkingDiff>>,
+    diff_job: Option<Job<(WorkingDiff, Option<Images>)>>,
+    images: Option<Images>,
+    image_zoom: Option<f32>,
     diff_error: Option<String>,
     discard_mode: bool,
     message: CommitMessage,
@@ -278,6 +281,7 @@ impl Changes {
         self.confirm_replay = None;
         self.snapshot = None;
         self.diff = None;
+        self.images = None;
         self.diff_job = None;
         self.error = None;
     }
@@ -332,6 +336,8 @@ impl Changes {
         self.focus_stage = false;
         self.selection = None;
         self.diff = None;
+        self.images = None;
+        self.image_zoom = None;
         self.diff_job = None;
         self.diff_error = None;
     }
@@ -381,6 +387,7 @@ impl Changes {
         self.error = None;
         self.snapshot = None;
         self.diff = None;
+        self.images = None;
         self.diff_job = None;
         let repo = repo.clone();
         self.job = Some(Job::spawn(ctx, move || Self::read(&repo)));
@@ -468,7 +475,8 @@ impl Changes {
             self.diff_job = None;
             match result {
                 Err(e) => self.diff_error = Some(e.to_string()),
-                Ok(d) => {
+                Ok((d, images)) => {
+                    self.images = images;
                     self.additions = 0;
                     self.deletions = 0;
                     for line in &d.lines {
@@ -558,6 +566,7 @@ impl Changes {
         self.discard_mode = false;
         self.layout.invalidate();
         self.diff = None;
+        self.images = None;
         self.diff_job = None;
         self.diff_error = None;
         // A refresh of the same patch should respect a manually closed folder.
@@ -567,8 +576,11 @@ impl Changes {
             return;
         };
         let repo = repo.clone();
+        let textures = ctx.clone();
         self.diff_job = Some(Job::spawn(ctx, move || {
-            repo.working_diff(&snapshot, &key.0, key.1)
+            let diff = repo.working_diff(&snapshot, &key.0, key.1)?;
+            let images = Images::working(&textures, &diff);
+            Ok((diff, images))
         }));
     }
     pub fn counts(&self) -> Option<(usize, usize)> {

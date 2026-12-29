@@ -2,6 +2,7 @@ use super::*;
 use crate::git::diagnostic;
 
 const LIMIT: u64 = 512 * 1024;
+const IMAGE_LIMIT: u64 = 12 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StageSelection {
@@ -25,6 +26,9 @@ pub struct WorkingDiff {
     // Keep exact bytes for destructive rechecks, even if Git normalizes
     // two different working copies to the same blob.
     pub(super) disk: Option<Vec<u8>>,
+    // Keep the working image only in disk, so the existing discard
+    // checks revalidate exactly what the preview displayed.
+    images: Option<[Option<Vec<u8>>; 2]>,
     before: String,
     pub(super) after: String,
 }
@@ -37,14 +41,21 @@ fn blob(root: &Path, id: &str, objects: Option<&Path>) -> Result<Vec<u8>> {
     run(git.args(["cat-file", "blob", id]))
 }
 
-fn read_entry(root: &Path, entry: Option<&Entry>) -> Result<Vec<u8>> {
+fn image_too_large() -> Error {
+    Error::other("Image exceeds the 12 MiB preview limit. Use the whole-file action.")
+}
+
+fn read_entry(root: &Path, entry: Option<&Entry>, limit: u64) -> Result<Vec<u8>> {
     let Some(e) = entry else {
         return Ok(vec![]);
     };
     let size = lookup(root, &["cat-file", "-s", &e.id])?
         .and_then(|v| v.parse::<u64>().ok())
         .ok_or_else(stale)?;
-    if size > LIMIT {
+    if size > limit {
+        if limit == IMAGE_LIMIT {
+            return Err(image_too_large());
+        }
         return Err(Error::other(
             "This file exceeds the 512 KiB partial staging limit.",
         ));
@@ -98,6 +109,7 @@ impl Repository {
             notice: None,
             changes: changes.clone(),
             disk: None,
+            images: None,
             before: String::new(),
             after: String::new(),
         };
@@ -155,9 +167,37 @@ impl Repository {
         if side == ChangeSide::Unstaged {
             check_attributes(&self.root, path)?;
         }
-        let before = read_entry(&self.root, old)?;
+        if !file.unmerged && crate::FileConflict::image_path(path) {
+            let read = |entry: &Entry| read_entry(&self.root, Some(entry), IMAGE_LIMIT);
+            let before = old.map(read).transpose()?;
+            let staged = if side == ChangeSide::Staged {
+                file.index.as_ref().map(read).transpose()?
+            } else {
+                if new_mode != "000000" {
+                    use std::io::Read;
+                    let meta = crate::file::checked(&self.root, path, false)?.ok_or_else(stale)?;
+                    if meta.len() > IMAGE_LIMIT {
+                        return Err(image_too_large());
+                    }
+                    let mut raw = Vec::new();
+                    fs::File::open(self.root.join(path))?
+                        .take(IMAGE_LIMIT + 1)
+                        .read_to_end(&mut raw)?;
+                    if raw.len() as u64 != meta.len() {
+                        return Err(stale());
+                    }
+                    diff.disk = Some(raw);
+                }
+                None
+            };
+            self.check_changes(changes)?;
+            diff.notice = Some("Image changes apply to the whole file.".into());
+            diff.images = Some([before, staged]);
+            return Ok(diff);
+        }
+        let before = read_entry(&self.root, old, LIMIT)?;
         let after = match side {
-            ChangeSide::Staged => read_entry(&self.root, file.index.as_ref())?,
+            ChangeSide::Staged => read_entry(&self.root, file.index.as_ref(), LIMIT)?,
             ChangeSide::Unstaged => read_work(&self.root, file, &mut diff.disk)?,
         };
         if [&before, &after]
@@ -233,6 +273,16 @@ fn start(range: Option<&str>, prefix: char) -> Result<usize> {
 }
 
 impl WorkingDiff {
+    /// HEAD and index for staged images, index and raw disk for unstaged.
+    /// Missing versions are distinct from an empty (invalid) image.
+    pub fn image_sides(&self) -> Option<[Option<&[u8]>; 2]> {
+        let [before, staged] = self.images.as_ref()?;
+        Some([
+            before.as_deref(),
+            staged.as_deref().or(self.disk.as_deref()),
+        ])
+    }
+
     // Rebuild one hunk against the index side of the comparison. For a
     // replacement, retaining an unselected '-' keeps that original line
     // before any selected additions. Reversing uses the same coordinates.
