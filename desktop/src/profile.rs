@@ -2,7 +2,8 @@ use crate::{dates::Dates, workspace::Preferences};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
-    env, fs, io,
+    env, fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -268,6 +269,70 @@ impl Profile {
     #[cfg(test)]
     pub fn save(&self, path: &Path) -> io::Result<()> {
         save_json(path, self)
+    }
+}
+
+/// The exact revision read by this window, before any normalization.
+#[derive(Default, PartialEq)]
+pub(super) enum Source {
+    #[default]
+    Missing,
+    Bytes(Vec<u8>),
+    Unavailable,
+}
+
+impl Source {
+    pub(super) fn read(path: &Path) -> io::Result<Self> {
+        match fs::read(path) {
+            Ok(data) => Ok(Self::Bytes(data)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::Missing),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Settings and session saves lock a stable sibling through the comparison
+    /// and atomic replacement. A clean restart can request just the comparison.
+    pub(super) fn save(
+        &self,
+        path: &Path,
+        value: Option<&impl Serialize>,
+        backup_prefix: Option<&str>,
+        changed: &'static str,
+    ) -> io::Result<Option<Self>> {
+        let dir = path
+            .parent()
+            .ok_or_else(|| io::Error::other("Missing profile folder."))?;
+        fs::create_dir_all(dir)?;
+        let lock = fs::File::options()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path.with_extension("lock"))?;
+        lock.try_lock()?;
+        if Self::read(path)? != *self {
+            return Err(io::Error::other(changed));
+        }
+        let Some(value) = value else { return Ok(None) };
+        let bytes = serde_json::to_vec_pretty(value)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(&bytes)?;
+        tmp.as_file().sync_all()?;
+        if let (Some(prefix), Self::Bytes(original)) = (backup_prefix, self) {
+            let mut backup = tempfile::Builder::new()
+                .prefix(prefix)
+                .suffix(".json")
+                .tempfile_in(dir)?;
+            backup.write_all(original)?;
+            backup.as_file().sync_all()?;
+            backup.keep()?;
+        }
+        if *self == Self::Missing {
+            tmp.persist_noclobber(path)?;
+        } else {
+            tmp.persist(path)?;
+        }
+        Ok(Some(Self::Bytes(bytes)))
     }
 }
 

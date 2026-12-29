@@ -1,31 +1,14 @@
 //! Keep the exact revision alongside the normalized settings. A missing file,
 //! unreadable data and a file that happens to decode to defaults are distinct.
 use super::{Profile, Settings, profile, sheet};
-use crate::{App, history, resume::Closed, theme::*};
+use crate::{App, history, profile::Source, resume::Closed, theme::*};
 use eframe::egui::*;
 use std::{
-    fs,
-    io::{self, Error, Write},
+    io::{self, Error},
     path::{Path, PathBuf},
 };
 
-#[derive(Default, PartialEq)]
-enum Source {
-    #[default]
-    Missing,
-    Bytes(Vec<u8>),
-    Unavailable,
-}
-
 impl Source {
-    fn read(path: &Path) -> io::Result<Self> {
-        match fs::read(path) {
-            Ok(data) => Ok(Self::Bytes(data)),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::Missing),
-            Err(e) => Err(e),
-        }
-    }
-
     fn profile(&self) -> io::Result<Profile> {
         match self {
             Self::Missing => Ok(Profile::default()),
@@ -74,21 +57,6 @@ enum Save<'a> {
     Edit,
     Restart,
     Replace(&'a Source),
-}
-
-// Lock a stable sibling. Replacing the profile itself changes its file identity.
-fn lock(path: &Path) -> io::Result<fs::File> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let file = fs::File::options()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(path.with_extension("lock"))?;
-    file.try_lock()?;
-    Ok(file)
 }
 
 impl Settings {
@@ -163,37 +131,17 @@ impl Settings {
         if *expected == Source::Unavailable {
             return Err(Error::other("Review the desktop profile before saving."));
         }
-        let _lock = lock(path)?;
-        if Source::read(path)? != *expected {
-            return Err(Error::other(if matches!(mode, Save::Restart) {
-                "Settings changed on disk. Reopen LuXoGit before updating."
-            } else {
-                "Settings changed on disk. Review both copies."
-            }));
-        }
+        let changed = if matches!(mode, Save::Restart) {
+            "Settings changed on disk. Reopen LuXoGit before updating."
+        } else {
+            "Settings changed on disk. Review both copies."
+        };
         // A restart must also validate a clean window. Recovery can explicitly
         // write defaults even if the user hasn't edited anything yet.
-        if self.saved != self.view || matches!(mode, Save::Replace(_)) {
-            let dir = path.parent().unwrap();
-            let bytes = serde_json::to_vec_pretty(&self.view)?;
-            let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-            tmp.write_all(&bytes)?;
-            tmp.as_file().sync_all()?;
-            if let Save::Replace(Source::Bytes(original)) = mode {
-                let mut backup = tempfile::Builder::new()
-                    .prefix("graph-backup-")
-                    .suffix(".json")
-                    .tempfile_in(dir)?;
-                backup.write_all(original)?;
-                backup.as_file().sync_all()?;
-                backup.keep()?;
-            }
-            if *expected == Source::Missing {
-                tmp.persist_noclobber(path)?;
-            } else {
-                tmp.persist(path)?;
-            }
-            self.storage.source = Source::Bytes(bytes);
+        let backup = matches!(mode, Save::Replace(_)).then_some("graph-backup-");
+        let value = (self.saved != self.view || backup.is_some()).then_some(&self.view);
+        if let Some(source) = expected.save(path, value, backup, changed)? {
+            self.storage.source = source;
             self.saved = self.view.clone();
         }
         self.storage.warning = None;
@@ -334,6 +282,9 @@ impl App {
                             .get(&tab.repo.root)
                             .cloned()
                             .unwrap_or_default();
+                        if let Some(review) = &mut tab.branches.review {
+                            review.reload_marks();
+                        }
                     }
                     self.tools.reset_fetch_timers();
                     history::owners::reset(ctx);

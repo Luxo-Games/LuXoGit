@@ -57,6 +57,12 @@ pub struct ReviewView {
 }
 
 impl ReviewView {
+    pub(crate) fn reload_marks(&mut self) {
+        if let Some((_, files)) = &mut self.files {
+            files.reload_marks();
+        }
+    }
+
     pub(crate) fn search_shortcuts(&mut self, ctx: &Context) {
         if let Some((_, files)) = &mut self.files {
             files.search_shortcuts(ctx, false);

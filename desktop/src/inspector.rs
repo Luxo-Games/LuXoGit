@@ -667,6 +667,17 @@ impl FileView {
             .get_or_insert_with(|| progress::Progress::new(identity));
     }
 
+    pub(crate) fn reload_marks(&mut self) {
+        if let Some(progress) = &mut self.progress {
+            // Recompute lazily, even if the comparison is in another tab.
+            // Retain the selected patch, scroll position and current filters.
+            progress.marked = None;
+            if progress.only {
+                self.list.invalidate();
+            }
+        }
+    }
+
     fn load(ctx: &Context, repo: Arc<Repository>, range: Diff, reads: &Reads) -> Read<Vec<Change>> {
         #[cfg(test)]
         let reader = reads.reader.clone();
