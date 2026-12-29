@@ -155,7 +155,7 @@ fn tree_folder_actions_cannot_move_files_hidden_by_a_filter() {
     ui.click_icon("Filter");
     ui.click("Filter paths");
     ui.frame(vec![Event::Text("item2".into())]);
-    ui.wait("Unstaged   1");
+    ui.wait("Unstaged   1 of 7 visible");
     ui.click("Stage folder");
     assert_idle(&ui);
     assert_eq!(output(&ui, &["diff", "--cached", "--name-only"]), "");
@@ -197,6 +197,66 @@ fn space_moves_only_the_focused_file_and_ignores_repeats_after_refresh() {
 }
 
 #[test]
+fn filtering_never_limits_commit_scope_or_drops_the_draft() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 960.;
+    let dir = ui._dir.path().to_owned();
+    for i in 0..7 {
+        std::fs::write(dir.join(format!("item{i}")), "new\n").unwrap();
+    }
+    output(&ui, &["config", "user.name", "Test"]);
+    output(&ui, &["config", "user.email", "test@example.org"]);
+    output(&ui, &["add", "item0", "item1"]);
+    ui.app.tabs[0] = Session::open(dir.clone()).unwrap();
+    ui.click("7 files · 2 staged");
+    let filter = |ui: &mut BranchUi| {
+        ui.click_icon("Filter");
+        ui.click("Filter paths");
+        ui.frame(vec![Event::Text("item2".into())]);
+        ui.wait("Unstaged   1 of 5 visible");
+        ui.wait("Staged   0 of 2 visible");
+        ui.wait("Commit includes 2 staged · 2 hidden");
+    };
+    filter(&mut ui);
+    ui.click_icon("List");
+    ui.wait("Staged   0 of 2 visible");
+    ui.click("item2");
+    ui.key(Key::A, Modifiers::COMMAND);
+    ui.frame(vec![Event::Text("item0".into())]);
+    ui.wait("Staged   1 of 2 visible");
+    ui.wait("Commit includes 2 staged · 1 hidden");
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Both files".into())]);
+    ui.click("Review all");
+    ui.wait("Staged   2");
+    ui.wait("item1");
+    ui.wait("Both files");
+    assert!(!ui.labels.iter().any(|(s, _)| s.contains("hidden")));
+    assert_eq!(
+        output(&ui, &["diff", "--cached", "--name-only"]),
+        "item0\nitem1"
+    );
+    filter(&mut ui);
+    output(&ui, &["restore", "--staged", "item1"]);
+    ui.key(Key::F5, Modifiers::NONE);
+    ui.wait("Staged   0 of 1 visible");
+    ui.wait("Commit includes 1 staged · 1 hidden");
+    output(&ui, &["add", "item1"]);
+    ui.wait("Commit includes 2 staged · 2 hidden");
+    ui.click("Both files");
+    ui.key(Key::Enter, Modifiers::COMMAND);
+    ui.wait_for_operation();
+    assert_eq!(
+        output(
+            &ui,
+            &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"]
+        ),
+        "item0\nitem1"
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("item2")).unwrap(), "new\n");
+}
+
+#[test]
 fn ctrl_enter_in_commit_push_mode_never_submits_the_message() {
     let mut ui = BranchUi::new();
     // A real, valid tracked push with both branches in the temporary repo.
@@ -209,8 +269,15 @@ fn ctrl_enter_in_commit_push_mode_never_submits_the_message() {
     let head = output(&ui, &["rev-parse", "HEAD"]);
     std::fs::write(ui._dir.path().join("toolbar.toml"), "Print\nExport\n").unwrap();
     output(&ui, &["add", "toolbar.toml"]);
+    for i in 0..6 {
+        std::fs::write(ui._dir.path().join(format!("untracked-{i}")), "other").unwrap();
+    }
     ui.app.tabs[0] = Session::open(ui._dir.path().into()).unwrap();
-    ui.click("1 file · 1 staged");
+    ui.click("7 files · 1 staged");
+    ui.click_icon("Filter");
+    ui.click("Filter paths");
+    ui.frame(vec![Event::Text("untracked".into())]);
+    ui.wait("Commit includes 1 staged · 1 hidden");
     let started = Instant::now();
     while ui.app.tabs[0].sync.commit_disabled().is_some() {
         assert!(started.elapsed() < Duration::from_secs(12));
@@ -219,6 +286,7 @@ fn ctrl_enter_in_commit_push_mode_never_submits_the_message() {
     }
     ui.app.tabs[0].sync.choose_commit_push();
     assert!(ui.app.tabs[0].sync.is_commit_push());
+    ui.wait("Commit includes 1 staged · 1 hidden");
     for (field, text) in [
         ("Summary", "Add Export"),
         ("Description (optional)", "Toolbar action"),
@@ -514,7 +582,15 @@ fn tree_stages_nonadjacent_rows_and_keyboard_unstages_the_reviewed_selection() {
     );
     pick(&mut ui, "d.txt", Modifiers::CTRL);
     ui.wait("Unstage selected (2)");
-    ui.key(Key::Space, Modifiers::CTRL);
+    for (pressed, repeat) in [(true, false), (true, true), (false, false)] {
+        ui.frame(vec![Event::Key {
+            key: Key::Space,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: Modifiers::CTRL,
+        }]);
+    }
     ui.wait("Unstage all");
     ui.key(Key::Space, Modifiers::CTRL);
     ui.wait("Unstage selected (2)");
@@ -539,7 +615,7 @@ fn list_range_uses_only_filtered_rows_and_context_click_outside_targets_one() {
     ui.click_icon("Filter");
     ui.click("Filter paths");
     ui.frame(vec![Event::Text(".txt".into())]);
-    ui.wait("Unstaged   4");
+    ui.wait("Unstaged   4 of 7 visible");
     pick(&mut ui, "a.txt", Modifiers::CTRL);
     pick(&mut ui, "e.txt", Modifiers::SHIFT);
     ui.wait("Stage selected (3)");

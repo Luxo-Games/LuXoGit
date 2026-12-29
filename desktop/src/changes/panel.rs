@@ -496,11 +496,12 @@ fn path_line<'a>(
     if hit.gained_focus() || (reviewing && changes.reveal_file) {
         hit.scroll_to_me(None);
     }
-    let keyboard_toggle = hit.has_focus()
-        && hit.enabled()
-        && !changes.paused
-        && ui.input_mut(|input| input.consume_key(Modifiers::CTRL, Key::Space));
-    let move_key = if hit.has_focus() && hit.enabled() && !unresolved && !keyboard_toggle {
+    enum Space {
+        Toggle,
+        Move,
+        Held,
+    }
+    let space = if hit.has_focus() && hit.enabled() {
         ui.input_mut(|input| {
             let fresh = input.events.iter().any(|e| {
                 matches!(
@@ -513,16 +514,21 @@ fn path_line<'a>(
                     }
                 )
             });
-            input
-                .consume_key(Modifiers::NONE, Key::Space)
-                .then_some(fresh)
+            if !changes.paused && input.consume_key(Modifiers::CTRL, Key::Space) {
+                Some(if fresh { Space::Toggle } else { Space::Held })
+            } else if !unresolved && input.consume_key(Modifiers::NONE, Key::Space) {
+                Some(if fresh { Space::Move } else { Space::Held })
+            } else {
+                None
+            }
         })
     } else {
         None
     };
-    if let Some(fresh) = move_key {
-        // A held Space must not move the same file back after refresh.
-        if fresh && !session.viewer.as_ref().is_some_and(|v| v.busy()) {
+    if let Some(Space::Move | Space::Held) = space {
+        // A held key must not toggle the selection or reverse a move after refresh.
+        if matches!(space, Some(Space::Move)) && !session.viewer.as_ref().is_some_and(|v| v.busy())
+        {
             changes.focus_file = Some(key.clone());
             session.branches.request = Some(if selected && changes.picked.multiple() {
                 changes.picked.request(status, side)
@@ -530,7 +536,7 @@ fn path_line<'a>(
                 Request::Changes(Box::new(Write::File(status.clone(), key.clone())))
             });
         }
-    } else if keyboard_toggle
+    } else if matches!(space, Some(Space::Toggle))
         || (hit.clicked()
             && !changes.paused
             && ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift))
@@ -760,6 +766,7 @@ fn group(
     status: &Arc<WorkingChanges>,
     side: ChangeSide,
     files: &[&WorkingFile],
+    total: usize,
 ) {
     let tree = session.workspace.prefs.tree;
     let r = ui.max_rect();
@@ -792,68 +799,95 @@ fn group(
             session.branches.request = Some(Request::Changes(Box::new(write)));
         }
     }
-    let header = if r.height() < 99. { 31. } else { 42. };
+    let hidden = files.len() < total;
+    let batch = session.changes.picked.side == Some(side) && session.changes.picked.multiple();
+    let second_row = batch && r.width() < if side == Unstaged { 385. } else { 290. };
+    let header = if second_row {
+        54.
+    } else if r.height() < 99. {
+        31.
+    } else {
+        42.
+    };
     let (top, body) = r.split_top_bottom_at_y(r.top() + header);
+    let (top, actions) = if second_row {
+        top.split_top_bottom_at_y(top.top() + 26.)
+    } else {
+        (top, top)
+    };
     let mut title = pane(ui, top.shrink2(vec2(12., 0.)), "title");
-    title.horizontal_centered(|ui| {
+    let actions = title
+        .horizontal_centered(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.;
+            let mut job = text::LayoutJob::default();
+            job.append(&format!("{side:?}"), 0., TextFormat::simple(bold(13.), INK));
+            let count = if hidden {
+                format!("   {} of {total} visible", files.len())
+            } else {
+                format!("   {total}")
+            };
+            job.append(
+                &count,
+                0.,
+                TextFormat::simple(FontId::proportional(13.), MUTED),
+            );
+            ui.label(job);
+            if second_row {
+                actions.shrink2(vec2(12., 0.))
+            } else {
+                ui.available_rect_before_wrap()
+            }
+        })
+        .inner;
+    pane(ui, actions, "actions").with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 4.;
-        let mut job = text::LayoutJob::default();
-        job.append(&format!("{side:?}"), 0., TextFormat::simple(bold(13.), INK));
-        job.append(
-            &format!("   {}", files.len()),
-            0.,
-            TextFormat::simple(FontId::proportional(13.), MUTED),
-        );
-        ui.label(job);
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let clear = session.changes.filter.is_empty();
-            let picked = &session.changes.picked;
-            if picked.side == Some(side) && picked.multiple() {
-                let label = format!("{} selected ({})", verb(side), picked.paths.len());
-                if ui
-                    .add_enabled(
-                        !session.viewer.as_ref().is_some_and(|v| v.busy()),
-                        Button::new(RichText::new(label).size(12.).color(TEAL)).frame(false),
-                    )
-                    .on_hover_text("Space on a selected file")
-                    .clicked()
-                {
-                    session.branches.request = Some(picked.request(status, side));
-                }
-            } else if !files.is_empty()
-                && clear
-                && resolved(&session.changes, files)
-                && ui
-                    .add_enabled(
-                        !session.viewer.as_ref().is_some_and(|v| v.busy()),
-                        Button::new(RichText::new(format!("{} all", verb(side))).size(12.))
-                            .frame(false),
-                    )
+        let clear = session.changes.filter.is_empty();
+        let picked = &session.changes.picked;
+        if batch {
+            let label = format!("{} selected ({})", verb(side), picked.paths.len());
+            if ui
+                .add_enabled(
+                    !session.viewer.as_ref().is_some_and(|v| v.busy()),
+                    Button::new(RichText::new(label).size(12.).color(TEAL)).frame(false),
+                )
+                .on_hover_text("Space on a selected file")
+                .clicked()
+            {
+                session.branches.request = Some(picked.request(status, side));
+            }
+        } else if !files.is_empty()
+            && clear
+            && resolved(&session.changes, files)
+            && ui
+                .add_enabled(
+                    !session.viewer.as_ref().is_some_and(|v| v.busy()),
+                    Button::new(RichText::new(format!("{} all", verb(side))).size(12.))
+                        .frame(false),
+                )
+                .clicked()
+        {
+            session.branches.request = Some(Request::Changes(Box::new(Write::Group(
+                status.clone(),
+                side,
+            ))));
+        }
+        if side == Unstaged {
+            if (status.files.len() > 6 || !clear || session.changes.filter_open)
+                && icons::button(ui, "Filter", "Filter paths", session.changes.filter_open)
                     .clicked()
             {
-                session.branches.request = Some(Request::Changes(Box::new(Write::Group(
-                    status.clone(),
-                    side,
-                ))));
-            }
-            if side == Unstaged {
-                if (status.files.len() > 6 || !clear || session.changes.filter_open)
-                    && icons::button(ui, "Filter", "Filter paths", session.changes.filter_open)
-                        .clicked()
-                {
-                    session.changes.filter_open = !session.changes.filter_open;
-                    if !session.changes.filter_open {
-                        session.changes.filter.clear();
-                    }
-                }
-                if icons::button(ui, "List", "List", !tree).clicked() {
-                    session.workspace.prefs.tree = false;
-                }
-                if icons::button(ui, "Tree", "Tree", tree).clicked() {
-                    session.workspace.prefs.tree = true;
+                session.changes.filter_open = !session.changes.filter_open;
+                if !session.changes.filter_open {
+                    session.changes.filter.clear();
                 }
             }
-        });
+            if icons::button(ui, "List", "List", !tree).clicked() {
+                session.workspace.prefs.tree = false;
+            }
+            if icons::button(ui, "Tree", "Tree", tree).clicked() {
+                session.workspace.prefs.tree = true;
+            }
+        }
     });
     let mut list = pane(ui, body.shrink2(vec2(8., 0.)), "paths");
     list.spacing_mut().item_spacing.y = 0.;
@@ -936,7 +970,9 @@ fn group(
         });
 }
 
-fn groups(ui: &mut Ui, session: &mut Session, status: &Arc<WorkingChanges>) {
+// The composer uses the same filtered set that the user sees, including
+// aliases for a competing rename. The filter never changes commit scope.
+fn groups(ui: &mut Ui, session: &mut Session, status: &Arc<WorkingChanges>) -> usize {
     let changes = &mut session.changes;
     let filter = changes.filter.to_lowercase();
     let prefs = &session.workspace.prefs;
@@ -951,18 +987,20 @@ fn groups(ui: &mut Ui, session: &mut Session, status: &Arc<WorkingChanges>) {
             reveal_parents(&mut changes.folders, path, *side);
         }
     }
-    let files = [Unstaged, Staged].map(|side| {
+    let [(unstaged, total_unstaged), (staged, total_staged)] = [Unstaged, Staged].map(|side| {
+        let mut total = 0;
         let mut files = status
             .reviews(&changes.saved)
+            .filter(|f| status_for(f, side).is_some())
+            .inspect(|_| total += 1)
             .filter(|f| {
-                status_for(f, side).is_some()
-                    && (filter.is_empty()
-                        || f.path.to_string_lossy().to_lowercase().contains(&filter)
-                        || status.rename_paths(&f.path).is_some_and(|paths| {
-                            paths
-                                .iter()
-                                .any(|name| name.to_string_lossy().to_lowercase().contains(&filter))
-                        }))
+                filter.is_empty()
+                    || f.path.to_string_lossy().to_lowercase().contains(&filter)
+                    || status.rename_paths(&f.path).is_some_and(|paths| {
+                        paths
+                            .iter()
+                            .any(|name| name.to_string_lossy().to_lowercase().contains(&filter))
+                    })
             })
             .collect::<Vec<_>>();
         if prefs.tree {
@@ -975,7 +1013,7 @@ fn groups(ui: &mut Ui, session: &mut Session, status: &Arc<WorkingChanges>) {
                 )
             });
         }
-        files
+        (files, total)
     });
     let area = ui.max_rect();
     let estimate = |files: &[&WorkingFile]| {
@@ -998,7 +1036,7 @@ fn groups(ui: &mut Ui, session: &mut Session, status: &Arc<WorkingChanges>) {
         .changes
         .split
         .map_or_else(
-            || (h + (estimate(&files[0]) - estimate(&files[1])).clamp(-h * 0.4, h * 0.4)) / 2.,
+            || (h + (estimate(&unstaged) - estimate(&staged)).clamp(-h * 0.4, h * 0.4)) / 2.,
             |fraction| fraction * h,
         )
         .round()
@@ -1010,14 +1048,16 @@ fn groups(ui: &mut Ui, session: &mut Session, status: &Arc<WorkingChanges>) {
         session,
         status,
         Unstaged,
-        &files[0],
+        &unstaged,
+        total_unstaged,
     );
     group(
         &mut pane(ui, lower, "staged"),
         session,
         status,
         Staged,
-        &files[1],
+        &staged,
+        total_staged,
     );
     let grip = Rect::from_center_size(pos2(area.center().x, y), vec2(area.width(), 7.));
     let hit = ui
@@ -1052,6 +1092,7 @@ fn groups(ui: &mut Ui, session: &mut Session, status: &Arc<WorkingChanges>) {
     ui.painter()
         .hline(area.x_range(), y, if hot { (2., TEAL) } else { (1., LINE) });
     session.changes.reveal_file = false;
+    total_staged - staged.len()
 }
 
 pub(super) fn show(ui: &mut Ui, session: &mut Session) {
@@ -1067,28 +1108,28 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session) {
     if r.height() < 390. && r.width() >= 538. {
         let x = r.left() + (r.width() * 0.49).max(267.);
         let (left, right) = r.split_left_right_at_x(x);
-        groups(&mut pane(ui, left, "files"), session, &status);
+        let hidden = groups(&mut pane(ui, left, "files"), session, &status);
         ui.painter().vline(x, r.y_range(), (1., LINE));
-        composer::show(&mut pane(ui, right, "commit"), session, status);
+        composer::show(&mut pane(ui, right, "commit"), session, status, hidden);
     } else if r.height() < 345. {
         ScrollArea::vertical()
             .id_salt("short panel")
             .auto_shrink(false)
             .show(ui, |ui| {
                 let (_, list) = ui.allocate_space(vec2(ui.available_width(), 245.));
-                groups(&mut pane(ui, list, "files"), session, &status);
+                let hidden = groups(&mut pane(ui, list, "files"), session, &status);
                 let (_, commit) = ui.allocate_space(vec2(
                     ui.available_width(),
                     composer::height(ui, session, &status),
                 ));
-                composer::show(&mut pane(ui, commit, "commit"), session, status);
+                composer::show(&mut pane(ui, commit, "commit"), session, status, hidden);
             });
     } else {
         let commit = composer::height(ui, session, &status).min(r.height() - 190.);
         let (list, bottom) = r.split_top_bottom_at_y(r.bottom() - commit);
-        groups(&mut pane(ui, list, "files"), session, &status);
+        let hidden = groups(&mut pane(ui, list, "files"), session, &status);
         ui.painter().hline(r.x_range(), bottom.top(), (1., LINE));
-        composer::show(&mut pane(ui, bottom, "commit"), session, status);
+        composer::show(&mut pane(ui, bottom, "commit"), session, status, hidden);
     }
 }
 
