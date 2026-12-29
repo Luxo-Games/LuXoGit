@@ -153,6 +153,63 @@ fn history_viewer_switches_to_the_current_copy_and_preserves_a_tab_draft() {
 }
 
 #[test]
+fn restore_from_history_requires_a_fresh_preview_and_leaves_staging_alone() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let path = root.join("toolbar.toml");
+    fs::write(&path, "Staged\n").unwrap();
+    assert!(
+        super::git(&root)
+            .args(["add", "toolbar.toml"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(&path, "Disk\n").unwrap();
+    let mut tab = Session::open(root.clone()).unwrap();
+    let row = (0..tab.entries.len())
+        .find(|&i| tab.entries[i].commit.subject == "Share")
+        .unwrap();
+    tab.select(&ui.ctx, row, true);
+    ui.app.tabs[0] = tab;
+    ui.click("toolbar.toml");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.click("Full file");
+    ui.size = eframe::egui::vec2(760., 480.);
+    ui.click("Restore this version…");
+    ui.wait("- Disk   · LF");
+    ui.wait("+ Share   · LF");
+    ui.click("Cancel");
+    ui.wait("Edit working copy");
+    assert_eq!(fs::read(&path).unwrap(), b"Disk\n");
+    ui.click("Restore this version…");
+    ui.wait("- Disk   · LF");
+    fs::write(&path, "External\n").unwrap();
+    ui.click("Restore working file");
+    ui.wait("Compare again");
+    assert_eq!(fs::read(&path).unwrap(), b"External\n");
+    ui.click("Compare again");
+    ui.wait("- External   · LF");
+    ui.click("Restore working file");
+    ui.wait("Restored to disk · staging unchanged");
+    assert_eq!(fs::read(&path).unwrap(), b"Share\n");
+    assert_eq!(
+        super::git(&root)
+            .args(["show", ":toolbar.toml"])
+            .output()
+            .unwrap()
+            .stdout,
+        b"Staged\n"
+    );
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.size = eframe::egui::vec2(1340., 720.);
+    ui.click("1 file · 1 staged");
+    ui.click("toolbar.toml");
+    ui.wait("-Staged");
+    ui.wait("+Share");
+}
+
+#[test]
 fn changes_viewer_keeps_the_staged_snapshot_and_commit_message() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();

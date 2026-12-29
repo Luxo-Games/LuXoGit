@@ -4,6 +4,7 @@ mod marks;
 pub(crate) use marks::Marks;
 mod pane;
 mod recovery;
+mod restore;
 use crate::accounts::sheet;
 use crate::{Job, Session, theme::*};
 use eframe::egui::*;
@@ -33,6 +34,7 @@ pub struct Viewer {
     draft: String,
     warning: Option<String>,
     recovery: recovery::Recovery,
+    restore: restore::Restore,
     load: Option<Job<Snapshot>>,
     disk: Option<Job<Snapshot>>,
     save: Option<Job<Snapshot>>,
@@ -56,6 +58,7 @@ impl Viewer {
             draft: String::new(),
             warning: None,
             recovery: Default::default(),
+            restore: Default::default(),
             load: Some(load),
             disk: None,
             save: None,
@@ -102,7 +105,7 @@ impl Viewer {
     }
 
     pub fn saving(&self) -> bool {
-        self.save.is_some() || self.recovery.busy().is_some()
+        self.save.is_some() || self.recovery.busy().is_some() || self.restore.writing()
     }
 
     pub(super) fn loading_or_saving(&self) -> bool {
@@ -110,7 +113,11 @@ impl Viewer {
     }
 
     pub fn busy(&self) -> bool {
-        self.dirty() || self.saving() || self.confirm || self.recovery.reviewing()
+        self.dirty()
+            || self.saving()
+            || self.confirm
+            || self.recovery.reviewing()
+            || self.restore.open()
     }
 
     pub(super) fn check_disk(&mut self, ctx: &Context) {
@@ -221,6 +228,9 @@ impl Viewer {
             }
         }
         self.recovery.poll(&mut self.warning);
+        if self.restore.poll() {
+            session.changes.refresh(ctx, &session.repo);
+        }
         false
     }
 
@@ -231,13 +241,18 @@ impl Viewer {
         let escape = ui.is_enabled()
             && !self.confirm
             && !self.recovery.reviewing()
+            && !self.restore.open()
             && !Popup::is_any_open(ctx)
             && ctx.memory(|m| m.top_modal_layer().is_none())
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        if self.recovery.reviewing() || self.confirm {
+        if self.recovery.reviewing() || self.confirm || self.restore.open() {
             ui.disable();
         }
         let close = self.contents(ui, ui.max_rect(), session);
+        if self.restore.open() {
+            self.restore.show(ctx, id, &session.repo, &self.path);
+            return false;
+        }
         if self.recovery.reviewing() {
             if self.review_reload(ctx, id) {
                 session.changes.refresh(ctx, &session.repo);
@@ -339,6 +354,7 @@ pub fn follow_selection(ctx: &Context, session: &mut Session) {
         let repo = session.repo.clone();
         let source = format!("Commit {} · read-only", &id[..8]);
         let file = path.clone();
+        let revision = id.clone();
         let mut next = Viewer::new(
             &session.repo,
             path,
@@ -346,6 +362,7 @@ pub fn follow_selection(ctx: &Context, session: &mut Session) {
             Job::spawn(ctx, move || repo.commit_file(&id, &file)),
         );
         next.mode = mode;
+        next.restore.revision = Some(revision);
         session.viewer = Some(next);
         ctx.request_repaint();
     } else if session.inspector.as_ref().is_some_and(|i| !i.has_file()) {
