@@ -9,6 +9,20 @@ pub(super) struct Picked {
 }
 
 impl Picked {
+    pub(super) fn retain_unstaged(&mut self, files: &[WorkingFile]) {
+        if self.paths.is_empty() {
+            return;
+        }
+        let mut keep = BTreeSet::new();
+        for file in files.iter().filter(|file| file.unstaged.is_some()) {
+            if let Some(path) = self.paths.take(&file.path) {
+                keep.insert(path);
+            }
+        }
+        self.paths = keep;
+        self.anchor = self.anchor.take().filter(|path| self.paths.contains(path));
+    }
+
     pub(super) fn only(&mut self, path: &Path) {
         self.paths.clear();
         self.paths.insert(path.to_owned());

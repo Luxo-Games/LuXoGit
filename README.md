@@ -132,7 +132,8 @@ LuXoGit keeps `session.json` under `%LOCALAPPDATA%\LuXoGit` on Windows and `$XDG
 - After following a branch, search result or parent, use **← Back** or **Alt+Left** to return to the previous selection and scroll position. A missing selection keeps its ID available to copy or find.
 - Click the description below a commit subject to read or copy it. Filter a rename by either path. For a binary file, the patch pane shows its type and size when available.
 - Hover or focus a tracked branch for local ahead and behind counts. A recorded fetch time comes from the remote branch’s reflog. A fetch that moved no tips may leave no record.
-- Use **F5** to refresh after changing the checkout elsewhere.
+- The active tab refreshes after local edits, staging and commits settle. Switching tabs checks that worktree again. These checks never fetch from a remote. Press **F5** for a manual refresh.
+- If another editor changes a file while you type, LuXoGit keeps your draft and flags the disk change. Choose **Reload from disk** to compare versions before replacing your text.
 - Open **Browse** in the inspector to explore every tracked path at the selected revision. **File history** follows Git’s rename detection. **Blame** links lines to the commit that last changed them. **Patch** uses the first parent. **Back** returns to the previous path and revision. Supported PNG and JPEG comparisons share zoom and show both dimensions.
 - In **Find → Filters**, combine inclusive UTC commit dates, a literal path and case-sensitive text added or removed in a patch. **Find → Reflog** lists this worktree’s HEAD movements. Create a recovery branch at a surviving commit without switching branches.
 
@@ -182,7 +183,7 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 - **Settings → Repository → Git hooks** lists each hook separately. Choose **Ask before running** to clear approval or **Block** to stop operations that may run it. Local approvals apply to the worktree, hook name, path and contents. Existing checkout approvals carry over.
 - Hooks can run arbitrary programs and access credentials available to Git. Review scripts they call too. Changes to those dependencies do not trigger another prompt. LuXoGit checks the approved file again before execution and reports failures even when Git keeps the completed change.
 - Supported files in the Git hooks directory or `core.hooksPath` include `post-checkout`, `pre-commit`, `prepare-commit-msg`, `commit-msg`, `post-commit`, `pre-merge-commit`, `post-merge`, `pre-rebase`, `post-rewrite`, `pre-push`, `reference-transaction` and `post-index-change`. Git determines which hooks fire. Previews never grant approval. Amend stops if a hook changes the reviewed tree or message.
-- Use Git outside LuXoGit for config-defined hook events, hook files larger than 1 MiB or affected content filters. Press **F5** to refresh afterward.
+- Use Git outside LuXoGit for config-defined hook events, hook files larger than 1 MiB or affected content filters. The active tab refreshes after the operation.
 
 ### Manage branches
 

@@ -34,6 +34,11 @@ fn changed(branch: &Ref) -> Error {
 }
 
 impl Repository {
+    /// The index and HEAD belong to a worktree, while refs may live elsewhere.
+    pub fn git_directory(&self) -> Result<PathBuf> {
+        git_path(&self.root, &["--absolute-git-dir"])
+    }
+
     pub fn common_directory(&self) -> Result<PathBuf> {
         git_path(&self.root, &["--path-format=absolute", "--git-common-dir"])
     }

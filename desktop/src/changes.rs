@@ -29,7 +29,7 @@ mod patch;
 pub use edit::EditReview;
 
 type FileKey = (PathBuf, ChangeSide);
-type Snapshot = (Arc<WorkingChanges>, Vec<PathBuf>, Option<ReplayState>);
+pub(super) type Snapshot = (Arc<WorkingChanges>, Vec<PathBuf>, Option<ReplayState>);
 
 pub enum Write {
     Edit(edit::Action),
@@ -375,29 +375,73 @@ impl Changes {
         self.diff = None;
         self.diff_job = None;
         let repo = repo.clone();
-        self.job = Some(Job::spawn(ctx, move || {
-            let status = repo.working_changes()?;
-            let replay = if status
-                .operations
-                .iter()
-                .any(|op| op == "Rebase in progress")
-            {
-                repo.replay_state()?
-            } else {
-                None
-            };
-            let saved = if replay.is_some()
-                || status.transplant.is_some()
-                || !status.merge_parents.is_empty()
-                || status.files.iter().any(|f| f.unmerged)
-            {
-                repo.saved_resolutions()?
-            } else {
-                vec![]
-            };
-            Ok((Arc::new(status), saved, replay))
-        }));
+        self.job = Some(Job::spawn(ctx, move || Self::read(&repo)));
     }
+
+    pub(super) fn read(repo: &Repository) -> io::Result<Snapshot> {
+        let status = repo.working_changes()?;
+        let replay = if status
+            .operations
+            .iter()
+            .any(|op| op == "Rebase in progress")
+        {
+            repo.replay_state()?
+        } else {
+            None
+        };
+        let saved = if replay.is_some()
+            || status.transplant.is_some()
+            || !status.merge_parents.is_empty()
+            || status.files.iter().any(|f| f.unmerged)
+        {
+            repo.saved_resolutions()?
+        } else {
+            vec![]
+        };
+        Ok((Arc::new(status), saved, replay))
+    }
+
+    fn install(
+        &mut self,
+        ctx: &Context,
+        repo: &Arc<Repository>,
+        (status, saved, replay): Snapshot,
+    ) {
+        let enter = std::mem::take(&mut self.enter_conflict);
+        self.error = None;
+        self.replay = replay;
+        self.sync_message(&status);
+        self.staged_count = status
+            .files
+            .iter()
+            .filter(|file| file.staged.is_some())
+            .count();
+        self.paused =
+            !status.operations.is_empty() || status.files.iter().any(|file| file.unmerged);
+        self.snapshot = Some(status.clone());
+        self.saved = saved;
+        if enter && self.open && self.editor.is_none() {
+            let paths = status
+                .files
+                .iter()
+                .filter(|f| f.unmerged && !self.saved.contains(&f.path))
+                .map(|f| f.path.clone())
+                .collect();
+            self.editor = resolve::Editor::first(ctx, repo, paths);
+        }
+        if let Some(key) = self.selection.clone() {
+            if let Some(key) = after_refresh(&status.files, key) {
+                self.load_file(ctx, repo, key);
+            } else {
+                self.clear_file();
+            }
+        }
+        self.focus_file = self
+            .focus_file
+            .take()
+            .and_then(|key| after_refresh(&status.files, key));
+    }
+
     pub fn poll(&mut self, ctx: &Context, repo: &Arc<Repository>) {
         self.abort_review.poll();
         if self.snapshot.is_none() && self.job.is_none() && self.error.is_none() {
@@ -405,42 +449,12 @@ impl Changes {
         }
         if let Some(result) = self.job.as_ref().and_then(Job::poll) {
             self.job = None;
-            let enter = std::mem::take(&mut self.enter_conflict);
             match result {
-                Err(e) => self.error = Some(e.to_string()),
-                Ok((status, saved, replay)) => {
-                    self.replay = replay;
-                    self.sync_message(&status);
-                    self.staged_count = status
-                        .files
-                        .iter()
-                        .filter(|file| file.staged.is_some())
-                        .count();
-                    self.paused = !status.operations.is_empty()
-                        || status.files.iter().any(|file| file.unmerged);
-                    self.snapshot = Some(status.clone());
-                    self.saved = saved;
-                    if enter && self.open && self.editor.is_none() {
-                        let paths = status
-                            .files
-                            .iter()
-                            .filter(|f| f.unmerged && !self.saved.contains(&f.path))
-                            .map(|f| f.path.clone())
-                            .collect();
-                        self.editor = resolve::Editor::first(ctx, repo, paths);
-                    }
-                    if let Some(key) = self.selection.clone() {
-                        if let Some(key) = after_refresh(&status.files, key) {
-                            self.load_file(ctx, repo, key);
-                        } else {
-                            self.clear_file();
-                        }
-                    }
-                    self.focus_file = self
-                        .focus_file
-                        .take()
-                        .and_then(|key| after_refresh(&status.files, key));
+                Err(e) => {
+                    self.enter_conflict = false;
+                    self.error = Some(e.to_string());
                 }
+                Ok(update) => self.install(ctx, repo, update),
             }
         }
         if let Some(result) = self.diff_job.as_ref().and_then(Job::poll) {
@@ -497,6 +511,23 @@ impl Changes {
 
     pub fn refreshing_file(&self) -> bool {
         self.job.is_some() && self.selection.is_some()
+    }
+
+    pub(super) fn reading(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub(super) fn current(&self, status: &Snapshot) -> bool {
+        self.snapshot.as_ref() == Some(&status.0)
+            && self.saved == status.1
+            && self.replay == status.2
+    }
+
+    pub(super) fn update(&mut self, ctx: &Context, repo: &Arc<Repository>, status: Snapshot) {
+        let mut picked = std::mem::take(&mut self.picked);
+        picked.retain_unstaged(&status.0.files);
+        self.install(ctx, repo, status);
+        self.picked = picked;
     }
 
     pub fn marks(&self) -> Option<&crate::viewer::Marks> {

@@ -43,6 +43,7 @@ mod theme;
 mod tools;
 mod updates;
 mod viewer;
+mod watch;
 mod welcome;
 mod workspace;
 
@@ -133,6 +134,7 @@ fn main() -> DesktopResult {
             active: 0,
             opening,
             operation: None,
+            watch: None,
             tools: Default::default(),
             error: error.or(restore_error),
             settings,
@@ -203,6 +205,7 @@ struct App {
     active: usize,
     opening: Option<Opening>,
     operation: Option<operation::Operation>,
+    watch: Option<watch::Watch>,
     tools: tools::Workbench,
     error: Option<String>,
     settings: Settings,
@@ -283,6 +286,7 @@ impl App {
                 self.error = session.warning.take();
             }
         }
+        self.watch_active(ctx);
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
@@ -769,10 +773,11 @@ impl Client for App {
             .tabs
             .get(self.active)
             .and_then(|tab| tab.branches.checkout_blocker.as_ref());
-        if let Some(error) = self.error.as_ref().or(checkout) {
+        let watch_error = self.watch.as_ref().and_then(|watch| watch.error.as_ref());
+        if let Some(error) = self.error.as_ref().or(checkout).or(watch_error) {
             // Keep checkout recovery attached to its own tab. A warning from a
             // different operation must never acquire a stash or retry action.
-            let blocked = self.error.is_none();
+            let blocked = self.error.is_none() && checkout.is_some();
             let can_stash = blocked
                 && self.tabs.get(self.active).is_some_and(|tab| {
                     tab.repo.head.is_some()
@@ -853,7 +858,11 @@ impl Client for App {
                     tab.stash.load(ctx, &tab.repo, false);
                 }
             } else if dismiss {
-                self.error = None;
+                if self.error.is_some() {
+                    self.error = None;
+                } else if let Some(watch) = &mut self.watch {
+                    watch.error = None;
+                }
             }
         }
         if self.opening.is_some() || self.resume.restoring() {
