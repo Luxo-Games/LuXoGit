@@ -102,9 +102,11 @@ fn blocked_merge_does_not_run_on_recheck() {
 }
 
 #[test]
-fn preview_preference_round_trips_and_defaults_off_for_existing_profiles() {
+fn git_confirmation_defaults_and_saved_preferences() {
     let mut ui = BranchUi::new();
-    assert!(!ui.app.settings.view.always_preview_merges);
+    let defaults = &ui.app.settings.view;
+    assert!(defaults.fetch_immediately && defaults.pull_immediately && defaults.push_immediately);
+    assert!(!defaults.always_preview_merges);
     ui.click("Settings");
     ui.click("Git");
     ui.click("Fetch immediately");
@@ -116,10 +118,10 @@ fn preview_preference_round_trips_and_defaults_off_for_existing_profiles() {
     let json = serde_json::to_string(&ui.app.settings.view).unwrap();
     let saved: crate::profile::Profile = serde_json::from_str(&json).unwrap();
     assert!(saved.always_preview_merges);
-    assert!(saved.fetch_immediately && saved.pull_immediately && saved.push_immediately);
+    assert!(!saved.fetch_immediately && !saved.pull_immediately && !saved.push_immediately);
     let old: crate::profile::Profile = serde_json::from_str("{}").unwrap();
     assert!(!old.always_preview_merges);
-    assert!(!old.fetch_immediately && !old.pull_immediately && !old.push_immediately);
+    assert!(old.fetch_immediately && old.pull_immediately && old.push_immediately);
 }
 
 fn shared_tip_item(name: &str) -> (BranchUi, Pos2) {

@@ -47,7 +47,7 @@ fn compact_settings_keep_navigation_and_actions_visible() {
     ui.wait("Default parent folder");
     press(&mut ui, "Git");
     press(&mut ui, "Fetch immediately");
-    assert!(ui.app.settings.view.fetch_immediately);
+    assert!(!ui.app.settings.view.fetch_immediately);
     press(&mut ui, "Done");
     assert!(!ui.app.accounts.open);
     ui.app.manage_accounts(false);
