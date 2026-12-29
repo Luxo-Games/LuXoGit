@@ -191,6 +191,8 @@ fn bisect_paths(root: &Path, head: &str, bad: &str, good: &[&str]) -> Result<()>
 }
 
 impl Sequence {
+    pub const MAX_PICKS: usize = 256;
+
     pub(super) fn review(&self, repo: &Repository, state: &mut State) -> Result<String> {
         use Sequence::*;
         let root = &repo.root;
@@ -220,20 +222,30 @@ impl Sequence {
             }
             CherryPick(ids) => {
                 clean(repo)?;
-                if ids.len() < 2 || ids.len() > 256 {
+                if !(2..=Self::MAX_PICKS).contains(&ids.len()) {
                     return Err(invalid("Choose 2–256 commits in replay order."));
                 }
-                let mut summary = format!("Cherry-pick onto {head} in this order\n");
+                let destination = repo
+                    .branch
+                    .as_deref()
+                    .and_then(|b| b.strip_prefix("refs/heads/"))
+                    .unwrap_or("detached HEAD");
+                let mut summary =
+                    format!("Cherry-pick onto {destination} at {head} in this order\n");
                 let mut seen = BTreeSet::new();
                 for value in ids {
                     let id = commit(root, value)?;
-                    if !seen.insert(id.clone())
-                        || read(root, &["show", "-s", "--format=%P", &id])?
-                            .split_whitespace()
-                            .count()
-                            > 1
+                    if !seen.insert(id.clone()) {
+                        return Err(invalid(
+                            "Duplicate commit. Choose distinct non-merge commits.",
+                        ));
+                    }
+                    if read(root, &["show", "-s", "--format=%P", &id])?
+                        .split_whitespace()
+                        .count()
+                        > 1
                     {
-                        return Err(invalid("Choose distinct non-merge commits."));
+                        return Err(invalid("Merge commit. Choose distinct non-merge commits."));
                     }
                     summary.push_str(&read(root, &["show", "-s", "--format=%H %s", &id])?);
                     summary.push('\n');
@@ -306,6 +318,16 @@ impl Sequence {
                 Ok(format!("{self:?}   {head}\nReturn to {initial}\n{log}"))
             }
         }
+    }
+
+    fn check_destination(&self, repo: &Repository) -> Result<()> {
+        if matches!(
+            self,
+            Self::CherryPick(_) | Self::Interactive { .. } | Self::BisectStart { .. }
+        ) {
+            clean(repo)?;
+        }
+        repo.check_head()
     }
 
     pub(super) fn execute(&self, repo: &Repository, plan: &Plan) -> Result<String> {
@@ -388,6 +410,9 @@ impl Sequence {
                 ]);
             }
         }
+        // The review and per-commit ignored-path checks can take long enough
+        // for another client to switch branches, even at the same tip.
+        self.check_destination(repo)?;
         let out = cmd.output()?;
         drop(input);
         let response = format!(
@@ -542,5 +567,53 @@ impl Flow {
         }
         integrate(&self.develop)?;
         Ok(format!("Integrated {topic} and kept the source branch."))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn final_pick_check_rejects_late_edits_and_a_switch_at_the_same_tip() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        initialize(root, "main")?;
+        for (key, value) in [
+            ("user.name", "Example"),
+            ("user.email", "tests@example.org"),
+            ("commit.gpgSign", "false"),
+            ("core.hooksPath", ".git/hooks"),
+        ] {
+            read(root, &["config", key, value])?;
+        }
+        read(root, &["commit", "--allow-empty", "-m", "base"])?;
+        read(root, &["switch", "-c", "topic"])?;
+        for file in ["first", "second"] {
+            fs::write(root.join(file), file)?;
+            read(root, &["add", file])?;
+            read(root, &["commit", "-m", file])?;
+        }
+        read(root, &["switch", "main"])?;
+        let repo = Repository::open(root)?;
+        let picks = Sequence::CherryPick(vec!["topic~".into(), "topic".into()]);
+        let plan = Action::Sequence(picks.clone()).review(&repo)?;
+        plan.recheck(&repo)?;
+        picks.check_destination(&repo)?;
+
+        fs::write(root.join("first"), "local edit")?;
+        let err = picks.check_destination(&repo).unwrap_err();
+        assert!(err.to_string().contains("Untracked files"), "{err}");
+        assert_eq!(fs::read_to_string(root.join("first"))?, "local edit");
+        fs::remove_file(root.join("first"))?;
+
+        read(root, &["switch", "-c", "other"])?;
+        assert_eq!(
+            read(root, &["rev-parse", "HEAD"])?,
+            repo.head.as_deref().unwrap()
+        );
+        let err = picks.check_destination(&repo).unwrap_err();
+        assert!(err.to_string().contains("HEAD changed"), "{err}");
+        Ok(())
     }
 }

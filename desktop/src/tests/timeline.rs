@@ -223,7 +223,8 @@ fn timeline_reviews_the_clicked_object_even_after_stash_numbers_change() {
     assert!(rows.stash_edge(1, first_lane) && rows.stash_edge(1, second_lane));
     save(ui._dir.path(), "Third");
     ui.click_at(first);
-    ui.wait("First.txt");
+    ui.click("First.txt");
+    ui.wait("+First");
     ui.key(Key::Escape, Modifiers::NONE);
     assert_eq!(ui.app.tabs[0].repo.stashes().unwrap().len(), 3);
 }
@@ -313,4 +314,99 @@ fn distant_head_and_dated_stash_keep_real_commit_pages_intact() {
     for i in 0..=tab.entries.len() {
         assert_eq!(rows.commit(rows.visual(i)), i);
     }
+}
+
+#[test]
+fn stash_review_can_keep_a_tracked_file_and_choose_one_untracked_path() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_owned();
+    run(&root, &["config", "user.name", "Folio Tester"]);
+    run(&root, &["config", "user.email", "test@example.org"]);
+    for name in ["toolbar.toml", "draft[1].txt", "leave.txt"] {
+        std::fs::write(root.join(name), name).unwrap();
+    }
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    for confirm in [false, true] {
+        ui.click("Stash");
+        ui.wait("Set aside 1 · Leave 2 on disk");
+        ui.click("toolbar.toml");
+        ui.wait("Set aside 0 · Leave 3 on disk");
+        ui.click("draft[1].txt");
+        ui.wait("Set aside 1 · Leave 2 on disk");
+        if confirm {
+            ui.click("Stash changes");
+            ui.wait_for_operation();
+        } else {
+            ui.click("Cancel");
+            assert!(ui.app.tabs[0].repo.stashes().unwrap().is_empty());
+            assert!(root.join("draft[1].txt").exists());
+        }
+    }
+    let repo = &ui.app.tabs[0].repo;
+    assert_eq!(
+        repo.stashes().unwrap()[0].files(repo).unwrap(),
+        [Path::new("draft[1].txt")]
+    );
+    assert!(!root.join("draft[1].txt").exists());
+    for name in ["toolbar.toml", "leave.txt"] {
+        assert_eq!(std::fs::read_to_string(root.join(name)).unwrap(), name);
+    }
+}
+
+#[test]
+fn refreshing_the_stash_picker_preserves_the_object_or_requires_a_new_choice() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 960.;
+    let root = ui._dir.path().to_owned();
+    save(&root, "First");
+    save(&root, "Second");
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    let first = ui.app.tabs[0].repo.stashes().unwrap()[1].id().to_owned();
+    ui.click("Pop");
+    ui.wait("Second.txt");
+    ui.key(Key::ArrowDown, Modifiers::NONE);
+    ui.click("First.txt");
+    ui.wait("+First");
+    save(&root, "Third");
+    ui.click("Refresh");
+    ui.wait(&first[..10]);
+    ui.click("First.txt");
+    ui.wait("+First");
+    run(&root, &["stash", "drop", "stash@{2}"]);
+    let before = ui.app.tabs[0].repo.stash_review().unwrap();
+    ui.click("Refresh");
+    ui.wait("The stash list changed. Refresh and choose a stash again.");
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(s, _)| matches!(s.as_str(), "Apply" | "Pop stash" | "Delete stash…"))
+    );
+    ui.click("Choose another stash");
+    ui.wait("Third.txt");
+    ui.click("Cancel");
+    assert_eq!(before, ui.app.tabs[0].repo.stash_review().unwrap());
+}
+
+#[test]
+fn pop_picker_previews_the_older_stash_even_when_restore_is_blocked() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 960.;
+    let root = ui._dir.path().to_owned();
+    for edit in ["first", "newer"] {
+        std::fs::write(root.join("toolbar.toml"), format!("{edit}\n")).unwrap();
+        run(&root, &["stash", "push", "-m", "Similar"]);
+    }
+    std::fs::write(root.join("toolbar.toml"), "local\n").unwrap();
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    let before = ui.app.tabs[0].repo.stash_review().unwrap();
+    ui.click("Pop");
+    ui.wait("toolbar.toml");
+    ui.key(Key::ArrowDown, Modifiers::NONE);
+    ui.click("toolbar.toml");
+    ui.wait("Unstaged · Index → Working copy · Modified");
+    ui.wait("+first");
+    ui.click("Delete stash…");
+    ui.wait("+first");
+    ui.click("Cancel");
+    assert_eq!(before, ui.app.tabs[0].repo.stash_review().unwrap());
 }

@@ -50,7 +50,7 @@ impl WorkingFile {
 
 // Hash the raw bytes, including line endings, without loading a patch or
 // imposing the text viewer's size limit on a whole-file operation.
-fn disk_version(root: &Path, path: &Path) -> Result<Option<[u8; 32]>> {
+pub(crate) fn disk_version(root: &Path, path: &Path) -> Result<Option<[u8; 32]>> {
     let Some(meta) = checked(root, path, false)? else {
         return Ok(None);
     };

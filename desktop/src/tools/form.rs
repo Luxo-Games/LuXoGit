@@ -1,5 +1,5 @@
 use super::*;
-use luxogit_core::RefKind;
+use luxogit_core::{RefKind, Revision};
 
 fn field(ui: &mut Ui, label: &str, value: &mut String) {
     ui.label(RichText::new(label).size(12.).color(MUTED));
@@ -96,6 +96,16 @@ fn choice(ui: &mut Ui, selected: &mut usize, labels: &[&str]) -> bool {
 }
 
 impl Form {
+    pub(super) fn lookup(&mut self, ctx: &Context, session: &Session, account: Access) {
+        let repo = Arc::clone(&session.repo);
+        let source = self.branch.clone();
+        self.error.clear();
+        self.matches = None;
+        self.job = Some(Job::spawn(ctx, move || {
+            requests::Provider::published_requests(&account, &repo, &source).map(Loaded::Published)
+        }));
+    }
+
     pub(super) fn confirmation(&self) -> &'static str {
         match (self.page, self.part) {
             (Remotes, 0) => "Add remote",
@@ -166,9 +176,11 @@ impl Form {
         let repo = Arc::clone(&session.repo);
         self.job = Some(Job::spawn(ui.ctx(), move || job(&repo)));
     }
-    fn review(&mut self, ui: &Ui, session: &Session, op: Action) {
+    pub(super) fn review(&mut self, ui: &Ui, session: &Session, op: Action) {
         self.open_after = match &op {
-            Action::AddWorktree { path, .. } => Some(path.clone()),
+            Action::AddWorktree { path, .. } | Action::NewWorktree { path, .. } => {
+                Some(path.clone())
+            }
             _ => None,
         };
         self.task(ui, session, move |repo| {
@@ -193,6 +205,8 @@ impl Form {
         self.error.clear();
         self.permissions = None;
         self.requests = Default::default();
+        self.published = None;
+        self.matches = None;
         self.file.clone_from(&self.selected_file);
         self.commit.clone_from(&self.selected);
         self.branch.clone_from(&self.selected_branch);
@@ -216,7 +230,6 @@ impl Form {
                 self.value = format!("{}^", self.selected);
                 self.path = profile.diff_tool.clone().unwrap_or_default();
             }
-            Requests => self.value = "main".into(),
             _ => {}
         }
     }
@@ -229,13 +242,14 @@ impl Form {
         due: &mut BTreeMap<PathBuf, Instant>,
     ) {
         if let Some(i) = sheet::sections(ui, self.tab, &["Repository", "Advanced", "Integrations"])
+            && i != self.tab
         {
             self.tab = i;
             self.select(SECTIONS[i][0].0, profile);
         }
         ui.horizontal_wrapped(|ui| {
             for &(page, label) in SECTIONS[self.tab] {
-                if ui.selectable_label(page == self.page, label).clicked() {
+                if ui.selectable_label(page == self.page, label).clicked() && page != self.page {
                     self.select(page, profile);
                 }
             }
@@ -517,6 +531,16 @@ impl Form {
                         }
                     }
                     0 => {
+                        let queued = session.branches.picks.len();
+                        if queued > 0
+                            && ui
+                                .button(format!("Edit cherry-pick sequence ({queued})"))
+                                .clicked()
+                        {
+                            self.graph_picks = true;
+                            self.error.clear();
+                            return;
+                        }
                         multi(
                             ui,
                             "Commit IDs in replay order, one per line",
@@ -788,11 +812,72 @@ impl Form {
                 }
             }
             Requests => {
-                remote(ui, session, &mut self.remote);
+                if let Some(access) = &self.published {
+                    sheet::path(ui, &access.endpoint);
+                    ui.label(format!(
+                        "@{}   ·   {} / {}",
+                        access.user.as_deref().unwrap_or_default(),
+                        self.remote,
+                        self.branch
+                    ));
+                } else {
+                    remote(ui, session, &mut self.remote);
+                }
                 self.modes(ui, &["Open new request", "Inspect and review"]);
-                if self.part == 0 {
-                    field(ui, "Source branch", &mut self.branch);
+                let mut selected = None;
+                if self.part == 0
+                    && let Some(account) = &self.published
+                {
+                    let Some(rows) = &self.matches else {
+                        if ui
+                            .button(if self.error.is_empty() {
+                                "Refresh matches"
+                            } else {
+                                "Retry"
+                            })
+                            .clicked()
+                        {
+                            self.lookup(ui.ctx(), session, account.clone());
+                        }
+                        return None;
+                    };
                     field(ui, "Target branch", &mut self.value);
+                    let mut matched = false;
+                    for row in rows {
+                        let same = row.target == self.value;
+                        matched |= same;
+                        let label = if same {
+                            "Inspect matching request"
+                        } else {
+                            "Inspect other target"
+                        };
+                        if ui
+                            .button(format!(
+                                "{label} #{}   ·   {} → {}\n{}",
+                                row.number, row.source, row.target, row.title
+                            ))
+                            .clicked()
+                        {
+                            self.part = 1;
+                            selected = Some(row.number);
+                        }
+                    }
+                    if selected.is_none() {
+                        if self.value.is_empty() || self.value == self.branch {
+                            sheet::note(ui, "Choose a different target branch on this project.");
+                            return None;
+                        }
+                        if matched {
+                            return None;
+                        }
+                        sheet::note(ui, "No open request for this source and target.");
+                    }
+                }
+                if self.part == 0 {
+                    if self.published.is_none() {
+                        field(ui, "Source branch", &mut self.branch);
+                        field(ui, "Target branch", &mut self.value);
+                    }
                     field(ui, "Title", &mut self.name);
                     if action(ui, "Review request") {
                         return Some(Action::Hosted(
@@ -811,7 +896,7 @@ impl Form {
                         self.output.clear();
                         self.error.clear();
                     }
-                    let selected = match &account {
+                    let selected = selected.or_else(|| match &account {
                         Ok(access) if access.connection.is_some() => {
                             self.requests.show(ui, session, access)
                         }
@@ -823,7 +908,7 @@ impl Form {
                             sheet::note(ui, &error.to_string());
                             None
                         }
-                    };
+                    });
                     if let Some(number) = selected {
                         self.detail = number.to_string();
                     }
@@ -895,6 +980,102 @@ impl Form {
                 }
             }
             _ => {}
+        }
+        None
+    }
+}
+
+pub(super) struct NewWorktree {
+    start: Revision,
+    branch: String,
+    parent: String,
+    folder: String,
+    suggested: String,
+}
+
+impl NewWorktree {
+    pub(super) fn new(repo: &Repository, start: Revision) -> Self {
+        Self {
+            start,
+            branch: String::new(),
+            parent: repo
+                .root
+                .parent()
+                .and_then(Path::to_str)
+                .unwrap_or_default()
+                .into(),
+            folder: String::new(),
+            suggested: String::new(),
+        }
+    }
+
+    pub(super) fn show(&mut self, ui: &mut Ui, repo: &Repository) -> Option<Action> {
+        sheet::heading(ui, "New branch in worktree");
+        ui.label(format!(
+            "Starting point · {}",
+            crate::branches::name(&self.start)
+        ));
+        ui.monospace(self.start.id());
+        sheet::note(
+            ui,
+            "Open a linked checkout in a new tab. Your current files, staging and commit draft stay here.",
+        );
+        ui.label("New branch name");
+        if ui
+            .add(
+                TextEdit::singleline(&mut self.branch)
+                    .hint_text("hotfix/example")
+                    .desired_width(f32::INFINITY),
+            )
+            .changed()
+        {
+            let suggest = self.folder.is_empty() || self.folder == self.suggested;
+            self.suggested = self.branch.replace('/', "-");
+            if suggest {
+                self.folder.clone_from(&self.suggested);
+            }
+        }
+        field(ui, "Parent folder", &mut self.parent);
+        if ui.small_button("Choose parent folder…").clicked()
+            && let Some(path) = crate::folders::pick(
+                ui.ctx(),
+                "Choose parent folder",
+                Some(Path::new(&self.parent)),
+            )
+        {
+            self.parent = path.display().to_string();
+        }
+        field(ui, "New subfolder", &mut self.folder);
+        let path = Path::new(&self.parent).join(&self.folder);
+        let valid = if let Err(e) = repo.check_new_branch(&self.branch) {
+            if !self.branch.is_empty() {
+                ui.colored_label(AMBER, e.to_string());
+            }
+            false
+        } else if self.folder.trim().is_empty()
+            || self.folder.contains(['/', '\\', ':'])
+            || self.folder.chars().any(char::is_control)
+            || matches!(self.folder.as_str(), "." | "..")
+            || self.folder.ends_with(['.', ' '])
+        {
+            ui.colored_label(AMBER, "Enter one new folder name without a path.");
+            false
+        } else {
+            sheet::path(ui, &path.display().to_string());
+            true
+        };
+        if ui
+            .add_enabled(
+                valid,
+                Button::new(RichText::new("Review worktree").color(TEAL)),
+            )
+            .clicked()
+        {
+            return Some(Action::NewWorktree {
+                path,
+                branch: self.branch.clone(),
+                start: self.start.clone(),
+            });
         }
         None
     }

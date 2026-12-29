@@ -213,7 +213,10 @@ pub(super) fn show(ui: &Ui, session: &mut Session, action: &str) {
             {
                 let repo = session.repo.clone();
                 let seen = snapshot.clone();
-                let saved = changes.saved.clone();
+                let saved = ResolutionStatus {
+                    saved: changes.saved.clone(),
+                    pending: changes.conflicts.pending.clone(),
+                };
                 review.result = None;
                 review.job = Some(Job::spawn(ctx, move || {
                     export(&repo, &seen, &saved, message, &path)?;
@@ -236,7 +239,7 @@ pub(super) fn show(ui: &Ui, session: &mut Session, action: &str) {
 fn export(
     repo: &Repository,
     seen: &WorkingChanges,
-    saved: &[PathBuf],
+    saved: &ResolutionStatus,
     message: Option<String>,
     destination: &Path,
 ) -> io::Result<()> {
@@ -250,7 +253,7 @@ fn export(
         return Err(Error::other("Choose a new file outside this checkout."));
     }
     let verify = || -> io::Result<()> {
-        if repo.working_changes()? != *seen || repo.saved_resolutions()? != saved {
+        if repo.working_changes()? != *seen || repo.reviewed_resolutions(seen)? != *saved {
             return Err(Error::other(
                 "Changes have moved. Refresh and review the files again.",
             ));

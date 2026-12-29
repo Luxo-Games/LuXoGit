@@ -12,6 +12,7 @@ mod dates;
 mod diff_selection;
 #[cfg(windows)]
 mod direct3d;
+mod document_find;
 mod draft;
 mod exit;
 mod file_tree;
@@ -284,6 +285,16 @@ impl App {
             }
         }
         self.poll_restore(ctx);
+        // Restored tabs may never have been active. Populate their indicators
+        // one worktree at a time without launching a watcher for each tab.
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            if index != self.active && tab.changes.needs_status() {
+                tab.changes.poll(ctx, &tab.repo);
+                if tab.changes.reading() {
+                    break;
+                }
+            }
+        }
         if let Some(session) = self.tabs.get_mut(self.active) {
             session.poll(ctx);
             if session.warning.is_some() {
@@ -729,6 +740,18 @@ impl Client for App {
                 .tabs
                 .get(self.active)
                 .is_some_and(|s| s.changes.exporting());
+        // A dirty viewer blocks repository shortcuts but its draft is searchable.
+        if !working
+            && !saving
+            && !self.clone.busy()
+            && !self.accounts.open
+            && !self.settings.editing()
+            && !Popup::is_any_open(ctx)
+            && ctx.memory(|m| m.top_modal_layer().is_none())
+            && let Some(session) = self.tabs.get_mut(self.active)
+        {
+            session.document_shortcuts(ctx);
+        }
         if !working && !editing && !self.clone.busy() && !self.accounts.open {
             if let Some(session) = self.tabs.get_mut(self.active)
                 && let Some(id) = session.branches.single_click(ctx)
@@ -773,7 +796,13 @@ impl Client for App {
             .finish_layout(ctx, &mut self.tabs, self.active);
         self.worktree_offer(ctx);
         if let Some(session) = self.tabs.get_mut(self.active) {
-            navigation::notices(ctx, session, !working && !editing);
+            navigation::notices(
+                ctx,
+                session,
+                !working && !editing,
+                &mut self.tools,
+                &self.settings.view.accounts,
+            );
         }
         let checkout = self
             .tabs
@@ -813,8 +842,10 @@ impl Client for App {
                         );
                         let reserve = if blocked {
                             if can_stash { 277. } else { 201. }
-                        } else {
+                        } else if luxogit_core::dependency::diagnosed(error) {
                             246.
+                        } else {
+                            91.
                         };
                         let width = (ui.available_width() - reserve).max(100.0);
                         ui.vertical(|ui| {
@@ -849,7 +880,7 @@ impl Client for App {
                                 });
                             });
                         } else {
-                            setup::button(ui);
+                            setup::for_error(ui, error);
                             dismiss = ui.button("Dismiss").clicked();
                         }
                     });
@@ -963,9 +994,12 @@ impl Client for App {
                 });
         }
         self.tools.terminal(ctx, session, working || editing);
-        session
-            .changes
-            .recover_message(ctx, &session.repo, !working && !editing);
+        session.changes.recover_message(
+            ctx,
+            &session.repo,
+            &mut session.sync,
+            !working && !editing,
+        );
         let review_target = CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
             .show(ctx, |ui| {

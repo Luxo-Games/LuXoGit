@@ -24,6 +24,7 @@ pub(super) struct List<'a> {
     pub files: &'a [Change],
     pub conflicts: &'a HashSet<PathBuf>,
     pub selected: Option<usize>,
+    pub progress: Option<&'a progress::Progress>,
     pub tree: &'a mut bool,
     pub collapse_folders: bool,
     pub order: &'a mut FileOrder,
@@ -40,6 +41,7 @@ pub(super) struct Selection {
     pub open: bool,
     pub hidden: bool,
     pub expand: bool,
+    pub clear_filter: bool,
 }
 
 enum Row {
@@ -90,9 +92,11 @@ impl List<'_> {
                 .is_some_and(|p| self.conflicts.contains(p))
     }
 
-    fn matches(&self, file: &Change, needle: &str) -> bool {
-        self.status
-            .is_none_or(|s| s == file.status || (s == 'U' && self.conflict(file)))
+    fn matches(&self, index: usize, file: &Change, needle: &str) -> bool {
+        !self.progress.is_some_and(|p| p.only && p.reviewed(index))
+            && self
+                .status
+                .is_none_or(|s| s == file.status || (s == 'U' && self.conflict(file)))
             && (needle.is_empty()
                 || std::iter::once(&file.path).chain(&file.from).any(|p| {
                     p.to_string_lossy()
@@ -106,7 +110,8 @@ impl List<'_> {
         let needle = self.filter.to_lowercase().replace('\\', "/");
         self.files
             .iter()
-            .position(|f| self.matches(f, &needle))
+            .enumerate()
+            .position(|(i, f)| self.matches(i, f, &needle))
             .unwrap_or(0)
     }
 
@@ -123,13 +128,17 @@ impl List<'_> {
 }
 
 impl ListState {
+    pub(super) fn invalidate(&mut self) {
+        self.key = None;
+    }
+
     fn project(&mut self, list: &List<'_>) {
         let needle = list.filter.to_lowercase().replace('\\', "/");
         let files = list.files;
         let mut shown = files
             .iter()
             .enumerate()
-            .filter_map(|(i, f)| list.matches(f, &needle).then_some(i))
+            .filter_map(|(i, f)| list.matches(i, f, &needle).then_some(i))
             .collect::<Vec<_>>();
         self.visible = shown.len();
         self.rows.clear();
@@ -139,7 +148,9 @@ impl ListState {
             shown.sort_by(|&a, &b| files[a].path.cmp(&files[b].path));
             // Reveal the selection when returning from List in the expanded layout.
             // An automatic preview or a filter must leave folder choices alone.
-            let filtered = !needle.is_empty() || list.status.is_some();
+            let filtered = !needle.is_empty()
+                || list.status.is_some()
+                || list.progress.is_some_and(|p| p.only);
             if matches!(self.key, Some((_, _, false, _)))
                 && !filtered
                 && !list.collapse_folders
@@ -376,6 +387,7 @@ impl ListState {
         }
         if let Some(index) = list.selected {
             result.hidden = !list.matches(
+                index,
                 &list.files[index],
                 &list.filter.to_lowercase().replace('\\', "/"),
             );
@@ -387,6 +399,7 @@ impl ListState {
                     list.filter.clear();
                     *list.status = None;
                     self.searching = false;
+                    result.clear_filter = true;
                 }
             });
             return result;
@@ -461,7 +474,9 @@ impl ListState {
         }
         self.size = size;
         let mut toggle = None;
-        let filtered = !list.filter.is_empty() || list.status.is_some();
+        let filtered = !list.filter.is_empty()
+            || list.status.is_some()
+            || list.progress.is_some_and(|p| p.only);
         scroll.show_rows(ui, row_height, self.rows.len(), |ui, range| {
             ui.set_min_width(ui.available_width());
             for row in &self.rows[range] {
@@ -654,6 +669,11 @@ impl ListState {
             );
             right = tag.left() - 5.0;
         }
+        let reviewed = list.progress.is_some_and(|p| p.reviewed(index));
+        if reviewed {
+            checkmark(p, pos2(right - 10., y));
+            right -= 22.;
+        }
         let ink = if selected { INK } else { TEXT };
         let space = (right - left).max(0.0);
         if *list.tree && file.from.is_none() {
@@ -729,6 +749,9 @@ impl ListState {
                 ""
             }
         );
+        if reviewed {
+            detail.push_str(" · Reviewed");
+        }
         match counts {
             Some(Some([added, removed])) => {
                 detail.push_str(&format!("\n+{added} added · −{removed} removed"))
@@ -751,7 +774,7 @@ impl ListState {
         hit.context_menu(|ui| {
             ui.set_max_width(360.0);
             ui.label(&detail);
-            if list.can_open && ui.button("Open full file").clicked() {
+            if list.can_open && ui.button("Open large viewer").clicked() {
                 selection.clicked = Some(index);
                 selection.open = true;
                 ui.close();

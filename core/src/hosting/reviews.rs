@@ -13,6 +13,12 @@ pub struct OpenRequest {
 
 pub const REQUESTS_PER_PAGE: usize = 20;
 
+#[derive(Debug)]
+pub struct PublishedRequests {
+    pub default_branch: Option<String>,
+    pub requests: Vec<OpenRequest>,
+}
+
 pub(crate) struct Project {
     access: Credential,
     endpoint: String,
@@ -50,7 +56,10 @@ impl Project {
     fn call(&self, path: &str, method: &str, body: Option<Value>) -> Result<Value> {
         let header = format!("Authorization: Bearer {}\n", self.access.password);
         let url = format!("{}{path}", self.endpoint);
-        let bytes = api_request(&url, header.as_bytes(), method, body.as_ref()).map_err(|_| {
+        let bytes = api_request(&url, header.as_bytes(), method, body.as_ref()).map_err(|error| {
+            if crate::dependency::diagnosed(&error.to_string()) {
+                return error;
+            }
             Error::other(
                 "Provider request failed or was not confirmed. Check the project, permissions and current server state.",
             )
@@ -78,6 +87,49 @@ impl Project {
         } else {
             "state=opened&scope=all"
         };
+        self.page(filter, page, None).map(|(_, rows)| rows)
+    }
+
+    /// Ask about the branch actually published, including requests to targets
+    /// other than the default. Branch names alone cannot identify forks.
+    pub fn published_requests(&self, source: &str) -> Result<PublishedRequests> {
+        let project = self.call("", "GET", None)?;
+        let id = project["id"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or_else(failed)?;
+        let default_branch = project["default_branch"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let filter = if self.github {
+            let owner = project["owner"]["login"].as_str().ok_or_else(failed)?;
+            format!("state=open&head={}%3A{}", encode(owner), encode(source))
+        } else {
+            format!("state=opened&scope=all&source_branch={}", encode(source))
+        };
+        let mut requests = Vec::new();
+        for page in 1..=30 {
+            let (count, rows) = self.page(&filter, page, Some(id))?;
+            requests.extend(rows.into_iter().filter(|r| r.source == source));
+            if count < REQUESTS_PER_PAGE {
+                return Ok(PublishedRequests {
+                    default_branch,
+                    requests,
+                });
+            }
+        }
+        Err(Error::other(
+            "Too many results to verify all matches. Check open requests on the host.",
+        ))
+    }
+
+    fn page(
+        &self,
+        filter: &str,
+        page: u32,
+        project: Option<u64>,
+    ) -> Result<(usize, Vec<OpenRequest>)> {
         let path = format!(
             "{}?{filter}&per_page={REQUESTS_PER_PAGE}&page={page}",
             self.requests()
@@ -85,35 +137,45 @@ impl Project {
         let response = self.call(&path, "GET", None)?;
         let malformed = || Error::other("The host returned an invalid list of requests.");
         let text = |value: &Value| value.as_str().map(str::to_owned).ok_or_else(malformed);
-        response
-            .as_array()
-            .ok_or_else(malformed)?
-            .iter()
-            .map(|item| {
-                let (id, author, source, target) = if self.github {
-                    (
-                        &item["number"],
-                        &item["user"]["login"],
-                        &item["head"]["ref"],
-                        &item["base"]["ref"],
-                    )
+        let items = response.as_array().ok_or_else(malformed)?;
+        let mut rows = Vec::new();
+        for item in items {
+            if let Some(project) = project {
+                let (from, to) = if self.github {
+                    (&item["head"]["repo"]["id"], &item["base"]["repo"]["id"])
                 } else {
-                    (
-                        &item["iid"],
-                        &item["author"]["username"],
-                        &item["source_branch"],
-                        &item["target_branch"],
-                    )
+                    (&item["source_project_id"], &item["target_project_id"])
                 };
-                Ok(OpenRequest {
-                    number: id.as_u64().filter(|n| *n > 0).ok_or_else(malformed)?,
-                    title: text(&item["title"])?,
-                    author: author.as_str().unwrap_or("Unknown author").to_owned(),
-                    source: text(source)?,
-                    target: text(target)?,
-                })
-            })
-            .collect()
+                if from.as_u64().ok_or_else(malformed)? != project
+                    || to.as_u64().ok_or_else(malformed)? != project
+                {
+                    continue;
+                }
+            }
+            let (id, author, source, target) = if self.github {
+                (
+                    &item["number"],
+                    &item["user"]["login"],
+                    &item["head"]["ref"],
+                    &item["base"]["ref"],
+                )
+            } else {
+                (
+                    &item["iid"],
+                    &item["author"]["username"],
+                    &item["source_branch"],
+                    &item["target_branch"],
+                )
+            };
+            rows.push(OpenRequest {
+                number: id.as_u64().filter(|n| *n > 0).ok_or_else(malformed)?,
+                title: text(&item["title"])?,
+                author: author.as_str().unwrap_or("Unknown author").to_owned(),
+                source: text(source)?,
+                target: text(target)?,
+            });
+        }
+        Ok((items.len(), rows))
     }
 
     pub fn create(&self, source: &str, target: &str, title: &str) -> Result<String> {

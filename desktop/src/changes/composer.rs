@@ -308,6 +308,8 @@ fn fields(ui: &mut Ui, session: &mut Session, compact: bool, local: bool) -> boo
         let id = ui.id().with((
             caption,
             &session.repo.root,
+            &session.repo.branch,
+            session.repo.branch.is_none().then_some(&session.repo.head),
             &session.changes.parents,
             &session.changes.source,
         ));
@@ -368,7 +370,7 @@ fn fields(ui: &mut Ui, session: &mut Session, compact: bool, local: bool) -> boo
     submit
 }
 
-pub(super) fn show(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChanges>) {
+pub(super) fn show(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChanges>, hidden: usize) {
     let r = ui.max_rect();
     if session.changes.replay.is_some() {
         ScrollArea::vertical().show(ui, |ui| {
@@ -390,6 +392,34 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
     let (mut form, footer) = inner.split_top_bottom_at_y(inner.bottom() - h);
     let validation_y = form.bottom() - if compact { 12. } else { 16. };
     form.max.y -= if compact { 24. } else { 33. };
+    if hidden > 0 {
+        let changes = &mut session.changes;
+        let (fields, scope) = form.split_top_bottom_at_y(form.bottom() - 24.);
+        form = fields;
+        let total = changes.staged_count;
+        let hint = format!(
+            "Commit, Ctrl+Enter and Commit & Push include all {total} staged files. \
+             The path filter hides {hidden}."
+        );
+        pane(ui, scope, "commit scope").with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui
+                .button("Review all")
+                .on_hover_text("Clear the filter and reveal all staged paths")
+                .clicked()
+            {
+                changes.filter.clear();
+                changes.filter_open = false;
+                changes.picked = Default::default();
+                for file in status.files.iter().filter(|f| f.staged.is_some()) {
+                    reveal_parents(&mut changes.folders, &file.path, Staged);
+                }
+                ui.ctx().request_repaint();
+            }
+            let label = format!("Commit includes {total} staged · {hidden} hidden");
+            ui.add(Label::new(RichText::new(label).size(12.).color(AMBER)).truncate())
+                .on_hover_text(hint);
+        });
+    }
     let local = ordinary(&status) && !session.sync.is_commit_push();
     let mut submit_key = false;
     if form.height() < 87. {

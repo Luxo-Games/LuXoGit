@@ -83,6 +83,7 @@ impl Preview {
 
 pub struct Write {
     input: Option<Preview>,
+    pub graph_picks: bool,
     pub output: String,
 }
 impl Write {
@@ -100,6 +101,7 @@ impl Write {
 }
 
 enum Loaded {
+    Published(tools::PublishedRequests),
     Preview(Preview),
     Text(String),
     Todo(String),
@@ -111,6 +113,8 @@ enum Loaded {
 #[derive(Default)]
 struct Form {
     create: bool,
+    new_worktree: Option<form::NewWorktree>,
+    graph_picks: bool,
     page: Page,
     part: usize,
     tab: usize,
@@ -135,6 +139,8 @@ struct Form {
     error: String,
     permissions: Option<String>,
     requests: requests::Browser,
+    published: Option<Access>,
+    matches: Option<Vec<tools::OpenRequest>>,
     comments: requests::Comments,
     open_after: Option<PathBuf>,
 }
@@ -244,6 +250,16 @@ impl Workbench {
             ..Default::default()
         });
     }
+    pub fn published(&mut self, ctx: &Context, session: &Session, account: &Access, source: &str) {
+        self.open(session);
+        let form = self.form.as_mut().unwrap();
+        form.tab = 2;
+        form.page = Requests;
+        form.remote.clone_from(&account.name);
+        form.branch = source.into();
+        form.published = Some(account.clone());
+        form.lookup(ctx, session, account.clone());
+    }
     pub fn busy(&self) -> bool {
         self.form.is_some()
     }
@@ -255,6 +271,10 @@ impl Workbench {
         let form = self.form.as_mut()?;
         match result {
             Ok(msg) => {
+                if form.published.is_some() {
+                    form.matches = None;
+                }
+                form.graph_picks = false;
                 form.output = if msg.is_empty() {
                     "Completed.".into()
                 } else {
@@ -271,7 +291,7 @@ impl Workbench {
     }
 }
 
-fn access(session: &Session, accounts: &Accounts, remote: &str) -> io::Result<Access> {
+pub(super) fn access(session: &Session, accounts: &Accounts, remote: &str) -> io::Result<Access> {
     let endpoint = session
         .sync
         .remote_endpoint(remote)
@@ -293,13 +313,52 @@ fn access(session: &Session, accounts: &Accounts, remote: &str) -> io::Result<Ac
 
 impl App {
     pub(super) fn show_tools(&mut self, ctx: &Context) {
+        if let Some(session) = self.tabs.get_mut(self.active)
+            && let Some(start) = session.branches.worktree_start.take()
+        {
+            self.tools.open(session);
+            if let Some(form) = &mut self.tools.form {
+                form.page = Worktree;
+                form.new_worktree = Some(form::NewWorktree::new(&session.repo, start));
+            }
+        }
+        if let Some(session) = self.tabs.get_mut(self.active)
+            && std::mem::take(&mut session.branches.picks.requested)
+        {
+            self.tools.open(session);
+            if let Some(form) = &mut self.tools.form {
+                form.tab = 1;
+                form.page = Picks;
+                form.graph_picks = true;
+            }
+        }
         let Some(mut form) = self.tools.form.take() else {
             return;
         };
+        let session = self.tabs.get_mut(self.active);
+        if !form.create && session.as_ref().is_none_or(|s| s.repo.root != form.root) {
+            return;
+        }
+        // Never poll a previous account's lookup or submit its preview.
+        if let Some(bound) = &form.published
+            && let Some(tab) = session.as_deref()
+            && !tab.sync.loading_routes()
+            && access(tab, &self.settings.view.accounts, &form.remote)
+                .as_ref()
+                .ok()
+                != Some(bound)
+        {
+            self.error = Some("The project or account changed. Open requests again.".into());
+            return;
+        }
         if let Some(done) = form.job.as_ref().and_then(Job::poll) {
             form.job = None;
             match done {
                 Err(e) => form.error = e.to_string(),
+                Ok(Loaded::Published(list)) => {
+                    form.value = list.default_branch.unwrap_or_default();
+                    form.matches = Some(list.requests);
+                }
                 Ok(Loaded::Preview(preview)) => form.preview = Some(preview),
                 Ok(Loaded::Text(s)) => form.output = s,
                 Ok(Loaded::Todo(s)) => form.message = s,
@@ -318,10 +377,6 @@ impl App {
                     form.permissions = allowed.then(|| format!("{} {}", form.remote, form.branch));
                 }
             }
-        }
-        let session = self.tabs.get(self.active);
-        if !form.create && session.is_none_or(|s| s.repo.root != form.root) {
-            return;
         }
         let writing = self.operation.is_some();
         let mut accept = false;
@@ -371,7 +426,17 @@ impl App {
                         .font(bold(16.))
                         .color(AMBER),
                 );
-                output(ui, preview.summary(), area.y - 260.);
+                if form.page == Requests && form.part == 0 {
+                    // This is a short submission summary. Keep every field
+                    // visible and wrap long project and branch names.
+                    ScrollArea::vertical()
+                        .max_height((area.y - 260.).max(78.))
+                        .show(ui, |ui| {
+                            ui.add(Label::new(preview.summary()).wrap().selectable(true));
+                        });
+                } else {
+                    output(ui, preview.summary(), area.y - 260.);
+                }
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui.button("Back").clicked() {
@@ -390,11 +455,21 @@ impl App {
                     if form.create {
                         form.create_fields(ui);
                     } else if let Some(session) = session {
-                        form.show(ui, session, &mut self.settings.view, &mut self.tools.due);
+                        if let Some(worktree) = &mut form.new_worktree {
+                            if let Some(action) = worktree.show(ui, &session.repo) {
+                                form.review(ui, session, action);
+                            }
+                        } else if form.graph_picks {
+                            if let Some(sequence) = session.branches.picks.show(ui, &session.repo) {
+                                form.review(ui, session, Action::Sequence(sequence));
+                            }
+                        } else {
+                            form.show(ui, session, &mut self.settings.view, &mut self.tools.due);
+                        }
                     }
                     if !form.error.is_empty() {
                         ui.colored_label(CORAL, &form.error);
-                        crate::setup::button(ui);
+                        crate::setup::for_error(ui, &form.error);
                     }
                     if !form.output.is_empty() {
                         ui.separator();
@@ -418,6 +493,7 @@ impl App {
                     ctx,
                     Request::Tool(Box::new(Write {
                         input: Some(input),
+                        graph_picks: form.graph_picks,
                         output: String::new(),
                     })),
                 );
@@ -513,8 +589,7 @@ fn output(ui: &mut Ui, value: &str, height: f32) {
                 .auto_shrink([false, true])
                 .show_rows(ui, row_height, lines.len(), |ui, range| {
                     for line in &lines[range] {
-                        ui.add_sized(
-                            [0., row_height],
+                        ui.add(
                             Label::new(RichText::new(*line).monospace().size(12.).color(TEXT))
                                 .extend()
                                 .selectable(true),

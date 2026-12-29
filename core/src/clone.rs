@@ -178,7 +178,8 @@ impl Progress {
         let mut child = command
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn()?;
+            .spawn()
+            .map_err(crate::dependency::launch_error)?;
         loop {
             if let Some(status) = child.try_wait()? {
                 self.check()?;
@@ -287,7 +288,11 @@ pub fn clone_with_verified_hooks(
     };
     let resolved = base()
         .args(["ls-remote", "--get-url", "--", source])
-        .output()?;
+        .output()
+        .map_err(crate::dependency::launch_error)?;
+    if crate::dependency::unsupported_git(&resolved.stderr) {
+        return Err(Error::other(crate::dependency::OLD_GIT));
+    }
     if !resolved.status.success() || String::from_utf8_lossy(&resolved.stdout).trim_end() != source
     {
         return Err(Error::other(

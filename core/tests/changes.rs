@@ -43,6 +43,51 @@ fn start(p: &Path, content: &str) -> Repository {
 }
 
 #[test]
+fn working_image_versions_are_raw_bounded_and_never_partially_stageable() {
+    let dir = fixture();
+    let p = dir.path();
+    let file = Path::new("art.JPEG");
+    let path = p.join(file);
+    fs::write(&path, "red").unwrap();
+    git(p, &["add", "art.JPEG"]);
+    let repo = start(p, "start");
+    fs::write(&path, "green").unwrap();
+    git(p, &["add", "art.JPEG"]);
+    fs::write(&path, "blue").unwrap();
+    let read = |side| repo.working_diff(&repo.working_changes().unwrap(), file, side);
+    let staged = read(Staged).unwrap();
+    assert_eq!(
+        staged.image_sides(),
+        Some([Some(&b"red"[..]), Some(&b"green"[..])])
+    );
+    let disk = read(Unstaged).unwrap();
+    assert_eq!(
+        disk.image_sides(),
+        Some([Some(&b"green"[..]), Some(&b"blue"[..])])
+    );
+    assert!(staged.lines.is_empty() && disk.lines.is_empty());
+    assert!(
+        repo.stage_selection(&disk, luxogit_core::StageSelection::Line(0))
+            .is_err()
+    );
+    fs::write(&path, "gray").unwrap();
+    assert!(repo.discard(&disk, None).is_err());
+    assert_eq!(
+        read(Unstaged).unwrap().image_sides().unwrap()[1],
+        Some(&b"gray"[..])
+    );
+    assert_eq!(git(p, &["show", ":art.JPEG"]), "green");
+    fs::remove_file(&path).unwrap();
+    assert_eq!(read(Unstaged).unwrap().image_sides().unwrap()[1], None);
+    fs::File::create(&path)
+        .unwrap()
+        .set_len(12 * 1024 * 1024 + 1)
+        .unwrap();
+    assert!(read(Unstaged).unwrap_err().to_string().contains("12 MiB"));
+    assert_eq!(read(Staged).unwrap().image_sides(), staged.image_sides());
+}
+
+#[test]
 fn staging_groups_preserves_work_and_refuses_a_late_addition() {
     let dir = fixture();
     let p = dir.path();
@@ -913,4 +958,66 @@ fn hook_stage_uses_one_approval_and_passes_index_flags() {
             .any(|e| matches!(e, "0 0" | "1 0" | "0 1" | "1 1"))
     );
     assert_eq!(git(p, &["show", ":toolbar"]), "changed");
+}
+
+#[test]
+fn selected_files_move_across_folders_without_touching_other_index_or_working_content() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original\n");
+    let paths = ["left/a", "right/d"].map(Into::into);
+    for folder in ["left", "right"] {
+        fs::create_dir(p.join(folder)).unwrap();
+    }
+    for file in ["left/a", "left/b", "right/c", "right/d"] {
+        fs::write(p.join(file), file).unwrap();
+    }
+    repo.stage_files(&repo.working_changes().unwrap(), Unstaged, &paths)
+        .unwrap();
+    assert_eq!(
+        git(p, &["diff", "--cached", "--name-only"]),
+        "left/a\nright/d"
+    );
+    git(p, &["add", "left/b"]);
+    fs::write(p.join("left/a"), "edited after staging").unwrap();
+    repo.stage_files(&repo.working_changes().unwrap(), Staged, &paths)
+        .unwrap();
+    assert_eq!(git(p, &["diff", "--cached", "--name-only"]), "left/b");
+    assert_eq!(git(p, &["show", ":left/b"]), "left/b");
+    assert_eq!(
+        fs::read_to_string(p.join("left/a")).unwrap(),
+        "edited after staging"
+    );
+    for file in ["left/b", "right/c", "right/d"] {
+        assert_eq!(fs::read_to_string(p.join(file)).unwrap(), file);
+    }
+}
+
+#[test]
+fn selected_files_refuse_stale_wrong_side_missing_and_filtered_paths_as_one_batch() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original\n");
+    fs::write(p.join("toolbar"), "new").unwrap();
+    fs::write(p.join("z"), "blocked").unwrap();
+    fs::write(p.join(".gitattributes"), "z filter=external\n").unwrap();
+    let first = repo.working_changes().unwrap();
+    git(p, &["add", ".gitattributes"]);
+    let both = ["toolbar", "z"].map(Into::into);
+    let error = repo.stage_files(&first, Unstaged, &both).unwrap_err();
+    assert!(error.to_string().contains("changed"), "{error}");
+    let current = repo.working_changes().unwrap();
+    let error = repo.stage_files(&current, Unstaged, &both).unwrap_err();
+    assert!(error.to_string().contains("content filter"), "{error}");
+    for other in ["toolbar", "missing", ".gitattributes"] {
+        assert!(
+            repo.stage_files(&current, Unstaged, &["toolbar".into(), other.into()])
+                .is_err()
+        );
+    }
+    assert_eq!(
+        git(p, &["diff", "--cached", "--name-only"]),
+        ".gitattributes"
+    );
+    assert_eq!(git(p, &["show", ":toolbar"]), "original");
 }

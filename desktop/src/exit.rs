@@ -1,11 +1,14 @@
 //! Native close requests and in-app quit decisions share a guard on both renderers.
 use crate::{App, Session, accounts::sheet, resume::Closed, tabs, theme::*};
 use eframe::egui::*;
+use std::path::{Path, PathBuf};
 
 #[derive(Default, PartialEq)]
 pub(super) enum State {
     #[default]
     Idle,
+    CloseTerminal(PathBuf),
+    QuitTerminals,
     Review,
     SaveFailed(String),
     Approved,
@@ -27,6 +30,83 @@ struct Draft {
 }
 
 impl App {
+    // Keep sessions alive until the tab actually closes or the app quits.
+    // The following draft review or session save may still be cancelled.
+    fn terminal_warning(&mut self, ctx: &Context, closing: Option<&Path>) {
+        let quit = closing.is_none();
+        let mut review = None;
+        let mut cancel = false;
+        let mut end = false;
+        let closed = sheet::show(
+            ctx,
+            "terminal close",
+            if quit {
+                "BEFORE YOU QUIT"
+            } else {
+                "CLOSE WORKTREE TAB"
+            },
+            if quit {
+                "End terminal sessions?"
+            } else {
+                "End this terminal session?"
+            },
+            |ui| {
+                sheet::note(
+                    ui,
+                    "Closing stops running commands and clears unsent input and shell history, including in hidden terminals.",
+                );
+                for (i, tab) in self.tabs.iter().enumerate() {
+                    let root = &tab.repo.root;
+                    if closing.is_some_and(|path| path != root) || !self.tools.terminal_active(root)
+                    {
+                        continue;
+                    }
+                    ui.push_id(root, |ui| {
+                        ui.separator();
+                        let title = tabs::worktree_title(
+                            root,
+                            self.tabs.iter().map(|t| t.repo.root.as_path()),
+                        );
+                        ui.label(RichText::new(title).strong());
+                        sheet::path(ui, &root.display().to_string());
+                        if ui.button("Return to terminal").clicked() {
+                            review = Some(i);
+                        }
+                    });
+                }
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    cancel = primary(ui, "Cancel").clicked();
+                    let action = if quit {
+                        "End sessions and quit"
+                    } else {
+                        "End session and close"
+                    };
+                    end = ui.button(RichText::new(action).color(CORAL)).clicked();
+                });
+            },
+        );
+        if let Some(i) = review {
+            self.active = i;
+            self.tools.review_terminal(&self.tabs[i].repo.root);
+            self.save_tab_change();
+        } else if end
+            && let Some(root) = closing
+            && let Some(i) = self.tabs.iter().position(|t| t.repo.root == root)
+        {
+            self.remove_tab(i);
+            self.save_tab_change();
+        }
+        if end || cancel || closed || review.is_some() {
+            self.exit = if quit && end {
+                State::Review
+            } else {
+                State::Idle
+            };
+            ctx.request_repaint();
+        }
+    }
+
     fn drafts(&self) -> Vec<Draft> {
         let mut rows = vec![];
         let mut collect = |session: &Session, target| {
@@ -73,6 +153,14 @@ impl App {
                 add(
                     Target::Paused,
                     format!("Paused commit message · {subject}"),
+                    Some(message),
+                );
+            }
+            for message in session.changes.set_aside() {
+                let subject = message.lines().next().unwrap_or_default();
+                add(
+                    Target::Paused,
+                    format!("Set aside · {subject}"),
                     Some(message),
                 );
             }
@@ -174,6 +262,15 @@ impl App {
         if self.exit == State::Approved {
             return true;
         }
+        if let State::CloseTerminal(root) = &self.exit {
+            let root = root.clone();
+            if requested {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            }
+            self.track_commit_drafts(ctx);
+            self.terminal_warning(ctx, Some(&root));
+            return true;
+        }
         if let State::SaveFailed(error) = &self.exit {
             let mut quit = false;
             let mut keep = false;
@@ -217,6 +314,14 @@ impl App {
         }
 
         self.track_commit_drafts(ctx);
+        if self.exit != State::Review && self.tools.has_terminal_session() {
+            if requested {
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            }
+            self.exit = State::QuitTerminals;
+            self.terminal_warning(ctx, None);
+            return true;
+        }
         let drafts = self.drafts();
         if drafts.is_empty() {
             if let Err(error) = self.finish_messages(true) {
@@ -225,7 +330,7 @@ impl App {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 return true;
             }
-            self.finish_quit(ctx, false);
+            self.finish_quit(ctx, self.exit == State::Review);
             return true;
         }
         self.exit = State::Review;

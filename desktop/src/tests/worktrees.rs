@@ -267,3 +267,111 @@ fn linked_merge_keeps_the_pinned_tips_when_a_branch_moves() {
     assert_eq!(ui.app.tabs[1].repo.head.as_ref(), Some(&before));
     assert!(ui.app.operation.is_none());
 }
+
+#[test]
+fn graph_worktree_opens_the_older_commit_and_leaves_the_original_draft_and_edits() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(1480., 1000.);
+    let root = ui._dir.path().to_owned();
+    let parent = tempfile::tempdir().unwrap();
+    let path = parent.path().join("custom checkout");
+    let source = root.join("toolbar.toml");
+    std::fs::write(&source, "staged\n").unwrap();
+    assert!(
+        git(&root)
+            .args(["add", "toolbar.toml"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::fs::write(&source, "later\n").unwrap();
+    let index = std::fs::read(root.join(".git/index")).unwrap();
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    let base = ui.commit_id("Start");
+    let before = ui.commit_id("Print");
+    ui.click("1 file · 1 staged");
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Original draft".into())]);
+    ui.wait("Original draft");
+    ui.app.tabs[0].changes.open = false;
+    ui.frame(vec![]);
+    let row = ui.wait("Start");
+    ui.context(row);
+    ui.click("New branch in worktree…");
+    ui.wait(&base);
+    ui.click("hotfix/example");
+    ui.frame(vec![Event::Text("hotfix/older".into())]);
+    ui.click("hotfix-older");
+    ui.key(Key::A, Modifiers::COMMAND);
+    ui.frame(vec![Event::Text("custom checkout".into())]);
+    let label = ui.wait("Parent folder");
+    ui.click_at(label + vec2(0., 24.));
+    ui.key(Key::A, Modifiers::COMMAND);
+    ui.frame(vec![Event::Text(parent.path().display().to_string())]);
+    ui.click("Review worktree");
+    ui.wait(&format!("Destination · {}", path.display()));
+    ui.wait(&format!("{base} Start"));
+    ui.click("Create worktree");
+    ui.wait_for_operation();
+    ui.wait_for_branch("hotfix/older");
+    assert_eq!(ui.app.active, 1);
+    assert_eq!(ui.app.tabs[1].repo.head.as_deref(), Some(base.as_str()));
+    assert_eq!(
+        ui.app.tabs[1].repo.root.canonicalize().unwrap(),
+        path.canonicalize().unwrap()
+    );
+    assert_eq!(ui.app.tabs[0].repo.head.as_deref(), Some(before.as_str()));
+    assert_eq!(
+        ui.app.tabs[0].repo.branch.as_deref(),
+        Some("refs/heads/main")
+    );
+    assert_eq!(
+        ui.app.tabs[0].changes.message_draft().as_deref(),
+        Some("Original draft")
+    );
+    assert_eq!(std::fs::read_to_string(source).unwrap(), "later\n");
+    assert_eq!(std::fs::read(root.join(".git/index")).unwrap(), index);
+    let linked = ui.app.tabs[1].repo.root.clone();
+    ui.app.active = 0;
+    ui.app.open(&ui.ctx, path.clone());
+    ui.wait_for_branch("hotfix/older");
+    assert_eq!(ui.app.tabs.len(), 2);
+    ui.ctx
+        .memory_mut(|m| m.request_focus(Id::new("worktree tab").with(&linked)));
+    ui.key(Key::Delete, Modifiers::NONE);
+    assert_eq!(ui.app.tabs.len(), 1);
+    assert!(path.join(".git").is_file());
+    assert!(
+        luxogit_core::tools::worktrees(&ui.app.tabs[0].repo)
+            .unwrap()
+            .contains("refs/heads/hotfix/older")
+    );
+}
+
+#[test]
+fn graph_worktree_branch_menu_pins_the_clicked_label_and_cancel_creates_nothing() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 1000.;
+    let start = ui.commit_id("Share");
+    ui.click("Start");
+    let position = ui.pill("feature/share");
+    ui.context(position);
+    ui.click("New branch in worktree…");
+    ui.wait("Starting point · feature/share");
+    ui.wait(&start);
+    ui.click("hotfix/example");
+    ui.frame(vec![Event::Text("hotfix/cancel".into())]);
+    ui.wait("hotfix-cancel");
+    ui.click("Close");
+    assert!(ui.app.operation.is_none());
+    assert_eq!(ui.app.tabs.len(), 1);
+    let repo = luxogit_core::Repository::open(ui._dir.path()).unwrap();
+    assert!(!repo.refs.iter().any(|r| r.short() == "hotfix/cancel"));
+    assert_eq!(
+        luxogit_core::tools::worktrees(&repo)
+            .unwrap()
+            .matches("worktree ")
+            .count(),
+        1
+    );
+}

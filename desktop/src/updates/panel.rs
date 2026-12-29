@@ -54,7 +54,8 @@ impl Updates {
                 });
                 if let Some(message) = &self.error {
                     ui.colored_label(AMBER, message);
-                    crate::setup::button(ui);
+                    // Updates use a fixed system curl. Setup checks PATH for
+                    // sign-in and cannot diagnose the updater's installation.
                 }
                 if let Some(release) = self.available().cloned() {
                     let v = release.version.clone();

@@ -104,7 +104,10 @@ impl Config {
         let out = git(path).args([
             "config", "-z", "--get-regexp",
             r"^(branch\..*\.(remote|merge|pushremote)|remote\..*|url\..*\.(insteadof|pushinsteadof))$"
-        ]).output()?;
+        ]).output().map_err(crate::dependency::launch_error)?;
+        if crate::dependency::unsupported_git(&out.stderr) {
+            return Err(Error::other(crate::dependency::OLD_GIT));
+        }
         if out.status.code() == Some(1) {
             return Ok(Self(Vec::new()));
         }
@@ -411,7 +414,8 @@ impl Routes {
                 name,
                 &mapping,
             ])
-            .output()?;
+            .output()
+            .map_err(crate::dependency::launch_error)?;
         if !out.status.success() {
             let hint = fetch_hint(&out.stderr, connection.is_some());
             return Err(Error::other(format!("Could not fetch {name}. {hint}")));
@@ -481,7 +485,7 @@ impl Transfer {
         let custom = git(root).args([
             "config", "--local", "--get-regexp",
             r"^(core\.(sshcommand|askpass)|credential(\..*)?\.helper|http(\..*)?\.extraheader|push\.(pushoption|gpgsign))$"
-        ]).output()?;
+        ]).output().map_err(crate::dependency::launch_error)?;
         if custom.status.code() != Some(1) {
             return Err(Error::other(
                 "Review custom transport, credentials or signing settings and transfer with Git outside LuXoGit.",
@@ -572,6 +576,15 @@ impl Destination {
         self.connection
             .as_ref()
             .is_some_and(|c| c.matches(self.remote.endpoint(), self.account.as_deref()))
+    }
+
+    pub fn request_access(&self) -> Option<crate::tools::Access> {
+        self.connected().then(|| crate::tools::Access {
+            name: self.remote.name.clone(),
+            endpoint: self.remote.endpoint().into(),
+            user: self.account.clone(),
+            connection: self.connection.clone(),
+        })
     }
 
     pub fn label(&self) -> String {
@@ -705,7 +718,8 @@ impl Destination {
         let check = || -> Result<Option<String>> {
             let out = command()
                 .args(["ls-remote", "--refs", "--", remote, &target])
-                .output()?;
+                .output()
+                .map_err(crate::dependency::launch_error)?;
             if !out.status.success() {
                 return Err(Error::other(format!(
                     "Cannot verify {label}. Check credentials, address and connection."
@@ -747,7 +761,8 @@ impl Destination {
                 remote,
                 &refspec,
             ])
-            .output()?;
+            .output()
+            .map_err(crate::dependency::launch_error)?;
         let response = String::from_utf8_lossy(&out.stdout);
         let lines: Vec<_> = response
             .lines()

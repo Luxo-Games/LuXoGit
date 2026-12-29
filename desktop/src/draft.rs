@@ -106,11 +106,29 @@ impl Versions {
         if let Some(note) = self.note {
             ui.label(RichText::new(note).size(13.).color(AMBER));
         }
-        if let Some(view) = sheet::sections(
+        self.compare(
             ui,
-            self.view,
-            &["Disk changes", "Your draft", "After reload"],
-        ) {
+            ["Disk changes", "Your draft", "After reload"],
+            ["− Last loaded", "+ On disk"],
+        );
+        ui.add_space(2.);
+        ui.horizontal_wrapped(|ui| {
+            if primary(ui, "Keep editing").clicked() {
+                ui.close();
+            }
+            ui.button(
+                RichText::new("Discard draft and reload")
+                    .size(13.)
+                    .color(CORAL),
+            )
+            .clicked()
+        })
+        .inner
+    }
+
+    pub(crate) fn compare(&mut self, ui: &mut Ui, tabs: [&str; 3], labels: [&str; 2]) {
+        let size = ui.ctx().content_rect().size();
+        if let Some(view) = sheet::sections(ui, self.view, &tabs) {
             self.view = view;
         }
         let height = (size.y - ui.min_rect().height() - 142.).clamp(52., 348.);
@@ -122,13 +140,13 @@ impl Versions {
                 ui.set_min_height(height);
                 ui.set_width(ui.available_width());
                 if self.view == 0 && self.lines.is_empty() {
-                    ui.colored_label(MUTED, "The file on disk matches the last loaded version.");
+                    ui.colored_label(MUTED, "The two versions are identical.");
                     return;
                 }
                 if self.view == 0 {
                     ui.horizontal(|ui| {
-                        ui.colored_label(CORAL, "− Last loaded");
-                        ui.colored_label(GREEN, "+ On disk");
+                        ui.colored_label(CORAL, labels[0]);
+                        ui.colored_label(GREEN, labels[1]);
                     });
                 }
                 let draft = match self.view {
@@ -196,19 +214,6 @@ impl Versions {
                         }
                     });
             });
-        ui.add_space(2.);
-        ui.horizontal_wrapped(|ui| {
-            if primary(ui, "Keep editing").clicked() {
-                ui.close();
-            }
-            ui.button(
-                RichText::new("Discard draft and reload")
-                    .size(13.)
-                    .color(CORAL),
-            )
-            .clicked()
-        })
-        .inner
     }
 }
 

@@ -5,7 +5,7 @@ mod sequence;
 mod transfer;
 
 use crate::{
-    Repository, WorkingChanges,
+    Repository, Revision, WorkingChanges,
     checkout::WriteGuard,
     git::{git, lookup, run},
     hosting::Connection,
@@ -19,7 +19,7 @@ use std::{
     process::Command,
 };
 
-pub use crate::hosting::reviews::{OpenRequest, REQUESTS_PER_PAGE};
+pub use crate::hosting::reviews::{OpenRequest, PublishedRequests, REQUESTS_PER_PAGE};
 pub use extensions::{External, Hosted, MergeResult, lfs_files, submodules};
 pub use sequence::{Flow, Sequence, todo};
 
@@ -43,6 +43,11 @@ pub enum Action {
     AddWorktree {
         path: PathBuf,
         branch: String,
+    },
+    NewWorktree {
+        path: PathBuf,
+        branch: String,
+        start: Revision,
     },
     RemoveWorktree(PathBuf),
     Export {
@@ -216,6 +221,64 @@ pub fn signing_key(repo: &Repository) -> Result<Option<String>> {
 
 pub fn worktrees(repo: &Repository) -> Result<String> {
     read(&repo.root, &["worktree", "list", "--porcelain"])
+}
+
+fn review_new_worktree(
+    repo: &Repository,
+    path: &Path,
+    branch: &str,
+    start: &Revision,
+    state: &mut State,
+) -> Result<String> {
+    repo.check_new_branch(branch)?;
+    let name = reference(&repo.root, "heads", branch)?;
+    if lookup(&repo.root, &["show-ref", "--verify", "--quiet", &name])?.is_some() {
+        return Err(invalid("A local branch already has this name."));
+    }
+    start.verify(&repo.root)?;
+    if commit(&repo.root, start.id())? != start.id() {
+        return Err(invalid("Choose an available graph commit or branch tip."));
+    }
+    let subject = read(
+        &repo.root,
+        &[
+            "show",
+            "-s",
+            "--no-show-signature",
+            "--no-notes",
+            "--format=%H %s",
+            start.id(),
+            "--",
+        ],
+    )?;
+    let parent = path
+        .parent()
+        .filter(|p| p.is_absolute() && p.is_dir())
+        .ok_or_else(|| invalid("Choose an existing parent folder by its absolute path."))?;
+    if path.file_name().is_none()
+        || !matches!(path.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
+        return Err(invalid(
+            "The destination is occupied. Choose an unused subfolder.",
+        ));
+    }
+    let parent = parent.canonicalize()?;
+    let common = git_path(&repo.root, &["--path-format=absolute", "--git-common-dir"])?;
+    if parent.starts_with(repo.root.canonicalize()?) || parent.starts_with(common.canonicalize()?) {
+        return Err(invalid(
+            "Choose a parent outside the current checkout and its Git directory.",
+        ));
+    }
+    // A symlink or junction in the parent must still target the reviewed directory.
+    state.payload = parent.as_os_str().as_encoded_bytes().to_vec();
+    let source = match start {
+        Revision::Named(r) => r.name.as_str(),
+        Revision::Commit(_) => "Graph commit",
+    };
+    Ok(format!(
+        "Create branch {branch} and open its linked worktree\nStarting point · {source}\n{subject}\nDestination · {}\nThe current checkout, index and edits stay in place.",
+        path.display()
+    ))
 }
 
 fn removal(repo: &Repository, path: &Path) -> Result<String> {
@@ -476,6 +539,11 @@ impl Action {
                     worktrees(repo)?
                 )
             }
+            NewWorktree {
+                path,
+                branch,
+                start,
+            } => review_new_worktree(repo, path, branch, start, &mut state)?,
             RemoveWorktree(path) => removal(repo, path)?,
             Export { path, commit, file } => {
                 if !path.is_absolute() || path.symlink_metadata().is_ok() {
@@ -584,6 +652,12 @@ impl Plan {
                     &["post-checkout"],
                 )?
             }
+            NewWorktree { start, .. } => WriteGuard::new(
+                root,
+                repo.head.as_deref().unwrap_or(start.id()),
+                start.id(),
+                &["post-checkout"],
+            )?,
             _ => WriteGuard::new(root, "", "", &[])?,
         };
         self.recheck(repo)?;
@@ -626,6 +700,37 @@ impl Plan {
                 .args(["worktree", "add", "--"])
                 .arg(path)
                 .arg(branch))?,
+            NewWorktree {
+                path,
+                branch,
+                start,
+            } => {
+                // Git accepts existing empty folders. Reserve the name ourselves
+                // so even one created just after review can never be reused.
+                fs::create_dir(path)?;
+                let result = run(command()
+                    .args(["worktree", "add", "--no-track", "-b", branch, "--"])
+                    .arg(path)
+                    .arg(start.id()));
+                if let Err(error) = result {
+                    // Only remove the empty folder we reserved. A Git hook can
+                    // fail after checkout, leaving a usable tree with files.
+                    let _ = fs::remove_dir(path);
+                    return Err(Error::other(format!(
+                        "Check the worktree list and branch before retrying. {error}"
+                    )));
+                }
+                let linked = Repository::open(path)?;
+                if linked.head.as_deref() != Some(start.id())
+                    || linked.branch != Some(format!("refs/heads/{branch}"))
+                    || linked.root.canonicalize()? != path.canonicalize()?
+                {
+                    return Err(invalid(
+                        "The linked checkout differs from the review. Check the worktree list before opening it.",
+                    ));
+                }
+                return Ok("Created the linked checkout.".into());
+            }
             RemoveWorktree(path) => run(command().args(["worktree", "remove", "--"]).arg(path))?,
             Apply(_) => run(command()
                 .args(["apply", "--whitespace=nowarn", "-"])

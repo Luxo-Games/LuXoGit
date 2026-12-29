@@ -80,6 +80,14 @@ fn png_and_jpeg_share_zoom_cancel_then_save_exact_bytes_before_staging() {
         ui.wait("125%");
         ui.click("Fit");
         ui.wait("100%");
+        let footer = ui.wait("Back to Changes");
+        for action in ["Use current", "Use incoming"] {
+            let button = ui.wait(action);
+            assert!(
+                button.y + 32. < footer.y,
+                "{action} at {button:?}, footer at {footer:?}"
+            );
+        }
         ui.click("Use current");
         ui.click("Use incoming");
         ui.click("Back to Changes");

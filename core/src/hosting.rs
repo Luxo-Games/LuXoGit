@@ -120,6 +120,18 @@ fn hidden(command: &mut Command) {
 
 #[cfg(test)]
 use tests::pipe;
+
+// Git can start successfully but fail before launching its credential helper.
+// Recognize only that specific diagnostic. Never put stderr in UI errors, log
+// it, or retain unbounded helper output (it may contain sensitive details).
+fn missing_manager(mut stderr: impl io::Read) -> bool {
+    const PREFIX: &[u8] = b"git: 'credential-manager' is not a git command.";
+    let mut buffer = [0; PREFIX.len()];
+    let missing = stderr.read_exact(&mut buffer).is_ok() && buffer == PREFIX;
+    let _ = io::copy(&mut stderr, &mut io::sink());
+    missing
+}
+
 #[cfg(not(test))]
 fn pipe(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
     use std::{
@@ -127,17 +139,26 @@ fn pipe(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
         process::Stdio,
     };
     hidden(cmd);
+    let through_git = cmd.get_program() == "git";
     let mut child = cmd
         .stdin(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(if through_git {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .spawn()?;
+    let diagnostic = child
+        .stderr
+        .take()
+        .map(|stderr| std::thread::spawn(move || missing_manager(stderr)));
     if let Some(mut stdin) = child.stdin.take()
         && stdin.write_all(input).is_err()
     {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(failed());
+        return Err(pipe_failure(diagnostic));
     }
     let mut bytes = Vec::new();
     if child
@@ -154,9 +175,17 @@ fn pipe(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
         return Err(failed());
     }
     if !child.wait()?.success() {
-        return Err(failed());
+        return Err(pipe_failure(diagnostic));
     }
     Ok(bytes)
+}
+
+fn pipe_failure(diagnostic: Option<std::thread::JoinHandle<bool>>) -> Error {
+    if diagnostic.is_some_and(|job| job.join().unwrap_or(false)) {
+        Error::other(crate::dependency::MANAGER_PATH)
+    } else {
+        failed()
+    }
 }
 
 // Resolve against the running executable, never the active repository.
@@ -167,15 +196,13 @@ fn manager_command(isolated: &Path, install: Option<&Path>) -> Result<Command> {
         if bundle.try_exists()? {
             let helper = bundle.join("git-credential-manager");
             if !helper.is_file() {
-                return Err(Error::other(
-                    "Git Credential Manager is missing. Extract the complete LuXoGit archive.",
-                ));
+                return Err(Error::other(crate::dependency::MANAGER));
             }
             return Ok(crate::git::git_process(helper));
         }
     }
     let mut command = crate::git::git(isolated);
-    command.arg("credential-manager");
+    command.env("LC_MESSAGES", "C").arg("credential-manager");
     Ok(command)
 }
 
@@ -237,10 +264,15 @@ fn manager(
     #[cfg(target_os = "linux")]
     cmd.env("GCM_CREDENTIAL_STORE", "secretservice");
     pipe(&mut cmd, input.as_bytes()).map_err(|e| {
-        if cfg!(target_os = "linux")
-            && matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied)
-        {
-            Error::other("Could not start Git Credential Manager. Extract the full archive and check executable permissions.")
+        if e.to_string() == crate::dependency::MANAGER_PATH {
+            return e;
+        }
+        if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied) {
+            if cmd.get_program() == "git" {
+                crate::dependency::launch_error(e)
+            } else {
+                Error::other(crate::dependency::MANAGER_START)
+            }
         } else if interactive {
             Error::other("Sign-in was cancelled or failed. Check Git Credential Manager and the provider settings.")
         } else {
@@ -359,8 +391,11 @@ fn curl(dir: &Path, url: &str) -> Command {
 
 fn response(cmd: &mut Command, input: &[u8], allow_created: bool) -> Result<Vec<u8>> {
     let mut data = pipe(cmd, input).map_err(|e| {
-        if e.kind() == io::ErrorKind::NotFound {
-            Error::other("Install curl to use provider sign-in.")
+        if matches!(
+            e.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied
+        ) {
+            Error::other(crate::dependency::CURL)
         } else {
             failed()
         }
@@ -723,6 +758,28 @@ mod tests {
     const GET: Reply = ("generic get", SECRET);
 
     #[test]
+    fn setup_detects_missing_git_subcommand_without_exposing_provider_diagnostics() {
+        let absent = b"git: 'credential-manager' is not a git command. See 'git --help'.\n";
+        let report = super::pipe_failure(Some(std::thread::spawn(move || {
+            super::missing_manager(&absent[..])
+        })));
+        assert_eq!(report.to_string(), crate::dependency::MANAGER_PATH);
+        assert!(crate::dependency::diagnosed(&report.to_string()));
+        for error in [
+            "Sign-in cancelled",
+            "fatal: unable to access https://example.invalid/credential-manager",
+            "git: 'other' is not a git command. See 'git --help'.",
+            "secret=only-for-tests",
+        ] {
+            let report = super::pipe_failure(Some(std::thread::spawn(move || {
+                super::missing_manager(error.as_bytes())
+            })));
+            assert!(!crate::dependency::diagnosed(&report.to_string()));
+            assert!(!report.to_string().contains("only-for-tests"));
+        }
+    }
+
+    #[test]
     fn portable_manager_uses_only_the_install_directory_and_never_changes_path() {
         let package = tempfile::Builder::new()
             .prefix("LuXoGit test ")
@@ -815,6 +872,68 @@ mod tests {
             );
             let (diff, _) = project.inspect(rows[0].number).unwrap();
             assert!(diff.starts_with("#42") && diff.contains("+migration"));
+            expect(&[]);
+        }
+    }
+
+    #[test]
+    fn published_requests_use_project_ids_default_and_full_branch_for_both_hosts() {
+        for (host, profile, metadata, list) in [
+            (
+                GITHUB,
+                USER,
+                (
+                    "https://api.github.com/repos/studio/Folio",
+                    r#"{"id":11,"owner":{"login":"studio"},"default_branch":"trunk"}200"#,
+                ),
+                (
+                    "https://api.github.com/repos/studio/Folio/pulls?state=open&head=studio%3Apublished%2Ftopic&per_page=20&page=1",
+                    r#"[
+                        {"number":1,"title":"Fork","head":{"repo":{"id":12},"ref":"published/topic"},"base":{"repo":{"id":11},"ref":"trunk"}},
+                        {"number":2,"title":"Other target","head":{"repo":{"id":11},"ref":"published/topic"},"base":{"repo":{"id":11},"ref":"release"}},
+                        {"number":3,"title":"Exact","head":{"repo":{"id":11},"ref":"published/topic"},"base":{"repo":{"id":11},"ref":"trunk"}}
+                    ]200"#,
+                ),
+            ),
+            (
+                GITLAB,
+                (
+                    "https://gitlab.com/api/v4/user",
+                    r#"{"username":"sam","id":9}200"#,
+                ),
+                (
+                    "https://gitlab.com/api/v4/projects/studio%2FFolio",
+                    r#"{"id":11,"default_branch":null}200"#,
+                ),
+                (
+                    "https://gitlab.com/api/v4/projects/studio%2FFolio/merge_requests?state=opened&scope=all&source_branch=published%2Ftopic&per_page=20&page=1",
+                    r#"[
+                        {"iid":1,"title":"Fork","source_project_id":12,"target_project_id":11,"source_branch":"published/topic","target_branch":"trunk"},
+                        {"iid":2,"title":"Other target","source_project_id":11,"target_project_id":11,"source_branch":"published/topic","target_branch":"release"},
+                        {"iid":3,"title":"Exact","source_project_id":11,"target_project_id":11,"source_branch":"published/topic","target_branch":"trunk"}
+                    ]200"#,
+                ),
+            ),
+        ] {
+            expect(&[GET, profile, metadata, (list.0, "[]503"), metadata, list]);
+            let account = Connection::from_profile(host, "sam", 9).unwrap();
+            let project =
+                reviews::Project::new(&account, &format!("{host}/studio/Folio"), Some("sam"))
+                    .unwrap();
+            assert!(project.published_requests("published/topic").is_err());
+            let result = project.published_requests("published/topic").unwrap();
+            assert_eq!(
+                result.default_branch.as_deref(),
+                (host == GITHUB).then_some("trunk")
+            );
+            assert_eq!(
+                result
+                    .requests
+                    .iter()
+                    .map(|r| (r.number, r.target.as_str()))
+                    .collect::<Vec<_>>(),
+                [(2, "release"), (3, "trunk")]
+            );
             expect(&[]);
         }
     }

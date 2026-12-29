@@ -44,7 +44,10 @@ pub(super) struct Recovery {
     file: Option<DraftFile>,
     checked: bool,
     stored: Vec<CommitMessage>,
+    // Messages set aside in this session keep their edited flag until quit.
+    // Older, already saved drafts survive "Discard and quit".
     pending: Vec<CommitMessage>,
+    selected: usize,
     due: Option<Instant>,
     reviewing: bool,
     error: Option<String>,
@@ -71,7 +74,8 @@ impl Recovery {
 
     fn attach(&mut self, file: DraftFile) -> io::Result<()> {
         self.stored = file.read()?;
-        self.pending.clone_from(&self.stored);
+        // A checkout can happen while the keyring is still opening.
+        self.pending.extend_from_slice(&self.stored);
         self.file = Some(file);
         Ok(())
     }
@@ -81,7 +85,12 @@ impl Recovery {
             && self.pending != self.stored
             && file.read()? == self.stored
         {
-            self.save(&[])?;
+            let before = self.pending.clone();
+            self.pending.retain(|message| !message.edited);
+            if let Err(error) = self.save(&[]) {
+                self.pending = before;
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -95,13 +104,16 @@ impl Recovery {
             ));
         };
         let mut next = self.pending.clone();
-        for message in active {
-            if message.draft().is_some() {
-                let mut copy = (*message).clone();
-                copy.edited = false;
-                copy.refocus = false;
-                next.push(copy);
-            }
+        next.extend(
+            active
+                .iter()
+                .copied()
+                .filter(|m| m.draft().is_some())
+                .cloned(),
+        );
+        for copy in &mut next {
+            copy.edited = false;
+            copy.refocus = false;
         }
         self.due = None;
         if next == self.stored {
@@ -129,12 +141,53 @@ impl Recovery {
 }
 
 impl Changes {
+    pub(super) fn change_checkout(&mut self, before: &Repository, after: &Repository) {
+        self.record_context(before);
+        let recovery = &mut self.recovery;
+        recovery.reviewing = false;
+        for message in [&mut self.paused_message, &mut self.message] {
+            let draft = std::mem::take(message);
+            if draft.draft().is_some() {
+                recovery.pending.insert(0, draft);
+                recovery.flush_soon();
+            }
+        }
+        self.parents.clear();
+        self.source = None;
+        // Prefer a draft for the returning branch, even if its tip advanced.
+        // This is just an ordering hint. Restoring always requires a choice.
+        let current = context(after);
+        recovery.selected = recovery
+            .pending
+            .iter()
+            .position(|m| {
+                m.context == current
+                    || (after.branch.is_some()
+                        && m.context.rsplit_once(" · ").map(|v| v.0)
+                            == current.rsplit_once(" · ").map(|v| v.0))
+            })
+            .unwrap_or(0);
+    }
+
+    pub(crate) fn set_aside(&self) -> impl Iterator<Item = String> + '_ {
+        self.recovery
+            .pending
+            .iter()
+            .filter_map(CommitMessage::draft)
+    }
+
+    pub(crate) fn has_commit_draft(&self) -> bool {
+        self.message.is_draft()
+            || self.paused_message.is_draft()
+            || !self.recovery.pending.is_empty()
+    }
+
     pub(crate) fn reviewing_draft(&self) -> bool {
         self.recovery.reviewing
     }
 
     fn record_context(&mut self, repo: &Repository) -> bool {
-        let mut active = false;
+        let mut active = self.recovery.pending.iter().any(|m| m.edited);
         for message in [&mut self.message, &mut self.paused_message] {
             if message.edited && message.summary.is_empty() && message.description.is_empty() {
                 message.context.clear();
@@ -168,7 +221,13 @@ impl Changes {
         }
     }
 
-    pub(crate) fn recover_message(&mut self, ctx: &Context, repo: &Repository, enabled: bool) {
+    pub(crate) fn recover_message(
+        &mut self,
+        ctx: &Context,
+        repo: &Repository,
+        sync: &mut crate::sync::SyncView,
+        enabled: bool,
+    ) {
         let recovery = &mut self.recovery;
         if let Some(error) = &recovery.error {
             let mut retry = false;
@@ -185,31 +244,54 @@ impl Changes {
             }
             return;
         }
-        let Some(saved) = recovery.pending.first() else {
+        let Some(saved) = recovery.pending.get(recovery.selected) else {
             return;
         };
+        let current = context(repo);
+        let mut next = false;
         TopBottomPanel::top("saved commit message").show(ctx, |ui| {
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(
-                        enabled && self.snapshot.is_some(),
-                        Button::new("Review saved draft"),
+                        enabled,
+                        Button::new(if saved.edited {
+                            "Review draft"
+                        } else {
+                            "Review saved draft"
+                        }),
                     )
                     .clicked()
                 {
                     recovery.reviewing = true;
                 }
-                ui.add(
-                    Label::new(format!("From {}   ·   {}", saved.context, saved.summary))
-                        .truncate(),
-                );
+                if recovery.pending.len() > 1 {
+                    next = ui
+                        .button(format!(
+                            "Next draft  {}/{}",
+                            recovery.selected + 1,
+                            recovery.pending.len()
+                        ))
+                        .clicked();
+                }
+                let label = format!("From {}   →   {current}", saved.context);
+                ui.add(Label::new(&label).truncate()).on_hover_text(label);
             });
         });
+        if next {
+            recovery.selected = (recovery.selected + 1) % recovery.pending.len();
+            ctx.request_repaint();
+            return;
+        }
         if !enabled || !recovery.reviewing {
             return;
         }
         let mut restore = false;
         let mut discard = false;
+        let mut keep = false;
+        let ordinary = self.snapshot.is_some()
+            && self.parents.is_empty()
+            && self.source.is_none()
+            && self.replay.is_none();
         let replacing = !self.message.summary.is_empty() || !self.message.description.is_empty();
         let close = sheet::show(
             ctx,
@@ -220,51 +302,81 @@ impl Changes {
                 sheet::path(ui, &repo.root.display().to_string());
                 ui.label(format!(
                     "Saved on {}\nCurrent checkout · {}",
-                    saved.context,
-                    context(repo)
+                    saved.context, current
                 ));
                 ui.separator();
                 ui.label(&saved.summary);
                 ui.label(&saved.description);
                 ui.separator();
-                if replacing {
+                if self.snapshot.is_none() {
+                    sheet::note(
+                        ui,
+                        self.error
+                            .as_deref()
+                            .unwrap_or("Checking the current checkout…"),
+                    );
+                } else if !ordinary {
+                    sheet::note(ui, "Finish the current operation before restoring a draft.");
+                } else if replacing {
                     ui.colored_label(
                         AMBER,
                         "Restoring replaces the text currently in the commit fields.",
                     );
                 }
-                sheet::note(ui, "Only the summary and description will change.");
-                ui.horizontal_wrapped(|ui| {
-                    restore = sheet::action(
+                if ordinary {
+                    sheet::note(
                         ui,
-                        if replacing {
-                            "Replace current text"
+                        "Restoring fills the message and resets the action to local commit. Nothing is submitted.",
+                    );
+                }
+                ui.horizontal_wrapped(|ui| {
+                    restore = ordinary
+                        && sheet::action(
+                            ui,
+                            if replacing {
+                                "Replace current text"
+                            } else if saved.edited {
+                                "Use here"
+                            } else {
+                                "Restore draft"
+                            },
+                        )
+                        .clicked();
+                    keep = ui.button("Keep aside").clicked();
+                    discard = ui
+                        .button(if saved.edited {
+                            "Discard draft"
                         } else {
-                            "Restore draft"
-                        },
-                    )
-                    .clicked();
-                    discard = ui.button("Discard saved draft").clicked();
+                            "Discard saved draft"
+                        })
+                        .clicked();
                 });
             },
         );
-        if close || restore || discard {
+        if close || restore || discard || keep {
             recovery.reviewing = false;
         }
         if restore || discard {
-            let saved = recovery.pending.remove(0);
+            let saved = recovery.pending.remove(recovery.selected);
             let candidate = CommitMessage {
                 edited: true,
                 refocus: true,
+                context: current,
                 ..saved.clone()
             };
             let next = if restore { &candidate } else { &self.message };
-            if let Err(error) = recovery.save(&[next, &self.paused_message]) {
-                recovery.pending.insert(0, saved);
+            if recovery.file.is_some()
+                && let Err(error) = recovery.save(&[next, &self.paused_message])
+            {
+                recovery.pending.insert(recovery.selected, saved);
                 recovery.error = Some(error.to_string());
-            } else if restore {
-                self.message = candidate;
-                self.open = true;
+            } else {
+                recovery.selected = 0;
+                if restore {
+                    self.message = candidate;
+                    self.open = true;
+                    sync.reset_commit();
+                }
             }
             ctx.request_repaint();
         }
@@ -306,6 +418,7 @@ impl App {
             let changes = &mut tab.changes;
             if changes.message.draft().is_none()
                 && changes.paused_message.draft().is_none()
+                && !changes.recovery.pending.iter().any(|m| m.edited)
                 && (changes.recovery.file.is_none()
                     || (changes.recovery.due.is_none() && changes.recovery.error.is_none()))
             {

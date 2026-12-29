@@ -15,7 +15,8 @@ fn sidebar_follows_the_chosen_stash_even_when_a_new_one_arrives() {
     assert!(!ui.app.tabs[0].stash.busy());
     save(&ui, "Third");
     ui.click_at(first);
-    ui.wait("First.txt");
+    ui.click("First.txt");
+    ui.wait("+First");
     ui.key(Key::Escape, Modifiers::NONE);
     assert_eq!(ui.app.tabs[0].repo.stashes().unwrap().len(), 3);
 }

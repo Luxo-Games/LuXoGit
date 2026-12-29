@@ -7,24 +7,42 @@ on:
       - 'desktop/src/updates.rs'
       - 'desktop/src/updates/**'
       - 'desktop/src/exit.rs'
+      - 'desktop/src/tabs.rs'
+      - 'desktop/src/tests/exit.rs'
       - 'desktop/src/resume.rs'
       - 'desktop/src/changes/drafts.rs'
       - 'desktop/src/changes/drafts/**'
+      - 'desktop/src/changes/abort.rs'
+      - 'desktop/src/changes/conflicts.rs'
+      - 'desktop/src/resolve/bars.rs'
       - 'desktop/src/resolve/choice.rs'
       - 'desktop/src/resolve/choice/**'
+      - 'desktop/src/tests/abort_review.rs'
+      - 'desktop/src/tests/conflict_entry.rs'
       - 'desktop/src/tests/conflict_images.rs'
+      - 'core/src/resolve.rs'
       - 'core/src/resolve/choice.rs'
       - 'core/tests/file_conflicts.rs'
       - 'desktop/src/tests/restart.rs'
       - 'desktop/src/tools/terminal.rs'
       - 'desktop/src/tools/terminal/**'
       - 'desktop/src/tests/repository_tools.rs'
+      - 'desktop/src/tools/form.rs'
+      - 'desktop/src/find.rs'
+      - 'desktop/src/stash.rs'
+      - 'desktop/src/tests/timeline.rs'
+      - 'core/src/stash.rs'
+      - 'core/src/changes/stash_paths.rs'
+      - 'core/tests/stash.rs'
+      - 'core/src/tools/sequence.rs'
       - 'desktop/src/watch.rs'
       - 'desktop/src/tests/watch.rs'
       - 'desktop/src/tests/updates.rs'
       - 'desktop/src/setup.rs'
       - 'desktop/src/setup/**'
       - 'desktop/src/tests/setup.rs'
+      - 'core/src/structural.rs'
+      - 'core/src/structural/**'
       - 'tools/setup.cmd'
       - 'tools/setup.sh'
       - 'tools/test-update-startup.py'
@@ -64,6 +82,22 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: 'cargo test --locked -p luxogit -- --test-threads=1 setup:: updates tests::restart tests::exit tests::watch terminal changes::drafts tests::conflict_images'
+      - name: Check conflict counts, refreshed resolutions and abort exports
+        run: >-
+          cargo test --locked -p luxogit -- --test-threads=1
+          tests::abort_review tests::conflict_entry::navigation_counts
+          tests::conflict_entry::external_edits tests::conflict_entry::competing_rename_reviews
+      - name: Keep the reviewed stash, history result and published branch after refresh
+        run: >-
+          cargo test --locked -p luxogit -- --test-threads=1
+          refreshing_the_stash_picker resume_waits_for_the_next_page
+          published_request_follows_push_destination
+      - name: Protect hidden working edits and recheck the cherry-pick destination
+        run: >-
+          cargo test --locked -p luxogit-core --lib --test stash --
+          --test-threads=1 selective_save_protects restore_protects_hidden final_pick_check
+      - name: Check optional Structural helper discovery and version reporting
+        run: 'cargo test --locked -p luxogit-core --lib structural::'
       - name: Test large file conflict resolution with Git
         run: cargo test --locked -p luxogit-core --test file_conflicts
       - name: Test draft protection with an isolated Linux keyring

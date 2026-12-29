@@ -77,6 +77,60 @@ fn history_index_and_disk_are_distinct_and_saving_keeps_staging() {
 }
 
 #[test]
+fn restore_replaces_exact_disk_bytes_without_moving_head_or_touching_the_index() {
+    let dir = fixture();
+    let p = dir.path();
+    let path = Path::new("toolbar");
+    let first = start(p, "A\r\n").head.unwrap();
+    fs::write(p.join(path), "B\n").unwrap();
+    git(p, &["commit", "-am", "Second"]);
+    let repo = Repository::open(p).unwrap();
+    fs::write(p.join(path), "C\n").unwrap();
+    fs::write(p.join("unrelated"), "keep").unwrap();
+    git(p, &["add", "toolbar", "unrelated"]);
+    fs::write(p.join(path), "D\n").unwrap();
+    let index = fs::read(p.join(".git/index")).unwrap();
+    let preview = || repo.preview_file_restore(&first, path).unwrap();
+    let cancelled = preview();
+    assert_eq!(cancelled.before(), "D\n");
+    assert_eq!(cancelled.after(), "A\r\n");
+    drop(cancelled);
+    assert_eq!(fs::read(p.join(path)).unwrap(), b"D\n");
+    preview().apply(&repo).unwrap();
+    assert_eq!(fs::read(p.join(path)).unwrap(), b"A\r\n");
+    assert_eq!(fs::read(p.join("unrelated")).unwrap(), b"keep");
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    assert_eq!(git(p, &["show", ":toolbar"]), "C");
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), repo.head.unwrap());
+}
+
+#[test]
+fn restore_requires_a_fresh_comparison_after_external_changes() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original");
+    let path = Path::new("toolbar");
+    let tip = repo.head.as_deref().unwrap();
+    let preview = || repo.preview_file_restore(tip, path);
+    fs::write(p.join(path), "work\n").unwrap();
+    let stale = preview().unwrap();
+    fs::write(p.join(path), "work\r\n").unwrap();
+    assert!(stale.apply(&repo).is_err());
+    let stale = preview().unwrap();
+    git(p, &["add", "toolbar"]);
+    assert!(stale.apply(&repo).is_err());
+    let stale = preview().unwrap();
+    git(p, &["switch", "-c", "same-tip"]);
+    assert!(stale.apply(&repo).is_err());
+    assert_eq!(fs::read(p.join(path)).unwrap(), b"work\r\n");
+    git(p, &["switch", "main"]);
+    fs::write(p.join(path), b"binary\0").unwrap();
+    assert!(preview().is_err());
+    fs::remove_file(p.join(path)).unwrap();
+    assert!(preview().is_err());
+}
+
+#[test]
 fn creation_never_overwrites_a_file_that_appeared_or_a_switched_branch() {
     let dir = fixture();
     let p = dir.path();

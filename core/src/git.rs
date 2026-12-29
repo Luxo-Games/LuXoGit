@@ -87,6 +87,9 @@ pub(super) fn git(dir: &Path) -> Command {
 }
 
 pub(super) fn diagnostic(stderr: &[u8]) -> Error {
+    if crate::dependency::unsupported_git(stderr) {
+        return Error::other(crate::dependency::OLD_GIT);
+    }
     let msg = String::from_utf8_lossy(stderr);
     if msg.trim().is_empty() {
         Error::other("Git could not read this history.")
@@ -96,9 +99,7 @@ pub(super) fn diagnostic(stderr: &[u8]) -> Error {
 }
 
 pub(super) fn run(cmd: &mut Command) -> Result<Vec<u8>> {
-    let out = cmd
-        .output()
-        .map_err(|e| Error::other(format!("Could not run Git. Check that Git is on PATH. {e}")))?;
+    let out = cmd.output().map_err(crate::dependency::launch_error)?;
     if out.status.success() {
         Ok(out.stdout)
     } else {
@@ -107,7 +108,10 @@ pub(super) fn run(cmd: &mut Command) -> Result<Vec<u8>> {
 }
 
 pub(super) fn lookup(dir: &Path, args: &[&str]) -> Result<Option<String>> {
-    let out = git(dir).args(args).output()?;
+    let out = git(dir)
+        .args(args)
+        .output()
+        .map_err(crate::dependency::launch_error)?;
     match out.status.code() {
         Some(0) => Ok(Some(
             String::from_utf8_lossy(&out.stdout).trim_end().to_owned(),

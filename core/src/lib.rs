@@ -16,7 +16,7 @@ mod transplant;
 pub use transplant::{Transplant, TransplantPlan};
 mod review;
 pub use replay::{RebaseAction, ReplayState};
-pub use resolve::{ConflictChoice, FileConflict, RenameConflict, Resolution};
+pub use resolve::{ConflictChoice, FileConflict, RenameConflict, Resolution, ResolutionStatus};
 
 pub use changes::*;
 mod hooks;
@@ -30,6 +30,7 @@ pub use review::{
     StepStatus,
 };
 pub mod clone;
+pub mod dependency;
 pub mod file;
 pub mod stash;
 pub mod structural;

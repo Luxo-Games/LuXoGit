@@ -13,10 +13,16 @@ pub(super) fn request(ctx: &Context) {
 pub(super) fn button(ui: &mut Ui) {
     if ui
         .button("Check dependencies")
-        .on_hover_text("Check Git, account sign-in and desktop requirements")
+        .on_hover_text("Check Git, Difftastic, account sign-in and desktop requirements")
         .clicked()
     {
         request(ui.ctx());
+    }
+}
+
+pub(super) fn for_error(ui: &mut Ui, message: &str) {
+    if luxogit_core::dependency::diagnosed(message) {
+        button(ui);
     }
 }
 
@@ -129,6 +135,42 @@ impl Setup {
                         "Git installation guide",
                         "https://git-scm.com/install/linux",
                     );
+                }
+            }
+        });
+        sheet::panel(ui, |ui| {
+            use luxogit_core::structural::DIFFTASTIC_VERSION;
+            sheet::heading(ui, "Difftastic (optional)");
+            sheet::note(
+                ui,
+                &format!(
+                    "Version {DIFFTASTIC_VERSION} enables Structural view. Unified diffs work without it."
+                ),
+            );
+            match &report.difftastic {
+                Ok(path) => {
+                    ui.colored_label(TEAL, "Ready");
+                    sheet::path(ui, &path.display().to_string());
+                }
+                Err(error) => {
+                    ui.colored_label(AMBER, error.to_string());
+                    #[cfg(windows)]
+                    sheet::note(
+                        ui,
+                        &format!(
+                            "Put difft.exe on PATH or in the managed folder under %LOCALAPPDATA%\\LuXoGit\\tools\\difftastic\\{DIFFTASTIC_VERSION}."
+                        ),
+                    );
+                    #[cfg(target_os = "linux")]
+                    sheet::note(
+                        ui,
+                        "Install the Linux difft executable in a folder on PATH and enable execute permission.",
+                    );
+                    sheet::note(
+                        ui,
+                        "You can set LUXOGIT_DIFFT to the absolute executable path. Restart after changing environment variables.",
+                    );
+                    ui.hyperlink_to("Difftastic releases", format!("https://github.com/Wilfred/difftastic/releases/tag/{DIFFTASTIC_VERSION}"));
                 }
             }
         });

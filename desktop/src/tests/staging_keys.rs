@@ -32,6 +32,104 @@ fn assert_idle(ui: &BranchUi) {
 }
 
 #[test]
+fn explicit_line_buttons_leave_clicks_and_drag_selection_read_only_in_both_patches() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 1000.;
+    let root = ui.app.tabs[0].repo.root.clone();
+    let file = root.join("toolbar.toml");
+    let work = "Share\nExport\n";
+    std::fs::write(&file, work).unwrap();
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.click("1 file · 0 staged");
+    ui.click_icon("Layout");
+    ui.click("Use buttons for line staging");
+    ui.click("Apply");
+    ui.click("toolbar.toml");
+    for large in [false, true] {
+        if large {
+            ui.click("toolbar.toml");
+            ui.key(Key::Enter, Modifiers::NONE);
+            ui.wait("Full file");
+        }
+        ui.wait("Stage hunk");
+        ui.click("+Share");
+        let start = ui.wait("-Print") - vec2(29., 0.);
+        let end = ui.wait("+Share") + vec2(65., 0.);
+        ui.pointer(start, true);
+        ui.frame(vec![Event::PointerMoved(end)]);
+        ui.pointer(end, false);
+        ui.frame(vec![Event::Copy]);
+        assert_eq!(ui.copied.take().as_deref(), Some("-Print\n+Share"));
+        ui.click("-Print");
+        assert_idle(&ui);
+        assert_eq!(output(&ui, &["diff", "--cached"]), "");
+    }
+    let text = ui.wait("+Share");
+    let button = ui
+        .labels
+        .iter()
+        .find(|(t, p)| t == "Stage line" && (p.y - text.y).abs() < 2.)
+        .unwrap()
+        .1;
+    ui.click_at(button);
+    ui.wait_for_operation();
+    ui.wait("Partial");
+    assert_eq!(output(&ui, &["show", ":toolbar.toml"]), "Print\nShare");
+    ui.click("Show staged");
+    ui.click("Unstage line");
+    ui.wait_for_operation();
+    assert_eq!(output(&ui, &["diff", "--cached"]), "");
+    assert_eq!(std::fs::read_to_string(file).unwrap(), work);
+}
+
+#[test]
+fn wrapped_line_has_one_keyboard_action_and_held_space_cannot_stage_the_next() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let wrapped = "long line ".repeat(10);
+    std::fs::write(
+        root.join("toolbar.toml"),
+        format!("Print\n{wrapped}\nExport\n"),
+    )
+    .unwrap();
+    let mut tab = Session::open(root).unwrap();
+    tab.workspace.prefs.explicit_line_actions = true;
+    ui.app.tabs[0] = tab;
+    ui.size = vec2(760., 680.);
+    ui.click("1 file · 0 staged");
+    ui.click("toolbar.toml");
+    let target = ui.wait("Stage line");
+    ui.wait("+Export");
+    assert_eq!(
+        ui.labels.iter().filter(|(t, _)| t == "Stage line").count(),
+        2
+    );
+    ui.click(" Print");
+    for _ in 0..5 {
+        ui.key(Key::Tab, Modifiers::NONE);
+        let focused = ui
+            .ctx
+            .memory(|m| m.focused())
+            .and_then(|id| ui.ctx.read_response(id));
+        if focused.is_some_and(|hit| hit.rect.contains(target)) {
+            break;
+        }
+    }
+    let id = ui.ctx.memory(|m| m.focused()).unwrap();
+    assert!(ui.ctx.read_response(id).unwrap().rect.contains(target));
+    space(&mut ui, true, false);
+    ui.wait_for_operation();
+    ui.wait("+Export");
+    space(&mut ui, true, true);
+    space(&mut ui, false, false);
+    assert_idle(&ui);
+    assert_eq!(
+        output(&ui, &["show", ":toolbar.toml"]),
+        format!("Print\n{wrapped}").trim()
+    );
+}
+
+#[test]
 fn collapsed_tree_keeps_staging_sides_independent_and_follows_keyboard_focus() {
     let mut ui = BranchUi::new();
     ui.size.y = 1000.;
@@ -155,7 +253,7 @@ fn tree_folder_actions_cannot_move_files_hidden_by_a_filter() {
     ui.click_icon("Filter");
     ui.click("Filter paths");
     ui.frame(vec![Event::Text("item2".into())]);
-    ui.wait("Unstaged   1");
+    ui.wait("Unstaged   1 of 7 visible");
     ui.click("Stage folder");
     assert_idle(&ui);
     assert_eq!(output(&ui, &["diff", "--cached", "--name-only"]), "");
@@ -197,6 +295,66 @@ fn space_moves_only_the_focused_file_and_ignores_repeats_after_refresh() {
 }
 
 #[test]
+fn filtering_never_limits_commit_scope_or_drops_the_draft() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 960.;
+    let dir = ui._dir.path().to_owned();
+    for i in 0..7 {
+        std::fs::write(dir.join(format!("item{i}")), "new\n").unwrap();
+    }
+    output(&ui, &["config", "user.name", "Test"]);
+    output(&ui, &["config", "user.email", "test@example.org"]);
+    output(&ui, &["add", "item0", "item1"]);
+    ui.app.tabs[0] = Session::open(dir.clone()).unwrap();
+    ui.click("7 files · 2 staged");
+    let filter = |ui: &mut BranchUi| {
+        ui.click_icon("Filter");
+        ui.click("Filter paths");
+        ui.frame(vec![Event::Text("item2".into())]);
+        ui.wait("Unstaged   1 of 5 visible");
+        ui.wait("Staged   0 of 2 visible");
+        ui.wait("Commit includes 2 staged · 2 hidden");
+    };
+    filter(&mut ui);
+    ui.click_icon("List");
+    ui.wait("Staged   0 of 2 visible");
+    ui.click("item2");
+    ui.key(Key::A, Modifiers::COMMAND);
+    ui.frame(vec![Event::Text("item0".into())]);
+    ui.wait("Staged   1 of 2 visible");
+    ui.wait("Commit includes 2 staged · 1 hidden");
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Both files".into())]);
+    ui.click("Review all");
+    ui.wait("Staged   2");
+    ui.wait("item1");
+    ui.wait("Both files");
+    assert!(!ui.labels.iter().any(|(s, _)| s.contains("hidden")));
+    assert_eq!(
+        output(&ui, &["diff", "--cached", "--name-only"]),
+        "item0\nitem1"
+    );
+    filter(&mut ui);
+    output(&ui, &["restore", "--staged", "item1"]);
+    ui.key(Key::F5, Modifiers::NONE);
+    ui.wait("Staged   0 of 1 visible");
+    ui.wait("Commit includes 1 staged · 1 hidden");
+    output(&ui, &["add", "item1"]);
+    ui.wait("Commit includes 2 staged · 2 hidden");
+    ui.click("Both files");
+    ui.key(Key::Enter, Modifiers::COMMAND);
+    ui.wait_for_operation();
+    assert_eq!(
+        output(
+            &ui,
+            &["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"]
+        ),
+        "item0\nitem1"
+    );
+    assert_eq!(std::fs::read_to_string(dir.join("item2")).unwrap(), "new\n");
+}
+
+#[test]
 fn ctrl_enter_in_commit_push_mode_never_submits_the_message() {
     let mut ui = BranchUi::new();
     // A real, valid tracked push with both branches in the temporary repo.
@@ -209,8 +367,15 @@ fn ctrl_enter_in_commit_push_mode_never_submits_the_message() {
     let head = output(&ui, &["rev-parse", "HEAD"]);
     std::fs::write(ui._dir.path().join("toolbar.toml"), "Print\nExport\n").unwrap();
     output(&ui, &["add", "toolbar.toml"]);
+    for i in 0..6 {
+        std::fs::write(ui._dir.path().join(format!("untracked-{i}")), "other").unwrap();
+    }
     ui.app.tabs[0] = Session::open(ui._dir.path().into()).unwrap();
-    ui.click("1 file · 1 staged");
+    ui.click("7 files · 1 staged");
+    ui.click_icon("Filter");
+    ui.click("Filter paths");
+    ui.frame(vec![Event::Text("untracked".into())]);
+    ui.wait("Commit includes 1 staged · 1 hidden");
     let started = Instant::now();
     while ui.app.tabs[0].sync.commit_disabled().is_some() {
         assert!(started.elapsed() < Duration::from_secs(12));
@@ -219,6 +384,7 @@ fn ctrl_enter_in_commit_push_mode_never_submits_the_message() {
     }
     ui.app.tabs[0].sync.choose_commit_push();
     assert!(ui.app.tabs[0].sync.is_commit_push());
+    ui.wait("Commit includes 1 staged · 1 hidden");
     for (field, text) in [
         ("Summary", "Add Export"),
         ("Description (optional)", "Toolbar action"),
@@ -485,4 +651,83 @@ fn change_review_ignore_and_untrack_are_independent() {
         "D\ttoolbar.toml"
     );
     assert_eq!(std::fs::read_to_string(path).unwrap(), "Local\n");
+}
+
+#[test]
+fn tree_stages_nonadjacent_rows_and_keyboard_unstages_the_reviewed_selection() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 1100.;
+    let root = ui._dir.path().to_owned();
+    for folder in ["left", "right"] {
+        std::fs::create_dir(root.join(folder)).unwrap();
+    }
+    for path in ["left/a.txt", "left/b.txt", "right/c.txt", "right/d.txt"] {
+        std::fs::write(root.join(path), path).unwrap();
+    }
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.click("4 files · 0 staged");
+    ui.click("a.txt");
+    ui.wait("+left/a.txt");
+    pick(&mut ui, "d.txt", Modifiers::CTRL);
+    ui.click("Stage selected (2)");
+    ui.wait_for_operation();
+    ui.wait("Staged   2");
+    ui.wait("Unstage hunk");
+    ui.wait("+left/a.txt");
+    assert_eq!(
+        output(&ui, &["diff", "--cached", "--name-only"]),
+        "left/a.txt\nright/d.txt"
+    );
+    pick(&mut ui, "d.txt", Modifiers::CTRL);
+    ui.wait("Unstage selected (2)");
+    for (pressed, repeat) in [(true, false), (true, true), (false, false)] {
+        ui.frame(vec![Event::Key {
+            key: Key::Space,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers: Modifiers::CTRL,
+        }]);
+    }
+    ui.wait("Unstage all");
+    ui.key(Key::Space, Modifiers::CTRL);
+    ui.wait("Unstage selected (2)");
+    space(&mut ui, true, false);
+    ui.wait_for_operation();
+    ui.wait("Staged   0");
+    ui.wait("Stage hunk");
+    assert_eq!(output(&ui, &["diff", "--cached", "--name-only"]), "");
+}
+
+#[test]
+fn list_range_uses_only_filtered_rows_and_context_click_outside_targets_one() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 1100.;
+    let root = ui._dir.path().to_owned();
+    for name in ["a.txt", "b.md", "c.txt", "d.md", "e.txt", "f.md", "g.txt"] {
+        std::fs::write(root.join(name), name).unwrap();
+    }
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.click("7 files · 0 staged");
+    ui.click_icon("List");
+    ui.click_icon("Filter");
+    ui.click("Filter paths");
+    ui.frame(vec![Event::Text(".txt".into())]);
+    ui.wait("Unstaged   4 of 7 visible");
+    pick(&mut ui, "a.txt", Modifiers::CTRL);
+    pick(&mut ui, "e.txt", Modifiers::SHIFT);
+    ui.wait("Stage selected (3)");
+    let pos = ui.wait("g.txt");
+    ui.context(pos);
+    ui.click("Stage selected (1)");
+    ui.wait_for_operation();
+    assert_eq!(output(&ui, &["diff", "--cached", "--name-only"]), "g.txt");
+    pick(&mut ui, "a.txt", Modifiers::CTRL);
+    pick(&mut ui, "e.txt", Modifiers::SHIFT);
+    ui.click("Stage selected (3)");
+    ui.wait_for_operation();
+    assert_eq!(
+        output(&ui, &["diff", "--cached", "--name-only"]),
+        "a.txt\nc.txt\ne.txt\ng.txt"
+    );
 }

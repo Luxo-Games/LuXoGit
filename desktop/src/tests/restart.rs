@@ -38,6 +38,139 @@ fn message(ui: &mut BranchUi, summary: &str, description: &str) {
 }
 
 #[test]
+fn comparison_progress_resumes_exact_patches_per_worktree() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(1380., 960.);
+    let root = ui.app.tabs[0].repo.root.clone();
+    let saved = tempfile::tempdir().unwrap();
+    let profile = saved.path().join("graph.json");
+    let linked = saved.path().join("linked");
+    let run = |args: &[&str]| {
+        let out = git(&root).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    run(&["switch", "feature/share"]);
+    fs::write(root.join("alpha.txt"), "alpha").unwrap();
+    fs::write(root.join("binary.bin"), b"a\0b").unwrap();
+    fs::write(root.join("extra.txt"), "extra").unwrap();
+    fs::write(root.join("new.txt"), "rename").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-qm", "New files"]);
+    run(&["switch", "main"]);
+    fs::write(root.join("old.txt"), "rename").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "-qm", "Old file"]);
+    run(&[
+        "worktree",
+        "add",
+        "--detach",
+        linked.to_str().unwrap(),
+        "HEAD",
+    ]);
+    let snapshot = || {
+        (
+            run(&["show-ref"]),
+            run(&["symbolic-ref", "HEAD"]),
+            fs::read(root.join(".git/index")).unwrap(),
+            fs::read(root.join("toolbar.toml")).unwrap(),
+            fs::read(root.join("old.txt")).unwrap(),
+        )
+    };
+    let before = snapshot();
+    let compare = |ui: &mut BranchUi| {
+        let source = ui.pill("feature/share");
+        let target = ui.pill("main");
+        ui.drag(source, target);
+        ui.click("Compare branches");
+        ui.wait("Tip diff");
+    };
+    let reopen = |ui: &mut BranchUi, path: &Path| {
+        ui.app.settings.view = crate::profile::Profile::load(&profile).unwrap();
+        let session = if path == root {
+            "main.json"
+        } else {
+            "linked.json"
+        };
+        restart(ui, &saved.path().join(session), Some(path));
+        assert_eq!(roots(ui).len(), 1);
+        assert_eq!(
+            roots(ui)[0].canonicalize().unwrap(),
+            path.canonicalize().unwrap()
+        );
+        ui.wait("feature/share");
+        compare(ui);
+    };
+    reopen(&mut ui, &root);
+    ui.wait("0 of 5 reviewed");
+    ui.click("binary.bin");
+    ui.wait("0 of 5 reviewed");
+    ui.click("Mark reviewed");
+    ui.wait("1 of 5 reviewed");
+    ui.click("old.txt → new.txt");
+    ui.click("Mark reviewed");
+    ui.wait("2 of 5 reviewed");
+    ui.click_icon("List");
+    ui.wait("2 of 5 reviewed");
+    ui.click("Unreviewed only");
+    ui.wait("3 of 5 files");
+    for path in ["alpha.txt", "extra.txt", "toolbar.toml"] {
+        ui.wait(path);
+    }
+    ui.click("Mark unreviewed");
+    ui.wait("1 of 5 reviewed");
+    ui.wait("4 of 5 files");
+    ui.wait("old.txt → new.txt");
+    ui.click("Mark reviewed");
+    ui.wait("2 of 5 reviewed");
+    ui.click("Incoming files");
+    ui.wait("0 of 5 reviewed");
+    ui.click("Target changes");
+    ui.wait("0 of 2 reviewed");
+    ui.click("Tip diff");
+    ui.wait("2 of 5 reviewed");
+    ui.click("Swap sides");
+    ui.wait("0 of 5 reviewed");
+    ui.click("Close");
+    ui.app.settings.view.save(&profile).unwrap();
+    assert!(!fs::read_to_string(&profile).unwrap().contains("binary.bin"));
+    reopen(&mut ui, &linked);
+    ui.wait("0 of 5 reviewed");
+    ui.click("Close");
+    reopen(&mut ui, &root);
+    ui.wait("2 of 5 reviewed");
+    ui.click("binary.bin");
+    ui.wait("Mark unreviewed");
+    ui.click("Clear marks");
+    ui.wait("0 of 5 reviewed");
+    ui.size = vec2(760., 480.);
+    ui.wait("Unreviewed only");
+    ui.click("Mark reviewed");
+    ui.wait("1 of 5 reviewed");
+    ui.click("Clear marks");
+    ui.wait("0 of 5 reviewed");
+    ui.size = vec2(1380., 960.);
+    ui.click("Close");
+    assert_eq!(before, snapshot());
+    ui.app.settings.view.save(&profile).unwrap();
+    reopen(&mut ui, &root);
+    ui.wait("0 of 5 reviewed");
+    ui.click("alpha.txt");
+    ui.click("Mark reviewed");
+    ui.wait("1 of 5 reviewed");
+    ui.click("Close");
+    ui.app.settings.view.save(&profile).unwrap();
+    run(&["commit", "-q", "--allow-empty", "-m", "New target tip"]);
+    reopen(&mut ui, &root);
+    ui.wait("0 of 5 reviewed");
+    assert!(ui.app.operation.is_none());
+}
+
+#[test]
 fn keep_review_commit_and_discard_drafts_in_separate_worktrees() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("session.json");
@@ -115,6 +248,159 @@ fn keep_review_commit_and_discard_drafts_in_separate_worktrees() {
         assert!(ui.app.tabs[i].changes.message_draft().is_none());
         assert!(!ui.labels.iter().any(|(s, _)| s == "Review saved draft"));
     }
+}
+
+#[test]
+fn live_branch_switch_sets_aside_both_messages_and_never_submits_on_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    enable(&mut ui, &file);
+    let run = |args: &[&str]| {
+        let out = git(&root).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    let state = || {
+        (
+            run(&["show-ref", "--head"]),
+            run(&["ls-files", "-s"]),
+            fs::read(root.join("new")).unwrap(),
+        )
+    };
+    // The final commit is made by the application, outside the fixture's git -c settings.
+    run(&["config", "user.name", "Folio Tester"]);
+    run(&["config", "user.email", "folio@example.org"]);
+    run(&["config", "commit.gpgsign", "false"]);
+    message(&mut ui, "For main only", "First line\nSecond line");
+    run(&["switch", "-q", "feature/share"]);
+    fs::write(root.join("new"), "staged").unwrap();
+    run(&["add", "new"]);
+    let before = state();
+    ui.key(Key::F5, Modifiers::NONE);
+    ui.wait("Review draft");
+    ui.click("Summary");
+    ui.key(Key::Z, Modifiers::COMMAND);
+    ui.key(Key::Enter, Modifiers::COMMAND);
+    assert!(ui.app.operation.is_none());
+    assert!(ui.app.tabs[0].changes.message_draft().is_none());
+    ui.click("Review draft");
+    ui.wait("Keep aside");
+    assert!(
+        ui.labels
+            .iter()
+            .any(|(s, _)| s.contains("Saved on main") && s.contains("feature/share"))
+    );
+    ui.click("Keep aside");
+    assert_eq!(before, state());
+    message(&mut ui, "On share", "A different draft");
+    run(&["switch", "-q", "main"]);
+    ui.wait_for_branch("main");
+    let before = state();
+    ui.click("Review draft");
+    ui.wait("For main only");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(ui.app.tabs[0].changes.message_draft().is_none());
+    assert_eq!(before, state());
+    ui.click("Review draft");
+    ui.click("Use here");
+    ui.wait("For main only");
+    assert_eq!(
+        ui.app.tabs[0].changes.message_draft().as_deref(),
+        Some("For main only\n\nFirst line\nSecond line")
+    );
+    assert_eq!(before, state());
+    assert!(ui.close_cancelled());
+    ui.click("Keep drafts and quit");
+    restart(&mut ui, &file, None);
+    ui.click("Review saved draft");
+    ui.wait("On share");
+    ui.click("Restore draft");
+    ui.wait("A different draft");
+    assert!(!ui.app.tabs[0].sync.is_commit_push());
+    assert_eq!(before, state());
+    ui.click("On share");
+    ui.key(Key::Enter, Modifiers::COMMAND);
+    ui.wait_for_operation();
+    assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
+    assert!(run(&["log", "-1", "--format=%B"]).starts_with(b"On share\n\nA different draft"));
+    ui.click("Review saved draft");
+    ui.wait("For main only");
+}
+
+#[test]
+fn in_app_checkout_and_detaching_at_the_same_commit_start_empty() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    message(&mut ui, "Ordinary draft", "One\nTwo");
+    ui.app.tabs[0].changes.open = false;
+    ui.frame(vec![]);
+    let source = ui.pill("feature/share");
+    ui.click_at(source);
+    ui.click_at(source);
+    ui.wait_for_operation();
+    ui.wait_for_branch("feature/share");
+    ui.click("Review draft");
+    ui.click("Use here");
+    ui.wait("One\nTwo");
+    assert_eq!(
+        ui.app.tabs[0].changes.message_draft().as_deref(),
+        Some("Ordinary draft\n\nOne\nTwo")
+    );
+    assert!(
+        git(&root)
+            .args(["switch", "-q", "--detach", "HEAD"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.wait("Review draft");
+    assert!(ui.app.tabs[0].changes.message_draft().is_none());
+    ui.click("Review draft");
+    ui.wait("Use here");
+    assert!(
+        ui.labels
+            .iter()
+            .any(|(s, _)| s.contains("Saved on feature/share") && s.contains("Detached HEAD"))
+    );
+}
+
+#[test]
+fn committing_on_detached_head_does_not_set_aside_the_submitted_message() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let run = |args: &[&str]| {
+        let out = git(&root).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    run(&["config", "user.name", "Folio Tester"]);
+    run(&["config", "user.email", "folio@example.org"]);
+    run(&["config", "commit.gpgsign", "false"]);
+    run(&["switch", "-q", "--detach", "HEAD"]);
+    fs::write(root.join("new"), "staged").unwrap();
+    run(&["add", "new"]);
+    let original = run(&["rev-parse", "HEAD"]);
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    message(&mut ui, "Detached commit", "Only once");
+    ui.key(Key::Enter, Modifiers::COMMAND);
+    ui.wait_for_operation();
+    assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
+    assert_ne!(run(&["rev-parse", "HEAD"]), original);
+    assert!(run(&["log", "-1", "--format=%B"]).starts_with(b"Detached commit\n\nOnly once"));
+    let tab = &ui.app.tabs[0];
+    assert!(tab.repo.branch.is_none());
+    assert!(!tab.changes.has_commit_draft());
+    assert!(!ui.close_cancelled());
 }
 
 #[test]
@@ -335,6 +621,33 @@ fn deep_selection_and_scroll_follow_a_commit_after_new_history() {
 }
 
 #[test]
+fn recent_draft_marker_survives_restart_without_plaintext_in_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    enable(&mut ui, &file);
+    message(&mut ui, "Private summary", "Private body");
+    ui.ctx
+        .memory_mut(|m| m.request_focus(Id::new("worktree tab").with(&root)));
+    ui.key(Key::Delete, Modifiers::NONE);
+    ui.wait("Commit draft");
+    assert!(ui.close_cancelled());
+    ui.click("Keep drafts and quit");
+    let navigation = fs::read_to_string(&file).unwrap();
+    assert!(!navigation.contains("Private") && !navigation.contains("retained_message"));
+    restart(&mut ui, &file, None);
+    ui.wait("Commit draft");
+    assert!(!ui.labels.iter().any(|(s, _)| s.contains("Private")));
+    ui.key(Key::T, Modifiers::CTRL | Modifiers::SHIFT);
+    ui.click("Review saved draft");
+    ui.click("Restore draft");
+    ui.wait("Private summary");
+    ui.wait("Private body");
+    assert!(ui.app.tabs[0].changes.has_commit_draft());
+}
+
+#[test]
 fn closing_last_tab_and_discarding_a_draft_keeps_only_recent_navigation() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("session.json");
@@ -372,6 +685,7 @@ fn closing_last_tab_and_discarding_a_draft_keeps_only_recent_navigation() {
     assert!(!fs::read_to_string(&file).unwrap().contains("Never persist"));
     restart(&mut ui, &file, None);
     ui.wait("Recently closed");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "Commit draft"));
     assert!(ui.app.tabs.is_empty());
     ui.key(Key::T, Modifiers::CTRL | Modifiers::SHIFT);
     ui.wait("Summary");

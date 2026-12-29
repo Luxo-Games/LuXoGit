@@ -304,6 +304,141 @@ fn automatic_fetch_can_be_enabled_and_paused_per_worktree() {
 }
 
 #[test]
+fn published_request_follows_push_destination_and_requires_confirmation() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(1280., 1120.);
+    let root = ui.app.tabs[0].repo.root.clone();
+    let endpoint = "https://git.example/studio/Folio.git";
+    assert!(
+        git(&root)
+            .args(["remote", "add", "studio", endpoint])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    let accounts = &mut ui.app.settings.view.accounts;
+    *accounts = serde_json::from_value(serde_json::json!({
+        "hosts": {"https://git.example": ["sam", "alex"]},
+        "connected": {"https://git.example@sam": 7, "https://git.example@alex": 8},
+        "checkouts": {}, "projects": {}
+    }))
+    .unwrap();
+    accounts.assign(&root, endpoint, "sam");
+    let tab = &mut ui.app.tabs[0];
+    let source = tab
+        .repo
+        .refs
+        .iter()
+        .find(|r| r.short() == "feature/share")
+        .unwrap();
+    let routes = luxogit_core::sync::Routes::read(&tab.repo).unwrap();
+    let route = routes
+        .branch_destination(
+            &tab.repo,
+            source,
+            "studio",
+            "published/topic",
+            Some("sam".into()),
+        )
+        .unwrap();
+    assert!(route.request_access().is_none());
+    let route = route.with_connection(accounts.connection(endpoint, Some("sam")).as_ref());
+    let branch_push = |receipt| {
+        crate::branches::admin::Command::completed_push(source.clone(), route.clone(), receipt)
+    };
+    for reason in ["Push rejected", "Push unconfirmed"] {
+        let mut failed = Session::open(root.clone()).unwrap();
+        branch_push(None).apply(&mut failed, Err(std::io::Error::other(reason)));
+        assert_eq!(failed.warning.as_deref(), Some(reason));
+        assert!(failed.branches.published.is_none() && failed.branches.receipt.is_none());
+    }
+    branch_push(Some("Pushed".into())).apply(tab, Ok(()));
+    assert_eq!(tab.repo.branch.as_deref(), Some("refs/heads/main"));
+    press(&mut ui, "Create or view request…");
+    let matching = "Inspect matching request #16   ·   published/topic → trunk\nChanges";
+    ui.wait(matching);
+    // Reselecting the current page or section must retain the push receipt.
+    for label in ["Pull / merge requests", "Integrations"] {
+        press(&mut ui, label);
+        ui.wait("@sam   ·   studio / published/topic");
+    }
+    press(&mut ui, matching);
+    ui.wait("+diff for sam #16");
+    press(&mut ui, "Open new request");
+    enter(&mut ui, "Target branch", "release");
+    ui.wait("No open request for this source and target.");
+    enter(&mut ui, "Title", "Publish topic");
+    press(&mut ui, "Review request");
+    ui.wait("Review before continuing");
+    ui.wait("https://git.example/studio/Folio.git   sam\nOpen request   published/topic → release\nPublish topic\nBoth branches must already exist on this project.");
+    press(&mut ui, "Close");
+    assert!(ui.app.operation.is_none());
+    press(&mut ui, "Dismiss");
+    // Simulate the completion of a Commit & Push to a differently named
+    // remote branch. A local commit alone is never a successful publication.
+    let tab = &mut ui.app.tabs[0];
+    let route = routes
+        .destination(&tab.repo, "studio", "published/topic", Some("sam".into()))
+        .unwrap()
+        .with_connection(
+            ui.app
+                .settings
+                .view
+                .accounts
+                .connection(endpoint, Some("sam"))
+                .as_ref(),
+        );
+    let commit = |tab: &Session, receipt| crate::changes::Write::Commit {
+        snapshot: std::sync::Arc::new(tab.repo.working_changes().unwrap()),
+        summary: "Publish".into(),
+        description: String::new(),
+        route: Some(Box::new(route.clone())),
+        created: tab.repo.head.clone(),
+        receipt,
+    };
+    commit(tab, Some("Pushed".into())).apply(tab, Ok(()));
+    press(&mut ui, "Create or view request…");
+    ui.wait("Target branch");
+    enter(&mut ui, "Target branch", "old-target");
+    ui.app
+        .settings
+        .view
+        .accounts
+        .assign(&root, endpoint, "alex");
+    ui.frame(vec![]);
+    assert!(!ui.app.tools.busy());
+    assert!(ui.app.operation.is_none());
+    ui.app.settings.view.accounts.assign(&root, endpoint, "sam");
+    ui.wait("The project or account changed. Open requests again.");
+    press(&mut ui, "Create or view request…");
+    ui.wait("Inspect matching request #16   ·   published/topic → trunk\nChanges");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "old-target"));
+    // Replace the selected remote while its form is open. Returning to the
+    // same worktree and endpoint must not resurrect the previous lookup.
+    for url in ["https://git.example/studio/Other.git", endpoint] {
+        assert!(
+            git(&root)
+                .args(["remote", "set-url", "studio", url])
+                .status()
+                .unwrap()
+                .success()
+        );
+        ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+        let start = Instant::now();
+        while ui.app.tabs[0].sync.loading_routes() {
+            ui.frame(vec![]);
+            assert!(start.elapsed() < Duration::from_secs(10));
+        }
+        ui.frame(vec![]);
+        assert!(!ui.app.tools.busy());
+    }
+    let mut tab = Session::open(root).unwrap();
+    commit(&tab, None).apply(&mut tab, Err(std::io::Error::other("Push unconfirmed")));
+    assert!(tab.branches.published.is_none());
+}
+
+#[test]
 fn browse_open_requests_pages_and_keeps_comments_with_their_request_and_account() {
     let mut ui = BranchUi::new();
     ui.size = vec2(1280., 1120.);

@@ -4,6 +4,7 @@ pub(crate) mod images;
 mod list;
 mod message;
 mod patch;
+mod progress;
 mod structural;
 use crate::icons;
 use crate::workspace::{Preferences, Side, View, pane, split};
@@ -63,6 +64,7 @@ pub struct Inspector {
 }
 
 pub struct FileView {
+    find: crate::document_find::Find,
     repo: Arc<Repository>,
     range: Diff,
     conflicts: HashSet<PathBuf>,
@@ -77,9 +79,18 @@ pub struct FileView {
     is_commit: bool,
     preview_history: bool,
     preview_width: Option<f32>,
+    progress: Option<progress::Progress>,
 }
 
 impl Inspector {
+    pub(crate) fn search(&mut self) -> &mut crate::document_find::Find {
+        &mut self.view.find
+    }
+
+    pub(crate) fn search_shortcuts(&mut self, ctx: &Context, viewer: bool) {
+        self.view.search_shortcuts(ctx, viewer);
+    }
+
     #[cfg(feature = "g4")]
     pub fn loaded_for(&self, id: &str) -> bool {
         self.commit.id == id && matches!(self.view.files, Read::Ready(Ok(_)))
@@ -183,9 +194,12 @@ impl Inspector {
                 ui,
                 &files[patch.index],
                 id.with("diff"),
-                true,
-                false,
-                structural,
+                PatchOptions {
+                    expanded: true,
+                    can_open: false,
+                    structural,
+                    find: &mut self.view.find,
+                },
             );
         } else {
             ui.spinner();
@@ -556,8 +570,19 @@ impl Inspector {
     }
 }
 impl FileView {
+    pub(crate) fn search_shortcuts(&mut self, ctx: &Context, viewer: bool) {
+        let Some(patch) = &self.patch else { return };
+        let focused = ctx.memory(|m| m.focused());
+        let active = viewer
+            || (!self.is_commit && !self.preview_history)
+            || focused
+                .is_some_and(|f| patch_focus(self.id().with("diff"), f) || patch.file_id == f);
+        self.find.shortcuts(ctx, active);
+    }
+
     pub fn new(ctx: &Context, repo: Arc<Repository>, range: Diff) -> Self {
         Self {
+            find: Default::default(),
             files: Self::load(ctx, repo.clone(), range.clone()),
             repo,
             range,
@@ -572,11 +597,17 @@ impl FileView {
             is_commit: false,
             preview_history: true,
             preview_width: None,
+            progress: None,
         }
     }
 
     pub fn mark_conflicts(&mut self, paths: &[PathBuf]) {
         self.conflicts.extend(paths.iter().cloned());
+    }
+
+    pub(crate) fn track_review(&mut self, identity: [&str; 6]) {
+        self.progress
+            .get_or_insert_with(|| progress::Progress::new(identity));
     }
 
     fn load(ctx: &Context, repo: Arc<Repository>, range: Diff) -> Read<Vec<Change>> {
@@ -644,7 +675,11 @@ impl FileView {
                 area,
                 Side::Top,
                 &mut prefs.files_height,
-                118.0,
+                if self.progress.is_some() {
+                    180.0
+                } else {
+                    118.0
+                },
                 140.0,
             )
         } else {
@@ -723,11 +758,18 @@ impl FileView {
             });
             return None;
         }
+        let selected = self.patch.as_ref().map(|p| p.index);
+        if let Some(progress) = &mut self.progress
+            && progress.controls(&mut list_ui, prefs, files, selected)
+        {
+            self.list.invalidate();
+        }
         let mut list = List {
             id,
             files,
             conflicts: &self.conflicts,
-            selected: self.patch.as_ref().map(|p| p.index),
+            selected,
+            progress: self.progress.as_ref(),
             tree: &mut prefs.tree,
             collapse_folders: prefs.collapse_folders,
             order: &mut prefs.file_order,
@@ -758,6 +800,12 @@ impl FileView {
         let result = self
             .list
             .show(&mut list_ui, &mut list, &self.repo, &self.range);
+        if result.clear_filter
+            && let Some(progress) = &mut self.progress
+        {
+            progress.only = false;
+            self.list.invalidate();
+        }
         if let Some(index) = result.clicked {
             if self.preview_history && !self.is_commit {
                 self.preview_history = false;
@@ -768,9 +816,6 @@ impl FileView {
                 if changed && viewer.defer_switch(crate::viewer::NextFile::History(index)) {
                     ui.ctx().request_repaint();
                     return None;
-                }
-                if result.open {
-                    viewer.full_file();
                 }
                 if changed {
                     self.open_file = Some(index);
@@ -802,6 +847,10 @@ impl FileView {
                     if ui.button("Clear filters").clicked() {
                         self.filter.clear();
                         self.status = None;
+                        if let Some(progress) = &mut self.progress {
+                            progress.only = false;
+                            self.list.invalidate();
+                        }
                     }
                 });
             }
@@ -811,9 +860,12 @@ impl FileView {
                     &mut diff_ui,
                     change,
                     id.with("diff"),
-                    view == View::Files && !beside,
-                    self.is_commit,
-                    &mut prefs.structural,
+                    PatchOptions {
+                        expanded: view == View::Files && !beside,
+                        can_open: self.is_commit,
+                        structural: &mut prefs.structural,
+                        find: &mut self.find,
+                    },
                 ) {
                     self.open_file = Some(patch.index);
                 }

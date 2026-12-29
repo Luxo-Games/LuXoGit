@@ -1,5 +1,183 @@
 use super::*;
 
+fn find_in_graph(ui: &mut BranchUi) {
+    ui.app.tabs[ui.app.active].workspace.focus_graph = true;
+    ui.frame(vec![]);
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in history");
+}
+
+#[test]
+fn history_search_resumes_filtered_selection_scroll_and_back_after_new_commits() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let commit = |i| {
+        std::fs::write(root.join("work.txt"), format!("content {i:02}\n")).unwrap();
+        assert!(
+            git(&root)
+                .args(["add", "work.txt"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        assert!(
+            git(&root)
+                .args(["commit", "-qm", &format!("Patch {i:02}")])
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    for i in 1..=25 {
+        commit(i);
+    }
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in history");
+    ui.frame(vec![Event::Text("Patch".into())]);
+    ui.click("Filters");
+    ui.click("File or folder from repository root");
+    ui.frame(vec![Event::Text("work.txt".into())]);
+    ui.wait("25 matches");
+    for _ in 0..16 {
+        ui.key(Key::ArrowDown, Modifiers::NONE);
+    }
+    for _ in 0..12 {
+        ui.frame(vec![]);
+    }
+    // The modal recenters while the refreshed page arrives. Measure the row
+    // relative to the list rather than the top of the desktop.
+    let result_y = |ui: &BranchUi| {
+        let id = &ui.app.tabs[0].entries[16].commit.id[..8];
+        let origin = ui.labels.iter().find(|(s, _)| s == "25 matches").unwrap().1;
+        ui.labels
+            .iter()
+            .rev()
+            .find(|(s, _)| s == id)
+            .expect("The selected result is outside the viewport")
+            .1
+            .y
+            - origin.y
+    };
+    let y = result_y(&ui);
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait("+content 09");
+    find_in_graph(&mut ui);
+    ui.wait("25 matches");
+    ui.wait("Patch");
+    ui.wait("work.txt");
+    let restored = result_y(&ui);
+    assert!((restored - y).abs() < 3., "expected {y}, got {restored}");
+    ui.key(Key::ArrowDown, Modifiers::NONE);
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait("+content 08");
+    ui.key(Key::ArrowLeft, Modifiers::ALT);
+    ui.wait("+content 09");
+    commit(26);
+    ui.key(Key::F5, Modifiers::NONE);
+    let start = Instant::now();
+    while ui.app.opening.is_some() {
+        assert!(start.elapsed() < Duration::from_secs(15));
+        ui.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    assert_eq!(ui.app.tabs[0].entries[0].commit.subject, "Patch 26");
+    find_in_graph(&mut ui);
+    ui.wait("26 matches");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait("+content 08");
+    find_in_graph(&mut ui);
+    ui.wait("26 matches");
+    ui.click("Clear search");
+    ui.wait("Subject, branch, author or ID");
+    ui.wait("Filters");
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(s, _)| s == "26 matches" || s == "Filters applied")
+    );
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait("+content 26");
+}
+
+#[test]
+fn history_search_is_per_worktree_and_a_missing_result_cannot_open_another_row() {
+    let mut ui = BranchUi::new();
+    for i in 0..8 {
+        assert!(
+            git(ui._dir.path())
+                .args(["branch", &format!("local-{i}")])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    ui.app.tabs[0] = Session::open(ui._dir.path().to_owned()).unwrap();
+    let second = tempfile::tempdir().unwrap();
+    fixture(second.path());
+    ui.app
+        .tabs
+        .push(Session::open(second.path().to_owned()).unwrap());
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in history");
+    ui.frame(vec![Event::Text("lio Test".into())]);
+    ui.wait("3 matches");
+    let pos = ui
+        .labels
+        .iter()
+        .rev()
+        .find(|(s, _)| s == "Share")
+        .unwrap()
+        .1;
+    ui.click_at(pos);
+    ui.wait("+Share");
+    ui.app.active = 1;
+    ui.frame(vec![]);
+    ui.click_icon("Find");
+    ui.wait("Subject, branch, author or ID");
+    ui.frame(vec![Event::Text("Revision 259".into())]);
+    ui.wait("1 match");
+    ui.click("Done");
+    ui.app.active = 0;
+    ui.frame(vec![]);
+    ui.click_icon("Branches");
+    ui.wait("Filter branches…");
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(s, _)| s == "lio Test" || s == "Revision 259")
+    );
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.click("All branches");
+    ui.wait("Filter local branches");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "lio Test"));
+    ui.frame(vec![Event::Text("main".into())]);
+    ui.frame(vec![]);
+    let main = ui.labels.iter().rev().find(|(s, _)| s == "main").unwrap().1;
+    ui.click_at(main);
+    wait_for_page(&mut ui.app.tabs[0], &ui.ctx);
+    assert_eq!(
+        ui.app.tabs[0].find.scope.as_deref(),
+        Some("refs/heads/main")
+    );
+    find_in_graph(&mut ui);
+    ui.wait("lio Test");
+    let missing = "The previous result is no longer in these matches.";
+    ui.wait(missing);
+    let selected = ui.app.tabs[0].selected;
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait(missing);
+    assert_eq!(ui.app.tabs[0].selected, selected);
+    ui.key(Key::ArrowDown, Modifiers::NONE);
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait("+Print");
+    ui.app.active = 1;
+    ui.frame(vec![]);
+    ui.click_icon("Find");
+    ui.wait("Revision 259");
+    ui.wait("1 match");
+}
+
 #[test]
 fn cancel_after_preview_checkout_can_return_through_normal_checkout() {
     let mut ui = BranchUi::forward(false);

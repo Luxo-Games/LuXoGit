@@ -4,6 +4,7 @@ mod marks;
 pub(crate) use marks::Marks;
 mod pane;
 mod recovery;
+mod restore;
 use crate::accounts::sheet;
 use crate::{Job, Session, theme::*};
 use eframe::egui::*;
@@ -15,17 +16,25 @@ pub enum NextFile {
     Changes(PathBuf, ChangeSide),
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum Mode {
+    #[default]
+    Diff,
+    FullFile,
+}
+
 pub struct Viewer {
     repo: Arc<Repository>,
     path: PathBuf,
     source: String,
     side: Option<ChangeSide>,
-    diff: bool,
+    mode: Mode,
     next: Option<NextFile>,
     document: Option<Snapshot>,
     draft: String,
     warning: Option<String>,
     recovery: recovery::Recovery,
+    restore: restore::Restore,
     load: Option<Job<Snapshot>>,
     disk: Option<Job<Snapshot>>,
     save: Option<Job<Snapshot>>,
@@ -43,12 +52,13 @@ impl Viewer {
             path,
             source,
             side: None,
-            diff: false,
+            mode: Mode::Diff,
             next: None,
             document: None,
             draft: String::new(),
             warning: None,
             recovery: Default::default(),
+            restore: Default::default(),
             load: Some(load),
             disk: None,
             save: None,
@@ -95,7 +105,7 @@ impl Viewer {
     }
 
     pub fn saving(&self) -> bool {
-        self.save.is_some() || self.recovery.busy().is_some()
+        self.save.is_some() || self.recovery.busy().is_some() || self.restore.writing()
     }
 
     pub(super) fn loading_or_saving(&self) -> bool {
@@ -103,12 +113,11 @@ impl Viewer {
     }
 
     pub fn busy(&self) -> bool {
-        self.dirty() || self.saving() || self.confirm || self.recovery.reviewing()
-    }
-
-    pub fn full_file(&mut self) {
-        self.diff = false;
-        self.focus = true;
+        self.dirty()
+            || self.saving()
+            || self.confirm
+            || self.recovery.reviewing()
+            || self.restore.open()
     }
 
     pub(super) fn check_disk(&mut self, ctx: &Context) {
@@ -219,6 +228,9 @@ impl Viewer {
             }
         }
         self.recovery.poll(&mut self.warning);
+        if self.restore.poll() {
+            session.changes.refresh(ctx, &session.repo);
+        }
         false
     }
 
@@ -229,13 +241,18 @@ impl Viewer {
         let escape = ui.is_enabled()
             && !self.confirm
             && !self.recovery.reviewing()
+            && !self.restore.open()
             && !Popup::is_any_open(ctx)
             && ctx.memory(|m| m.top_modal_layer().is_none())
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
-        if self.recovery.reviewing() || self.confirm {
+        if self.recovery.reviewing() || self.confirm || self.restore.open() {
             ui.disable();
         }
         let close = self.contents(ui, ui.max_rect(), session);
+        if self.restore.open() {
+            self.restore.show(ctx, id, &session.repo, &self.path);
+            return false;
+        }
         if self.recovery.reviewing() {
             if self.review_reload(ctx, id) {
                 session.changes.refresh(ctx, &session.repo);
@@ -312,36 +329,40 @@ pub fn follow_selection(ctx: &Context, session: &mut Session) {
     if active.is_some_and(Viewer::busy) {
         return;
     }
-    let diff = active.is_some_and(|v| v.diff);
-    let changes = active.is_some_and(|v| v.side.is_some());
+    let mode = active.map(|v| v.mode).unwrap_or_default();
+    let changes = active.filter(|v| v.side.is_some());
     if session.changes.editor.is_some() || session.branches.review.is_some() {
         session.viewer = None;
     } else if session.changes.open {
-        if let Some((seen, (path, side))) = session.changes.viewer_target(changes) {
+        if let Some((seen, (path, side), mode)) =
+            session.changes.viewer_target(changes.map(|v| v.mode))
+        {
             if active.is_none_or(|v| {
                 v.path != path || v.side != Some(side) || !Arc::ptr_eq(&v.repo, &session.repo)
             }) {
                 let mut next = Viewer::changes(ctx, &session.repo, seen, path, side);
-                next.diff = diff;
+                next.mode = mode;
                 session.viewer = Some(next);
                 ctx.request_repaint();
             }
-        } else if !changes || !session.changes.refreshing_file() {
+        } else if changes.is_none() || !session.changes.refreshing_file() {
             session.viewer = None;
         }
-    } else if !session.showing_details() || changes {
+    } else if !session.showing_details() || changes.is_some() {
         session.viewer = None;
     } else if let Some((id, path)) = session.inspector.as_mut().and_then(|i| i.take_file()) {
         let repo = session.repo.clone();
         let source = format!("Commit {} · read-only", &id[..8]);
         let file = path.clone();
+        let revision = id.clone();
         let mut next = Viewer::new(
             &session.repo,
             path,
             source,
             Job::spawn(ctx, move || repo.commit_file(&id, &file)),
         );
-        next.diff = diff;
+        next.mode = mode;
+        next.restore.revision = Some(revision);
         session.viewer = Some(next);
         ctx.request_repaint();
     } else if session.inspector.as_ref().is_some_and(|i| !i.has_file()) {
@@ -360,11 +381,17 @@ pub fn show(ui: &mut Ui, session: &mut Session) {
     let ctx = ui.ctx();
     match view.next {
         Some(NextFile::Changes(path, side)) => {
-            session.changes.open_file(ctx, &session.repo, (path, side))
+            session
+                .changes
+                .open_file(ctx, &session.repo, (path, side), view.mode)
         }
         Some(NextFile::History(index)) => {
             if let Some(inspector) = &mut session.inspector {
                 inspector.open_index(ctx, index);
+                follow_selection(ctx, session);
+                if let Some(next) = &mut session.viewer {
+                    next.mode = view.mode;
+                }
             }
         }
         None => {}
@@ -434,6 +461,7 @@ mod tests {
             path.clone(),
             ChangeSide::Unstaged,
         ));
+        tab.viewer.as_mut().unwrap().mode = Mode::FullFile;
         wait(&ctx, &mut tab);
         let id = Id::new(("file-text", &tab.repo.root, &path, true));
         let mut state = TextEdit::load_state(&ctx, id).unwrap();
@@ -483,6 +511,7 @@ mod tests {
             path.clone(),
             ChangeSide::Unstaged,
         ));
+        tab.viewer.as_mut().unwrap().mode = Mode::FullFile;
         wait(&ctx, &mut tab);
         let viewer = tab.viewer.as_mut().unwrap();
         viewer.draft.push_str("Share\n");

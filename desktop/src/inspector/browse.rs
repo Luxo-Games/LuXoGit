@@ -69,6 +69,7 @@ enum Content {
 type Blame = (Vec<String>, Vec<Attribution>);
 
 struct Page {
+    find: crate::document_find::Find,
     file: File,
     tab: Tab,
     snapshot: Option<Read<Content>>,
@@ -232,6 +233,7 @@ impl Page {
             patch: None,
             selected_line: None,
             structural: false,
+            find: Default::default(),
         }
     }
 
@@ -333,6 +335,7 @@ impl Page {
     }
 
     fn show_patch(&mut self, ui: &mut Ui, repo: &Arc<Repository>) {
+        self.find.shortcuts(ui.ctx(), true);
         let comparison = self.comparison.get_or_insert_with(|| {
             let (file, repo) = (self.file.clone(), repo.clone());
             Read::Loading(Job::spawn(ui.ctx(), move || {
@@ -346,7 +349,17 @@ impl Page {
         let patch = self
             .patch
             .get_or_insert_with(|| Box::new(Patch::load(ui.ctx(), repo, diff, 0, change, id)));
-        patch.show(ui, change, id, true, false, &mut self.structural);
+        patch.show(
+            ui,
+            change,
+            id,
+            PatchOptions {
+                expanded: true,
+                can_open: false,
+                structural: &mut self.structural,
+                find: &mut self.find,
+            },
+        );
     }
 }
 

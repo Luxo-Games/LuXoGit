@@ -227,8 +227,11 @@ impl Completed {
                 | Request::Transplant(_, _, true)
         ) && self.result.is_ok();
         match self.request {
-            Request::Tool(_) => {
+            Request::Tool(tool) => {
                 fresh.restore(ctx, tab);
+                if tool.graph_picks && self.result.is_ok() {
+                    fresh.branches.picks = Default::default();
+                }
                 *tab = self.session;
                 return;
             }
@@ -309,7 +312,11 @@ impl Completed {
                 return;
             }
             Request::Changes(op) => {
-                fresh.restore(ctx, tab);
+                let created = match &*op {
+                    crate::changes::Write::Commit { created, .. } => created.as_deref(),
+                    _ => None,
+                };
+                fresh.restore_after_write(ctx, tab, created);
                 if self.result.is_ok()
                     && matches!(&*op, crate::changes::Write::Edit(_))
                     && fresh.repo.head != tab.repo.head
@@ -457,8 +464,11 @@ impl Completed {
             {
                 fresh.branches.after = Some(crate::navigation::After::compare(before, &head));
             }
-            fresh.find.trail = std::mem::take(&mut tab.find.trail);
-            fresh.changes.restore(&mut tab.changes);
+            fresh.find.restore(&mut tab.find);
+            fresh.branches.picks = std::mem::take(&mut tab.branches.picks);
+            fresh
+                .changes
+                .restore(&mut tab.changes, &tab.repo, repo, None);
             fresh.changes.open = false;
             fresh.workspace.prefs = tab.workspace.prefs.clone();
             fresh.seek(

@@ -1,7 +1,10 @@
 use crate::{history, session::Session, settings::Settings, theme::*};
 use eframe::egui::*;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, hash::Hash};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    hash::Hash,
+};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -140,6 +143,9 @@ pub struct Preferences {
     pub collapse_folders: bool,
     pub file_order: FileOrder,
     pub structural: bool,
+    pub explicit_line_actions: bool,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) reviewed: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Preferences {
@@ -151,6 +157,8 @@ impl Preferences {
             collapse_folders: self.collapse_folders,
             file_order: self.file_order,
             structural: self.structural,
+            explicit_line_actions: self.explicit_line_actions,
+            reviewed: std::mem::take(&mut self.reviewed),
             ..Self::default()
         };
     }
@@ -171,6 +179,8 @@ impl Default for Preferences {
             collapse_folders: false,
             file_order: FileOrder::default(),
             structural: false,
+            explicit_line_actions: false,
+            reviewed: BTreeMap::new(),
         }
     }
 }
@@ -271,6 +281,12 @@ pub fn menu(ui: &mut Ui, session: &mut Session) {
         &mut session.workspace.prefs.collapse_folders,
     )
     .on_hover_text("Applies to Tree view in Working Changes, commit details and comparisons for this worktree.");
+    crate::accounts::sheet::toggle(
+        ui,
+        "Use buttons for line staging",
+        &mut session.workspace.prefs.explicit_line_actions,
+    )
+    .on_hover_text("In Working Changes, click or drag text to select it. Only the adjacent button stages or unstages a line. Turn off to click anywhere on a changed row.");
 }
 
 pub enum Side {
@@ -382,6 +398,9 @@ pub fn show(
     session: &mut Session,
     settings: &mut Settings,
 ) -> Option<luxogit_core::WorktreeInUse> {
+    if session.changes.editor.is_some() {
+        crate::changes::editor_header(ui, session);
+    }
     if let Some(editor) = &mut session.changes.editor {
         match editor.show(ui) {
             crate::resolve::Action::Stay => {}
@@ -563,6 +582,7 @@ mod tests {
         assert!(!old.collapse_folders);
         assert_eq!(old.file_order, FileOrder::default());
         assert!(!old.structural);
+        assert!(!old.explicit_line_actions);
         let mut files = [
             (Path::new("web/config"), 'A'),
             (Path::new("lib/config"), 'A'),
@@ -616,6 +636,8 @@ mod tests {
             tree: false,
             collapse_folders: true,
             structural: true,
+            explicit_line_actions: true,
+            reviewed: BTreeMap::new(),
             file_order: FileOrder {
                 column: Column::Status,
                 descending: true,

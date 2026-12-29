@@ -2,6 +2,7 @@
 //! worktree snapshot. Never apply an action to a newer snapshot implicitly.
 use crate::{
     Job, Session, history,
+    inspector::images::Images,
     operation::Request,
     resolve,
     settings::Settings,
@@ -11,8 +12,8 @@ use crate::{
 use eframe::egui::*;
 use luxogit_core::{
     ChangeSide::{self, *},
-    RebaseAction, ReplayState, Repository, StageSelection, WorkingChanges, WorkingDiff,
-    WorkingFile,
+    RebaseAction, ReplayState, Repository, ResolutionStatus, StageSelection, WorkingChanges,
+    WorkingDiff, WorkingFile,
     sync::Destination,
 };
 use std::{
@@ -23,19 +24,22 @@ use std::{
 
 mod abort;
 mod composer;
+mod conflicts;
 mod drafts;
 mod edit;
 mod panel;
 mod patch;
+pub(crate) use conflicts::editor_header;
 pub(crate) use drafts::DraftStore;
 pub use edit::EditReview;
 
 type FileKey = (PathBuf, ChangeSide);
-pub(super) type Snapshot = (Arc<WorkingChanges>, Vec<PathBuf>, Option<ReplayState>);
+pub(super) type Snapshot = (Arc<WorkingChanges>, ResolutionStatus, Option<ReplayState>);
 
 pub enum Write {
     Edit(edit::Action),
     Group(Arc<WorkingChanges>, ChangeSide),
+    Files(Arc<WorkingChanges>, ChangeSide, Vec<PathBuf>),
     Folder(Arc<WorkingChanges>, FileKey),
     File(Arc<WorkingChanges>, FileKey),
     Partial(Arc<WorkingDiff>, StageSelection),
@@ -64,6 +68,8 @@ impl Write {
             }
             Self::Folder(_, (_, Staged)) => "Unstaging folder…",
             Self::Folder(_, (_, Unstaged)) => "Staging folder…",
+            Self::Files(_, Staged, _) => "Unstaging selected files…",
+            Self::Files(_, Unstaged, _) => "Staging selected files…",
             Self::Group(..) | Self::Partial(..) => "Updating index…",
             Self::Commit { route: Some(_), .. } => "Committing and pushing…",
             Self::Commit { .. } => "Committing…",
@@ -86,6 +92,7 @@ impl Write {
                 }
             }
             Self::Group(changes, side) => repo.stage_group(changes, *side),
+            Self::Files(changes, side, paths) => repo.stage_files(changes, *side, paths),
             Self::Folder(changes, (path, side)) => repo.stage_folder(changes, path, *side),
             Self::File(changes, (path, side)) => repo.stage_file(changes, path, *side),
             Self::Partial(diff, selection) => repo.stage_selection(diff, *selection),
@@ -125,14 +132,19 @@ impl Write {
                 session.changes.clear_file();
                 session.hide_details();
                 session.scroll_to = Some(0);
-                if let (Err(error), Some(route)) = (result, route) {
+                if let (Err(error), Some(route)) = (result, &route) {
                     let msg = format!(
                         "Committed {} locally. Push to {} failed.\n{error}",
                         &id[..8],
                         route.label()
                     );
-                    session.sync.push_failed(&route, msg);
+                    session.sync.push_failed(route, msg);
                 } else {
+                    if let Some(route) = &route
+                        && receipt.is_some()
+                    {
+                        session.branches.pushed(route);
+                    }
                     session.branches.receipt = Some(format!(
                         "Committed {}   {}",
                         &id[..8],
@@ -169,13 +181,16 @@ struct CommitMessage {
 
 impl CommitMessage {
     // Prefilled messages do not require a quit prompt.
+    fn is_draft(&self) -> bool {
+        self.edited && !(self.summary.trim().is_empty() && self.description.trim().is_empty())
+    }
+
     fn draft(&self) -> Option<String> {
-        (self.edited && !(self.summary.trim().is_empty() && self.description.trim().is_empty()))
-            .then(|| {
-                format!("{}\n\n{}", self.summary, self.description)
-                    .trim()
-                    .to_owned()
-            })
+        self.is_draft().then(|| {
+            format!("{}\n\n{}", self.summary, self.description)
+                .trim()
+                .to_owned()
+        })
     }
 }
 
@@ -191,15 +206,18 @@ pub struct Changes {
     staged_count: usize,
     paused: bool,
     saved: Vec<PathBuf>,
+    conflicts: conflicts::Progress,
     job: Option<Job<Snapshot>>,
     error: Option<String>,
     selection: Option<FileKey>,
     // The context menu can target several rows without switching the open diff.
     picked: panel::Picked,
-    open_viewer: bool,
+    open_viewer: Option<crate::viewer::Mode>,
     diff: Option<Arc<WorkingDiff>>,
     marks: crate::viewer::Marks,
-    diff_job: Option<Job<WorkingDiff>>,
+    diff_job: Option<Job<(WorkingDiff, Option<Images>)>>,
+    images: Option<Images>,
+    image_zoom: Option<f32>,
     diff_error: Option<String>,
     discard_mode: bool,
     message: CommitMessage,
@@ -238,6 +256,19 @@ pub(super) struct ChangesView {
 }
 
 impl Changes {
+    pub(crate) fn search(&mut self) -> &mut crate::document_find::Find {
+        &mut self.layout.find
+    }
+
+    pub(crate) fn search_shortcuts(&mut self, ctx: &Context, viewer: bool) {
+        if self.selection.is_some() && self.images.is_none() {
+            let typing = ctx
+                .memory(|m| m.focused())
+                .is_some_and(|id| TextEdit::load_state(ctx, id).is_some());
+            self.layout.find.shortcuts(ctx, viewer || !typing);
+        }
+    }
+
     pub(super) fn view(&self) -> ChangesView {
         ChangesView {
             open: self.open,
@@ -269,8 +300,22 @@ impl Changes {
         self.split = None;
     }
 
-    pub fn restore(&mut self, old: &mut Self) {
+    pub fn restore(
+        &mut self,
+        old: &mut Self,
+        before: &Repository,
+        after: &Repository,
+        created: Option<&str>,
+    ) {
         *self = std::mem::take(old);
+        // A commit on detached HEAD moves the tip without switching checkouts.
+        // Only the exact commit just written by this operation can explain it.
+        let own_commit = created.is_some() && created == after.head.as_deref();
+        if before.branch != after.branch
+            || (before.branch.is_none() && before.head != after.head && !own_commit)
+        {
+            self.change_checkout(before, after);
+        }
         self.enter_conflict = false;
         self.confirm_abort = false;
         self.job = None;
@@ -278,6 +323,7 @@ impl Changes {
         self.confirm_replay = None;
         self.snapshot = None;
         self.diff = None;
+        self.images = None;
         self.diff_job = None;
         self.error = None;
     }
@@ -325,13 +371,15 @@ impl Changes {
 
     fn clear_file(&mut self) {
         self.picked = Default::default();
-        self.open_viewer = false;
+        self.open_viewer = None;
         self.discard_mode = false;
         self.layout.clear();
         self.focus_file = None;
         self.focus_stage = false;
         self.selection = None;
         self.diff = None;
+        self.images = None;
+        self.image_zoom = None;
         self.diff_job = None;
         self.diff_error = None;
     }
@@ -381,6 +429,7 @@ impl Changes {
         self.error = None;
         self.snapshot = None;
         self.diff = None;
+        self.images = None;
         self.diff_job = None;
         let repo = repo.clone();
         self.job = Some(Job::spawn(ctx, move || Self::read(&repo)));
@@ -402,9 +451,9 @@ impl Changes {
             || !status.merge_parents.is_empty()
             || status.files.iter().any(|f| f.unmerged)
         {
-            repo.saved_resolutions()?
+            repo.reviewed_resolutions(&status)?
         } else {
-            vec![]
+            ResolutionStatus::default()
         };
         Ok((Arc::new(status), saved, replay))
     }
@@ -413,7 +462,7 @@ impl Changes {
         &mut self,
         ctx: &Context,
         repo: &Arc<Repository>,
-        (status, saved, replay): Snapshot,
+        (status, resolutions, replay): Snapshot,
     ) {
         let enter = std::mem::take(&mut self.enter_conflict);
         self.error = None;
@@ -427,13 +476,11 @@ impl Changes {
         self.paused =
             !status.operations.is_empty() || status.files.iter().any(|file| file.unmerged);
         self.snapshot = Some(status.clone());
-        self.saved = saved;
+        self.saved = resolutions.saved;
+        self.conflicts
+            .update(&status, &self.saved, resolutions.pending);
         if enter && self.open && self.editor.is_none() {
-            let paths = status
-                .reviews(&self.saved)
-                .filter(|f| f.unmerged && !self.saved.contains(&f.path))
-                .map(|f| f.path.clone())
-                .collect();
+            let paths = self.conflicts.unresolved.clone();
             self.editor = resolve::Editor::first(ctx, repo, paths);
         }
         if let Some(key) = self.selection.clone() {
@@ -468,7 +515,8 @@ impl Changes {
             self.diff_job = None;
             match result {
                 Err(e) => self.diff_error = Some(e.to_string()),
-                Ok(d) => {
+                Ok((d, images)) => {
+                    self.images = images;
                     self.additions = 0;
                     self.deletions = 0;
                     for line in &d.lines {
@@ -494,26 +542,35 @@ impl Changes {
         self.load_file(ctx, repo, key);
     }
 
-    pub fn open_file(&mut self, ctx: &Context, repo: &Arc<Repository>, key: FileKey) {
+    pub fn open_file(
+        &mut self,
+        ctx: &Context,
+        repo: &Arc<Repository>,
+        key: FileKey,
+        mode: crate::viewer::Mode,
+    ) {
         self.select(ctx, repo, key);
-        self.open_viewer = true;
+        self.open_viewer = Some(mode);
         ctx.request_repaint();
     }
 
     // Saving and staging both refresh the status asynchronously. Use the
     // refreshed side and snapshot even if a switch was requested before it.
-    pub fn viewer_target(&mut self, active: bool) -> Option<(Arc<WorkingChanges>, FileKey)> {
-        if !self.open || (!active && !self.open_viewer) {
+    pub fn viewer_target(
+        &mut self,
+        active: Option<crate::viewer::Mode>,
+    ) -> Option<(Arc<WorkingChanges>, FileKey, crate::viewer::Mode)> {
+        if !self.open {
             return None;
         }
         let status = self.snapshot.as_ref()?;
         let key = self.selection.as_ref()?;
-        self.open_viewer = false;
+        let mode = self.open_viewer.take().or(active)?;
         if self.saved.contains(&key.0) || status.files.iter().any(|f| f.path == key.0 && f.unmerged)
         {
             return None;
         }
-        Some((status.clone(), key.clone()))
+        Some((status.clone(), key.clone(), mode))
     }
 
     pub fn refreshing_file(&self) -> bool {
@@ -524,17 +581,28 @@ impl Changes {
         self.job.is_some()
     }
 
+    pub(super) fn needs_status(&self) -> bool {
+        self.snapshot.is_none() && self.error.is_none()
+    }
+
     pub(super) fn current(&self, status: &Snapshot) -> bool {
         self.snapshot.as_ref() == Some(&status.0)
-            && self.saved == status.1
+            && self.saved == status.1.saved
+            && self.conflicts.pending == status.1.pending
             && self.replay == status.2
     }
 
-    pub(super) fn update(&mut self, ctx: &Context, repo: &Arc<Repository>, status: Snapshot) {
-        let mut picked = std::mem::take(&mut self.picked);
-        picked.retain_unstaged(&status.0.files);
+    pub(super) fn update(
+        &mut self,
+        ctx: &Context,
+        repo: &Arc<Repository>,
+        status: Snapshot,
+    ) -> bool {
+        // A watcher refresh must never silently shrink a reviewed batch or
+        // replace it with newer index contents.
+        let invalidated = std::mem::take(&mut self.picked).multiple();
         self.install(ctx, repo, status);
-        self.picked = picked;
+        invalidated
     }
 
     pub fn marks(&self) -> Option<&crate::viewer::Marks> {
@@ -542,13 +610,11 @@ impl Changes {
     }
 
     fn load_file(&mut self, ctx: &Context, repo: &Arc<Repository>, key: FileKey) {
-        self.picked = Default::default();
-        if key.1 == Unstaged {
-            self.picked.only(&key.0);
-        }
+        self.picked.only(&key.0, key.1);
         self.discard_mode = false;
         self.layout.invalidate();
         self.diff = None;
+        self.images = None;
         self.diff_job = None;
         self.diff_error = None;
         // A refresh of the same patch should respect a manually closed folder.
@@ -558,8 +624,11 @@ impl Changes {
             return;
         };
         let repo = repo.clone();
+        let textures = ctx.clone();
         self.diff_job = Some(Job::spawn(ctx, move || {
-            repo.working_diff(&snapshot, &key.0, key.1)
+            let diff = repo.working_diff(&snapshot, &key.0, key.1)?;
+            let images = Images::working(&textures, &diff);
+            Ok((diff, images))
         }));
     }
     pub fn counts(&self) -> Option<(usize, usize)> {
@@ -736,6 +805,7 @@ fn replay_controls(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
 }
 
 pub fn show(ui: &mut Ui, area: Rect, session: &mut Session, settings: &mut Settings) {
+    let area = conflicts::header(ui, area, session);
     let reviewing = session.changes.selection.is_some();
     let outer = if reviewing {
         panel::header(ui, session, area, true)

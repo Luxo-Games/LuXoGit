@@ -29,6 +29,15 @@ pub(crate) enum Saved {
 const LIMIT: u64 = 512 * 1024;
 const RECORD: &str = "LUXOGIT_RESOLUTIONS";
 
+#[derive(Default, Eq, PartialEq)]
+pub struct ResolutionStatus {
+    /// Saved decisions that can be reopened, including staged versions with
+    /// newer edits on disk. A stale unmerged file needs fresh resolution.
+    pub saved: Vec<PathBuf>,
+    /// Only unstaged results whose current bytes match the approved version.
+    pub pending: Vec<PathBuf>,
+}
+
 #[derive(Debug)]
 pub struct Resolution {
     pub operation: &'static str,
@@ -456,13 +465,40 @@ impl Repository {
         Ok((current, incoming))
     }
 
-    pub fn saved_resolutions(&self) -> Result<Vec<PathBuf>> {
+    fn saved_records(&self) -> Result<Vec<Record>> {
         let dir = git_path(&self.root, &["--absolute-git-dir"])?;
         if !dir.join(RECORD).try_exists()? || operation(self, &dir)?.is_none() {
             return Ok(vec![]);
         }
         let (key, _) = identity(self, &dir)?;
-        Ok(records(&dir, &key)?.into_iter().map(|r| r.path).collect())
+        records(&dir, &key)
+    }
+
+    pub fn saved_resolutions(&self) -> Result<Vec<PathBuf>> {
+        Ok(self.saved_records()?.into_iter().map(|r| r.path).collect())
+    }
+
+    /// Keep staged results available for editing, but never offer an
+    /// externally modified conflict as a saved result ready to stage.
+    pub fn reviewed_resolutions(&self, status: &crate::WorkingChanges) -> Result<ResolutionStatus> {
+        let unstaged: std::collections::HashMap<_, _> = status
+            .files
+            .iter()
+            .filter(|f| f.unstaged.is_some())
+            .map(|f| (&f.path, f.unmerged))
+            .collect();
+        let mut results = ResolutionStatus::default();
+        for record in self.saved_records()? {
+            if let Some(&unmerged) = unstaged.get(&record.path) {
+                if matches!(self.checked_resolution(&record), Ok(Some(_))) {
+                    results.pending.push(record.path.clone());
+                } else if unmerged {
+                    continue;
+                }
+            }
+            results.saved.push(record.path);
+        }
+        Ok(results)
     }
 
     pub fn resolution_saved(&self, path: &Path) -> Result<bool> {
@@ -478,8 +514,13 @@ impl Repository {
         let Some(record) = records(&dir, &key)?.into_iter().find(|r| r.path == path) else {
             return Ok(None);
         };
+        self.checked_resolution(&record)
+    }
+
+    fn checked_resolution(&self, record: &Record) -> Result<Option<Saved>> {
+        let path = &record.path;
         if let Some(selected) = record.rename()? {
-            return self.saved_rename(&record, &selected).map(Some);
+            return self.saved_rename(record, &selected).map(Some);
         }
         let index = stages(&self.root, path)?;
         let live = inputs(&index, path)?;

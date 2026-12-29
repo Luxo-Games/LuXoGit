@@ -167,3 +167,415 @@ fn conflicted_pop_keeps_the_stash_until_explicit_drop() {
     assert_eq!(git(p, &["show", ":toolbar"]), "new\nsaved");
     assert!(repo.stash_review().unwrap().entries.is_empty());
 }
+
+#[test]
+fn selective_save_isolates_both_snapshots_and_restores_the_staging_split() {
+    let dir = fixture();
+    let p = dir.path();
+    let names = ["feature.txt", "unrelated.txt"];
+    for name in names {
+        fs::write(p.join(name), "base\n").unwrap();
+    }
+    git(p, &["add", "."]);
+    let repo = start(p, "unchanged");
+    for name in names {
+        fs::write(p.join(name), format!("index {name}\n")).unwrap();
+        git(p, &["add", name]);
+        fs::write(p.join(name), format!("disk {name}\n")).unwrap();
+    }
+    repo.stash_review()
+        .unwrap()
+        .save_selected(&repo, "Only feature", &["feature.txt".into()])
+        .unwrap();
+    assert_eq!(git(p, &["status", "--short"]), "MM unrelated.txt");
+    assert_eq!(git(p, &["show", ":unrelated.txt"]), "index unrelated.txt");
+    assert_eq!(
+        fs::read_to_string(p.join("unrelated.txt")).unwrap(),
+        "disk unrelated.txt\n"
+    );
+    assert_eq!(fs::read_to_string(p.join("feature.txt")).unwrap(), "base\n");
+    for tip in ["stash^2", "stash"] {
+        assert_eq!(
+            git(p, &["diff", "--name-only", "stash^1", tip]),
+            "feature.txt"
+        );
+    }
+    git(
+        p,
+        &[
+            "restore",
+            "--source=HEAD",
+            "--staged",
+            "--worktree",
+            "unrelated.txt",
+        ],
+    );
+    let review = repo.stash_review().unwrap();
+    assert!(review.entries[0].message.contains("Only feature"));
+    review.restore(&repo, 0, Action::Apply).unwrap();
+    assert_eq!(git(p, &["status", "--short"]), "MM feature.txt");
+    assert_eq!(git(p, &["show", ":feature.txt"]), "index feature.txt");
+    assert_eq!(
+        fs::read_to_string(p.join("feature.txt")).unwrap(),
+        "disk feature.txt\n"
+    );
+}
+
+#[test]
+fn selected_untracked_and_literal_paths_never_include_ignored_or_other_files() {
+    let dir = fixture();
+    let p = dir.path();
+    for name in ["file[1]", "file1"] {
+        fs::write(p.join(name), "base").unwrap();
+    }
+    git(p, &["add", "."]);
+    let repo = start(p, "unchanged");
+    fs::write(p.join(".git/info/exclude"), "ignored\n").unwrap();
+    for name in ["ignored", "file[1]", "file1", "extra", "left"] {
+        fs::write(p.join(name), name).unwrap();
+    }
+    let review = repo.stash_review().unwrap();
+    assert!(
+        review
+            .save_selected(&repo, "", &["ignored".into()])
+            .is_err()
+    );
+    review
+        .save_selected(&repo, "", &["file[1]".into(), "extra".into()])
+        .unwrap();
+    assert_eq!(
+        git(p, &["diff", "--name-only", "stash^1", "stash"]),
+        "file[1]"
+    );
+    assert_eq!(
+        git(p, &["ls-tree", "-r", "--name-only", "stash^3"]),
+        "extra"
+    );
+    assert_eq!(git(p, &["show", "stash^3:extra"]), "extra");
+    assert_eq!(fs::read_to_string(p.join("file[1]")).unwrap(), "base");
+    assert!(!p.join("extra").exists());
+    for name in ["ignored", "file1", "left"] {
+        assert_eq!(fs::read_to_string(p.join(name)).unwrap(), name);
+    }
+}
+
+#[test]
+fn selective_save_protects_assume_unchanged_files() {
+    hidden_edit(&["--assume-unchanged"], "h");
+}
+
+#[test]
+fn selective_save_protects_skip_worktree_files() {
+    hidden_edit(&["--skip-worktree"], "S");
+}
+
+#[test]
+fn selective_save_protects_files_with_both_flags() {
+    hidden_edit(&["--skip-worktree", "--assume-unchanged"], "s");
+}
+
+#[test]
+fn selective_save_protects_unlisted_edits_when_stashing_every_visible_file() {
+    for include_untracked in [false, true] {
+        let dir = fixture();
+        let p = dir.path();
+        let hidden = "folder/hidden.txt";
+        fs::create_dir(p.join("folder")).unwrap();
+        fs::write(p.join(hidden), "original").unwrap();
+        git(p, &["add", hidden]);
+        let repo = start(p, "base");
+        git(p, &["update-index", "--assume-unchanged", "--", hidden]);
+        fs::write(p.join(hidden), "invisible edit").unwrap();
+        fs::write(p.join("toolbar"), "staged").unwrap();
+        git(p, &["add", "toolbar"]);
+        fs::write(p.join("toolbar"), "working").unwrap();
+        fs::write(p.join("scratch.txt"), "scratch").unwrap();
+        let review = repo.stash_review().unwrap();
+        assert!(
+            review
+                .changes
+                .files
+                .iter()
+                .all(|f| f.path != Path::new(hidden))
+        );
+        review
+            .save(&repo, "All visible", include_untracked)
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(p.join(hidden)).unwrap(),
+            "invisible edit"
+        );
+        assert!(git(p, &["ls-files", "-v", "--", hidden]).starts_with("h "));
+        for tree in [":", "stash:", "stash^2:"] {
+            assert_eq!(git(p, &["show", &format!("{tree}{hidden}")]), "original");
+        }
+        assert_eq!(git(p, &["show", "stash^2:toolbar"]), "staged");
+        assert_eq!(git(p, &["show", "stash:toolbar"]), "working");
+        assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "base");
+        if include_untracked {
+            assert!(!p.join("scratch.txt").exists());
+            assert_eq!(git(p, &["show", "stash^3:scratch.txt"]), "scratch");
+            repo.stash_review()
+                .unwrap()
+                .restore(&repo, 0, Action::Apply)
+                .unwrap();
+            assert_eq!(
+                fs::read_to_string(p.join(hidden)).unwrap(),
+                "invisible edit"
+            );
+            assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "working");
+            assert_eq!(git(p, &["show", ":toolbar"]), "staged");
+        } else {
+            assert_eq!(
+                fs::read_to_string(p.join("scratch.txt")).unwrap(),
+                "scratch"
+            );
+        }
+    }
+}
+
+#[test]
+fn restore_protects_hidden_edits_without_blocking_inspection_or_drop() {
+    hidden_restore(false, "assume-unchanged");
+}
+
+#[test]
+fn restore_protects_hidden_edits_at_renamed_destinations() {
+    for flag in ["assume-unchanged", "skip-worktree"] {
+        hidden_restore(true, flag);
+    }
+}
+
+fn hidden_restore(renamed: bool, flag: &str) {
+    let dir = fixture();
+    let p = dir.path();
+    start(p, "base");
+    fs::write(p.join("toolbar"), "saved").unwrap();
+    git(p, &["stash", "push", "-m", "Earlier version"]);
+    let name = if renamed {
+        git(p, &["mv", "toolbar", "new.txt"]);
+        git(p, &["commit", "-m", "Rename after stashing"]);
+        "new.txt"
+    } else {
+        "toolbar"
+    };
+    let repo = Repository::open(p).unwrap();
+    git(p, &["update-index", &format!("--{flag}"), "--", name]);
+    // Keep size and mtime identical. A stat-only check cannot see this edit.
+    let target = p.join(name);
+    let modified = target.metadata().unwrap().modified().unwrap();
+    fs::write(&target, "mine").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&target)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    let review = repo.stash_review().unwrap();
+    assert!(review.changes.files.is_empty());
+    assert_eq!(
+        review.entries[0].files(&repo).unwrap(),
+        [Path::new("toolbar")]
+    );
+    let patches = review.entries[0]
+        .preview(&repo, Path::new("toolbar"))
+        .unwrap();
+    assert!(
+        patches
+            .iter()
+            .any(|patch| patch.text.as_ref().is_ok_and(|s| s.contains("+saved")))
+    );
+    let before = fs::read(p.join(".git/index")).unwrap();
+    for action in [Action::Apply, Action::Pop] {
+        let result = review.restore(&repo, 0, action);
+        assert_eq!(fs::read_to_string(&target).unwrap(), "mine");
+        let reason = result.unwrap_err().to_string();
+        assert!(reason.contains(name) && reason.contains(flag), "{reason}");
+        assert_eq!(fs::read(p.join(".git/index")).unwrap(), before);
+        assert_eq!(repo.stashes().unwrap(), review.entries);
+    }
+    review.restore(&repo, 0, Action::Drop).unwrap();
+    assert!(repo.stashes().unwrap().is_empty());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "mine");
+}
+
+fn hidden_edit(flags: &[&str], tag: &str) {
+    let dir = fixture();
+    let p = dir.path();
+    let name = "feature[1].txt";
+    let file = p.join(name);
+    fs::write(&file, "base").unwrap();
+    git(p, &["add", "."]);
+    let repo = start(p, "original");
+    fs::write(&file, "staged").unwrap();
+    git(p, &["add", "--", name]);
+    for flag in flags {
+        git(p, &["update-index", flag, "--", name]);
+    }
+    fs::write(&file, "hidden working edit").unwrap();
+    fs::write(p.join("toolbar"), "other edit").unwrap();
+    let review = repo.stash_review().unwrap();
+    let hidden = review
+        .changes
+        .files
+        .iter()
+        .find(|f| f.path == Path::new(name))
+        .unwrap();
+    assert_eq!((hidden.staged, hidden.unstaged), (Some('M'), None));
+    let before = fs::read(p.join(".git/index")).unwrap();
+    for mode in [None, Some(false), Some(true)] {
+        let result = match mode {
+            None => review.save_selected(&repo, "", &[name.into()]),
+            Some(include_untracked) => review.save(&repo, "", include_untracked),
+        };
+        assert_eq!(fs::read_to_string(&file).unwrap(), "hidden working edit");
+        let reason = result.unwrap_err().to_string();
+        assert!(
+            reason.contains(name) && flags.iter().all(|flag| reason.contains(&flag[2..])),
+            "{reason}"
+        );
+        assert_eq!(fs::read(p.join(".git/index")).unwrap(), before);
+        assert!(repo.stashes().unwrap().is_empty());
+    }
+
+    // The same flagged entry must not prevent an independent selective save.
+    review
+        .save_selected(&repo, "", &["toolbar".into()])
+        .unwrap();
+    assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "original");
+    assert_eq!(fs::read_to_string(file).unwrap(), "hidden working edit");
+    assert_eq!(git(p, &["show", &format!(":{name}")]), "staged");
+    assert!(
+        git(p, &["ls-files", "-v"])
+            .lines()
+            .any(|line| line == format!("{tag} {name}"))
+    );
+    for tree in ["stash", "stash^2"] {
+        assert_eq!(git(p, &["show", &format!("{tree}:{name}")]), "base");
+    }
+}
+
+#[test]
+fn stale_same_size_edit_and_replaced_deletion_do_not_create_stashes() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "base");
+    let file = p.join("toolbar");
+    fs::write(&file, "then").unwrap();
+    let modified = file.metadata().unwrap().modified().unwrap();
+    let review = repo.stash_review().unwrap();
+    fs::write(&file, "next").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert!(
+        review
+            .save_selected(&repo, "", &["toolbar".into()])
+            .is_err()
+    );
+    git(p, &["rm", "--cached", "toolbar"]);
+    let error = repo
+        .stash_review()
+        .unwrap()
+        .save_selected(&repo, "", &["toolbar".into()])
+        .unwrap_err();
+    assert!(error.to_string().contains("isolate"), "{error}");
+    assert!(repo.stashes().unwrap().is_empty());
+    assert_eq!(fs::read_to_string(file).unwrap(), "next");
+    assert_eq!(git(p, &["diff", "--cached", "--name-status"]), "D\ttoolbar");
+}
+
+#[test]
+fn preview_pins_the_older_stash_and_preserves_a_dirty_checkout_after_renumbering() {
+    use luxogit_core::stash::Part;
+    let dir = fixture();
+    let p = dir.path();
+    start(p, "base\n");
+    let edit = |text| fs::write(p.join("toolbar"), text).unwrap();
+    edit("first index\n");
+    git(p, &["add", "toolbar"]);
+    edit("first disk\n");
+    git(p, &["stash", "push", "-m", "similar"]);
+    edit("newer\n");
+    git(p, &["stash", "push", "-m", "similar"]);
+    edit("advanced\n");
+    git(p, &["commit", "-am", "Advance"]);
+    let repo = Repository::open(p).unwrap();
+    let older = repo.stashes().unwrap().remove(1);
+    edit("external\n");
+    git(p, &["stash", "push"]);
+    edit("local index\n");
+    git(p, &["add", "toolbar"]);
+    edit("local work\n");
+    let before = repo.stash_review().unwrap();
+    let patches = older.preview(&repo, Path::new("toolbar")).unwrap();
+    assert_eq!(patches.len(), 2);
+    assert_eq!(patches[0].part, Part::Staged);
+    assert_eq!(patches[1].part, Part::Unstaged);
+    assert!(
+        patches[0]
+            .text
+            .as_ref()
+            .unwrap()
+            .contains("-base\n+first index")
+    );
+    assert!(
+        patches[1]
+            .text
+            .as_ref()
+            .unwrap()
+            .contains("-first index\n+first disk")
+    );
+    assert_eq!(repo.stash_review().unwrap(), before);
+}
+
+#[test]
+fn previews_show_index_only_edits_untracked_additions_and_deleted_binary_or_large_files() {
+    use luxogit_core::stash::Part;
+    let dir = fixture();
+    let p = dir.path();
+    fs::write(p.join("old.txt"), "gone\n").unwrap();
+    git(p, &["add", "old.txt"]);
+    let repo = start(p, "base\n");
+    fs::write(p.join("toolbar"), "saved index\n").unwrap();
+    git(p, &["add", "toolbar"]);
+    fs::write(p.join("toolbar"), "base\n").unwrap();
+    fs::remove_file(p.join("old.txt")).unwrap();
+    fs::write(p.join("bin"), [1, 0, 3]).unwrap();
+    fs::write(p.join("large"), "x".repeat(513 * 1024)).unwrap();
+    fs::write(p.join("notes[1]"), "scratch\n").unwrap();
+    git(p, &["stash", "push", "-u"]);
+    let entry = repo.stashes().unwrap().remove(0);
+    let read = |name: &str| entry.preview(&repo, Path::new(name)).unwrap();
+    assert!(entry.files(&repo).unwrap().contains(&"toolbar".into()));
+    let both = read("toolbar");
+    assert_eq!(both.len(), 2);
+    assert!(both[0].text.as_ref().unwrap().contains("+saved index"));
+    assert!(
+        both[1]
+            .text
+            .as_ref()
+            .unwrap()
+            .contains("-saved index\n+base")
+    );
+    let addition = read("notes[1]");
+    assert_eq!(addition[0].part, Part::Untracked);
+    assert_eq!(addition[0].status, 'A');
+    assert!(addition[0].text.as_ref().unwrap().contains("+scratch"));
+    let deleted = read("old.txt");
+    assert_eq!(deleted[0].status, 'D');
+    assert!(deleted[0].text.as_ref().unwrap().contains("-gone"));
+    for (name, reason) in [("bin", "Binary"), ("large", "512 KiB")] {
+        assert!(
+            read(name)[0]
+                .text
+                .as_ref()
+                .unwrap_err()
+                .to_string()
+                .contains(reason)
+        );
+    }
+}

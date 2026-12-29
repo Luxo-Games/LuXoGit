@@ -193,6 +193,13 @@ pub(super) struct Patch {
     zoom: Option<f32>,
 }
 
+pub(super) struct PatchOptions<'a> {
+    pub expanded: bool,
+    pub can_open: bool,
+    pub structural: &'a mut bool,
+    pub find: &'a mut crate::document_find::Find,
+}
+
 impl Patch {
     pub(super) fn load(
         ctx: &Context,
@@ -230,10 +237,14 @@ impl Patch {
         ui: &mut Ui,
         change: &Change,
         id: Id,
-        expanded: bool,
-        can_open: bool,
-        structural: &mut bool,
+        options: PatchOptions<'_>,
     ) -> bool {
+        let PatchOptions {
+            expanded,
+            can_open,
+            structural,
+            find,
+        } = options;
         let path = change.path.to_string_lossy();
         ui.spacing_mut().item_spacing.y = 0.0;
         let tall = ui.available_height() > 180.0;
@@ -277,7 +288,7 @@ impl Patch {
                 ui.ctx().copy_text(path.to_string());
                 ui.close();
             }
-            if can_open && ui.button("Open full file").clicked() {
+            if can_open && ui.button("Open large viewer").clicked() {
                 open = true;
                 ui.close();
             }
@@ -322,9 +333,25 @@ impl Patch {
             ui.colored_label(MUTED, "No text changes.");
             return open;
         }
-        if self.structural.show(ui, id, change, lines, *structural) {
+        if self
+            .structural
+            .show(ui, id, change, lines, *structural, find)
+        {
             return open;
         }
+        fn visible((line, color): &(String, Color32)) -> &str {
+            if *color == TEXT {
+                line.strip_prefix(' ').unwrap_or(line)
+            } else {
+                line.as_str()
+            }
+        }
+        let target = find.bar(
+            ui,
+            self.file_id,
+            "Find in diff",
+            lines.rows.iter().map(visible),
+        );
         let font = FontId::monospace(if ui.available_width() > 390.0 {
             14.0
         } else {
@@ -340,6 +367,22 @@ impl Patch {
         };
         let width = glyph * lines.columns as f32 + gutter + 25.0;
         let content = vec2(width, HEIGHT * lines.rows.len() as f32);
+        if let Some(hit) = target {
+            let prefix: String = visible(&lines.rows[hit.row])
+                .chars()
+                .take(hit.start)
+                .collect();
+            let x = ui
+                .painter()
+                .layout_no_wrap(prefix, font.clone(), TEXT)
+                .size()
+                .x;
+            self.position.0 = vec2(
+                x - (ui.available_width() - gutter) * 0.4,
+                hit.row as f32 * HEIGHT - ui.available_height() * 0.4,
+            )
+            .max(Vec2::ZERO);
+        }
         self.position
             .scroll(ui, id, self.file_id, content, |ui, area, viewport| {
                 self.selection
@@ -434,6 +477,7 @@ impl Patch {
                         (p, x, galley)
                     };
                     let pos = pos2(x, y - galley.size().y * 0.5);
+                    find.paint(&p, index, 0, pos, &galley);
                     self.selection.paint(&p, index, 0, rect, pos, &galley);
                     p.galley(pos, galley, color);
                 }

@@ -12,6 +12,7 @@ const DARK: Color32 = Color32::from_rgb(17, 45, 43);
 #[derive(Default)]
 pub(super) struct Files {
     conflicts: Vec<PathBuf>,
+    pending: Vec<PathBuf>,
     staged: Vec<PathBuf>,
     automatic: Vec<PathBuf>,
     hashes: [Option<String>; 2],
@@ -32,14 +33,17 @@ impl Files {
             .get(1)
             .cloned()
             .or_else(|| status.transplant_source.clone());
-        let saved = repo.saved_resolutions().unwrap_or_default();
+        let resolutions = repo.reviewed_resolutions(&status).unwrap_or_default();
+        let saved = &resolutions.saved;
         files.saved =
             saved.iter().any(|f| f == path) && repo.resolution_saved(path).unwrap_or(false);
-        for f in status.reviews(&saved) {
+        for f in status.reviews(saved) {
             if f.path == path {
                 continue;
             }
-            if f.unmerged {
+            if resolutions.pending.contains(&f.path) {
+                files.pending.push(f.path.clone())
+            } else if f.unmerged {
                 files.conflicts.push(f.path.clone())
             } else if f.staged.is_some() {
                 if status.merge_parents.len() == 2 && !saved.contains(&f.path) {
@@ -127,6 +131,7 @@ pub(super) fn rail(ui: &mut Ui, area: Rect, doc: &Document, path: &Path) -> Rect
                 true,
             );
             section(ui, "Conflicts", &doc.files.conflicts, false);
+            section(ui, "Awaiting staging", &doc.files.pending, false);
             section(ui, "Auto-merged", &doc.files.automatic, false);
             section(ui, "Staged", &doc.files.staged, false);
         });

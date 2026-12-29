@@ -4,6 +4,232 @@ use eframe::egui::{Event, Key, Modifiers};
 use std::fs;
 
 #[test]
+fn graph_focus_takes_precedence_over_a_visible_commit_patch() {
+    let mut ui = BranchUi::new();
+    let tab = &mut ui.app.tabs[0];
+    let row = (0..tab.entries.len())
+        .find(|&i| tab.entries[i].commit.subject == "Share")
+        .unwrap();
+    tab.select(&ui.ctx, row, true);
+    let graph = tab.row_id(row);
+    ui.wait("+Share");
+    ui.app.tabs[0].workspace.focus_graph = true;
+    ui.frame(vec![]);
+    assert_eq!(ui.ctx.memory(|m| m.focused()), Some(graph));
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in history");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.click("+Share");
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in diff");
+}
+
+#[test]
+fn branch_comparison_search_is_available_only_while_the_patch_is_visible() {
+    let mut ui = BranchUi::new();
+    ui.drag(ui.pill("feature/share"), ui.pill("main"));
+    ui.click("Merge feature/share into main");
+    ui.wait("1 predicted conflict");
+    ui.click("toolbar.toml");
+    ui.wait("+Share");
+    ui.click("‹ Back to history diagram");
+    ui.click("Show diff");
+    ui.wait("+Share");
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in diff");
+    ui.frame(vec![Event::Text("Share".into())]);
+    ui.wait("1 / 1");
+    ui.click("‹ Back to history diagram");
+    ui.wait("Proposed history");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(ui.app.tabs[0].branches.review.is_none());
+}
+
+#[test]
+fn image_history_patch_cannot_capture_find_or_swallow_escape() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    ::image::DynamicImage::new_rgb8(7, 5)
+        .save(root.join("art.png"))
+        .unwrap();
+    fs::write(root.join("toolbar.toml"), "New text\n").unwrap();
+    for args in [
+        &["add", "art.png", "toolbar.toml"][..],
+        &["commit", "-qm", "Artwork"],
+    ] {
+        assert!(super::git(&root).args(args).status().unwrap().success());
+    }
+    let mut tab = Session::open(root).unwrap();
+    let row = (0..tab.entries.len())
+        .find(|&i| tab.entries[i].commit.subject == "Artwork")
+        .unwrap();
+    tab.select(&ui.ctx, row, true);
+    ui.app.tabs[0] = tab;
+    ui.click("toolbar.toml");
+    ui.wait("+New text");
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in diff");
+    ui.click("art.png");
+    ui.wait("After · 7 × 5");
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in history");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.wait("After · 7 × 5");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(!ui.app.tabs[0].showing_details());
+}
+
+#[test]
+fn find_in_unsaved_file_scrolls_repeated_matches_and_escape_restores_the_caret() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let path = root.join("toolbar.toml");
+    let text = format!("begin\n{}Café", "line\n".repeat(68));
+    fs::write(&path, &text).unwrap();
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.click("1 file · 0 staged");
+    ui.click("toolbar.toml");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.click("Full file");
+    ui.wait(&text);
+    ui.size = eframe::egui::vec2(760., 480.);
+    ui.key(Key::End, Modifiers::COMMAND);
+    ui.frame(vec![Event::Text(" Café".into())]);
+    ui.wait("Unsaved edits");
+    let editor = ui.ctx.memory(|m| m.focused()).unwrap();
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in file");
+    ui.frame(vec![Event::Text("Café".into())]);
+    ui.wait("1 / 2");
+    ui.wait("2");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait("2 / 2");
+    ui.wait("70");
+    ui.key(Key::Enter, Modifiers::SHIFT);
+    ui.wait("1 / 2");
+    ui.wait("2");
+    ui.frame(vec![Event::Text("missing".into())]);
+    ui.wait("No results");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.wait("Unsaved edits");
+    assert_eq!(ui.ctx.memory(|m| m.focused()), Some(editor));
+    ui.frame(vec![Event::Text("!".into())]);
+    ui.wait(&text.replacen("begin", "begin Café!", 1));
+    assert_eq!(fs::read_to_string(path).unwrap(), text);
+    assert!(ui.app.operation.is_none());
+}
+
+#[test]
+fn find_in_working_diff_tracks_the_selected_side_and_file_without_staging() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let path = root.join("toolbar.toml");
+    fs::write(&path, "Staged value\n").unwrap();
+    assert!(
+        super::git(&root)
+            .args(["add", "toolbar.toml"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(&path, "Working value\n").unwrap();
+    fs::write(root.join("other.txt"), "Different\n").unwrap();
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.click("2 files · 1 staged");
+    ui.click("toolbar.toml");
+    ui.wait("+Working value");
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in diff");
+    ui.frame(vec![Event::Text("Working".into())]);
+    ui.wait("1 / 1");
+    ui.click("Show staged");
+    ui.wait("+Staged value");
+    ui.wait("No results");
+    ui.click("Show unstaged");
+    ui.wait("1 / 1");
+    ui.click("other.txt");
+    ui.wait("+Different");
+    ui.wait("No results");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.wait("+Different");
+    assert!(ui.app.operation.is_none());
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Working value\n");
+    assert_eq!(
+        super::git(&root)
+            .args(["show", ":toolbar.toml"])
+            .output()
+            .unwrap()
+            .stdout,
+        b"Staged value\n"
+    );
+}
+
+#[test]
+fn history_patch_focus_searches_only_the_selected_commit_diff() {
+    let mut ui = BranchUi::new();
+    let tab = &mut ui.app.tabs[0];
+    let row = (0..tab.entries.len())
+        .find(|&i| tab.entries[i].commit.subject == "Share")
+        .unwrap();
+    tab.select(&ui.ctx, row, true);
+    ui.click("+Share");
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in diff");
+    ui.frame(vec![Event::Text("Share".into())]);
+    ui.wait("1 / 1");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.wait("+Share");
+    ui.click("toolbar.toml");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait("Full file");
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.frame(vec![Event::Text("Start".into())]);
+    ui.wait("1 / 1");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.wait("Full file");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(ui.app.tabs[0].viewer.is_none());
+}
+
+#[test]
+fn history_search_follows_a_new_comparison_parent_in_the_large_viewer() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let run = |args: &[&str]| assert!(super::git(&root).args(args).status().unwrap().success());
+    run(&[
+        "merge",
+        "-q",
+        "--no-commit",
+        "--no-ff",
+        "-s",
+        "ours",
+        "feature/share",
+    ]);
+    fs::write(root.join("toolbar.toml"), "Combined\n").unwrap();
+    run(&["add", "toolbar.toml"]);
+    run(&["commit", "-qm", "Combine"]);
+    let mut tab = Session::open(root).unwrap();
+    let row = (0..tab.entries.len())
+        .find(|&i| tab.entries[i].commit.subject == "Combine")
+        .unwrap();
+    let second = format!("Parent 2   {}", &tab.entries[row].commit.parents[1][..8]);
+    tab.select(&ui.ctx, row, true);
+    ui.app.tabs[0] = tab;
+    ui.click("toolbar.toml");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait("Full file");
+    ui.wait("-Print");
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.frame(vec![Event::Text("Print".into())]);
+    ui.wait("1 / 1");
+    ui.click("Parent 1");
+    ui.click(&second);
+    ui.wait("-Share");
+    ui.wait("No results");
+    ui.wait("Full file");
+}
+
+#[test]
 fn full_view_follows_working_files_and_keeps_drafts_safe() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();
@@ -14,8 +240,7 @@ fn full_view_follows_working_files_and_keeps_drafts_safe() {
     let pos = ui.wait("toolbar.toml");
     ui.click_at(pos);
     ui.click_at(pos);
-    ui.wait("Print\nExport\n");
-    ui.click("Diff");
+    ui.wait("Full file");
     ui.wait("+Export");
     ui.click("notes.md");
     ui.wait("+Notes");
@@ -27,6 +252,11 @@ fn full_view_follows_working_files_and_keeps_drafts_safe() {
     ui.key(Key::End, Modifiers::COMMAND);
     ui.frame(vec![Event::Text("Draft".into())]);
     ui.wait("Unsaved edits");
+    ui.click("Diff");
+    ui.wait("Unsaved edits excluded");
+    ui.wait("+Export");
+    ui.click("Full file");
+    ui.wait("Print\nExportDraft\n");
     ui.click("notes.md");
     ui.click("Keep editing");
     ui.wait("Print\nExportDraft\n");
@@ -72,10 +302,9 @@ fn history_full_view_switches_files_and_shows_the_selected_commit_diff() {
     let pos = ui.wait("notes.md");
     ui.click_at(pos);
     ui.click_at(pos);
-    ui.wait("Notes\n");
+    ui.wait("Full file");
+    ui.wait("+Notes");
     ui.click("toolbar.toml");
-    ui.wait("Export\n");
-    ui.click("Diff");
     ui.wait("-Print");
     ui.wait("+Export");
     ui.click("notes.md");
@@ -89,6 +318,11 @@ fn history_full_view_switches_files_and_shows_the_selected_commit_diff() {
     ui.key(Key::Escape, Modifiers::NONE);
     assert!(ui.app.tabs[0].viewer.is_none());
     assert_eq!(ui.app.tabs[0].selected, Some(row));
+    ui.wait("+Export");
+    ui.click("toolbar.toml");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait("Full file");
+    ui.wait("-Print");
     ui.wait("+Export");
 }
 
@@ -107,6 +341,7 @@ fn history_viewer_switches_to_the_current_copy_and_preserves_a_tab_draft() {
     let pos = ui.wait("toolbar.toml");
     ui.click_at(pos);
     ui.click_at(pos);
+    ui.click("Full file");
     ui.wait("Edit working copy");
     ui.wait("Share\n");
     ui.click("Edit working copy");
@@ -144,6 +379,63 @@ fn history_viewer_switches_to_the_current_copy_and_preserves_a_tab_draft() {
 }
 
 #[test]
+fn restore_from_history_requires_a_fresh_preview_and_leaves_staging_alone() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let path = root.join("toolbar.toml");
+    fs::write(&path, "Staged\n").unwrap();
+    assert!(
+        super::git(&root)
+            .args(["add", "toolbar.toml"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(&path, "Disk\n").unwrap();
+    let mut tab = Session::open(root.clone()).unwrap();
+    let row = (0..tab.entries.len())
+        .find(|&i| tab.entries[i].commit.subject == "Share")
+        .unwrap();
+    tab.select(&ui.ctx, row, true);
+    ui.app.tabs[0] = tab;
+    ui.click("toolbar.toml");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.click("Full file");
+    ui.size = eframe::egui::vec2(760., 480.);
+    ui.click("Restore this version…");
+    ui.wait("- Disk   · LF");
+    ui.wait("+ Share   · LF");
+    ui.click("Cancel");
+    ui.wait("Edit working copy");
+    assert_eq!(fs::read(&path).unwrap(), b"Disk\n");
+    ui.click("Restore this version…");
+    ui.wait("- Disk   · LF");
+    fs::write(&path, "External\n").unwrap();
+    ui.click("Restore working file");
+    ui.wait("Compare again");
+    assert_eq!(fs::read(&path).unwrap(), b"External\n");
+    ui.click("Compare again");
+    ui.wait("- External   · LF");
+    ui.click("Restore working file");
+    ui.wait("Restored to disk · staging unchanged");
+    assert_eq!(fs::read(&path).unwrap(), b"Share\n");
+    assert_eq!(
+        super::git(&root)
+            .args(["show", ":toolbar.toml"])
+            .output()
+            .unwrap()
+            .stdout,
+        b"Staged\n"
+    );
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.size = eframe::egui::vec2(1340., 720.);
+    ui.click("1 file · 1 staged");
+    ui.click("toolbar.toml");
+    ui.wait("-Staged");
+    ui.wait("+Share");
+}
+
+#[test]
 fn changes_viewer_keeps_the_staged_snapshot_and_commit_message() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();
@@ -174,6 +466,10 @@ fn changes_viewer_keeps_the_staged_snapshot_and_commit_message() {
         ui.click_at(p);
     };
     row(&mut ui, 0);
+    ui.wait("Full file");
+    ui.wait("+Export");
+    ui.wait("Show staged");
+    ui.click("Full file");
     ui.wait("Working copy · main");
     ui.click("Print\nShare\nExport\n");
     ui.key(Key::End, Modifiers::COMMAND);
@@ -210,6 +506,9 @@ fn changes_viewer_keeps_the_staged_snapshot_and_commit_message() {
     }
     ui.wait("Commit Share");
     row(&mut ui, 1);
+    ui.wait("Full file");
+    ui.wait("+Share");
+    ui.click("Full file");
     ui.wait("Staged · read-only");
     ui.wait("Print\nShare\n");
     ui.click("Diff");
