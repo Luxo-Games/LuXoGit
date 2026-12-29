@@ -121,6 +121,16 @@ impl Repository {
         }
         let editable = if file.unmerged {
             match self.resolution_state(path)? {
+                Some(crate::resolve::Saved::Rename { removed, id }) => {
+                    diff.notice = Some(format!(
+                        "Stage the saved rename to keep {} · {} and remove {} and {} from the index.",
+                        path.display(),
+                        &id[..10],
+                        removed[0].display(),
+                        removed[1].display()
+                    ));
+                    return Ok(diff);
+                }
                 Some(crate::resolve::Saved::Deleted) => {
                     diff.notice =
                         Some("Saved deletion. Stage this file to confirm its removal.".into());

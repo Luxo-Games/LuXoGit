@@ -14,12 +14,16 @@ use std::{
 use tempfile::NamedTempFile;
 
 mod choice;
+mod rename;
 pub use choice::{ConflictChoice, FileConflict};
+pub use rename::RenameConflict;
+pub(crate) use rename::rename_groups;
 
 pub(crate) enum Saved {
     Text,
     Blob(String),
     Deleted,
+    Rename { removed: [PathBuf; 2], id: String },
 }
 
 const LIMIT: u64 = 512 * 1024;
@@ -149,6 +153,15 @@ struct Record {
     hash: String,
 }
 
+impl Record {
+    fn rename(&self) -> Result<Option<rename::Selection>> {
+        self.hash
+            .strip_prefix('R')
+            .map(|s| serde_json::from_str(s).map_err(|_| invalid()))
+            .transpose()
+    }
+}
+
 fn records(dir: &Path, identity: &str) -> Result<Vec<Record>> {
     let file = dir.join(RECORD);
     if !file.try_exists()? {
@@ -167,9 +180,18 @@ fn records(dir: &Path, identity: &str) -> Result<Vec<Record>> {
         let mut next = || fields.next().map(str::to_owned).ok_or_else(invalid);
         let inputs = [next()?, next()?, next()?];
         let hash = next()?;
+        let record = Record {
+            path: path.into(),
+            inputs,
+            hash,
+        };
+        let Record { inputs, hash, .. } = &record;
         if inputs.iter().any(|id| !id.is_empty() && !oid(id))
             || inputs.iter().filter(|id| !id.is_empty()).count() < 2
-            || !(oid(&hash)
+            || !(oid(hash)
+                || record.rename()?.is_some_and(|s| {
+                    s.destination() == record.path && inputs.iter().all(|id| oid(id))
+                })
                 || (hash == "-" && inputs[1..].iter().any(String::is_empty))
                 || hash
                     .strip_prefix('=')
@@ -177,11 +199,7 @@ fn records(dir: &Path, identity: &str) -> Result<Vec<Record>> {
         {
             return Err(invalid());
         }
-        records.push(Record {
-            path: path.into(),
-            inputs,
-            hash,
-        });
+        records.push(record);
     }
     Ok(records)
 }
@@ -365,7 +383,11 @@ fn marker(line: &str) -> bool {
 
 fn manifest(dir: &Path, identity: &str, record: Record) -> Result<NamedTempFile> {
     let mut saved = records(dir, identity)?;
-    saved.retain(|r| r.path != record.path);
+    if let Some(rename) = record.rename()? {
+        saved.retain(|r| !rename.paths.contains(&r.path));
+    } else {
+        saved.retain(|r| r.path != record.path);
+    }
     saved.push(record);
     let mut manifest = NamedTempFile::new_in(dir)?;
     write!(manifest, "{}\0", identity)?;
@@ -453,6 +475,9 @@ impl Repository {
         let Some(record) = records(&dir, &key)?.into_iter().find(|r| r.path == path) else {
             return Ok(None);
         };
+        if let Some(selected) = record.rename()? {
+            return self.saved_rename(&record, &selected).map(Some);
+        }
         let index = stages(&self.root, path)?;
         let live = inputs(&index, path)?;
         if live.as_ref().is_some_and(|ids| ids != &record.inputs) {
@@ -530,6 +555,9 @@ impl Repository {
         let saved = records(&dir, &identity)?
             .into_iter()
             .find(|r| r.path == path);
+        if saved.as_ref().is_some_and(|r| r.hash.starts_with('R')) {
+            return Err(Error::other("Review the competing renames together."));
+        }
         let ids = match (live, saved) {
             (Some(ids), None) => ids,
             (Some(ids), Some(saved)) if saved.inputs == ids => ids,

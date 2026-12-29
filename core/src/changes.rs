@@ -31,6 +31,9 @@ pub enum ChangeSide {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkingChanges {
     pub files: Vec<WorkingFile>,
+    // Keep every Git path in the snapshot, including the two other entries
+    // behind a single competing-rename review.
+    rename_groups: Vec<[PathBuf; 3]>,
     pub operations: Vec<String>,
     pub merge_parents: Vec<String>,
     pub merge_message: String,
@@ -75,6 +78,24 @@ fn stale() -> Error {
 }
 
 impl WorkingChanges {
+    pub fn rename_paths(&self, path: &Path) -> Option<&[PathBuf; 3]> {
+        self.rename_groups
+            .iter()
+            .find(|paths| paths.iter().any(|p| p == path))
+    }
+
+    pub fn reviews<'a>(&'a self, saved: &[PathBuf]) -> impl Iterator<Item = &'a WorkingFile> {
+        self.files.iter().filter(move |file| {
+            self.rename_paths(&file.path).is_none_or(|paths| {
+                paths
+                    .iter()
+                    .find(|p| saved.contains(p))
+                    .unwrap_or(&paths[0])
+                    == &file.path
+            })
+        })
+    }
+
     pub fn commit_blocker(&self) -> Option<String> {
         if !self.operations.is_empty()
             && self.operations != ["Merge in progress"]
@@ -274,8 +295,32 @@ impl Repository {
                 }
             }
         }
+        let mut rename_groups = vec![];
+        if let [head, incoming] = merge_parents.as_slice()
+            && ["u DD ", "u AU ", "u UA "]
+                .iter()
+                .all(|kind| files.iter().any(|f| f.conflict.starts_with(kind)))
+        {
+            // Inconclusive detection still leaves all paths available for
+            // read-only inspection and external resolution.
+            rename_groups = crate::resolve::rename_groups(root, head, incoming)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|paths| {
+                    paths
+                        .iter()
+                        .zip(["u DD ", "u AU ", "u UA "])
+                        .all(|(path, kind)| {
+                            files
+                                .iter()
+                                .any(|f| &f.path == path && f.conflict.starts_with(kind))
+                        })
+                })
+                .collect();
+        }
         Ok(WorkingChanges {
             files,
+            rename_groups,
             unstaged_merge_file,
             transplant: pending.as_ref().map(|p| p.op),
             transplant_source: pending.map(|p| p.id),
@@ -453,7 +498,20 @@ impl Repository {
         let index = Index::new(&self.root, self.changes_guard(&[])?)?;
         self.check_changes(changes)?;
         let mut count = 0;
-        for file in changes.files.iter().filter(|file| include(&file.path)) {
+        let saved = if side == ChangeSide::Staged || changes.rename_groups.is_empty() {
+            vec![]
+        } else {
+            for paths in &changes.rename_groups {
+                let count = paths.iter().filter(|path| include(path)).count();
+                if count != 0 && count != paths.len() {
+                    return Err(Error::other(
+                        "Stage the saved rename separately. It spans multiple folders.",
+                    ));
+                }
+            }
+            self.saved_resolutions()?
+        };
+        for file in changes.reviews(&saved).filter(|file| include(&file.path)) {
             if match side {
                 ChangeSide::Staged => file.staged.is_some(),
                 ChangeSide::Unstaged => file.unstaged.is_some(),
@@ -517,13 +575,28 @@ impl Repository {
         }
         // A whole-file conflict choice is a pinned Git blob (or an explicit
         // deletion). Never feed it through a filter or a partial patch.
-        if let Some(choice @ (crate::resolve::Saved::Blob(_) | crate::resolve::Saved::Deleted)) =
-            saved
+        if let Some(
+            choice @ (crate::resolve::Saved::Blob(_)
+            | crate::resolve::Saved::Deleted
+            | crate::resolve::Saved::Rename { .. }),
+        ) = saved
         {
             if partial.is_some() || side != ChangeSide::Unstaged {
                 return Err(Error::other("Stage the whole saved result."));
             }
             let entry = match choice {
+                crate::resolve::Saved::Rename { removed, id } => {
+                    if changes.rename_paths(path).is_none() {
+                        return Err(stale());
+                    }
+                    for old in removed {
+                        index.set(root, &old, None)?;
+                    }
+                    Some(Entry {
+                        mode: "100644".into(),
+                        id,
+                    })
+                }
                 crate::resolve::Saved::Blob(id) => Some(Entry {
                     mode: "100644".into(),
                     id,

@@ -64,12 +64,15 @@ Only show **Abort merge** for an active merge. Other operations use their own [[
 | Both sides added a file | Label the missing base and compare both additions. Allow a new combined result. |
 | One side deleted an edited file | Show the revised content beside “Deleted on …”. Require an explicit keep or delete decision with the resulting path. |
 | Binary data or unsupported encoding | Show metadata and available versions. Offer export or external resolution. Never round-trip unknown bytes through the text editor. |
-| Competing renames, file versus folder, symlink or submodule | Show the involved paths and modes. Explain the issue and offer external resolution until a dedicated workflow is tested. |
+| Both branches renamed the same file | Show the original and both destinations together. Select the destination and contents independently. Review removals before saving. Stage the three paths together. |
+| Ambiguous rename, file versus folder, symlink or submodule | Show the involved paths and modes. Offer **Copy details** for external resolution. |
 | File changed in another editor | Keep the unsaved draft, pause writes and offer a disk comparison or export. See [[Recovery and interruption]]. |
 
 ## Desktop coverage
 
 The editor opens ordinary UTF-8 text with intact inputs, including two additions without a base. If the operation has both text and binary conflicts, LuXoGit opens the first supported text file. Once the text files are saved, it offers the remaining whole-file choices.
+
+For a two-parent merge, **Competing renames** verifies the common source in Git’s merge base and reads each complete version from the corresponding branch. Git can put identical conflict markers at both destination paths. The review checks the index and working files against Git’s `AUTO_MERGE` snapshot. **Review removals…** identifies the result, the source of its contents and both absent paths. **Cancel** preserves the files and index. After **Save result**, **Edit result** can change the choice before **Stage** resolves all three entries together. If another editor changes either destination, use **Start fresh review**. Unverified copies stay available for external resolution.
 
 For binary files, other encodings and modify/delete, compare the named sides, size, object ID and working copy indicator. **Export version…** writes that side’s original bytes to a new file outside the checkout. **Use current** and **Use incoming** select a version. **Save result** changes the working copy. A deletion requires **Save deletion…** and **Delete file**. **Edit result** can restore the other version before staging. Staging remains a separate action in Changes.
 

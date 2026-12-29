@@ -422,8 +422,7 @@ impl Changes {
         self.saved = saved;
         if enter && self.open && self.editor.is_none() {
             let paths = status
-                .files
-                .iter()
+                .reviews(&self.saved)
                 .filter(|f| f.unmerged && !self.saved.contains(&f.path))
                 .map(|f| f.path.clone())
                 .collect();

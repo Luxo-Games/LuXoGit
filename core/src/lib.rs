@@ -16,7 +16,7 @@ mod transplant;
 pub use transplant::{Transplant, TransplantPlan};
 mod review;
 pub use replay::{RebaseAction, ReplayState};
-pub use resolve::{ConflictChoice, FileConflict, Resolution};
+pub use resolve::{ConflictChoice, FileConflict, RenameConflict, Resolution};
 
 pub use changes::*;
 mod hooks;
