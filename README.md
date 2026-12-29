@@ -123,6 +123,8 @@ LuXoGit reads each checkout from Git again. If you switched branches, detached H
 
 LuXoGit keeps `session.json` under `%LOCALAPPDATA%\LuXoGit` on Windows and `$XDG_CONFIG_HOME/LuXoGit` or `~/.config/LuXoGit` on Linux. The quit prompt still covers unsaved edits and commit messages. Drafts, file contents and pending Git actions stay out of the session file.
 
+If another window saved a newer session or the previous session could not be restored, automatic saves leave the file alone. At quit, choose **Keep working**, **Quit without saving session** to retain the disk copy, or **Back up, replace session and quit** to save this window and keep the previous file beside it as `session-backup-*.json`.
+
 ## Browse history
 
 - Use **Find** in the toolbar or press **Ctrl+F** in the graph to search subjects, branches, authors and commit IDs. Choose **All branches** in the graph header to limit the walk to a local branch or restore the full graph. Changing the history scope leaves the checkout in place.

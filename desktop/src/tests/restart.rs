@@ -904,6 +904,9 @@ fn missing_nested_duplicate_and_invalid_tabs_do_not_block_other_worktrees() {
     assert!(ui.app.closed.is_empty());
     let warning = ui.app.error.as_deref().unwrap();
     assert!(warning.contains("former repo") && warning.contains("missing"));
+    assert!(ui.close_cancelled());
+    ui.click("Keep working");
+    assert_eq!(fs::read_to_string(&file).unwrap(), data.to_string());
     fs::write(&file, "{").unwrap();
     restart(&mut ui, &file, None);
     assert!(ui.app.tabs.is_empty());
@@ -1008,4 +1011,112 @@ fn failed_save_allows_staying_or_quitting_without_overwriting_existing_data() {
     ui.click("Quit without saving session");
     assert!(ui.app.exit == crate::exit::State::Approved);
     assert_eq!(fs::read_to_string(blocked).unwrap(), "untouched");
+}
+
+#[test]
+fn stale_session_cannot_replace_newer_tabs_on_autosave_or_quit() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    let mut first = BranchUi::new();
+    let mut stale = BranchUi::new();
+    enable(&mut first, &file);
+    first.app.save_session().unwrap();
+    restart(&mut stale, &file, None);
+    assert_eq!(roots(&first), roots(&stale));
+    let second = tempfile::tempdir().unwrap();
+    fixture(second.path());
+    first
+        .app
+        .tabs
+        .push(Session::open(second.path().into()).unwrap());
+    first.app.active = 1;
+    first.app.save_tab_change();
+    let newer = fs::read(&file).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&newer).unwrap()["tabs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    stale.app.save_tab_change();
+    assert!(
+        stale
+            .app
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("changed on disk")
+    );
+    assert_eq!(fs::read(&file).unwrap(), newer);
+    assert!(stale.close_cancelled());
+    stale.wait("Back up, replace session and quit");
+    // The disk copy changed again while the recovery choice was visible.
+    first.app.active = 0;
+    first.app.save_session().unwrap();
+    let latest = fs::read(&file).unwrap();
+    assert_ne!(newer, latest);
+    stale.click("Back up, replace session and quit");
+    assert_eq!(fs::read(&file).unwrap(), latest);
+    stale.click("Quit without saving session");
+    assert!(stale.app.exit == crate::exit::State::Approved);
+    restart(&mut first, &file, None);
+    assert_eq!(roots(&first).len(), 2);
+    assert_eq!(first.app.active, 0);
+}
+
+#[test]
+fn failed_session_load_needs_explicit_recovery_and_backs_up_original_bytes() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    let original = br#"{"active":"wrong type","tabs":[]}"#;
+    fs::write(&file, original).unwrap();
+    restart(&mut ui, &file, None);
+    assert!(ui.app.error.as_deref().unwrap().contains("last session"));
+    assert!(ui.close_cancelled());
+    assert_eq!(fs::read(&file).unwrap(), original);
+    ui.click("Keep working");
+    ui.app
+        .tabs
+        .push(Session::open(ui._dir.path().to_owned()).unwrap());
+    ui.app.save_tab_change();
+    assert_eq!(fs::read(&file).unwrap(), original);
+    assert!(ui.close_cancelled());
+    ui.click("Back up, replace session and quit");
+    assert!(ui.app.exit == crate::exit::State::Approved);
+    let backup = fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .find(|f| {
+            f.file_name()
+                .to_string_lossy()
+                .starts_with("session-backup-")
+        })
+        .unwrap();
+    assert_eq!(fs::read(backup.path()).unwrap(), original);
+    restart(&mut ui, &file, None);
+    assert_eq!(roots(&ui).len(), 1);
+    assert!(ui.app.error.is_none());
+}
+
+#[test]
+fn session_creation_and_replacement_respect_the_writer_lock_and_missing_file() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    enable(&mut ui, &file);
+    let lock = fs::File::create(file.with_extension("lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert!(ui.app.save_session().is_err());
+    assert!(!file.exists());
+    drop(lock);
+    ui.app.save_session().unwrap();
+    fs::remove_file(&file).unwrap();
+    assert!(ui.app.save_session().is_err());
+    assert!(!file.exists());
+    assert!(ui.close_cancelled());
+    ui.click("Create session and quit");
+    assert!(ui.app.exit == crate::exit::State::Approved);
+    assert!(file.is_file());
 }

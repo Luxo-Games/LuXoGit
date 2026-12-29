@@ -83,9 +83,9 @@ impl App {
             .ok_or_else(unavailable)?
             .with_file_name("graph.json");
         self.settings.flush_for_restart(&graph)?;
-        self.save_session()?;
         let expected = self.restart_fingerprint(&staged.release.version)?;
         let root = runtime.root.clone();
+        self.save_session()?;
         let staged = self.updates.staged.take().unwrap();
         self.updates.trial = Some(Trial::begin(guard, staged, &root, expected)?);
         self.updates.error = None;
