@@ -2,7 +2,7 @@
 //! Never execute a setup file from the checkout or a user-selected folder.
 use std::{
     env, io,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
 };
 
@@ -10,12 +10,18 @@ use std::{
 pub(super) struct Report {
     pub core: bool,
     pub accounts: bool,
+    pub difftastic: io::Result<PathBuf>,
     pub details: String,
     pub proposal: Option<String>,
 }
 
 impl Report {
-    fn from_check(core: bool, success: bool, stdout: &[u8]) -> Self {
+    fn from_check(
+        core: bool,
+        success: bool,
+        stdout: &[u8],
+        difftastic: io::Result<PathBuf>,
+    ) -> Self {
         let output = String::from_utf8_lossy(stdout);
         let mut proposal = None;
         let mut lines = Vec::new();
@@ -43,6 +49,7 @@ impl Report {
         Self {
             core,
             accounts: core && success,
+            difftastic,
             details: lines.join("\n"),
             proposal,
         }
@@ -51,15 +58,17 @@ impl Report {
 
 pub(super) fn check() -> io::Result<Report> {
     let exe = env::current_exe()?;
+    let difftastic = luxogit_core::structural::check_difftastic();
     let basic = run(&exe, &["--check"])?;
     if !basic.status.success() {
-        return Ok(Report::from_check(false, false, &basic.stdout));
+        return Ok(Report::from_check(false, false, &basic.stdout, difftastic));
     }
     let optional = run(&exe, &["--check", "--accounts"])?;
     Ok(Report::from_check(
         true,
         optional.status.success(),
         &optional.stdout,
+        difftastic,
     ))
 }
 
@@ -225,19 +234,25 @@ mod tests {
     #[test]
     fn distinguish_required_installs_from_optional_and_manual_fixes() {
         let missing = Report::from_check(false, false,
-            b"Missing Git 2.45+\nProposed command: sudo apt-get --no-remove install git\nRun ./setup.sh --install\n");
-        assert!(!missing.core);
+            b"Missing Git 2.45+\nProposed command: sudo apt-get --no-remove install git\nRun ./setup.sh --install\n", Ok("difft".into()));
+        assert!(!missing.core && missing.difftastic.is_ok());
         assert_eq!(missing.details, "Missing Git 2.45+");
         assert_eq!(
             missing.proposal.unwrap(),
             "sudo apt-get --no-remove install git"
         );
         let optional = Report::from_check(true, false,
-            b"git version 2.51.0\r\nChecking optional account sign-in\r\nMissing curl with HTTPS\r\n");
+            b"git version 2.51.0\r\nChecking optional account sign-in\r\nMissing curl with HTTPS\r\n", Ok("difft".into()));
         assert!(optional.core && !optional.accounts);
         assert_eq!(optional.details, "Missing curl with HTTPS");
         assert!(optional.proposal.is_none());
-        let ready = Report::from_check(true, true, b"git version 2.51.0");
+        let ready = Report::from_check(
+            true,
+            true,
+            b"git version 2.51.0",
+            Err(io::Error::other("Missing Difftastic")),
+        );
+        assert!(ready.core && ready.difftastic.is_err());
         assert!(ready.accounts && ready.details.is_empty() && ready.proposal.is_none());
     }
 
@@ -255,7 +270,7 @@ mod tests {
             .output()
             .unwrap();
         assert!(!result.status.success());
-        let report = Report::from_check(false, false, &result.stdout);
+        let report = Report::from_check(false, false, &result.stdout, Ok("difft".into()));
         assert!(report.details.contains("Git 2.45"), "{result:?}");
         assert_eq!(
             report.proposal.as_deref(),

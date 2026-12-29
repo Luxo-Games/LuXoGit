@@ -100,6 +100,7 @@ impl Write {
 }
 
 enum Loaded {
+    Published(tools::PublishedRequests),
     Preview(Preview),
     Text(String),
     Todo(String),
@@ -135,6 +136,8 @@ struct Form {
     error: String,
     permissions: Option<String>,
     requests: requests::Browser,
+    published: Option<Access>,
+    matches: Option<Vec<tools::OpenRequest>>,
     comments: requests::Comments,
     open_after: Option<PathBuf>,
 }
@@ -244,6 +247,16 @@ impl Workbench {
             ..Default::default()
         });
     }
+    pub fn published(&mut self, ctx: &Context, session: &Session, account: &Access, source: &str) {
+        self.open(session);
+        let form = self.form.as_mut().unwrap();
+        form.tab = 2;
+        form.page = Requests;
+        form.remote.clone_from(&account.name);
+        form.branch = source.into();
+        form.published = Some(account.clone());
+        form.lookup(ctx, session, account.clone());
+    }
     pub fn busy(&self) -> bool {
         self.form.is_some()
     }
@@ -255,6 +268,9 @@ impl Workbench {
         let form = self.form.as_mut()?;
         match result {
             Ok(msg) => {
+                if form.published.is_some() {
+                    form.matches = None;
+                }
                 form.output = if msg.is_empty() {
                     "Completed.".into()
                 } else {
@@ -271,7 +287,7 @@ impl Workbench {
     }
 }
 
-fn access(session: &Session, accounts: &Accounts, remote: &str) -> io::Result<Access> {
+pub(super) fn access(session: &Session, accounts: &Accounts, remote: &str) -> io::Result<Access> {
     let endpoint = session
         .sync
         .remote_endpoint(remote)
@@ -296,10 +312,30 @@ impl App {
         let Some(mut form) = self.tools.form.take() else {
             return;
         };
+        let session = self.tabs.get(self.active);
+        if !form.create && session.is_none_or(|s| s.repo.root != form.root) {
+            return;
+        }
+        // Never poll a previous account's lookup or submit its preview.
+        if let Some(bound) = &form.published
+            && let Some(tab) = session
+            && !tab.sync.loading_routes()
+            && access(tab, &self.settings.view.accounts, &form.remote)
+                .as_ref()
+                .ok()
+                != Some(bound)
+        {
+            self.error = Some("The project or account changed. Open requests again.".into());
+            return;
+        }
         if let Some(done) = form.job.as_ref().and_then(Job::poll) {
             form.job = None;
             match done {
                 Err(e) => form.error = e.to_string(),
+                Ok(Loaded::Published(list)) => {
+                    form.value = list.default_branch.unwrap_or_default();
+                    form.matches = Some(list.requests);
+                }
                 Ok(Loaded::Preview(preview)) => form.preview = Some(preview),
                 Ok(Loaded::Text(s)) => form.output = s,
                 Ok(Loaded::Todo(s)) => form.message = s,
@@ -318,10 +354,6 @@ impl App {
                     form.permissions = allowed.then(|| format!("{} {}", form.remote, form.branch));
                 }
             }
-        }
-        let session = self.tabs.get(self.active);
-        if !form.create && session.is_none_or(|s| s.repo.root != form.root) {
-            return;
         }
         let writing = self.operation.is_some();
         let mut accept = false;
@@ -371,7 +403,17 @@ impl App {
                         .font(bold(16.))
                         .color(AMBER),
                 );
-                output(ui, preview.summary(), area.y - 260.);
+                if form.page == Requests && form.part == 0 {
+                    // This is a short submission summary. Keep every field
+                    // visible and wrap long project and branch names.
+                    ScrollArea::vertical()
+                        .max_height((area.y - 260.).max(78.))
+                        .show(ui, |ui| {
+                            ui.add(Label::new(preview.summary()).wrap().selectable(true));
+                        });
+                } else {
+                    output(ui, preview.summary(), area.y - 260.);
+                }
                 ui.separator();
                 ui.horizontal(|ui| {
                     if ui.button("Back").clicked() {

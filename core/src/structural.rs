@@ -11,6 +11,11 @@ use std::{
 };
 
 mod process;
+pub use process::VERSION as DIFFTASTIC_VERSION;
+
+pub fn check_difftastic() -> Result<std::path::PathBuf> {
+    process::executable(&AtomicBool::new(false))
+}
 
 #[derive(Debug)]
 pub struct Line {
@@ -38,7 +43,7 @@ impl Diff {
         }
         let tool = process::executable(cancel)?;
         let [before, after] = self.texts(repo, file)?;
-        let json = process::compare(tool, &file.path, &before, &after, cancel)?;
+        let json = process::compare(&tool, &file.path, &before, &after, cancel)?;
         parse(&before, &after, &json)
     }
 }

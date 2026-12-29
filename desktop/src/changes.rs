@@ -125,14 +125,19 @@ impl Write {
                 session.changes.clear_file();
                 session.hide_details();
                 session.scroll_to = Some(0);
-                if let (Err(error), Some(route)) = (result, route) {
+                if let (Err(error), Some(route)) = (result, &route) {
                     let msg = format!(
                         "Committed {} locally. Push to {} failed.\n{error}",
                         &id[..8],
                         route.label()
                     );
-                    session.sync.push_failed(&route, msg);
+                    session.sync.push_failed(route, msg);
                 } else {
+                    if let Some(route) = &route
+                        && receipt.is_some()
+                    {
+                        session.branches.pushed(route);
+                    }
                     session.branches.receipt = Some(format!(
                         "Committed {}   {}",
                         &id[..8],
