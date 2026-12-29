@@ -58,6 +58,30 @@ pub struct WorkingFile {
     work_mode: String,
     conflict: String,
     work_stamp: Option<(u64, SystemTime)>,
+    // Raw working bytes, before Git's EOL conversion. Keep a failed read
+    // distinguishable from a deletion without blocking unrelated files.
+    content: Content,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Content {
+    #[default]
+    None,
+    File([u8; 32]),
+    Unreadable,
+}
+
+impl Content {
+    fn read(root: &Path, path: &Path) -> Self {
+        working_hash(root, path).map_or(Self::Unreadable, Self::File)
+    }
+
+    fn check(self, current: Self) -> Result<()> {
+        if self == Self::Unreadable || self != current {
+            return Err(stale());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -136,7 +160,11 @@ impl WorkingChanges {
     }
 }
 
-fn parse_status(root: &Path, bytes: &[u8]) -> Result<Vec<WorkingFile>> {
+fn parse_status(
+    root: &Path,
+    bytes: &[u8],
+    previous: Option<&WorkingChanges>,
+) -> Result<Vec<WorkingFile>> {
     let bad = || Error::other("Incomplete Git working changes record.");
     let mut files = BTreeMap::new();
     for record in bytes.split(|&v| v == 0).filter(|r| !r.is_empty()) {
@@ -187,12 +215,34 @@ fn parse_status(root: &Path, bytes: &[u8]) -> Result<Vec<WorkingFile>> {
                 if file.unstaged == Some('?') {
                     file.work_mode = untracked_mode(&meta).into();
                 }
+                if meta.is_file() {
+                    // The status map and the previous snapshot are both
+                    // sorted by Git path. Reuse an existing review on a
+                    // background poll, never to authorize staging.
+                    let cached = previous.and_then(|old| {
+                        let i = old
+                            .files
+                            .binary_search_by(|f| f.path.cmp(&file.path))
+                            .ok()?;
+                        let prior = &old.files[i];
+                        (prior.work_stamp == file.work_stamp
+                            && prior.work_mode == file.work_mode
+                            && matches!(prior.content, Content::File(_)))
+                        .then_some(prior.content)
+                    });
+                    file.content = cached.unwrap_or_else(|| Content::read(root, &file.path));
+                }
             }
             Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => (),
             Err(e) => return Err(e),
         }
     }
     Ok(files.into_values().collect())
+}
+
+fn working_hash(root: &Path, path: &Path) -> Result<[u8; 32]> {
+    crate::file::checked(root, path, false)?.ok_or_else(stale)?;
+    work::file_hash(&root.join(path))
 }
 
 fn untracked_mode(meta: &fs::Metadata) -> &'static str {
@@ -212,6 +262,15 @@ fn untracked_mode(meta: &fs::Metadata) -> &'static str {
 
 impl Repository {
     pub fn working_changes(&self) -> Result<WorkingChanges> {
+        self.refresh_working_changes(None)
+    }
+
+    /// An automatic poll may keep the existing content review for unchanged
+    /// paths. Explicit refreshes take a new review, even with identical times.
+    pub fn refresh_working_changes(
+        &self,
+        previous: Option<&WorkingChanges>,
+    ) -> Result<WorkingChanges> {
         self.check_head()?;
         let root = &self.root;
         let operations = active_operations(root)?;
@@ -257,7 +316,7 @@ impl Repository {
             "--untracked-files=all",
             "--ignore-submodules=none",
         ]))?;
-        let files = parse_status(root, &status)?;
+        let files = parse_status(root, &status, previous.filter(|old| old.root == *root))?;
         let mut unstaged_merge_file = pending.as_ref().is_some_and(|item| {
             files.iter().any(|f| {
                 f.unstaged.is_some_and(|code| {
@@ -338,8 +397,31 @@ impl Repository {
     }
 
     pub(crate) fn check_changes(&self, seen: &WorkingChanges) -> Result<()> {
-        if self.working_changes()? != *seen {
+        if self.refresh_working_changes(Some(seen))? != *seen {
             return Err(stale());
+        }
+        Ok(())
+    }
+
+    // Re-read only the requested working files, both under the index lock
+    // before preparation and just before publishing the private index.
+    fn check_stage(
+        &self,
+        seen: &WorkingChanges,
+        side: ChangeSide,
+        include: impl Fn(&Path) -> bool,
+    ) -> Result<()> {
+        self.check_changes(seen)?;
+        if side == ChangeSide::Unstaged {
+            for file in seen
+                .files
+                .iter()
+                .filter(|f| f.unstaged.is_some() && include(&f.path))
+            {
+                if file.content != Content::None {
+                    file.content.check(Content::read(&self.root, &file.path))?;
+                }
+            }
         }
         Ok(())
     }
@@ -539,7 +621,7 @@ impl Repository {
     ) -> Result<()> {
         self.check_head()?;
         let index = Index::new(&self.root, self.changes_guard(&[])?)?;
-        self.check_changes(changes)?;
+        self.check_stage(changes, side, &include)?;
         let mut count = 0;
         let saved = if side == ChangeSide::Staged || changes.rename_groups.is_empty() {
             vec![]
@@ -566,7 +648,7 @@ impl Repository {
         if count == 0 {
             return Err(Error::other("No changes in this group."));
         }
-        self.check_changes(changes)?;
+        self.check_stage(changes, side, include)?;
         index.install()
     }
 
@@ -580,10 +662,10 @@ impl Repository {
         self.check_head()?;
         let root = &self.root;
         let index = Index::new(root, self.changes_guard(&[])?)?;
-        self.check_changes(changes)?;
+        self.check_stage(changes, side, |p| p == path)?;
         let file = changes.file(path, side)?;
         self.update_file(&index, changes, file, side, partial)?;
-        self.check_changes(changes)?;
+        self.check_stage(changes, side, |p| p == path)?;
         index.install()
     }
 

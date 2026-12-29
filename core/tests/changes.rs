@@ -204,6 +204,124 @@ fn private_index_keeps_same_size_edits_with_a_matching_timestamp() {
     assert_eq!(git(p, &["show", ":toolbar"]), "b");
 }
 
+#[test]
+fn whole_file_staging_rechecks_bytes_even_with_a_matching_timestamp() {
+    for tracked in [true, false] {
+        let dir = fixture();
+        let p = dir.path();
+        let path = Path::new("src/last");
+        let first = Path::new("src/first");
+        fs::create_dir(p.join("src")).unwrap();
+        fs::write(p.join(".gitattributes"), "src/last text eol=lf\n").unwrap();
+        git(p, &["add", ".gitattributes"]);
+        if tracked {
+            fs::write(p.join(path), "original\n").unwrap();
+            git(p, &["add", "src/last"]);
+        }
+        let repo = start(p, "original\n");
+        fs::write(p.join("toolbar"), "part staged\n").unwrap();
+        git(p, &["add", "toolbar"]);
+        fs::write(p.join("toolbar"), "part staged\nmore work\n").unwrap();
+        fs::write(p.join(first), "first\n").unwrap();
+        fs::write(p.join(path), "before\r\n").unwrap();
+        let seen = repo.working_changes().unwrap();
+        let diff = repo.working_diff(&seen, path, Unstaged).unwrap();
+        let line = diff.lines.iter().find_map(|line| line.selection).unwrap();
+        let index = fs::read(p.join(".git/index")).unwrap();
+        let modified = fs::metadata(p.join(path)).unwrap().modified().unwrap();
+        fs::write(p.join(path), "after!\r\n").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(p.join(path))
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+        assert_eq!(
+            fs::metadata(p.join(path)).unwrap().modified().unwrap(),
+            modified
+        );
+
+        let refused = |action: std::io::Result<()>| {
+            let error = action.unwrap_err().to_string();
+            assert!(error.contains("Refresh Changes"), "{error}");
+            assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+            assert!(!p.join(".git/index.lock").exists());
+            assert_eq!(fs::read(p.join(path)).unwrap(), b"after!\r\n");
+            assert_eq!(
+                fs::read(p.join("toolbar")).unwrap(),
+                b"part staged\nmore work\n"
+            );
+        };
+        // A metadata-only poll can reuse the old review, but cannot bless
+        // different bytes, even if a diff hasn't been opened on that poll.
+        let polled = repo.refresh_working_changes(Some(&seen)).unwrap();
+        assert_eq!(polled, seen);
+        assert!(repo.working_diff(&polled, path, Unstaged).is_err());
+        refused(repo.stage_file(&polled, path, Unstaged));
+        refused(repo.stage_files(&seen, Unstaged, &[first.into(), path.into()]));
+        refused(repo.stage_folder(&seen, Path::new("src"), Unstaged));
+        refused(repo.stage_group(&seen, Unstaged));
+        refused(repo.stage_selection(&diff, line));
+        // Unrelated same-time edits do not force a full content scan or
+        // prevent staging the file whose review is still current.
+        repo.stage_file(&seen, first, Unstaged).unwrap();
+        assert_eq!(git(p, &["show", ":src/first"]), "first");
+        let fresh = repo.working_changes().unwrap();
+        let version = |changes: &luxogit_core::WorkingChanges| {
+            changes
+                .files
+                .iter()
+                .find(|f| f.path == path)
+                .unwrap()
+                .clone()
+        };
+        assert_ne!(version(&seen), version(&fresh));
+        repo.stage_folder(&fresh, Path::new("src"), Unstaged)
+            .unwrap();
+        assert_eq!(git(p, &["show", ":src/first"]), "first");
+        assert_eq!(git(p, &["show", ":toolbar"]), "part staged");
+        assert_eq!(git(p, &["cat-file", "-s", ":src/last"]), "7");
+        assert_eq!(git(p, &["show", ":src/last"]), "after!");
+        assert_eq!(fs::read(p.join(path)).unwrap(), b"after!\r\n");
+    }
+}
+
+#[test]
+fn private_index_rechecks_reviewed_bytes_after_the_index_hook() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original");
+    fs::write(p.join("toolbar"), "before").unwrap();
+    let stamp = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    for name in ["toolbar", ".git/reference-time"] {
+        fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(p.join(name))
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+    }
+    let seen = repo.working_changes().unwrap();
+    let index = fs::read(p.join(".git/index")).unwrap();
+    hook(
+        p,
+        "post-index-change",
+        "printf 'after!' > toolbar && touch -r .git/reference-time toolbar",
+    );
+    let (result, warnings) =
+        luxogit_core::with_hook_permissions(|_| Ok(()), || repo.stage_group(&seen, Unstaged));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert!(result.unwrap_err().to_string().contains("Refresh Changes"));
+    assert_eq!(fs::read(p.join("toolbar")).unwrap(), b"after!");
+    assert_eq!(
+        fs::metadata(p.join("toolbar")).unwrap().modified().unwrap(),
+        stamp
+    );
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+}
+
 fn diff(repo: &Repository, side: ChangeSide) -> WorkingDiff {
     repo.working_diff(&repo.working_changes().unwrap(), Path::new("toolbar"), side)
         .unwrap()

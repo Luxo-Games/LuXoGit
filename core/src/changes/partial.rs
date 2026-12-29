@@ -1,5 +1,6 @@
 use super::*;
 use crate::git::diagnostic;
+use sha2::{Digest, Sha256};
 
 const LIMIT: u64 = 512 * 1024;
 const IMAGE_LIMIT: u64 = 12 * 1024 * 1024;
@@ -78,6 +79,8 @@ fn read_work(root: &Path, file: &WorkingFile, disk: &mut Option<Vec<u8>>) -> Res
     }
     let scratch = tempfile::tempdir()?;
     let raw = fs::read(full)?;
+    file.content
+        .check(Content::File(Sha256::digest(&raw).into()))?;
     let id = run(git(root)
         .args(filter_overrides(root)?)
         .env("GIT_OBJECT_DIRECTORY", scratch.path())
@@ -186,6 +189,8 @@ impl Repository {
                     if raw.len() as u64 != meta.len() {
                         return Err(stale());
                     }
+                    file.content
+                        .check(Content::File(Sha256::digest(&raw).into()))?;
                     diff.disk = Some(raw);
                 }
                 None
