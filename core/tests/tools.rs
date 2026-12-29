@@ -67,6 +67,53 @@ fn reference_hook(repo: &Repository) {
 }
 
 #[test]
+fn removing_a_detached_worktree_requires_a_retained_commit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = init(&tmp.path().join("repo"));
+    let other = tmp.path().join("linked");
+    git(
+        &repo.root,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            other.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    let tip = change(&other, "readme", "unreferenced");
+    let action = Action::RemoveWorktree(other.clone());
+    let registered = tools::worktrees(&repo).unwrap();
+    let reflog = git(&other, &["reflog", "--format=%H %gs"]);
+    let check = || {
+        assert_eq!(tools::worktrees(&repo).unwrap(), registered);
+        assert_eq!(git(&other, &["rev-parse", "HEAD"]), tip);
+        assert_eq!(git(&other, &["reflog", "--format=%H %gs"]), reflog);
+        assert_eq!(
+            fs::read_to_string(other.join("readme")).unwrap(),
+            "unreferenced\n"
+        );
+    };
+    let error = action.clone().review(&repo).err().unwrap();
+    assert!(error.to_string().contains("Create a branch"), "{error}");
+    check();
+    git(&repo.root, &["branch", "keep", &tip]);
+    let reviewed = action.clone().review(&repo).unwrap();
+    assert!(reviewed.summary().contains("refs/heads/keep"));
+    git(&repo.root, &["update-ref", "-d", "refs/heads/keep", &tip]);
+    let error = reviewed.apply(&repo).unwrap_err();
+    assert!(error.to_string().contains("Create a branch"), "{error}");
+    check();
+    git(&repo.root, &["tag", "retained", &tip]);
+    let reviewed = action.review(&repo).unwrap();
+    assert!(reviewed.summary().contains("refs/tags/retained"));
+    assert!(!reviewed.summary().contains("The branch stays"));
+    reviewed.apply(&repo).unwrap();
+    assert!(!other.exists());
+    assert_eq!(git(&repo.root, &["rev-parse", "refs/tags/retained"]), tip);
+}
+
+#[test]
 fn hook_review_preserves_ignored_file_created_while_approving_worktree_removal() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = init(&tmp.path().join("repo"));
@@ -321,6 +368,61 @@ fn lfs_review_preserves_attributes_until_confirmation_and_detects_a_missing_obje
             .unwrap()
             .contains("Missing in standard cache")
     );
+}
+
+#[test]
+fn submodule_review_matches_one_raw_gitlink_with_or_without_path_quoting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    let id = init(&root).head.unwrap();
+    let names = ["lib-ü", "vendor/space here", "vendor/日本語 [1]"];
+    let mut modules = String::new();
+    for (i, path) in names.iter().enumerate() {
+        modules.push_str(&format!(
+            "[submodule \"lib{i}\"]\npath = {path}\nurl = https://example.invalid/lib{i}.git\n"
+        ));
+        git(
+            &root,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{id},{path}"),
+            ],
+        );
+    }
+    fs::write(root.join(".gitmodules"), &modules).unwrap();
+    git(&root, &["add", ".gitmodules"]);
+    git(&root, &["commit", "-m", "Record gitlinks"]);
+    let repo = Repository::open(&root).unwrap();
+    let review =
+        |path: &str| Action::External(tools::External::Submodule(path.into())).review(&repo);
+    for value in ["true", "false"] {
+        git(&root, &["config", "core.quotePath", value]);
+        let config = fs::read(root.join(".git/config")).unwrap();
+        for (i, path) in names.iter().enumerate() {
+            let plan = review(path).unwrap();
+            assert!(plan.summary().contains(&format!("160000 {id} 0\t{path}")));
+            assert!(
+                plan.summary()
+                    .contains(&format!("https://example.invalid/lib{i}.git"))
+            );
+        }
+        for path in [
+            "readme",
+            "vendor",
+            "../lib-ü",
+            "/outside",
+            "vendor/../lib-ü",
+        ] {
+            assert!(review(path).is_err(), "{path}");
+        }
+        assert_eq!(fs::read(root.join(".git/config")).unwrap(), config);
+    }
+    modules
+        .push_str("[submodule \"other\"]\npath = lib-ü\nurl = https://example.invalid/other.git\n");
+    fs::write(root.join(".gitmodules"), modules).unwrap();
+    assert!(review("lib-ü").is_err());
 }
 
 #[test]
@@ -821,6 +923,82 @@ fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_desti
     assert_eq!(fs::read_to_string(p.join("a")).unwrap(), "first\n");
     assert_eq!(fs::read_to_string(p.join("b")).unwrap(), "second\n");
     assert!(!p.join("ignored").exists());
+}
+
+#[test]
+fn linked_worktrees_check_unchanged_files_for_content_filters_at_the_chosen_tip() {
+    use luxogit_core::Revision;
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    let older = change(&p, ".gitattributes", "readme filter=content");
+    git(&p, &["branch", "older"]);
+    let head = change(&p, "next", "advance");
+    git(&p, &["branch", "same"]);
+    let repo = Repository::open(&p).unwrap();
+    let before = tools::worktrees(&repo).unwrap();
+    let branches = git(&p, &["show-ref", "--heads"]);
+    let linked = tmp.path().join("linked");
+    for (required, installed) in [("true", false), ("true", true), ("false", true)] {
+        if installed {
+            git(&p, &["config", "filter.content.smudge", "cat"]);
+        }
+        git(&p, &["config", "filter.content.required", required]);
+        for (branch, id) in [("older", &older), ("same", &head)] {
+            for action in [
+                Action::AddWorktree {
+                    path: linked.clone(),
+                    branch: branch.into(),
+                },
+                Action::NewWorktree {
+                    path: linked.clone(),
+                    branch: "new-topic".into(),
+                    start: Revision::Commit(id.clone()),
+                },
+            ] {
+                let error = action
+                    .review(&repo)
+                    .unwrap()
+                    .apply(&repo)
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    error.contains("readme") && error.contains("content filter"),
+                    "{error}"
+                );
+                assert!(!linked.exists());
+                assert_eq!(git(&p, &["show-ref", "--heads"]), branches);
+                assert_eq!(tools::worktrees(&repo).unwrap(), before);
+            }
+        }
+    }
+
+    // A configured but unused driver is fine. A different, uncommitted
+    // attribute in the original checkout must not affect the new checkout.
+    let tip = change(&p, ".gitattributes", "unused filter=content");
+    fs::write(p.join(".gitattributes"), "readme filter=content\n").unwrap();
+    git(&p, &["branch", "plain"]);
+    let repo = Repository::open(&p).unwrap();
+    let fresh = tmp.path().join("fresh");
+    apply(
+        &repo,
+        Action::NewWorktree {
+            path: fresh.clone(),
+            branch: "new-topic".into(),
+            start: Revision::Commit(tip.clone()),
+        },
+    );
+    apply(
+        &repo,
+        Action::AddWorktree {
+            path: linked.clone(),
+            branch: "plain".into(),
+        },
+    );
+    for path in [linked, fresh] {
+        assert_eq!(git(&path, &["rev-parse", "HEAD"]), tip);
+        assert_eq!(fs::read_to_string(path.join("readme")).unwrap(), "hello\n");
+    }
 }
 
 #[test]

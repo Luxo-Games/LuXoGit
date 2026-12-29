@@ -92,6 +92,27 @@ impl std::fmt::Display for WorktreeInUse {
 
 impl std::error::Error for WorktreeInUse {}
 
+/// A detached worktree's own HEAD and reflog disappear when it is removed.
+/// Require a branch or tag that will retain the commit independently.
+pub(crate) fn retaining_reference(root: &Path, head: &str) -> Result<String> {
+    let refs = run(git(root).args([
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname)",
+        "--contains",
+        head,
+        "refs/heads",
+        "refs/remotes",
+        "refs/tags",
+    ]))?;
+    if refs.is_empty() {
+        return Err(Error::other(
+            "Create a branch for the detached commit before leaving it.",
+        ));
+    }
+    Ok(String::from_utf8_lossy(&refs).trim_end().to_owned())
+}
+
 #[derive(Clone, Debug)]
 pub enum Checkout {
     Branch(Ref),
@@ -284,23 +305,8 @@ impl Repository {
             return Ok(());
         }
         // Attaching a new branch at a detached tip preserves that tip.
-        if self.branch.is_none()
-            && head != target.id()
-            && run(git(root).args([
-                "for-each-ref",
-                "--count=1",
-                "--format=%(refname)",
-                "--contains",
-                head,
-                "refs/heads",
-                "refs/remotes",
-                "refs/tags",
-            ]))?
-            .is_empty()
-        {
-            return Err(Error::other(
-                "Create a branch for the detached commit before leaving it.",
-            ));
+        if self.branch.is_none() && head != target.id() {
+            retaining_reference(root, head)?;
         }
 
         let approved = if let Some(authorize) = authorize
@@ -417,6 +423,23 @@ impl WriteGuard {
         Ok(guard)
     }
 
+    /// Adding a worktree populates every path, even when both tips are equal.
+    /// Only the destination tree supplies the new checkout's attributes.
+    pub(crate) fn for_worktree(root: &Path, tip: &str) -> Result<Self> {
+        let guard = Self::only(
+            root,
+            &[
+                "post-index-change",
+                "reference-transaction",
+                "post-checkout",
+            ],
+        )?;
+        // A required driver may have no command installed, hence no override.
+        let paths = run(git(root).args(["ls-tree", "-r", "--name-only", "-z", tip, "--"]))?;
+        check_filter_sources(root, &paths, [Some(tip)])?;
+        Ok(guard)
+    }
+
     pub(crate) fn only(root: &Path, events: &[&str]) -> Result<Self> {
         Ok(Self {
             hooks: HookDir::new(root, events)?,
@@ -464,12 +487,20 @@ fn check_filters(root: &Path, head: &str, tip: &str) -> Result<()> {
 }
 
 pub(crate) fn check_path_filters(root: &Path, paths: &[u8], tip: Option<&str>) -> Result<()> {
+    check_filter_sources(root, paths, std::iter::once(None).chain(tip.map(Some)))
+}
+
+fn check_filter_sources<'a>(
+    root: &Path,
+    paths: &[u8],
+    sources: impl IntoIterator<Item = Option<&'a str>>,
+) -> Result<()> {
     if paths.is_empty() {
         return Ok(());
     }
     let mut input = tempfile::tempfile()?;
     input.write_all(paths)?;
-    for tree in std::iter::once(None).chain(tip.map(Some)) {
+    for tree in sources {
         input.rewind()?;
         let values = run(git(root)
             .arg("check-attr")
