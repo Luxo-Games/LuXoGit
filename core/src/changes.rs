@@ -455,6 +455,89 @@ fn input(bytes: &[u8]) -> Result<fs::File> {
     Ok(file)
 }
 
+fn names<'a>(files: impl Iterator<Item = &'a WorkingFile>) -> Vec<u8> {
+    let mut names = Vec::new();
+    for file in files {
+        names.extend_from_slice(file.path.as_os_str().as_encoded_bytes());
+        names.push(0);
+    }
+    names
+}
+
+fn entries<'a>(
+    cmd: &mut Command,
+    files: impl Iterator<Item = (&'a WorkingFile, Option<&'a Entry>)>,
+) -> Result<()> {
+    let mut data = Vec::new();
+    for (file, entry) in files {
+        if let Some(entry) = entry {
+            write!(data, "{} {}\t", entry.mode, entry.id)?;
+        } else {
+            // Use the replaced entry's object format even on an unborn branch.
+            let old = file
+                .index
+                .as_ref()
+                .or(file.head.as_ref())
+                .ok_or_else(stale)?;
+            write!(data, "0 {}\t", "0".repeat(old.id.len()))?;
+        }
+        data.extend_from_slice(file.path.as_os_str().as_encoded_bytes());
+        data.push(0);
+    }
+    if !data.is_empty() {
+        run(cmd
+            .args(["update-index", "-z", "--index-info"])
+            .stdin(input(&data)?))?;
+    }
+    Ok(())
+}
+
+impl WorkingFile {
+    fn check_stage(&self) -> Result<()> {
+        if self.work_mode == "unsupported"
+            || self.work_mode == "160000"
+            || self.index.as_ref().is_some_and(|e| e.mode == "160000")
+        {
+            return Err(Error::other(
+                "Review and stage this special file or submodule in Git.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+// Unlike --cacheinfo, --index-info implicitly replaces conflicting files
+// and directories. A path blocking restoration of a HEAD file must itself
+// differ from HEAD. Keep every such index entry outside the selection.
+fn check_restores(changes: &WorkingChanges, files: &[&WorkingFile]) -> Result<()> {
+    if files.iter().all(|f| f.index.is_some()) {
+        return Ok(());
+    }
+    let mut kept = changes
+        .files
+        .iter()
+        .filter(|f| f.index.is_some() || f.unmerged || f.unstaged == Some('A'))
+        .map(|f| f.path.as_path())
+        .collect::<BTreeSet<_>>();
+    for file in files {
+        kept.remove(file.path.as_path());
+    }
+    for file in files.iter().filter(|f| f.index.is_none()) {
+        let path = file.path.as_path();
+        if path.ancestors().skip(1).any(|p| kept.contains(p))
+            || kept
+                .range(path..)
+                .next()
+                .is_some_and(|p| p.starts_with(path))
+        {
+            return Err(Error::other(
+                "Select the entire file and directory replacement to unstage it.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Repository {
     pub fn stage_file(
         &self,
@@ -545,7 +628,6 @@ impl Repository {
         self.check_head()?;
         let index = Index::new(&self.root, self.changes_guard(&[])?)?;
         self.check_changes(changes)?;
-        let mut count = 0;
         let saved = if side == ChangeSide::Staged || changes.rename_groups.is_empty() {
             vec![]
         } else {
@@ -559,17 +641,43 @@ impl Repository {
             }
             self.saved_resolutions()?
         };
-        for file in changes.reviews(&saved).filter(|file| include(&file.path)) {
-            if match side {
+        let (conflicts, mut files): (Vec<_>, Vec<_>) = changes
+            .reviews(&saved)
+            .filter(|file| include(&file.path))
+            .filter(|file| match side {
                 ChangeSide::Staged => file.staged.is_some(),
                 ChangeSide::Unstaged => file.unstaged.is_some(),
-            } {
-                self.update_file(&index, changes, file, side, None)?;
-                count += 1;
-            }
-        }
-        if count == 0 {
+            })
+            .partition(|file| file.unmerged);
+        if files.is_empty() && conflicts.is_empty() {
             return Err(Error::other("No changes in this group."));
+        }
+        for file in &files {
+            file.check_stage()?;
+        }
+        // Remove the old side of a file/directory replacement first. Git's
+        // stdin modes consume exact NUL-delimited names, never pathspecs.
+        if side == ChangeSide::Staged {
+            check_restores(changes, &files)?;
+            files.sort_by_key(|file| file.head.is_some());
+            entries(
+                &mut index.command(&self.root),
+                files.into_iter().map(|file| (file, file.head.as_ref())),
+            )?;
+        } else {
+            files.sort_by_key(|file| file.work_mode != "000000");
+            let paths = names(files.into_iter());
+            crate::checkout::check_path_filters(&self.root, &paths, None)?;
+            // Saved resolutions can name pinned blobs and multiple removals.
+            for file in conflicts {
+                self.update_file(&index, changes, file, side, None)?;
+            }
+            if !paths.is_empty() {
+                run(index
+                    .command(&self.root)
+                    .args(["update-index", "--add", "--remove", "-z", "--stdin"])
+                    .stdin(input(&paths)?))?;
+            }
         }
         self.check_changes(changes)?;
         index.install()
@@ -610,14 +718,7 @@ impl Repository {
             } else {
                 None
             };
-        if file.work_mode == "unsupported"
-            || file.work_mode == "160000"
-            || file.index.as_ref().is_some_and(|e| e.mode == "160000")
-        {
-            return Err(Error::other(
-                "Review and stage this special file or submodule in Git.",
-            ));
-        }
+        file.check_stage()?;
         if side == ChangeSide::Unstaged {
             check_attributes(root, path)?;
         }
