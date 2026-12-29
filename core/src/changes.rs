@@ -239,11 +239,13 @@ impl Repository {
             if merge_parents.len() < 2 {
                 return Err(stale());
             }
-            merge_message = fs::read_to_string(dir.join("MERGE_MSG"))?
-                .lines()
-                .filter(|s| !s.starts_with('#'))
-                .collect::<Vec<_>>()
-                .join("\n")
+            // Let Git interpret the repository's comment prefix. Strip only
+            // the generated template, never the text submitted by the user.
+            let message = run(git(root)
+                .args(["stripspace", "--strip-comments"])
+                .stdin(fs::File::open(dir.join("MERGE_MSG"))?))?;
+            merge_message = String::from_utf8(message)
+                .map_err(Error::other)?
                 .trim()
                 .into();
         }

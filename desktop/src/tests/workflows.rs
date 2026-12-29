@@ -175,6 +175,7 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     // The test Git helper skips system config and the desktop uses normal
     // Git settings. Pin conversion locally so both see the same Windows checkout.
     run(&["config", "core.autocrlf", "true"]);
+    run(&["config", "core.commentChar", ";"]);
     run(&["config", "user.name", "Folio Tester"]);
     run(&["config", "user.email", "folio@example.org"]);
     std::fs::create_dir(path.join("config")).unwrap();
@@ -260,9 +261,16 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
         combined
     );
     assert!(!run(&["ls-files", "-u"]).is_empty());
+    // Only the imported MERGE_MSG is stripped. Text added in the composer
+    // must survive both staging and final commit, even with this prefix.
+    let note = "; Keep both toolbar actions";
+    ui.click("Description (optional)");
+    ui.frame(vec![Event::Text(note.into())]);
+    ui.wait(note);
     ui.click("Stage");
     ui.wait_for_operation();
     ui.wait("Staged   3");
+    ui.wait(note);
     assert!(run(&["ls-files", "-u"]).is_empty());
     assert_eq!(run(&["rev-parse", "HEAD"]), print);
     assert_eq!(
@@ -277,7 +285,10 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     );
     assert_eq!(run(&["rev-parse", "feature/share"]), share);
     assert_eq!(run(&["show", "HEAD:config/toolbar.toml"]), combined.trim());
-    assert!(!run(&["show", "-s", "--format=%B", "HEAD"]).contains("Separate follow-up"));
+    assert_eq!(
+        run(&["show", "-s", "--format=%B", "HEAD"]),
+        format!("Merge feature/share into main\n\n{note}")
+    );
     ui.app.tabs[0].changes.open = true;
     ui.wait("Separate follow-up");
     assert!(run(&["status", "--porcelain"]).is_empty());

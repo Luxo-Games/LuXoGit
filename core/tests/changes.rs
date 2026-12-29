@@ -391,16 +391,21 @@ fn resolved_merge_rechecks_the_reviewed_index_and_all_parents() {
     fs::write(p.join("toolbar"), "Print\n").unwrap();
     git(p, &["commit", "-am", "Print"]);
     let main = git(p, &["rev-parse", "HEAD"]);
+    git(p, &["config", "core.commentChar", ";"]);
+    let subject = "#123 Join changes";
+    let body = "Keep both actions.\n#456 Track follow-up.";
+    let message = format!("{subject}\n\n{body}");
     let output = Command::new("git")
         .arg("-C")
         .arg(p)
-        .args(["merge", "share"])
+        .args(["merge", "-m", &message, "share"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let repo = Repository::open(p).unwrap();
     let path = Path::new("toolbar");
     let conflicts = repo.working_changes().unwrap();
+    assert_eq!(conflicts.merge_message, message);
     assert!(conflicts.commit_blocker().is_some());
     assert!(repo.stage_file(&conflicts, path, Unstaged).is_err());
     let resolution = repo.resolution(path).unwrap();
@@ -414,7 +419,10 @@ fn resolved_merge_rechecks_the_reviewed_index_and_all_parents() {
     let ready = repo.working_changes().unwrap();
     assert_eq!(ready.merge_parents, vec![main.clone(), share.clone()]);
     assert_eq!(ready.commit_blocker(), None);
-    repo.commit_staged(&ready, "Combine", "").unwrap();
+    assert_eq!(ready.merge_message, message);
+    let (summary, description) = ready.merge_message.split_once("\n\n").unwrap();
+    repo.commit_staged(&ready, summary, description).unwrap();
+    assert_eq!(git(p, &["log", "-1", "--format=%B"]), message);
     assert_eq!(
         git(p, &["log", "-1", "--format=%P"]),
         format!("{main} {share}")
@@ -434,10 +442,12 @@ fn accepting_current_side_only_can_finish_with_an_unchanged_tree() {
     git(p, &["switch", "main"]);
     fs::write(p.join("toolbar"), "Print\n").unwrap();
     git(p, &["commit", "-am", "Print"]);
+    git(p, &["config", "core.commentChar", "#"]);
+    let message = "Retain Print\n\nKeep our action.\n; Review Share separately.";
     let output = Command::new("git")
         .arg("-C")
         .arg(p)
-        .args(["merge", "share"])
+        .args(["merge", "-m", message, "share"])
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(1));
@@ -452,7 +462,10 @@ fn accepting_current_side_only_can_finish_with_an_unchanged_tree() {
     let ready = repo.working_changes().unwrap();
     assert!(ready.files.iter().all(|f| f.staged.is_none()));
     assert_eq!(ready.commit_blocker(), None);
-    repo.commit_staged(&ready, "Retain Print", "").unwrap();
+    assert_eq!(ready.merge_message, message);
+    let (summary, description) = ready.merge_message.split_once("\n\n").unwrap();
+    repo.commit_staged(&ready, summary, description).unwrap();
+    assert_eq!(git(p, &["log", "-1", "--format=%B"]), message);
     assert_eq!(
         git(p, &["log", "-1", "--format=%P"]),
         ready.merge_parents.join(" ")
