@@ -1130,6 +1130,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn toolbar_request_shortcut_requires_confirmed_publication() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let endpoint = "https://git.example/team/notes.git";
+        assert!(
+            crate::tests::git(dir.path())
+                .args(["remote", "add", "origin", endpoint])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let repo = Repository::open(dir.path()).unwrap();
+        let account = Connection::from_profile("https://git.example", "sam", 7).unwrap();
+        let route = Routes::read(&repo)
+            .unwrap()
+            .destination(&repo, "origin", "published/topic", Some("sam".into()))
+            .unwrap()
+            .with_connection(Some(&account));
+        for reason in ["Push rejected", "Push unconfirmed"] {
+            let mut failed = Session::open(dir.path().into()).unwrap();
+            Command::push(route.clone()).apply(&mut failed, Err(io::Error::other(reason)));
+            assert!(failed.branches.receipt.is_none() && failed.branches.published.is_none());
+            assert!(
+                matches!(failed.sync.dialog, Some(Dialog::Failed(message, _)) if message == reason)
+            );
+        }
+        let mut tab = Session::open(dir.path().into()).unwrap();
+        Command(Box::new(Task::Push(route, "Pushed".into()))).apply(&mut tab, Ok(()));
+        assert_eq!(tab.branches.receipt.as_deref(), Some("Pushed"));
+        let (access, branch) = tab.branches.published.unwrap();
+        assert_eq!(branch, "published/topic");
+        assert_eq!(access.endpoint, endpoint);
+        assert_eq!(access.connection, Some(account));
+    }
+
+    #[test]
     fn connected_https_requires_exact_account_and_visible_route_before_direct_push() {
         let dir = tempfile::tempdir().unwrap();
         crate::tests::fixture(dir.path());

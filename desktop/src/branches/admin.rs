@@ -55,6 +55,16 @@ pub(crate) struct Command {
 }
 
 impl Command {
+    #[cfg(test)]
+    pub(crate) fn completed_push(source: Ref, route: Destination, receipt: Option<String>) -> Self {
+        Self {
+            action: Push,
+            source,
+            write: Write::Push(Box::new(route)),
+            results: receipt.into_iter().map(|message| (message, None)).collect(),
+        }
+    }
+
     pub fn label(&self) -> String {
         format!("{}…", self.action.title())
     }

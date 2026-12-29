@@ -344,8 +344,16 @@ fn published_request_follows_push_destination_and_requires_confirmation() {
         .unwrap();
     assert!(route.request_access().is_none());
     let route = route.with_connection(accounts.connection(endpoint, Some("sam")).as_ref());
-    tab.branches.receipt = Some("Pushed".into());
-    tab.branches.pushed(&route);
+    let branch_push = |receipt| {
+        crate::branches::admin::Command::completed_push(source.clone(), route.clone(), receipt)
+    };
+    for reason in ["Push rejected", "Push unconfirmed"] {
+        let mut failed = Session::open(root.clone()).unwrap();
+        branch_push(None).apply(&mut failed, Err(std::io::Error::other(reason)));
+        assert_eq!(failed.warning.as_deref(), Some(reason));
+        assert!(failed.branches.published.is_none() && failed.branches.receipt.is_none());
+    }
+    branch_push(Some("Pushed".into())).apply(tab, Ok(()));
     press(&mut ui, "Create or view request…");
     ui.wait("@sam   ·   studio / published/topic");
     press(
@@ -388,6 +396,7 @@ fn published_request_follows_push_destination_and_requires_confirmation() {
     commit(tab, Some("Pushed".into())).apply(tab, Ok(()));
     press(&mut ui, "Create or view request…");
     ui.wait("Target branch");
+    enter(&mut ui, "Target branch", "old-target");
     ui.app
         .settings
         .view
@@ -396,6 +405,30 @@ fn published_request_follows_push_destination_and_requires_confirmation() {
     ui.frame(vec![]);
     assert!(!ui.app.tools.busy());
     assert!(ui.app.operation.is_none());
+    ui.app.settings.view.accounts.assign(&root, endpoint, "sam");
+    ui.wait("The project or account changed. Open requests again.");
+    press(&mut ui, "Create or view request…");
+    ui.wait("Inspect matching request #16   ·   published/topic → trunk\nChanges");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "old-target"));
+    // Replace the selected remote while its form is open. Returning to the
+    // same worktree and endpoint must not resurrect the previous lookup.
+    for url in ["https://git.example/studio/Other.git", endpoint] {
+        assert!(
+            git(&root)
+                .args(["remote", "set-url", "studio", url])
+                .status()
+                .unwrap()
+                .success()
+        );
+        ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+        let start = Instant::now();
+        while ui.app.tabs[0].sync.loading_routes() {
+            ui.frame(vec![]);
+            assert!(start.elapsed() < Duration::from_secs(10));
+        }
+        ui.frame(vec![]);
+        assert!(!ui.app.tools.busy());
+    }
     let mut tab = Session::open(root).unwrap();
     commit(&tab, None).apply(&mut tab, Err(std::io::Error::other("Push unconfirmed")));
     assert!(tab.branches.published.is_none());
