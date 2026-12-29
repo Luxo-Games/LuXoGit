@@ -7,7 +7,7 @@ mod transfer;
 use crate::{
     Repository, Revision, WorkingChanges,
     checkout::WriteGuard,
-    git::{git, lookup, run},
+    git::{git, lookup, run, run_bounded},
     hosting::Connection,
     review::{active_operations, check_hidden_entries, git_path},
     sync::{Remote, Routes},
@@ -321,6 +321,8 @@ fn removal(repo: &Repository, path: &Path) -> Result<String> {
     ))
 }
 
+const PATCH_LIMIT: u64 = 8 * 1024 * 1024;
+
 fn patch(repo: &Repository, revision: Option<&str>, file: &str) -> Result<Vec<u8>> {
     let mut cmd = git(&repo.root);
     if let Some(rev) = revision {
@@ -348,9 +350,10 @@ fn patch(repo: &Repository, revision: Option<&str>, file: &str) -> Result<Vec<u8
     if !file.is_empty() {
         cmd.arg(file);
     }
-    let bytes = run(&mut cmd)?;
-    if bytes.is_empty() || bytes.len() > 8 * 1024 * 1024 {
-        return Err(invalid("Choose a nonempty change up to 8 MiB."));
+    let limit_error = "Choose a nonempty change up to 8 MiB.";
+    let bytes = run_bounded(&mut cmd, PATCH_LIMIT, limit_error)?;
+    if bytes.is_empty() {
+        return Err(invalid(limit_error));
     }
     Ok(bytes)
 }
@@ -566,7 +569,7 @@ impl Action {
             Apply(path) => {
                 if !path.is_absolute()
                     || !path.symlink_metadata()?.is_file()
-                    || path.metadata()?.len() > 8 * 1024 * 1024
+                    || path.metadata()?.len() > PATCH_LIMIT
                 {
                     return Err(invalid("Choose a regular patch file up to 8 MiB."));
                 }

@@ -660,6 +660,129 @@ fn linked_worktree_refuses_dirty_removal_and_patch_rechecks_bytes() {
 }
 
 #[test]
+fn patch_export_checks_the_exact_byte_limit_again_before_creating_a_file() {
+    const LIMIT: usize = 8 * 1024 * 1024;
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let repo = init(&p);
+    git(&p, &["config", "core.bigFileThreshold", "16m"]);
+    let stage = |size| {
+        let mut contents = vec![b'x'; size];
+        contents[size - 1] = b'\n';
+        fs::write(p.join("readme"), contents).unwrap();
+        git(&p, &["add", "readme"]);
+    };
+    // A single replacement line keeps the hunk header the same size.
+    // Let Git determine the overhead for this repository's object format.
+    stage(2);
+    let diff = Command::new("git")
+        .arg("-C")
+        .arg(&p)
+        .args([
+            "diff",
+            "--cached",
+            "--binary",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+        ])
+        .output()
+        .unwrap();
+    assert!(diff.status.success());
+    let overhead = diff.stdout.len() - 2;
+    let export = |path, commit| Action::Export {
+        path,
+        commit,
+        file: "readme".into(),
+    };
+    for size in [LIMIT - 1, LIMIT] {
+        stage(size - overhead);
+        let file = tmp.path().join(format!("{size}.patch"));
+        apply(&repo, export(file.clone(), None));
+        assert_eq!(file.metadata().unwrap().len(), size as u64);
+    }
+
+    let output = tmp.path().join("unreviewed.patch");
+    let plan = export(output.clone(), None).review(&repo).unwrap();
+    stage(LIMIT + 1 - overhead);
+    let check = |error: std::io::Error| {
+        assert!(error.to_string().contains("8 MiB"), "{error}");
+        assert!(!output.exists());
+    };
+    check(plan.apply(&repo).unwrap_err());
+    check(export(output.clone(), None).review(&repo).err().unwrap());
+    git(&p, &["commit", "-m", "Oversized patch"]);
+    let repo = Repository::open(&p).unwrap();
+    check(
+        export(output.clone(), repo.head.clone())
+            .review(&repo)
+            .err()
+            .unwrap(),
+    );
+}
+
+#[test]
+fn interactive_todo_preserves_each_revision_and_rejects_oversized_or_merged_ranges() {
+    use std::{io::Write, process::Stdio};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let root = init(&p).head.unwrap();
+    let mut import = Command::new("git")
+        .arg("-C")
+        .arg(&p)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = import.stdin.take().unwrap();
+    for n in 1..=4096 {
+        let subject = format!("Step {n}");
+        writeln!(
+            input,
+            "commit refs/heads/main\ncommitter Example <test@example.org> 1600000000 +0000\ndata {}\n{subject}",
+            subject.len()
+        ).unwrap();
+        if n == 1 {
+            writeln!(input, "from {root}").unwrap();
+        }
+        writeln!(input).unwrap();
+    }
+    drop(input);
+    assert!(import.wait().unwrap().success());
+    let repo = Repository::open(&p).unwrap();
+    for count in [1, 255, 256] {
+        let base = format!("HEAD~{count}");
+        let expected = git(
+            &p,
+            &[
+                "log",
+                "--reverse",
+                "--format=pick %H %s",
+                &format!("{base}..HEAD"),
+                "--",
+            ],
+        );
+        let todo = tools::todo(&repo, &base).unwrap();
+        assert_eq!(todo.lines().count(), count);
+        assert_eq!(todo, expected);
+    }
+    for base in ["HEAD", "HEAD~257", &root] {
+        let error = tools::todo(&repo, base).unwrap_err();
+        assert!(error.to_string().contains("256 commits"), "{error}");
+    }
+
+    git(&p, &["switch", "-c", "topic"]);
+    git(&p, &["commit", "--allow-empty", "-m", "Topic"]);
+    git(&p, &["switch", "main"]);
+    git(&p, &["merge", "--no-ff", "-m", "Join", "topic"]);
+    let error = tools::todo(&Repository::open(&p).unwrap(), "HEAD~1").unwrap_err();
+    assert!(error.to_string().contains("linear range"), "{error}");
+}
+
+#[test]
 fn interactive_reorder_fixup_and_drop_only_the_reviewed_list() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
