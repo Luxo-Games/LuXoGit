@@ -199,6 +199,71 @@ fn bisect_paths(root: &Path, head: &str, bad: &str, good: &[&str]) -> Result<()>
     crate::forward::check_ignored_additions(root, &additions)
 }
 
+fn review_picks(
+    root: &Path,
+    ids: &[String],
+    summary: &mut String,
+    payload: &mut Vec<u8>,
+) -> Result<()> {
+    let mut log = git(root);
+    log.args([
+        "log",
+        "--no-walk=unsorted",
+        "--no-patch",
+        "--no-notes",
+        "--no-show-signature",
+        "--no-decorate",
+        "--no-color",
+        "-z",
+        "--format=%H%x00%P%x00%s",
+        "--end-of-options",
+    ]);
+    for value in ids {
+        // Peel object IDs in this read so annotated tags resolve to commits
+        // and missing objects or other types fail. Resolve expressions singly
+        // so a range cannot change the traversal.
+        if oid(value) {
+            log.arg(format!("{value}^{{commit}}"));
+        } else {
+            log.arg(commit(root, value)?);
+        }
+    }
+
+    // Git visits only the selected commits. It coalesces duplicate IDs
+    // (including aliases), so require one complete record per selection.
+    let data = run(log.arg("--"))?;
+    if !data.ends_with(b"\0") {
+        return Err(stale());
+    }
+    let mut fields = std::str::from_utf8(&data)
+        .map_err(Error::other)?
+        .split_terminator('\0');
+    let duplicate = || invalid("Duplicate commit. Choose distinct non-merge commits.");
+    let mut seen = BTreeSet::new();
+    for _ in ids {
+        let id = fields.next().ok_or_else(duplicate)?;
+        let parents = fields.next().ok_or_else(stale)?;
+        let subject = fields.next().ok_or_else(stale)?;
+        if parents.split_ascii_whitespace().count() > 1 {
+            return Err(invalid("Merge commit. Choose distinct non-merge commits."));
+        }
+        if !oid(id) || (!parents.is_empty() && !oid(parents)) {
+            return Err(stale());
+        }
+        if !seen.insert(id) {
+            return Err(duplicate());
+        }
+        summary.push_str(format!("{id} {subject}").trim_end());
+        summary.push('\n');
+        payload.extend_from_slice(id.as_bytes());
+        payload.push(b'\n');
+    }
+    if fields.next().is_some() {
+        return Err(stale());
+    }
+    Ok(())
+}
+
 impl Sequence {
     pub const MAX_PICKS: usize = 256;
 
@@ -241,27 +306,7 @@ impl Sequence {
                     .unwrap_or("detached HEAD");
                 let mut summary =
                     format!("Cherry-pick onto {destination} at {head} in this order\n");
-                let mut seen = BTreeSet::new();
-                for value in ids {
-                    let id = commit(root, value)?;
-                    if !seen.insert(id.clone()) {
-                        return Err(invalid(
-                            "Duplicate commit. Choose distinct non-merge commits.",
-                        ));
-                    }
-                    if read(root, &["show", "-s", "--format=%P", &id])?
-                        .split_whitespace()
-                        .count()
-                        > 1
-                    {
-                        return Err(invalid("Merge commit. Choose distinct non-merge commits."));
-                    }
-                    summary.push_str(&read(root, &["show", "-s", "--format=%H %s", &id])?);
-                    summary.push('\n');
-                    state
-                        .payload
-                        .extend_from_slice(format!("{id}\n").as_bytes());
-                }
+                review_picks(root, ids, &mut summary, &mut state.payload)?;
                 Ok(summary)
             }
             Resume { .. } | AmendStop(_) => {
@@ -622,6 +667,8 @@ mod tests {
         let repo = Repository::open(root)?;
         let picks = Sequence::CherryPick(vec!["topic~".into(), "topic".into()]);
         let plan = Action::Sequence(picks.clone()).review(&repo)?;
+        let resolved = read(root, &["rev-parse", "topic~", "topic"])?;
+        assert_eq!(plan.state.payload, format!("{resolved}\n").as_bytes());
         plan.recheck(&repo)?;
         picks.check_destination(&repo)?;
 
