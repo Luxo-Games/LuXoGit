@@ -33,7 +33,7 @@ resvg = { version = "0.45", default-features = false }
 winresource = { version = "0.1", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["process", "pty"] }
+rustix = { version = "1", features = ["process", "pty", "termios"] }
 
 [target.'cfg(windows)'.dependencies]
 egui-directx11 = "0.12.1"

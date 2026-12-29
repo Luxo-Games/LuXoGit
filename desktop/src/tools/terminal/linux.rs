@@ -1,6 +1,7 @@
 use rustix::{
     process,
     pty::{self, OpenptFlags},
+    termios::tcgetpgrp,
 };
 use std::{
     fs::File,
@@ -41,7 +42,15 @@ impl Console {
         Ok((cmd.spawn()?, Self(master.into())))
     }
 
-    pub fn interrupt(&self, _: &Child) -> io::Result<()> {
-        (&self.0).write_all(b"\x03")
+    pub fn interrupt(&self, shell: &Child) -> io::Result<()> {
+        // setsid made sh its own group leader. Interrupting sh while it
+        // reads the pipe can discard the next command. Only send VINTR
+        // once job control has handed the terminal to a foreground job.
+        match tcgetpgrp(&self.0) {
+            Ok(group) if group == process::Pid::from_child(shell) => Ok(()),
+            Err(rustix::io::Errno::OPNOTSUPP) => Ok(()), // No foreground group yet.
+            Ok(_) => (&self.0).write_all(b"\x03"),
+            Err(error) => Err(error.into()),
+        }
     }
 }
