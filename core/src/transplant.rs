@@ -43,6 +43,29 @@ fn valid(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
+// Use the same comparison tree for the preview and whole-file conflicts.
+// Callers verify that an empty parent list represents a true root first.
+pub(crate) fn patch_parent(
+    root: &Path,
+    parents: &[String],
+    mainline: Option<usize>,
+) -> Result<String> {
+    match (parents, mainline) {
+        ([], None) => Ok(String::from_utf8(run(git(root).args([
+            "hash-object",
+            "-t",
+            "tree",
+            "--stdin",
+        ]))?)
+        .map_err(Error::other)?
+        .trim()
+        .to_owned()),
+        ([single], None) => Ok(single.clone()),
+        ([_, _, ..], Some(n)) if n > 0 && n <= parents.len() => Ok(parents[n - 1].clone()),
+        _ => Err(stale()),
+    }
+}
+
 impl Transplant {
     fn file(self) -> &'static str {
         match self {

@@ -122,6 +122,26 @@ fn stale() -> Error {
     )
 }
 
+// Git's %P deliberately hides every parent at a shallow boundary. Only an
+// actual root can safely be treated as a patch against the empty tree.
+pub(crate) fn ancestry_blocker(
+    root: &Path,
+    id: &str,
+    parents: &[String],
+) -> Result<Option<String>> {
+    if !parents.is_empty() {
+        return Ok(None);
+    }
+    let raw = run(git(root).args(["cat-file", "commit", id]))?;
+    let hidden = raw
+        .split(|&b| b == b'\n')
+        .take_while(|line| !line.is_empty())
+        .any(|line| line.starts_with(b"parent "));
+    Ok(hidden.then(|| {
+        "Git hides this commit's parents at a shallow boundary. Deepen the clone with git fetch --deepen=1 and refresh history.".into()
+    }))
+}
+
 impl WorkingChanges {
     pub fn rename_paths(&self, path: &Path) -> Option<&[PathBuf; 3]> {
         self.rename_groups
