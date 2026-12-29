@@ -1,10 +1,10 @@
 //! Reviewed comparisons between HEAD, the index and the working copy.
 use crate::{
-    Repository,
+    Repository, ResolutionSource,
     checkout::WriteGuard,
     git::{git, lookup, run},
     inspect::path,
-    review::{active_operations, filter_overrides, git_path},
+    review::{GitOperation, filter_overrides, git_path, operation_markers},
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -37,6 +37,7 @@ pub struct WorkingChanges {
     // behind a single competing-rename review.
     rename_groups: Vec<[PathBuf; 3]>,
     pub operations: Vec<String>,
+    pub resolution_source: Option<ResolutionSource>,
     pub merge_parents: Vec<String>,
     pub merge_message: String,
     pub transplant: Option<crate::Transplant>,
@@ -100,7 +101,7 @@ impl WorkingChanges {
 
     pub fn commit_blocker(&self) -> Option<String> {
         if !self.operations.is_empty()
-            && self.operations != ["Merge in progress"]
+            && self.resolution_source != Some(ResolutionSource::Merge)
             && self.transplant.is_none()
         {
             return Some(format!(
@@ -120,6 +121,16 @@ impl WorkingChanges {
             return Some("Stage a change before committing.".into());
         }
         None
+    }
+
+    /// Status comes from a path-ordered map. Look up only the saved paths
+    /// when a paused operation has many unrelated changes.
+    pub fn file_status(&self, path: &Path) -> Option<&WorkingFile> {
+        let i = self
+            .files
+            .binary_search_by(|file| file.path.as_path().cmp(path))
+            .ok()?;
+        Some(&self.files[i])
     }
 
     fn file(&self, path: &Path, side: ChangeSide) -> Result<&WorkingFile> {
@@ -214,19 +225,13 @@ impl Repository {
     pub fn working_changes(&self) -> Result<WorkingChanges> {
         self.check_head()?;
         let root = &self.root;
-        let operations = active_operations(root)?;
-        let pending = if operations == ["Squash merge in progress"]
-            || operations == ["Cherry-pick in progress"]
-            || operations == ["Revert in progress"]
-        {
-            crate::transplant::pending(self)?
-        } else {
-            None
-        };
+        let dir = git_path(root, &["--absolute-git-dir"])?;
+        let operations = operation_markers(&dir)?;
+        let (resolution_source, pending) =
+            crate::resolve::resolution_source(self, &dir, &operations)?;
         let mut merge_parents = vec![];
         let mut merge_message = String::new();
-        if operations.iter().any(|op| op == "Merge in progress") {
-            let dir = git_path(root, &["--absolute-git-dir"])?;
+        if operations.contains(&GitOperation::Merge) {
             let head = self.head.as_ref().ok_or_else(stale)?;
             merge_parents.push(head.clone());
             let other = fs::read_to_string(dir.join("MERGE_HEAD"))?;
@@ -322,13 +327,19 @@ impl Repository {
                 })
                 .collect();
         }
+        // The stash marker can outlive the conflict until its retained
+        // copy is dropped. It cannot authorize editing after resolution.
+        let resolution_source = resolution_source.filter(|source| {
+            *source != ResolutionSource::Stash || files.iter().any(|file| file.unmerged)
+        });
         Ok(WorkingChanges {
             files,
             rename_groups,
             unstaged_merge_file,
             transplant: pending.as_ref().map(|p| p.op),
             transplant_source: pending.map(|p| p.id),
-            operations,
+            operations: operations.into_iter().map(GitOperation::message).collect(),
+            resolution_source,
             merge_parents,
             merge_message,
             root: root.clone(),

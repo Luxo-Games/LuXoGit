@@ -230,6 +230,7 @@ impl Repository {
         output.as_file().sync_all()?;
         let manifest = manifest(
             &dir,
+            ResolutionSource::Merge,
             &review.identity,
             Record {
                 path: path.into(),
@@ -301,10 +302,10 @@ impl Repository {
         self.check_head()?;
         let root = &self.root;
         let dir = git_path(root, &["--absolute-git-dir"])?;
-        if operation(self, &dir)? != Some("Merge") {
+        if operation(self, &dir)? != Some(ResolutionSource::Merge) {
             return Err(ambiguous());
         }
-        let (identity, tip) = identity(self, &dir)?;
+        let (identity, tip) = identity(self, &dir, ResolutionSource::Merge)?;
         let head = self.head.as_deref().ok_or_else(invalid)?;
         let base = base(root, head, &tip)?;
         let mut matches = groups(root, &base, head, &tip)?
@@ -320,7 +321,7 @@ impl Repository {
             source(root, &tip, &paths, 2)?,
         ];
         let mut saved = None;
-        for record in records(&dir, &identity)?
+        for record in records(&dir, ResolutionSource::Merge, &identity)?
             .into_iter()
             .filter(|r| paths.contains(&r.path))
         {
@@ -423,7 +424,7 @@ impl Repository {
                 return Err(changed());
             }
         }
-        let (current_name, incoming_name) = self.conflict_labels("Merge", &tip)?;
+        let (current_name, incoming_name) = self.conflict_labels(ResolutionSource::Merge, &tip)?;
         Ok(RenameConflict {
             current_name,
             incoming_name,

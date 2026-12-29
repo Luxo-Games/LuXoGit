@@ -356,24 +356,60 @@ impl<'a> TreePreview<'a> {
     }
 }
 
-pub(crate) fn active_operations(root: &Path) -> Result<Vec<String>> {
-    let mut reasons = vec![];
-    let dir = git_path(root, &["--absolute-git-dir"])?;
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum GitOperation {
+    Rebase,
+    Apply,
+    Merge,
+    Squash,
+    CherryPick,
+    Revert,
+    Bisect,
+    Sequencer,
+}
+
+impl GitOperation {
+    pub(crate) fn message(self) -> String {
+        let name = match self {
+            Self::Rebase => "Rebase",
+            Self::Apply => "Rebase or apply",
+            Self::Merge => "Merge",
+            Self::Squash => "Squash merge",
+            Self::CherryPick => "Cherry-pick",
+            Self::Revert => "Revert",
+            Self::Bisect => "Bisect",
+            Self::Sequencer => "Sequencer",
+        };
+        format!("{name} in progress")
+    }
+}
+
+pub(crate) fn operation_markers(dir: &Path) -> Result<Vec<GitOperation>> {
+    use GitOperation::*;
+    let mut active = vec![];
     for (marker, operation) in [
-        ("rebase-merge", "Rebase"),
-        ("rebase-apply", "Rebase or apply"),
-        ("MERGE_HEAD", "Merge"),
-        ("SQUASH_MSG", "Squash merge"),
-        ("CHERRY_PICK_HEAD", "Cherry-pick"),
-        ("REVERT_HEAD", "Revert"),
-        ("BISECT_LOG", "Bisect"),
-        ("sequencer", "Sequencer"),
+        ("rebase-merge", Rebase),
+        ("rebase-apply", Apply),
+        ("MERGE_HEAD", Merge),
+        ("SQUASH_MSG", Squash),
+        ("CHERRY_PICK_HEAD", CherryPick),
+        ("REVERT_HEAD", Revert),
+        ("BISECT_LOG", Bisect),
+        ("sequencer", Sequencer),
     ] {
         if dir.join(marker).try_exists()? {
-            reasons.push(format!("{operation} in progress"));
+            active.push(operation);
         }
     }
-    Ok(reasons)
+    Ok(active)
+}
+
+pub(crate) fn active_operations(root: &Path) -> Result<Vec<String>> {
+    let dir = git_path(root, &["--absolute-git-dir"])?;
+    Ok(operation_markers(&dir)?
+        .into_iter()
+        .map(GitOperation::message)
+        .collect())
 }
 
 fn blockers(root: &Path, dest: &Ref) -> Result<Vec<String>> {

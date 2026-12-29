@@ -1,6 +1,100 @@
 use super::*;
 
 #[test]
+fn staged_sequence_results_reopen_from_a_row_or_an_unchanged_path() {
+    use luxogit_core::{
+        ResolutionSource,
+        tools::{Action, Sequence},
+    };
+    for keep_current in [true, false] {
+        let mut ui = BranchUi::new();
+        ui.size.y = 1040.;
+        let root = ui.app.tabs[0].repo.root.clone();
+        let run = |args: &[&str]| {
+            let out = git(&root).args(args).output().unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+        };
+        run(&["config", "core.autocrlf", "false"]);
+        run(&["config", "user.name", "Folio Tester"]);
+        run(&["config", "user.email", "folio@example.org"]);
+        run(&["config", "commit.gpgSign", "false"]);
+        run(&["switch", "feature/share"]);
+        let first = run(&["rev-parse", "HEAD"]);
+        std::fs::write(root.join("tail.txt"), "unrelated\n").unwrap();
+        run(&["add", "tail.txt"]);
+        run(&["commit", "-qm", "Second pick"]);
+        let second = run(&["rev-parse", "HEAD"]);
+        run(&["switch", "main"]);
+        let repo = Repository::open(&root).unwrap();
+        let result = Action::Sequence(Sequence::CherryPick(vec![first, second]))
+            .review(&repo)
+            .unwrap()
+            .apply(&repo)
+            .unwrap();
+        assert!(result.contains("Paused"), "{result}");
+        let path = Path::new("toolbar.toml");
+        let editor = repo.resolution(path).unwrap();
+        let draft: &str = if keep_current {
+            &editor.current
+        } else {
+            "Print\nShare\n"
+        };
+        repo.save_resolution(&editor, draft).unwrap();
+        ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+        ui.app.tabs[0].changes.open = true;
+        ui.wait("0 unresolved · 1 saved awaiting staging");
+        ui.click("Stage");
+        ui.wait_for_operation();
+        ui.wait("Unstaged   0");
+        let (changes, reviewed, replay) = crate::changes::Changes::read(&repo).unwrap();
+        assert_eq!(
+            changes.resolution_source,
+            Some(ResolutionSource::CherryPickSequence)
+        );
+        assert_eq!(changes.files.len(), usize::from(!keep_current));
+        assert_eq!(reviewed.saved, [path]);
+        assert!(reviewed.pending.is_empty() && replay.is_none());
+
+        // The freshly opened tab has no editor state from before staging.
+        ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+        ui.app.tabs[0].changes.open = true;
+        if keep_current {
+            ui.wait("Staged   0");
+            ui.click("Edit result   toolbar.toml");
+        } else {
+            ui.wait("Staged   1");
+            ui.click("toolbar.toml");
+            ui.wait("Edit result");
+            ui.key(Key::Enter, Modifiers::NONE);
+        }
+        ui.wait("Save result");
+        ui.wait("0 unresolved · 0 saved awaiting staging");
+        ui.click("Copy draft");
+        assert_eq!(ui.copied.take().as_deref(), Some(draft));
+        ui.click(draft);
+        ui.key(Key::A, Modifiers::COMMAND);
+        ui.frame(vec![Event::Text("Revised\n".into())]);
+        ui.click("Save result");
+        ui.wait("0 unresolved · 1 saved awaiting staging");
+        assert_eq!(run(&["show", ":toolbar.toml"]), draft.trim_end());
+        assert_eq!(
+            std::fs::read_to_string(root.join(path)).unwrap(),
+            "Revised\n"
+        );
+        ui.click("Stage");
+        ui.wait_for_operation();
+        ui.wait("Unstaged   0");
+        assert_eq!(run(&["show", ":toolbar.toml"]), "Revised");
+        assert!(!root.join("tail.txt").exists());
+    }
+}
+
+#[test]
 fn navigation_counts_files_not_hunks_and_never_stages_or_replaces_a_live_draft() {
     let mut ui = BranchUi::new();
     ui.size.y = 1040.;

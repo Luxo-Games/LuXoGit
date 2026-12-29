@@ -5,7 +5,7 @@ use crate::{
     checkout::WriteGuard,
     git::{diagnostic, git, lookup, run},
     inspect::path,
-    review::{active_operations, forecast, git_path, worktree_blockers},
+    review::{GitOperation, forecast, git_path, operation_markers, worktree_blockers},
 };
 use std::{
     collections::BTreeSet,
@@ -412,7 +412,7 @@ impl Repository {
             .ok_or_else(|| Error::other("Missing HEAD."))?;
         let dir = git_path(root, &["--absolute-git-dir"])?;
         let verify = || -> Result<()> {
-            if active_operations(root)? != ["Merge in progress"]
+            if operation_markers(&dir)? != [GitOperation::Merge]
                 || dir.join("MERGE_AUTOSTASH").try_exists()?
                 || incoming.len() != head.len()
                 || !incoming.bytes().all(|b| b.is_ascii_hexdigit())

@@ -12,8 +12,8 @@ use crate::{
 use eframe::egui::*;
 use luxogit_core::{
     ChangeSide::{self, *},
-    RebaseAction, ReplayState, Repository, ResolutionStatus, StageSelection, WorkingChanges,
-    WorkingDiff, WorkingFile,
+    RebaseAction, ReplayState, Repository, ResolutionSource, ResolutionStatus, StageSelection,
+    WorkingChanges, WorkingDiff, WorkingFile,
     sync::Destination,
 };
 use std::{
@@ -435,24 +435,12 @@ impl Changes {
 
     pub(super) fn read(repo: &Repository) -> io::Result<Snapshot> {
         let status = repo.working_changes()?;
-        let replay = if status
-            .operations
-            .iter()
-            .any(|op| op == "Rebase in progress")
-        {
+        let replay = if status.resolution_source == Some(ResolutionSource::Replay) {
             repo.replay_state()?
         } else {
             None
         };
-        let saved = if replay.is_some()
-            || status.transplant.is_some()
-            || !status.merge_parents.is_empty()
-            || status.files.iter().any(|f| f.unmerged)
-        {
-            repo.reviewed_resolutions(&status)?
-        } else {
-            ResolutionStatus::default()
-        };
+        let saved = repo.reviewed_resolutions(&status)?;
         Ok((Arc::new(status), saved, replay))
     }
 

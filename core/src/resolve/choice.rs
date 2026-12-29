@@ -15,6 +15,7 @@ pub enum ConflictChoice {
 #[derive(Debug)]
 pub struct FileConflict {
     pub operation: &'static str,
+    source: ResolutionSource,
     pub current_name: String,
     pub incoming_name: String,
     root: PathBuf,
@@ -136,14 +137,17 @@ fn ambiguous() -> Error {
 // trees. In particular Git can put the old base at a renamed destination.
 pub(super) fn verify_paths(
     repo: &Repository,
-    op: &str,
+    source: ResolutionSource,
     incoming: &str,
     path: &Path,
     ids: &[String; 3],
 ) -> Result<()> {
     let head = repo.head.as_deref().ok_or_else(invalid)?;
     let root = &repo.root;
-    let base = if matches!(op, "Merge" | "Squash merge") {
+    let base = if matches!(
+        source,
+        ResolutionSource::Merge | ResolutionSource::Transplant(Transplant::Squash)
+    ) {
         let raw = run(git(root).args(["merge-base", "--all", head, incoming]))?;
         String::from_utf8(raw)
             .map_err(Error::other)?
@@ -157,7 +161,7 @@ pub(super) fn verify_paths(
             return Err(ambiguous());
         }
         let parent = words.next().ok_or_else(ambiguous)?;
-        if op != "Stash" && words.next().is_some() {
+        if source != ResolutionSource::Stash && words.next().is_some() {
             return Err(ambiguous());
         }
         parent.to_owned()
@@ -290,11 +294,11 @@ impl Repository {
         self.check_head()?;
         let root = &self.root;
         let dir = git_path(root, &["--absolute-git-dir"])?;
-        let operation = operation(self, &dir)?.ok_or_else(invalid)?;
-        let (identity, tip) = identity(self, &dir)?;
+        let source = operation(self, &dir)?.ok_or_else(invalid)?;
+        let (identity, tip) = identity(self, &dir, source)?;
         let index = stages(root, path)?;
         let live = inputs(&index, path)?;
-        let saved = records(&dir, &identity)?
+        let saved = records(&dir, source, &identity)?
             .into_iter()
             .find(|r| r.path == path);
         if let Some(record) = &saved
@@ -314,7 +318,7 @@ impl Repository {
         {
             return Err(ambiguous());
         }
-        verify_paths(self, operation, &tip, path, &ids)?;
+        verify_paths(self, source, &tip, path, &ids)?;
         attributes(root, path)?;
         let size = |side: &str, id: &str| {
             if id.is_empty() {
@@ -340,9 +344,10 @@ impl Repository {
         } else if disk.as_ref().is_none_or(|id| !ids[1..].contains(id)) {
             return Err(changed());
         }
-        let (current_name, incoming_name) = self.conflict_labels(operation, &tip)?;
+        let (current_name, incoming_name) = self.conflict_labels(source, &tip)?;
         Ok(FileConflict {
-            operation,
+            operation: source.label(),
+            source,
             current_name,
             incoming_name,
             root: root.clone(),
@@ -382,6 +387,7 @@ impl Repository {
         let marker = version.map_or_else(|| "-".to_owned(), |(id, _)| format!("={id}"));
         let manifest = manifest(
             &dir,
+            input.source,
             &input.identity,
             Record {
                 path: path.clone(),
@@ -391,10 +397,10 @@ impl Repository {
         )?;
         self.check_head()?;
         attributes(root, path)?;
-        if operation(self, &dir)? != Some(input.operation)
-            || identity(self, &dir)?.0 != input.identity
+        if operation(self, &dir)? != Some(input.source)
+            || identity(self, &dir, input.source)?.0 != input.identity
             || stages(root, path)? != input.index
-            || records(&dir, &input.identity)?
+            || records(&dir, input.source, &input.identity)?
                 .into_iter()
                 .find(|r| r.path == *path)
                 .map(|r| r.hash)
@@ -413,7 +419,9 @@ impl Repository {
         }
         // Retaining the source IDs lets a saved deletion be reopened before
         // staging. Approval requires the saved bytes or the exact absence.
-        manifest.persist(dir.join(RECORD)).map_err(|e| e.error)?;
+        manifest
+            .persist(input.source.record_file(&dir))
+            .map_err(|e| e.error)?;
         if change {
             match replacement {
                 Some(file) if input.disk.is_none() => file

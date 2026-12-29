@@ -21,6 +21,7 @@ use std::{
 
 pub use crate::hosting::reviews::{OpenRequest, PublishedRequests, REQUESTS_PER_PAGE};
 pub use extensions::{External, Hosted, MergeResult, lfs_files, submodules};
+pub(crate) use sequence::MARKER as SEQUENCE_MARKER;
 pub use sequence::{Flow, Sequence, todo};
 
 #[derive(Clone, Debug)]
