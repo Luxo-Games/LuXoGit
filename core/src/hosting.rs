@@ -120,6 +120,18 @@ fn hidden(command: &mut Command) {
 
 #[cfg(test)]
 use tests::pipe;
+
+// Git can start successfully but fail before launching its credential helper.
+// Recognize only that specific diagnostic. Never put stderr in UI errors, log
+// it, or retain unbounded helper output (it may contain sensitive details).
+fn missing_manager(mut stderr: impl io::Read) -> bool {
+    const PREFIX: &[u8] = b"git: 'credential-manager' is not a git command.";
+    let mut buffer = [0; PREFIX.len()];
+    let missing = stderr.read_exact(&mut buffer).is_ok() && buffer == PREFIX;
+    let _ = io::copy(&mut stderr, &mut io::sink());
+    missing
+}
+
 #[cfg(not(test))]
 fn pipe(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
     use std::{
@@ -127,17 +139,26 @@ fn pipe(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
         process::Stdio,
     };
     hidden(cmd);
+    let through_git = cmd.get_program() == "git";
     let mut child = cmd
         .stdin(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(if through_git {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .spawn()?;
+    let diagnostic = child
+        .stderr
+        .take()
+        .map(|stderr| std::thread::spawn(move || missing_manager(stderr)));
     if let Some(mut stdin) = child.stdin.take()
         && stdin.write_all(input).is_err()
     {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(failed());
+        return Err(pipe_failure(diagnostic));
     }
     let mut bytes = Vec::new();
     if child
@@ -154,9 +175,17 @@ fn pipe(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
         return Err(failed());
     }
     if !child.wait()?.success() {
-        return Err(failed());
+        return Err(pipe_failure(diagnostic));
     }
     Ok(bytes)
+}
+
+fn pipe_failure(diagnostic: Option<std::thread::JoinHandle<bool>>) -> Error {
+    if diagnostic.is_some_and(|job| job.join().unwrap_or(false)) {
+        Error::other(crate::dependency::MANAGER_PATH)
+    } else {
+        failed()
+    }
 }
 
 // Resolve against the running executable, never the active repository.
@@ -173,7 +202,7 @@ fn manager_command(isolated: &Path, install: Option<&Path>) -> Result<Command> {
         }
     }
     let mut command = crate::git::git(isolated);
-    command.arg("credential-manager");
+    command.env("LC_MESSAGES", "C").arg("credential-manager");
     Ok(command)
 }
 
@@ -235,6 +264,9 @@ fn manager(
     #[cfg(target_os = "linux")]
     cmd.env("GCM_CREDENTIAL_STORE", "secretservice");
     pipe(&mut cmd, input.as_bytes()).map_err(|e| {
+        if e.to_string() == crate::dependency::MANAGER_PATH {
+            return e;
+        }
         if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied) {
             if cmd.get_program() == "git" {
                 crate::dependency::launch_error(e)
@@ -724,6 +756,28 @@ mod tests {
         r#"{"login":"sam","id":9}200"#,
     );
     const GET: Reply = ("generic get", SECRET);
+
+    #[test]
+    fn setup_detects_missing_git_subcommand_without_exposing_provider_diagnostics() {
+        let absent = b"git: 'credential-manager' is not a git command. See 'git --help'.\n";
+        let report = super::pipe_failure(Some(std::thread::spawn(move || {
+            super::missing_manager(&absent[..])
+        })));
+        assert_eq!(report.to_string(), crate::dependency::MANAGER_PATH);
+        assert!(crate::dependency::diagnosed(&report.to_string()));
+        for error in [
+            "Sign-in cancelled",
+            "fatal: unable to access https://example.invalid/credential-manager",
+            "git: 'other' is not a git command. See 'git --help'.",
+            "secret=only-for-tests",
+        ] {
+            let report = super::pipe_failure(Some(std::thread::spawn(move || {
+                super::missing_manager(error.as_bytes())
+            })));
+            assert!(!crate::dependency::diagnosed(&report.to_string()));
+            assert!(!report.to_string().contains("only-for-tests"));
+        }
+    }
 
     #[test]
     fn portable_manager_uses_only_the_install_directory_and_never_changes_path() {

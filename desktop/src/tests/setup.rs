@@ -63,6 +63,7 @@ fn checking_dependencies_preserves_the_error_and_open_tab() {
         dependency::GIT,
         dependency::OLD_GIT,
         dependency::CURL,
+        dependency::MANAGER_PATH,
         dependency::MANAGER,
     ] {
         ui.app.error = Some(message.into());

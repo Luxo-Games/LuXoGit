@@ -7,12 +7,17 @@ pub const GIT: &str = "Could not start Git. Check that Git 2.45 or newer is exec
 pub const OLD_GIT: &str = "This Git version lacks --no-lazy-fetch. Install Git 2.45 or newer.";
 pub const MANAGER: &str =
     "Git Credential Manager is missing. Extract the complete LuXoGit archive.";
+pub const MANAGER_PATH: &str =
+    "Git could not find Git Credential Manager. Install it and check Git’s executable path.";
 pub const MANAGER_START: &str = "Could not start Git Credential Manager. Extract the full archive and check executable permissions.";
 pub const CURL: &str =
     "Could not start curl. Install curl with HTTPS support on PATH for account verification.";
 
 pub fn diagnosed(message: &str) -> bool {
-    matches!(message, GIT | OLD_GIT | MANAGER | MANAGER_START | CURL)
+    matches!(
+        message,
+        GIT | OLD_GIT | MANAGER | MANAGER_PATH | MANAGER_START | CURL
+    )
 }
 
 pub(crate) fn launch_error(error: Error) -> Error {
