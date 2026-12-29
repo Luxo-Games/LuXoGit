@@ -239,6 +239,7 @@ See the [desktop roadmap and verification notes](LuXoGit%20Design/Product/Deskto
 
 - Right-click a graph row or focus it and press **Shift+F10**. The menu follows that row even if you’re inspecting a different commit. Choose a local branch by name to switch to it, **Compare with HEAD** to review changes, or **Copy commit ID** for the full ID.
 - Choose **New branch in worktree…** on a graph row or branch label to leave this checkout and its edits in place. Enter a new branch name, choose the parent folder and adjust the suggested subfolder. Review the starting commit and destination before creating the checkout. The new tab opens on that commit. Closing the tab leaves the worktree on disk.
+- When adding a worktree, LuXoGit checks the entire destination tree for content filters. Use Git outside LuXoGit for filtered checkouts.
 - Choose **Checkout commit…** or double-click a tag to see the snapshot and its short ID. Confirm with **Checkout commit** to enter detached HEAD. **Esc** cancels before switching.
 - To keep working on a branch, choose **New branch here…**, enter a local name and select **Create and switch**. Clear **Checkout after creation** to create the branch and remain on the current one.
 - While detached, new commits belong to no branch. Use **Create branch here** in the toolbar to keep them before switching away. Double-click a local branch to return to it.

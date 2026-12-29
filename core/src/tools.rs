@@ -663,19 +663,9 @@ impl Plan {
             Sequence(sequence) => return sequence.execute(repo, &self),
             AddWorktree { branch, .. } => {
                 let tip = commit(root, &format!("refs/heads/{branch}"))?;
-                WriteGuard::new(
-                    root,
-                    repo.head.as_deref().unwrap_or(&tip),
-                    &tip,
-                    &["post-checkout"],
-                )?
+                WriteGuard::for_worktree(root, &tip)?
             }
-            NewWorktree { start, .. } => WriteGuard::new(
-                root,
-                repo.head.as_deref().unwrap_or(start.id()),
-                start.id(),
-                &["post-checkout"],
-            )?,
+            NewWorktree { start, .. } => WriteGuard::for_worktree(root, start.id())?,
             _ => WriteGuard::new(root, "", "", &[])?,
         };
         self.recheck(repo)?;
