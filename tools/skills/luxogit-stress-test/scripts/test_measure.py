@@ -49,6 +49,93 @@ class Runner(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Probe binary"):
                 measure.inventory(self.inventory, {}, self.options)
 
+    def test_action_boundaries(self):
+        step = measure.steps.Step("type_ms", "client/demo::input", "source.rs", 2, "press();",
+                                  "wait();", "Type and wait")
+        demo = "fn input() {\n    setup();\n    press();\n    wait();\n    verify();\n}\n"
+        source = self.root / step.file
+        source.write_text(demo, encoding="utf-8")
+        spans = measure.steps.instrument(self.root, {step.case: step})
+        self.assertEqual((spans[step.case]["first"], spans[step.case]["last"]), (3, 4))
+        result = source.read_text(encoding="utf-8")
+        order = ["setup();", "Instant::now", "press();", "wait();", "METRIC type_ms", "verify();"]
+        self.assertEqual(sorted(order, key=result.index), order)
+        for replacement in ["wait_more();", "other();\n    wait();", "wait();\n    press();\n    wait();"]:
+            with self.assertRaisesRegex(RuntimeError, "boundaries"):
+                step.insert(demo.replace("wait();", replacement))
+        with self.assertRaisesRegex(RuntimeError, "declaration"):
+            step.insert(demo + demo)
+
+    def test_compiles_only_action_targets(self):
+        actions = measure.steps.selected([])
+        flags = measure.steps.cargo_targets(actions)
+        self.assertIn("--lib", flags)
+        self.assertIn("--bin", flags)
+        self.assertEqual(flags.count("--test"), 2)
+        focused = measure.steps.selected(["crash_recovery_reviews"])
+        self.assertEqual(measure.steps.cargo_targets(focused), ["--bin", "luxogit"])
+
+    def test_action_selection_and_output(self):
+        step = measure.steps.STEPS[0]
+        self.options.mode = "steps"
+        self.options.match = [step.case]
+        target, test = step.case.split("/", 1)
+        with patch.object(measure, "output", side_effect=[f"other: test\n{test}: test", ""]):
+            cases, skipped = measure.inventory({target: (self.root, "exe")}, {}, self.options)
+        self.assertEqual([case[0] for case in cases], [step.case])
+        self.assertEqual(skipped, [])
+        with patch.object(measure, "output", side_effect=["other: test", ""]):
+            with self.assertRaisesRegex(RuntimeError, "Missing action tests"):
+                measure.inventory({target: (self.root, "exe")}, {}, self.options)
+        wrong = b"METRIC unrelated_ms 2\ntest result: ok. 1 passed; 0 failed;"
+        with patch.object(measure.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, wrong)):
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(RuntimeError, "Incomplete"):
+                measure.measure(cases, self.root, {}, self.options)
+
+    def test_windows_control_order_and_input_checks(self):
+        import windows_git
+
+        (self.root / ".git").mkdir()
+
+        def run(command, **options):
+            args = command[command.index("-C") + 2:]
+            reply = {
+                "rev-list": b"5000" if "--merges" in args else b"100000",
+                "show": b"revision = 100000",
+                "status": b"",
+                "stash": b"",
+                "rev-parse": b"test-head",
+                "for-each-ref": b"ref\n" * 2001,
+                "--version": b"git version fixture",
+            }[args[0]]
+            self.assertEqual(options["env"]["GIT_ALLOW_PROTOCOL"], "file")
+            return subprocess.CompletedProcess(command, 0, stdout=reply, stderr=b"")
+
+        with patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True):
+            with contextlib.redirect_stdout(io.StringIO()), patch.object(subprocess, "run", run):
+                rows = windows_git.measure(self.root, 2)
+            self.assertEqual(len(rows), 12)
+            self.assertEqual([row[2] for row in rows[:4]],
+                             ["new_hidden_console", "inherited_hidden_console",
+                              "inherited_hidden_console", "new_hidden_console"])
+            wrong = subprocess.CompletedProcess([], 0, stdout=b"wrong", stderr=b"")
+            with patch.object(subprocess, "run", return_value=wrong):
+                with self.assertRaisesRegex(RuntimeError, "two-lane fixture"):
+                    windows_git.measure(self.root, 2)
+
+    def test_provider_inventory(self):
+        self.options.mode = "providers"
+        provider = "hosting::tests::provider_benchmark::rules"
+        suite = f"hosting::tests::ordinary: test\n{provider}: test"
+        with patch.object(measure, "output", side_effect=[suite, ""]):
+            cases, skipped = measure.inventory(self.inventory, {}, self.options)
+        self.assertEqual([case[2][2] for case in cases], [provider])
+        self.assertEqual(skipped, [])
+        self.options.mode = "cases"
+        with patch.object(measure, "output", side_effect=[suite, ""]):
+            with self.assertRaisesRegex(RuntimeError, "Probe binary"):
+                measure.inventory(self.inventory, {}, self.options)
+
     def test_optional_probes(self):
         self.options.mode = "scale"
         self.options.include = ["lfs"]

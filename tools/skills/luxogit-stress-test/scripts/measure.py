@@ -1,4 +1,4 @@
-"""Time LuXoGit regression cases or isolated release workflow probes from the workspace root."""
+"""Time LuXoGit regression cases, release workflows or simulated provider calls from the workspace root."""
 import argparse
 from collections import Counter
 import hashlib
@@ -13,6 +13,8 @@ from statistics import median
 import subprocess
 import sys
 import time
+
+import steps
 
 HERE = Path(__file__).resolve().parent
 ROOT = Path.cwd()
@@ -33,10 +35,10 @@ def output(*cmd, **kwargs):
     return subprocess.check_output(cmd, text=True, encoding="utf-8", **WINDOW, **kwargs).strip()
 
 
-def build(mode, results, source=ROOT, *, baseline=False):
+def build(mode, results, source=ROOT, *, baseline=False, actions=None):
     workspace = source
     args = ["--workspace"]
-    if mode == "scale":
+    if mode != "cases":
         # Add a test module only to an expendable copy. Keep the actual client untouched.
         workspace = results / "src"
         for name in ("core", "desktop"):
@@ -47,6 +49,22 @@ def build(mode, results, source=ROOT, *, baseline=False):
                      "LuXoGit Design/Prototype/LuXoGit.html", "LuXoGit Design/Figures/LuXoGit cup.svg"):
             (workspace / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source / name, workspace / name)
+    if mode == "steps":
+        args += steps.cargo_targets(actions)
+        spans = steps.instrument(workspace, actions)
+        (results / "steps.json").write_text(json.dumps(spans, indent=2), encoding="utf-8")
+    if mode == "providers":
+        # Extend only the test module that routes every request to queued responses.
+        hosting = workspace / "core/src/hosting.rs"
+        text = hosting.read_text(encoding="utf-8")
+        anchor = "#[cfg(test)]\nmod tests {"
+        if text.count(anchor) != 1 or "#[cfg(test)]\nuse tests::pipe;" not in text:
+            raise RuntimeError("Review the core hosting test transport before running provider probes")
+        include = anchor + '\n    include!("hosting/provider_benchmark.rs");'
+        hosting.write_text(text.replace(anchor, include), encoding="utf-8")
+        shutil.copyfile(HERE / "providers.rs", hosting.parent / "hosting/provider_benchmark.rs")
+        args = ["-p", "luxogit-core", "--lib"]
+    if mode == "scale":
         tests = workspace / "desktop/src/tests"
         probe = tests / "scale_benchmark.rs"
         shutil.copyfile(HERE / "scale.rs", probe)
@@ -65,13 +83,16 @@ def build(mode, results, source=ROOT, *, baseline=False):
             file.write("\nmod scale_benchmark;\n")
         args = ["-p", "luxogit"]
     cmd = ["cargo", "test", "--locked", "--release", "--no-run", "--message-format=json", *args]
-    if os.name == "nt":
+    if os.name == "nt" and mode != "providers":
         # The regular release has a GUI subsystem. A console test binary lets
         # fixture Git processes inherit our hidden console instead of opening one each.
         cmd += ["--features", "g4"]
     if mode == "scale":
         cache = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target/feature-build")).resolve()
         cmd += ["--target-dir", cache / "baseline" if baseline else cache]
+    if mode in {"providers", "steps"}:
+        cache = "provider-build" if mode == "providers" else "step-build"
+        cmd += ["--target-dir", ROOT / "target" / cache]
     artifacts = {}
     # Use the development configuration even in a shell prepared for releases.
     clean = {k: v for k, v in os.environ.items() if not k.startswith("LUXOGIT_")}
@@ -108,6 +129,7 @@ def environment(results):
 def inventory(artifacts, env, args):
     enabled = set().union(*(OPTIONAL[key] for key in args.include))
     cases, ignored = [], []
+    actions = steps.selected(args.match) if args.mode == "steps" else None
     for target, (cwd, exe) in sorted(artifacts.items()):
         def names(*flags):
             lines = output(exe, "--list", "--format", "terse", *flags, env=env, cwd=cwd)
@@ -118,11 +140,14 @@ def inventory(artifacts, env, args):
             raise RuntimeError(f"Cannot enumerate {target}")
         for test in sorted(tests):
             probe = test.startswith("tests::scale_benchmark::")
-            if args.mode == "cases" and probe:
+            provider = test.startswith("hosting::tests::provider_benchmark::")
+            if args.mode == "cases" and (probe or provider):
                 raise RuntimeError("Probe binary in the case cache. Use a fresh CARGO_TARGET_DIR.")
-            if args.mode == "scale" and not probe:
+            if (args.mode == "scale" and not probe) or (args.mode == "providers" and not provider):
                 continue
             name = f"{target}/{test}"
+            if actions is not None and name not in actions:
+                continue
             if args.match and not any(part in name for part in args.match):
                 continue
             if args.mode == "scale" and test.endswith("::history_100k") and not args.history:
@@ -133,6 +158,10 @@ def inventory(artifacts, env, args):
                 continue
             cases.append((name, cwd, [exe, "--exact", test, "--nocapture",
                                       *(["--ignored"] if test in skipped else [])]))
+    if actions is not None:
+        missing = actions.keys() - {name for name, _, _ in cases} - set(ignored)
+        if missing:
+            raise RuntimeError(f"Missing action tests: {sorted(missing)}")
     if not cases:
         raise RuntimeError("No matching tests")
     missing = [part for part in args.match or [] if not any(part in c[0] for c in cases)]
@@ -177,6 +206,7 @@ def pair_order(cases, reference, iteration):
 
 def measure(cases, results, env, args, reference=None, other_env=None):
     samples = {}
+    actions = steps.selected(args.match) if args.mode == "steps" else None
     failures = 0
     trace = results / "git-events.jsonl"
     if args.trace_git:
@@ -200,7 +230,7 @@ def measure(cases, results, env, args, reference=None, other_env=None):
                 ok = proc.returncode == 0 and "test result: ok. 1 passed; 0 failed;" in raw
                 metrics = {}
                 commands = {}
-                if args.mode == "scale":
+                if args.mode != "cases":
                     for line in raw.splitlines():
                         if args.trace_git and "TRACE " in line:
                             key, start, end = line.split("TRACE ", 1)[1].split()
@@ -215,6 +245,8 @@ def measure(cases, results, env, args, reference=None, other_env=None):
                             if not math.isfinite(metrics[key]) or metrics[key] < 0:
                                 raise RuntimeError(f"Invalid measurement {key}")
                     ok = ok and bool(metrics) and commands.keys() <= metrics.keys()
+                    if actions is not None:
+                        ok = ok and metrics.keys() == {actions[name].metric}
                 elif ok:
                     metrics["case_ms"] = elapsed
                 if ok:
@@ -227,7 +259,7 @@ def measure(cases, results, env, args, reference=None, other_env=None):
                 if args.trace_git:
                     row["git_commands"] = commands
                 print(json.dumps(row), file=log, flush=True)
-                if i % 25 == 0 or i == len(batch) or not ok or args.mode == "scale":
+                if i % 25 == 0 or i == len(batch) or not ok or args.mode != "cases":
                     print(f"{iteration}/{args.runs} {i}/{len(batch)}  {failures} failed  {name}", flush=True)
 
     summary = []
@@ -243,7 +275,7 @@ def measure(cases, results, env, args, reference=None, other_env=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["cases", "scale"])
+    parser.add_argument("mode", choices=["cases", "scale", "providers", "steps"])
     parser.add_argument("--label", required=True)
     parser.add_argument("--runs", type=int, choices=range(1, 11), default=3)
     parser.add_argument("--history", help="Also read a verified two-lane G4 fixture in scale mode")
@@ -257,7 +289,8 @@ def main():
         parser.error("Use a new label with letters, digits, hyphens or underscores")
     if not (ROOT / "desktop/src/tests.rs").is_file() or not (ROOT / "core/src/git.rs").is_file():
         parser.error("Run from the LuXoGit workspace root")
-    options = {"difftastic", "publisher"} if args.mode == "cases" else {"lfs", "signing"}
+    options = {"cases": {"difftastic", "publisher"}, "scale": {"lfs", "signing"},
+               "providers": set(), "steps": {"difftastic"}}[args.mode]
     if set(args.include) - options:
         parser.error(f"--include for {args.mode} expects one of {sorted(options)}")
     if (args.history or args.trace_git) and args.mode != "scale":
@@ -285,7 +318,8 @@ def main():
                 or output(*git, "status", "--porcelain", env=env)):
             parser.error("Expected a clean two-lane G4 fixture")
         env["LUXOGIT_BENCH_HISTORY"] = str(fixture)
-    artifacts = build(args.mode, results)
+    actions = steps.selected(args.match) if args.mode == "steps" else None
+    artifacts = build(args.mode, results, actions=actions)
     cases, ignored = inventory(artifacts, env, args)
     reference, other_env = {}, None
     if args.baseline:
