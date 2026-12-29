@@ -7,6 +7,8 @@ tags:
 
 # Desktop feature benchmarks • 29 December 2026
 
+[Follow-up measurements for eight fixes](../../tools/benchmarks/2026-12-29/integration/README.md) compare the integrated changes with this baseline. The original findings follow.
+
 **Start with bulk actions.** Cleaning up 32 merged branches took 24.50 s. Reviewing 96 cherry-picks took 16.46 s. Staging 128 selected files took 15.46 s. These were local operations on small files. A separate trace found 448, 294 and 275 Git commands respectively.
 
 All three operations were also slow in the earlier checkout. Starting bisect took 24% longer in the newer build, and the difference persisted across seven paired runs. Opening a repository used roughly 53–56 MiB more at peak across the app and its Git processes than in alpha.9. Scroll pacing held up on both 100,000-commit fixtures.

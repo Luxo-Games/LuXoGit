@@ -1,5 +1,7 @@
 # LuXoGit benchmark data • 29 December 2026
 
+[Follow-up measurements for eight fixes](integration/README.md) include paired release runs, Git command counts and graph memory samples.
+
 [Findings and issue links](../../../LuXoGit%20Design/Engineering/Feature%20benchmarks.md) · [Benchmark skill](../../skills/luxogit-stress-test/SKILL.md) · [Probe descriptions](../../skills/luxogit-stress-test/references/workloads.md)
 
 ## Reading the files
