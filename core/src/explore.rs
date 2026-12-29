@@ -52,8 +52,16 @@ impl Filters {
                 }
                 pattern.push(ch);
             }
+            // Include merge resolutions using the same parent as file_diff.
+            // -G needs diff generation, but the history stream is metadata only.
             command
-                .args(["--no-textconv", "--no-ext-diff", "--root"])
+                .args([
+                    "--no-textconv",
+                    "--no-ext-diff",
+                    "--root",
+                    "--diff-merges=first-parent",
+                    "--no-patch",
+                ])
                 .arg(pattern);
         }
         Ok(())
@@ -183,6 +191,7 @@ impl Repository {
                 "log",
                 "--follow",
                 "-M",
+                "--diff-merges=first-parent",
                 "--name-status",
                 "-z",
                 "--no-color",

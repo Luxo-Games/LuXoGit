@@ -139,6 +139,7 @@ LuXoGit keeps `session.json` under `%LOCALAPPDATA%\LuXoGit` on Windows and `$XDG
 - If another editor changes a file while you type, LuXoGit keeps your draft and flags the disk change. Choose **Reload from disk** to compare versions before replacing your text.
 - Open **Browse** in the inspector to explore every tracked path at the selected revision. **File history** follows Git’s rename detection. **Blame** links lines to the commit that last changed them. **Patch** uses the first parent. **Back** returns to the previous path and revision. Supported PNG and JPEG comparisons share zoom and show both dimensions.
 - In **Find → Filters**, combine inclusive UTC commit dates, a literal path and case-sensitive text added or removed in a patch. **Find → Reflog** lists this worktree’s HEAD movements. Create a recovery branch at a surviving commit without switching branches.
+- File history and patch-text searches show merge changes relative to the first parent.
 
 Browsing reads local branches, remote-tracking refs, tags and HEAD without fetching. Patch previews and the whole-file viewer have a 512 KiB limit.
 
