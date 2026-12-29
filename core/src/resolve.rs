@@ -393,6 +393,7 @@ fn inputs(index: &[u8], path: &Path) -> Result<Option<[String; 3]>> {
 fn index_version<'a>(index: &'a [u8], path: &Path) -> Result<IndexVersion<'a>> {
     let mut ids = [String::new(), String::new(), String::new()];
     let mut staged = None;
+    let mut reviewed_mode = None;
     for entry in index.split(|b| *b == 0).filter(|s| !s.is_empty()) {
         let (info, raw) = std::str::from_utf8(entry)
             .map_err(Error::other)?
@@ -415,6 +416,14 @@ fn index_version<'a>(index: &'a [u8], path: &Path) -> Result<IndexVersion<'a>> {
                 return Err(invalid());
             }
         } else {
+            if reviewed_mode
+                .replace(mode)
+                .is_some_and(|previous| previous != mode)
+            {
+                return Err(Error::other(
+                    "The conflict includes a file mode change. Resolve the file and its executable bit externally.",
+                ));
+            }
             let slot = match stage {
                 "1" => 0,
                 "2" => 1,

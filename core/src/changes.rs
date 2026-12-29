@@ -558,6 +558,24 @@ impl Index {
         Ok(())
     }
 
+    // Git add preserves the unmerged executable bit with core.filemode=false.
+    // Each literal name is a validated conflict in the index. --update keeps
+    // Git from adding untracked children if a directory replaces the file.
+    fn stage_text_resolutions(&self, root: &Path, paths: &[u8]) -> Result<()> {
+        if !paths.is_empty() {
+            run(self
+                .command(root)
+                .args([
+                    "add",
+                    "--update",
+                    "--pathspec-from-file=-",
+                    "--pathspec-file-nul",
+                ])
+                .stdin(input(paths)?))?;
+        }
+        Ok(())
+    }
+
     fn install(self) -> Result<()> {
         copy_index(&self.work.path().join("index"), self.lock.as_file())?;
         self.lock.as_file().sync_all()?;
@@ -789,22 +807,22 @@ impl Repository {
             &conflicts.iter().map(|file| file.path.as_path()).collect(),
             &index.renames,
         )?;
-        // Validate the entire selection before any private writes. Text uses
-        // the same literal-path batch as other reviewed regular files.
+        // Validate the entire selection before any private writes.
+        let mut text = Vec::new();
         let mut choices = Vec::new();
         for file in conflicts {
             let saved = results.remove(&file.path).ok_or_else(unsaved)?;
             if matches!(saved, Saved::Text) {
-                files.push(file);
+                text.push(file);
             } else {
                 choices.push((file, saved));
             }
         }
-        for file in &files {
+        for file in files.iter().chain(&text) {
             file.check_stage()?;
         }
-        // Remove the old side of a file/directory replacement first. Git's
-        // stdin modes consume exact NUL-delimited names, never pathspecs.
+        // Remove the old side of a file/directory replacement first.
+        // Use exact NUL-delimited names for these update-index batches.
         if side == ChangeSide::Staged {
             check_restores(changes, &files)?;
             files.sort_by_key(|file| file.head.is_some());
@@ -816,6 +834,9 @@ impl Repository {
             files.sort_by_key(|file| file.work_mode != "000000");
             let paths = names(files.into_iter());
             crate::checkout::check_path_filters(&self.root, &paths, None)?;
+            let resolved = names(text.into_iter());
+            crate::checkout::check_path_filters(&self.root, &resolved, None)?;
+            index.stage_text_resolutions(&self.root, &resolved)?;
             // Saved resolutions can name pinned blobs and multiple removals.
             for (file, saved) in choices {
                 self.update_file(&index, changes, file, side, None, Some(saved))?;
@@ -936,6 +957,8 @@ impl Repository {
             index.set(root, path, entry.as_ref())?;
         } else if side == ChangeSide::Staged {
             index.set(root, path, file.head.as_ref())?;
+        } else if file.unmerged {
+            index.stage_text_resolutions(root, &names(std::iter::once(file)))?;
         } else {
             // update-index accepts an exact filename, never a recursive
             // pathspec if a directory replaced the selected file.
