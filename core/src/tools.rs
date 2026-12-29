@@ -474,8 +474,15 @@ fn remote_review(
 }
 
 impl Action {
+    fn check_checkout(&self, repo: &Repository) -> Result<()> {
+        match self {
+            Self::Sequence(_) => sequence::check_checkout(repo),
+            _ => repo.check_head(),
+        }
+    }
+
     pub fn review(self, repo: &Repository) -> Result<Plan> {
-        repo.check_head()?;
+        self.check_checkout(repo)?;
         let state = self.snapshot(repo)?;
         Ok(Plan {
             action: self,
@@ -626,7 +633,7 @@ impl Plan {
     }
 
     fn recheck(&self, repo: &Repository) -> Result<()> {
-        repo.check_head()?;
+        self.action.check_checkout(repo)?;
         if self.state != self.action.snapshot(repo)? {
             return Err(stale());
         }
@@ -636,7 +643,7 @@ impl Plan {
     pub fn apply(self, repo: &Repository) -> Result<String> {
         use Action::*;
         let root = &repo.root;
-        repo.check_head()?;
+        self.action.check_checkout(repo)?;
         if self.root != *root || self.branch != repo.branch || self.head != repo.head {
             return Err(stale());
         }
