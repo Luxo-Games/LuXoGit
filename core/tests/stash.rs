@@ -117,6 +117,13 @@ fn tracked_by_default_and_stale_or_ignored_files_are_preserved() {
     fs::write(p.join("scratch.txt"), "hello\n").unwrap();
     assert!(review.save(&repo, "Stale", false).is_err());
     repo.stash_review().unwrap().save(&repo, "", false).unwrap();
+    assert_eq!(git(p, &["show", "stash:toolbar"]), "changed");
+    assert_eq!(git(p, &["show", "stash^2:toolbar"]), "base");
+    assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "base\n");
+    assert_eq!(
+        repo.stashes().unwrap()[0].files(&repo).unwrap(),
+        [Path::new("toolbar")]
+    );
     assert_eq!(
         fs::read_to_string(p.join("scratch.txt")).unwrap(),
         "hello\n"
@@ -133,6 +140,45 @@ fn tracked_by_default_and_stale_or_ignored_files_are_preserved() {
         "keep local\n"
     );
     assert_eq!(repo.stash_review().unwrap().entries, clean.entries);
+}
+
+#[test]
+fn tracked_only_stash_refuses_untracked_file_directory_collisions() {
+    for (tracked, kept) in [("foo/bar", "foo"), ("toolbar", "toolbar/keep")] {
+        let dir = fixture();
+        let p = dir.path();
+        let file = p.join(tracked);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "original\n").unwrap();
+        git(p, &["add", tracked]);
+        let repo = start(p, "original\n");
+        fs::write(&file, "earlier stash\n").unwrap();
+        git(p, &["stash", "push"]);
+        fs::remove_file(&file).unwrap();
+        if tracked == "foo/bar" {
+            fs::remove_dir(p.join("foo")).unwrap();
+        }
+        let before_replacement = repo.stash_review().unwrap();
+        let local = p.join(kept);
+        fs::create_dir_all(local.parent().unwrap()).unwrap();
+        let bytes = b"keep\0exact bytes\r\n";
+        fs::write(&local, bytes).unwrap();
+        let index = fs::read(p.join(".git/index")).unwrap();
+        let entries = repo.stashes().unwrap();
+        for review in [before_replacement, repo.stash_review().unwrap()] {
+            let err = review
+                .save(&repo, "default", false)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains(tracked) && err.contains(kept) && err.contains("Keep"),
+                "{err}"
+            );
+            assert_eq!(fs::read(&local).unwrap(), bytes);
+            assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+            assert_eq!(repo.stashes().unwrap(), entries);
+        }
+    }
 }
 
 #[test]
