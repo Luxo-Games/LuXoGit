@@ -56,6 +56,163 @@ impl Fixture {
 }
 
 #[test]
+fn file_history_and_patches_exclude_former_directory_contents() {
+    let f = Fixture::new();
+    let name = "nested [1]";
+    let file = Path::new(name);
+    fs::create_dir(f.0.path().join(file)).unwrap();
+    f.write("nested [1]/a", [0, 1, 2]);
+    f.write("nested [1]/b", "unrelated text\n");
+    f.commit("Directory");
+    f.git(&["mv", name, "old"]);
+    f.write(name, "single file\n");
+    let added = f.commit("File");
+    f.git(&["rm", name]);
+    f.git(&["mv", "old", name]);
+    f.git(&["add", "-A"]);
+    let output = tempfile::tempdir().unwrap();
+    let patch = output.path().join("single.patch");
+    let export = |commit| luxogit_core::tools::Action::Export {
+        path: patch.clone(),
+        commit,
+        file: name.into(),
+    };
+    assert!(export(None).review(&f.repo()).is_err());
+    let removed = f.commit("Directory again");
+    let repo = f.repo();
+    for (id, status, line) in [
+        (&added, 'A', "+single file"),
+        (&removed, 'D', "-single file"),
+    ] {
+        let (diff, change) = repo.file_diff(id, file).unwrap();
+        assert_eq!(change.status, status);
+        let (text, size) = diff.inspect_patch(&repo, &change).unwrap();
+        assert_eq!(size, None);
+        assert!(text.contains(line));
+        assert_eq!(text.matches("diff --git ").count(), 1);
+        assert_eq!(text, diff.patch(&repo, &change).unwrap());
+        assert!(export(Some(id.clone())).review(&repo).is_err());
+    }
+    assert!(!patch.exists());
+    let at_add = repo.file_history(&added, file).unwrap();
+    assert_eq!(at_add.len(), 1);
+    assert_eq!(at_add[0].id, added);
+    let history = repo.file_history(&removed, file).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].id, removed);
+    assert_eq!(history[1].id, added);
+    assert!(history.iter().all(|r| r.change.path == file));
+}
+
+#[test]
+fn simultaneous_renames_do_not_leak_a_second_path_or_lose_the_original_name() {
+    let f = Fixture::new();
+    fs::create_dir(f.0.path().join("b")).unwrap();
+    f.write("a", "file\n");
+    f.write("b/inner", "child\n");
+    let first = f.commit("Root");
+    f.git(&["mv", "a", "temp"]);
+    f.git(&["mv", "b", "a"]);
+    f.git(&["mv", "temp", "b"]);
+    let swap = f.commit("Swap");
+    let repo = f.repo();
+    let file = Path::new("b");
+    let history = repo.file_history(&swap, file).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].change.from.as_deref(), Some(Path::new("a")));
+    assert_eq!(history[1].id, first);
+    let (diff, change) = repo.file_diff(&swap, file).unwrap();
+    let patch = diff.patch(&repo, &change).unwrap();
+    assert!(patch.contains("rename from a") && patch.contains("rename to b"));
+    assert!(!patch.contains("inner"));
+
+    let output = tempfile::tempdir().unwrap();
+    let patch = output.path().join("single.patch");
+    let export = |id, file: &str| luxogit_core::tools::Action::Export {
+        path: patch.clone(),
+        commit: Some(id),
+        file: file.into(),
+    };
+    assert!(export(swap, "a/inner").review(&repo).is_err());
+    assert!(!patch.exists());
+    export(first, "./b/inner")
+        .review(&repo)
+        .unwrap()
+        .apply(&repo)
+        .unwrap();
+    let data = fs::read_to_string(patch).unwrap();
+    assert!(data.starts_with("diff --git a/b/inner b/b/inner"));
+    assert_eq!(data.matches("diff --git ").count(), 1);
+    assert!(!data.contains('\0'));
+}
+
+#[test]
+fn nested_rename_patches_keep_the_selected_sibling_in_both_directions() {
+    for (name, binary) in [("dir", false), ("dir [1]", true)] {
+        let f = Fixture::new();
+        let a = format!("{name}/a");
+        let b = format!("{name}/b");
+        let prefix = if binary { "\0" } else { "" };
+        let contents = |last: &str| format!("{prefix}same0\nsame1\nsame2\nsame3\n{last}\n");
+        let directory = || {
+            fs::create_dir(f.0.path().join(name)).unwrap();
+            f.write(&a, contents("abcde"));
+            f.write(&b, contents("fghij"));
+        };
+        directory();
+        f.commit("Two similar files");
+        // The full comparison pairs a with c. A comparison that includes
+        // both siblings but omits c would incorrectly choose a over b.
+        f.git(&["--literal-pathspecs", "rm", "-r", "--", name]);
+        f.write("c", contents("abcde"));
+        f.write(name, contents("klmno"));
+        let collapsed = f.commit("Directory to file");
+        f.git(&["--literal-pathspecs", "rm", "--", name, "c"]);
+        directory();
+        let expanded = f.commit("File to directory");
+
+        let repo = f.repo();
+        for (id, from, to, removed, added) in [
+            (&collapsed, b.as_str(), name, "fghij", "klmno"),
+            (&expanded, name, b.as_str(), "klmno", "fghij"),
+        ] {
+            let (diff, change) = repo.file_diff(id, Path::new(to)).unwrap();
+            assert_eq!(change.from.as_deref(), Some(Path::new(from)));
+            let (patch, size) = diff.inspect_patch(&repo, &change).unwrap();
+            assert_eq!(patch, diff.patch(&repo, &change).unwrap());
+            assert_eq!(patch.matches("diff --git ").count(), 1);
+            assert!(patch.contains(&format!("rename from {from}\n")));
+            assert!(patch.contains(&format!("rename to {to}\n")));
+            if binary {
+                assert_eq!(size, Some(contents(added).len() as u64));
+            } else {
+                assert_eq!(size, None);
+                assert!(patch.contains(&format!("-{removed}\n+{added}\n")));
+                assert!(!patch.contains("abcde"));
+            }
+        }
+    }
+}
+
+#[test]
+fn identical_child_content_does_not_turn_an_addition_into_a_rename() {
+    let f = Fixture::new();
+    fs::create_dir(f.0.path().join("foo")).unwrap();
+    f.write("foo/a", "duplicate\n");
+    f.commit("Root");
+    f.git(&["mv", "foo", "b"]);
+    f.write("foo", "duplicate\n");
+    let tip = f.commit("Replace");
+    let repo = f.repo();
+    let file = Path::new("foo");
+    let history = repo.file_history(&tip, file).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].change.status, 'A');
+    let (diff, change) = repo.file_diff(&tip, file).unwrap();
+    assert!(diff.patch(&repo, &change).unwrap().contains("+duplicate"));
+}
+
+#[test]
 fn unchanged_tree_rename_and_blame_use_historical_paths_after_deletion() {
     let f = Fixture::new();
     let before = "café [1].txt";
