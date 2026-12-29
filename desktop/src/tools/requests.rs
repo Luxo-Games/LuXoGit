@@ -168,6 +168,26 @@ impl Browser {
 pub(super) struct Provider;
 #[cfg(test)]
 impl Provider {
+    pub(super) fn published_requests(
+        access: &Access,
+        _: &Repository,
+        source: &str,
+    ) -> io::Result<tools::PublishedRequests> {
+        assert_eq!(access.endpoint, "https://git.example/studio/Folio.git");
+        assert_eq!(access.user.as_deref(), Some("sam"));
+        assert_eq!(source, "published/topic");
+        Ok(tools::PublishedRequests {
+            default_branch: Some("trunk".into()),
+            requests: vec![OpenRequest {
+                number: 16,
+                title: "Changes".into(),
+                author: "dev".into(),
+                source: source.into(),
+                target: "trunk".into(),
+            }],
+        })
+    }
+
     fn open_requests(access: &Access, _: &Repository, page: u32) -> io::Result<Vec<OpenRequest>> {
         assert_eq!(access.endpoint, "https://git.example/studio/Folio.git");
         let numbers = match page {

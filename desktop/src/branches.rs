@@ -131,6 +131,7 @@ pub struct Branches {
     click: Option<LabelClick>,
     pub request: Option<Request>,
     pub receipt: Option<String>,
+    pub published: Option<(luxogit_core::tools::Access, String)>,
     pub after: Option<crate::navigation::After>,
     pub worktree: Option<luxogit_core::WorktreeInUse>,
     pub checkout_blocker: Option<String>,
@@ -143,6 +144,12 @@ pub struct Branches {
 }
 
 impl Branches {
+    pub fn pushed(&mut self, route: &luxogit_core::sync::Destination) {
+        self.published = route
+            .request_access()
+            .map(|access| (access, route.branch().into()));
+    }
+
     /// Delay opening the inspector. On a small layout it can replace the
     /// entire graph before the second press reaches the original label.
     pub fn inspect_click(&mut self, hit: &Response, branch: &Ref, checked: bool) -> bool {

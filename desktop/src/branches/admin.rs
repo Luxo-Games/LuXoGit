@@ -143,6 +143,9 @@ impl Command {
         } else if matches!(self.action, Delete | Bulk | DeleteRemote | Prune) {
             session.branches.admin = Some(Dialog::Report(self.results, None));
         } else {
+            if let Write::Push(route) = &self.write {
+                session.branches.pushed(route);
+            }
             session.branches.receipt = self.results.pop().map(|(text, _)| text);
         }
     }

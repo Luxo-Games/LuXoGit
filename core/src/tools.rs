@@ -19,7 +19,7 @@ use std::{
     process::Command,
 };
 
-pub use crate::hosting::reviews::{OpenRequest, REQUESTS_PER_PAGE};
+pub use crate::hosting::reviews::{OpenRequest, PublishedRequests, REQUESTS_PER_PAGE};
 pub use extensions::{External, Hosted, MergeResult, lfs_files, submodules};
 pub use sequence::{Flow, Sequence, todo};
 

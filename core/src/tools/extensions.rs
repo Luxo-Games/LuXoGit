@@ -33,6 +33,14 @@ impl Access {
         Ok(requests)
     }
 
+    pub fn published_requests(&self, repo: &Repository, source: &str) -> Result<PublishedRequests> {
+        self.routes(repo)?;
+        reference(&repo.root, "heads", source)?;
+        let requests = self.project()?.published_requests(source)?;
+        self.routes(repo)?;
+        Ok(requests)
+    }
+
     pub fn inspect_request(&self, repo: &Repository, number: u64) -> Result<String> {
         self.routes(repo)?;
         let diff = self.project()?.inspect(number)?.0;

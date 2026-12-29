@@ -820,6 +820,68 @@ mod tests {
     }
 
     #[test]
+    fn published_requests_use_project_ids_default_and_full_branch_for_both_hosts() {
+        for (host, profile, metadata, list) in [
+            (
+                GITHUB,
+                USER,
+                (
+                    "https://api.github.com/repos/studio/Folio",
+                    r#"{"id":11,"owner":{"login":"studio"},"default_branch":"trunk"}200"#,
+                ),
+                (
+                    "https://api.github.com/repos/studio/Folio/pulls?state=open&head=studio%3Apublished%2Ftopic&per_page=20&page=1",
+                    r#"[
+                        {"number":1,"title":"Fork","head":{"repo":{"id":12},"ref":"published/topic"},"base":{"repo":{"id":11},"ref":"trunk"}},
+                        {"number":2,"title":"Other target","head":{"repo":{"id":11},"ref":"published/topic"},"base":{"repo":{"id":11},"ref":"release"}},
+                        {"number":3,"title":"Exact","head":{"repo":{"id":11},"ref":"published/topic"},"base":{"repo":{"id":11},"ref":"trunk"}}
+                    ]200"#,
+                ),
+            ),
+            (
+                GITLAB,
+                (
+                    "https://gitlab.com/api/v4/user",
+                    r#"{"username":"sam","id":9}200"#,
+                ),
+                (
+                    "https://gitlab.com/api/v4/projects/studio%2FFolio",
+                    r#"{"id":11,"default_branch":null}200"#,
+                ),
+                (
+                    "https://gitlab.com/api/v4/projects/studio%2FFolio/merge_requests?state=opened&scope=all&source_branch=published%2Ftopic&per_page=20&page=1",
+                    r#"[
+                        {"iid":1,"title":"Fork","source_project_id":12,"target_project_id":11,"source_branch":"published/topic","target_branch":"trunk"},
+                        {"iid":2,"title":"Other target","source_project_id":11,"target_project_id":11,"source_branch":"published/topic","target_branch":"release"},
+                        {"iid":3,"title":"Exact","source_project_id":11,"target_project_id":11,"source_branch":"published/topic","target_branch":"trunk"}
+                    ]200"#,
+                ),
+            ),
+        ] {
+            expect(&[GET, profile, metadata, (list.0, "[]503"), metadata, list]);
+            let account = Connection::from_profile(host, "sam", 9).unwrap();
+            let project =
+                reviews::Project::new(&account, &format!("{host}/studio/Folio"), Some("sam"))
+                    .unwrap();
+            assert!(project.published_requests("published/topic").is_err());
+            let result = project.published_requests("published/topic").unwrap();
+            assert_eq!(
+                result.default_branch.as_deref(),
+                (host == GITHUB).then_some("trunk")
+            );
+            assert_eq!(
+                result
+                    .requests
+                    .iter()
+                    .map(|r| (r.number, r.target.as_str()))
+                    .collect::<Vec<_>>(),
+                [(2, "release"), (3, "trunk")]
+            );
+            expect(&[]);
+        }
+    }
+
+    #[test]
     fn open_requests_distinguish_errors_from_empty_results_and_allow_retry() {
         let url = "https://api.github.com/repos/studio/Folio/pulls?state=open&per_page=20&page=1";
         expect(&[GET, USER, (url, "{}403"), (url, "[{}]200"), (url, "[]200")]);

@@ -42,7 +42,13 @@ fn bar(ctx: &Context, id: &str, enabled: bool, body: impl FnOnce(&mut Ui)) {
         });
 }
 
-pub fn notices(ctx: &Context, tab: &mut Session, enabled: bool) {
+pub fn notices(
+    ctx: &Context,
+    tab: &mut Session,
+    enabled: bool,
+    tools: &mut crate::tools::Workbench,
+    accounts: &crate::accounts::Accounts,
+) {
     if let Some(id) = tab.missing.clone() {
         let short = &id[..8];
         bar(ctx, "missing selection", enabled, |ui| {
@@ -80,6 +86,17 @@ pub fn notices(ctx: &Context, tab: &mut Session, enabled: bool) {
         checkmark(ui.painter(), r.center());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             dismiss = ui.button("Dismiss").clicked();
+            if let Some((access, branch)) = &tab.branches.published
+                && crate::tools::access(tab, accounts, &access.name)
+                    .as_ref()
+                    .ok()
+                    == Some(access)
+                && ui
+                    .button(RichText::new("Create or view request…").color(TEAL))
+                    .clicked()
+            {
+                tools.published(ctx, tab, access, branch);
+            }
             let mut title = tab.branches.receipt.clone().unwrap_or_default();
             match &tab.branches.after {
                 Some(After::Return(previous)) => {
@@ -134,6 +151,7 @@ pub fn notices(ctx: &Context, tab: &mut Session, enabled: bool) {
         });
     });
     if dismiss {
+        tab.branches.published = None;
         tab.branches.receipt = None;
         tab.branches.after = None;
     }

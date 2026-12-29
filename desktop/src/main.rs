@@ -773,7 +773,13 @@ impl Client for App {
             .finish_layout(ctx, &mut self.tabs, self.active);
         self.worktree_offer(ctx);
         if let Some(session) = self.tabs.get_mut(self.active) {
-            navigation::notices(ctx, session, !working && !editing);
+            navigation::notices(
+                ctx,
+                session,
+                !working && !editing,
+                &mut self.tools,
+                &self.settings.view.accounts,
+            );
         }
         let checkout = self
             .tabs

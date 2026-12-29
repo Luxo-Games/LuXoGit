@@ -96,6 +96,16 @@ fn choice(ui: &mut Ui, selected: &mut usize, labels: &[&str]) -> bool {
 }
 
 impl Form {
+    pub(super) fn lookup(&mut self, ctx: &Context, session: &Session, account: Access) {
+        let repo = Arc::clone(&session.repo);
+        let source = self.branch.clone();
+        self.error.clear();
+        self.matches = None;
+        self.job = Some(Job::spawn(ctx, move || {
+            requests::Provider::published_requests(&account, &repo, &source).map(Loaded::Published)
+        }));
+    }
+
     pub(super) fn confirmation(&self) -> &'static str {
         match (self.page, self.part) {
             (Remotes, 0) => "Add remote",
@@ -193,6 +203,8 @@ impl Form {
         self.error.clear();
         self.permissions = None;
         self.requests = Default::default();
+        self.published = None;
+        self.matches = None;
         self.file.clone_from(&self.selected_file);
         self.commit.clone_from(&self.selected);
         self.branch.clone_from(&self.selected_branch);
@@ -216,7 +228,6 @@ impl Form {
                 self.value = format!("{}^", self.selected);
                 self.path = profile.diff_tool.clone().unwrap_or_default();
             }
-            Requests => self.value = "main".into(),
             _ => {}
         }
     }
@@ -788,11 +799,72 @@ impl Form {
                 }
             }
             Requests => {
-                remote(ui, session, &mut self.remote);
+                if let Some(access) = &self.published {
+                    sheet::path(ui, &access.endpoint);
+                    ui.label(format!(
+                        "@{}   ·   {} / {}",
+                        access.user.as_deref().unwrap_or_default(),
+                        self.remote,
+                        self.branch
+                    ));
+                } else {
+                    remote(ui, session, &mut self.remote);
+                }
                 self.modes(ui, &["Open new request", "Inspect and review"]);
-                if self.part == 0 {
-                    field(ui, "Source branch", &mut self.branch);
+                let mut selected = None;
+                if self.part == 0
+                    && let Some(account) = &self.published
+                {
+                    let Some(rows) = &self.matches else {
+                        if ui
+                            .button(if self.error.is_empty() {
+                                "Refresh matches"
+                            } else {
+                                "Retry"
+                            })
+                            .clicked()
+                        {
+                            self.lookup(ui.ctx(), session, account.clone());
+                        }
+                        return None;
+                    };
                     field(ui, "Target branch", &mut self.value);
+                    let mut matched = false;
+                    for row in rows {
+                        let same = row.target == self.value;
+                        matched |= same;
+                        let label = if same {
+                            "Inspect matching request"
+                        } else {
+                            "Inspect other target"
+                        };
+                        if ui
+                            .button(format!(
+                                "{label} #{}   ·   {} → {}\n{}",
+                                row.number, row.source, row.target, row.title
+                            ))
+                            .clicked()
+                        {
+                            self.part = 1;
+                            selected = Some(row.number);
+                        }
+                    }
+                    if selected.is_none() {
+                        if self.value.is_empty() || self.value == self.branch {
+                            sheet::note(ui, "Choose a different target branch on this project.");
+                            return None;
+                        }
+                        if matched {
+                            return None;
+                        }
+                        sheet::note(ui, "No open request for this source and target.");
+                    }
+                }
+                if self.part == 0 {
+                    if self.published.is_none() {
+                        field(ui, "Source branch", &mut self.branch);
+                        field(ui, "Target branch", &mut self.value);
+                    }
                     field(ui, "Title", &mut self.name);
                     if action(ui, "Review request") {
                         return Some(Action::Hosted(
@@ -811,7 +883,7 @@ impl Form {
                         self.output.clear();
                         self.error.clear();
                     }
-                    let selected = match &account {
+                    let selected = selected.or_else(|| match &account {
                         Ok(access) if access.connection.is_some() => {
                             self.requests.show(ui, session, access)
                         }
@@ -823,7 +895,7 @@ impl Form {
                             sheet::note(ui, &error.to_string());
                             None
                         }
-                    };
+                    });
                     if let Some(number) = selected {
                         self.detail = number.to_string();
                     }

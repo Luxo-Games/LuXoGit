@@ -574,6 +574,15 @@ impl Destination {
             .is_some_and(|c| c.matches(self.remote.endpoint(), self.account.as_deref()))
     }
 
+    pub fn request_access(&self) -> Option<crate::tools::Access> {
+        self.connected().then(|| crate::tools::Access {
+            name: self.remote.name.clone(),
+            endpoint: self.remote.endpoint().into(),
+            user: self.account.clone(),
+            connection: self.connection.clone(),
+        })
+    }
+
     pub fn label(&self) -> String {
         if let Some(account) = &self.connection {
             return format!(

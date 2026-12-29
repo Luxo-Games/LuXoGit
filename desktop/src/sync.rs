@@ -73,6 +73,10 @@ impl SyncView {
         self.routes.as_ref()
     }
 
+    pub fn loading_routes(&self) -> bool {
+        self.job.is_some()
+    }
+
     pub fn new(repo: &Arc<Repository>) -> Self {
         let snapshot = repo.clone();
         let job = Job::start(None, move || {
@@ -627,7 +631,10 @@ impl Command {
                 session.sync.push_failed(&route, error.to_string())
             }
             (_, Err(error)) => session.warning = Some(error.to_string()),
-            (Task::Push(_, message), Ok(())) => session.branches.receipt = Some(message),
+            (Task::Push(route, message), Ok(())) => {
+                session.branches.pushed(&route);
+                session.branches.receipt = Some(message);
+            }
             (Task::Fetch(routes, name, _, _, next), Ok(())) => match next {
                 Next::Receipt => {
                     session.branches.receipt =
