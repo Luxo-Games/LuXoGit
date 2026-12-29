@@ -1,3 +1,6 @@
+mod icon_atlas;
+
+use icon_atlas::rgba;
 use resvg::{tiny_skia, usvg};
 use std::{env, fs, path::PathBuf};
 
@@ -72,75 +75,10 @@ fn build_info() {
 fn main() {
     build_info();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    // Rasterize the same symbols that the interactive prototype uses. Keep
-    // SVG parsing and rendering out of the shipped application.
-    let prototype = "../LuXoGit Design/Prototype/LuXoGit.html";
-    println!("cargo:rerun-if-changed={prototype}");
-    let html = fs::read_to_string(prototype).unwrap();
-    let mut names = Vec::new();
-    let mut pixels = Vec::new();
-    let mut add = |name: &str, svg: String| {
-        let svg = svg.replace("currentColor", "#ffffff");
-        let tree = usvg::Tree::from_str(&svg, &Default::default())
-            .unwrap_or_else(|e| panic!("{name}: {e}"));
-        let mut tile = tiny_skia::Pixmap::new(64, 64).unwrap();
-        resvg::render(&tree, tiny_skia::Transform::identity(), &mut tile.as_mut());
-        names.push(name.to_owned());
-        pixels.extend(rgba(&tile));
-    };
-    for block in html.split("<symbol ").skip(1) {
-        let (header, content) = block.split_once('>').unwrap();
-        let attr = |key| header.split_once(key).unwrap().1.split('"').next().unwrap();
-        let name = attr("id=\"");
-        let bounds = attr("viewBox=\"");
-        let (paths, _) = content.split_once("</symbol>").unwrap();
-        add(
-            name.strip_prefix("ic-").unwrap_or(name),
-            format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="{bounds}">{paths}</svg>"#
-            ),
-        );
-    }
-    for (name, variable) in [
-        ("Local", "laptop"),
-        ("Owner", "owner"),
-        ("Repository", "repoIcon"),
-    ] {
-        let prefix = format!("const {variable}='<svg ");
-        let source = html
-            .split_once(&prefix)
-            .unwrap()
-            .1
-            .split_once("</svg>")
-            .unwrap()
-            .0;
-        add(
-            name,
-            format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" {source}</svg>"#
-            ),
-        );
-    }
-    for (name, paths) in [
-        (
-            "Remote",
-            r#"<circle cx="10" cy="10" r="8"/><ellipse cx="10" cy="10" rx="3.3" ry="8"/><path d="M2 10h16"/>"#,
-        ),
-        ("Chevron", r#"<path d="m8 5 5 5-5 5"/>"#),
-        ("Down", r#"<path d="m5 8 5 5 5-5"/>"#),
-        ("Plus", r#"<path d="M10 4v12M4 10h12"/>"#),
-        (
-            "File",
-            r#"<path d="M4 2h7l5 5v11H4z M11 2v5h5 M7 11h6 M7 14h5"/>"#,
-        ),
-    ] {
-        add(
-            name,
-            format!(
-                r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 20 20" fill="none" stroke="white" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{paths}</svg>"#
-            ),
-        );
-    }
+    println!("cargo:rerun-if-changed=icon_atlas.rs");
+    println!("cargo:rerun-if-changed=icons.svg");
+    let (names, pixels) = icon_atlas::render(include_str!("icons.svg"), "desktop/icons.svg")
+        .unwrap_or_else(|error| panic!("{error}"));
     fs::write(out.join("icon_names.rs"), format!("&{names:?}")).unwrap();
     fs::write(out.join("art.rgba"), pixels).unwrap();
 
@@ -180,15 +118,4 @@ fn main() {
             .compile()
             .expect("embed the LuXoGit icon in the Windows executable");
     }
-}
-
-fn rgba(image: &tiny_skia::Pixmap) -> Vec<u8> {
-    image
-        .pixels()
-        .iter()
-        .flat_map(|p| {
-            let c = p.demultiply();
-            [c.red(), c.green(), c.blue(), c.alpha()]
-        })
-        .collect()
 }

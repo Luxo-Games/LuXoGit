@@ -333,6 +333,8 @@ cargo test --workspace --locked
 
 The tests create disposable repositories, including a merge on a page boundary. They exercise desktop input against local Git fixtures and check the resulting files, index, refs and commit parents. Transfer tests use disposable local remotes. Hosted account tests use synthetic Credential Manager and provider replies. For a manual check, follow the [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) through the final merge and inspect both parents.
 
+Edit shared icons in [desktop/icons.svg](desktop/icons.svg). The desktop build rasterizes the required symbols in [icon_atlas.rs](desktop/icon_atlas.rs). Run `python tools/sync-icons.py` to refresh the inline copy in the standalone mockup, then `cargo test --locked -p luxogit --test icon_atlas` to compare names and pixels.
+
 ### Publish a Windows and Linux pre-release
 
 From the commit to distribute, push a new `vMAJOR.MINOR.PATCH` tag with an optional suffix such as `-alpha.1`. The tagged commit must contain the [release workflow](.github/workflows/portable-prerelease.yml). Even a tag like `v1.0.0` publishes a **pre-release** and leaves the latest stable release unchanged.
