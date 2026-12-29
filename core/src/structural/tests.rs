@@ -105,7 +105,7 @@ fn installed_difftastic_handles_reflow_and_falls_back_on_formatting() {
         ("fn f() {\n    draw(a, b);\n}\n", false),
     ] {
         let output = process::compare(
-            tool,
+            &tool,
             std::path::Path::new("-test file.rs"),
             before,
             after,

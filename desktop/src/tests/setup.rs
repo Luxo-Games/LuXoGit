@@ -19,7 +19,7 @@ fn first_launch_checks_once_and_continues_without_installing_or_registering() {
     ui.app.setup = crate::setup::Setup::new(Some(marker.clone()));
     ui.wait("Set up LuXoGit");
     ui.wait("Git and desktop");
-    ui.wait("Add LuXoGit to search");
+    ui.wait("Difftastic (optional)");
     assert!(!marker.exists());
     assert!(ui.opened_url.is_none());
     press(&mut ui, "Continue");
@@ -27,10 +27,12 @@ fn first_launch_checks_once_and_continues_without_installing_or_registering() {
     assert!(marker.is_file());
     ui.app.setup = crate::setup::Setup::new(Some(marker));
     ui.wait("Open repository…");
+    ui.size = vec2(1024., 940.);
     press(&mut ui, "Check dependencies");
-    ui.wait("Git and desktop");
+    ui.wait("Difftastic (optional)");
+    ui.wait("Add LuXoGit to search");
     press(&mut ui, "Check again");
-    ui.wait("Git and desktop");
+    ui.wait("Difftastic (optional)");
     press(&mut ui, "Done");
     ui.wait("Open repository…");
 }

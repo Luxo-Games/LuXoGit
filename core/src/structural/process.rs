@@ -3,21 +3,21 @@ use std::{
     io::{Error, ErrorKind, Read, Result},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    sync::{
-        OnceLock,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::atomic::{AtomicBool, Ordering},
     thread,
     time::{Duration, Instant},
 };
 
-const VERSION: &str = "0.72.0";
+pub const VERSION: &str = "0.72.0";
 const LIMIT: u64 = 4 * 1024 * 1024;
+const NAME: &str = if cfg!(windows) { "difft.exe" } else { "difft" };
 
-fn locate() -> Result<PathBuf> {
-    let name = if cfg!(windows) { "difft.exe" } else { "difft" };
-    if let Some(path) = env::var_os("LUXOGIT_DIFFT") {
-        let path = PathBuf::from(path);
+fn locate(
+    override_path: Option<PathBuf>,
+    managed: Option<PathBuf>,
+    search: impl Iterator<Item = PathBuf>,
+) -> Result<PathBuf> {
+    if let Some(path) = override_path {
         let valid_type = !cfg!(windows)
             || path
                 .extension()
@@ -25,42 +25,72 @@ fn locate() -> Result<PathBuf> {
         if valid_type && path.is_absolute() && path.is_file() {
             return Ok(path);
         }
-        return Err(Error::other(
-            "Set LUXOGIT_DIFFT to the full path of Difftastic 0.72.0.",
-        ));
+        return Err(Error::other(format!(
+            "Invalid LUXOGIT_DIFFT. Set it to the full path of {NAME} or remove the override."
+        )));
     }
     // Never implicitly search the current directory or a selected checkout.
-    let local = env::var_os("LOCALAPPDATA").map(|dir| {
-        PathBuf::from(dir)
-            .join("LuXoGit/tools/difftastic")
-            .join(VERSION)
-    });
-    let path = env::var_os("PATH").unwrap_or_default();
-    local
+    managed
         .into_iter()
-        .chain(env::split_paths(&path))
+        .chain(search)
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(name))
+        .map(|dir| dir.join(NAME))
         .find(|path| path.is_file())
-        .ok_or_else(|| Error::other("Install Difftastic 0.72.0 or set LUXOGIT_DIFFT."))
+        .ok_or_else(|| {
+            Error::other(format!(
+                "Missing Difftastic {VERSION}. Install {NAME} or set LUXOGIT_DIFFT."
+            ))
+        })
 }
 
-pub(super) fn executable(cancel: &AtomicBool) -> Result<&'static Path> {
-    static TOOL: OnceLock<PathBuf> = OnceLock::new();
-    if let Some(path) = TOOL.get() {
-        return Ok(path);
-    }
-    let path = locate()?;
-    let dir = scratch()?;
-    let version = run(&path, dir.path(), &["--version"], cancel)?;
-    if std::str::from_utf8(&version)
+fn validate(version: &[u8]) -> Result<()> {
+    let first = std::str::from_utf8(version)
         .ok()
         .and_then(|s| s.lines().next())
-        != Some(&format!("Difftastic {VERSION}"))
-    {
-        return Err(Error::other("Structural view requires Difftastic 0.72.0."));
+        .unwrap_or_default();
+    if first != format!("Difftastic {VERSION}") {
+        let detected = first
+            .strip_prefix("Difftastic ")
+            .filter(|s| !s.is_empty() && s.len() <= 64 && !s.contains(char::is_control))
+            .unwrap_or("unknown version");
+        return Err(Error::other(format!(
+            "Incompatible Difftastic ({detected}). Structural view requires {VERSION}."
+        )));
     }
-    Ok(TOOL.get_or_init(|| path))
+    Ok(())
+}
+
+/// Never cache a successful probe. A helper may have been replaced or removed
+/// since the last comparison, even if PATH has not changed.
+pub(super) fn executable(cancel: &AtomicBool) -> Result<PathBuf> {
+    let managed = if cfg!(windows) {
+        env::var_os("LOCALAPPDATA").map(|dir| {
+            PathBuf::from(dir)
+                .join("LuXoGit/tools/difftastic")
+                .join(VERSION)
+        })
+    } else {
+        None
+    };
+    let search = env::var_os("PATH").unwrap_or_default();
+    let path = locate(
+        env::var_os("LUXOGIT_DIFFT").map(PathBuf::from),
+        managed,
+        env::split_paths(&search),
+    )?;
+    probe(&path, cancel)?;
+    Ok(path)
+}
+
+fn probe(path: &Path, cancel: &AtomicBool) -> Result<()> {
+    let dir = scratch()?;
+    let version = run(path, dir.path(), &["--version"], cancel).map_err(|error| {
+        if error.kind() == ErrorKind::Interrupted {
+            return error;
+        }
+        Error::other(format!("Cannot run Difftastic at {}. Check executable permissions or replace the helper. {error}", path.display()))
+    })?;
+    validate(&version).map_err(|error| Error::other(format!("{error} Found at {}", path.display())))
 }
 
 fn scratch() -> Result<tempfile::TempDir> {
@@ -177,4 +207,65 @@ fn run(tool: &Path, dir: &Path, args: &[&str], cancel: &AtomicBool) -> Result<Ve
         }
         Ok(data)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn difftastic_selects_only_absolute_candidates_and_rechecks_after_removal() {
+        let dir = tempfile::tempdir().unwrap();
+        let managed = dir.path().join("managed");
+        let bin = dir.path().join("bin");
+        for folder in [&managed, &bin] {
+            fs::create_dir(folder).unwrap();
+            fs::write(folder.join(NAME), b"invalid executable").unwrap();
+        }
+        let find = |path| {
+            locate(
+                path,
+                Some(managed.clone()),
+                [PathBuf::from("."), bin.clone()].into_iter(),
+            )
+        };
+        assert_eq!(find(None).unwrap(), managed.join(NAME));
+        assert_eq!(find(Some(bin.join(NAME))).unwrap(), bin.join(NAME));
+        for path in [PathBuf::from(NAME), dir.path().join("absent").join(NAME)] {
+            assert!(
+                find(Some(path))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("Invalid LUXOGIT_DIFFT")
+            );
+        }
+        let result = probe(&find(None).unwrap(), &AtomicBool::new(false)).unwrap_err();
+        assert!(result.to_string().contains("Cannot run Difftastic"));
+        fs::remove_file(managed.join(NAME)).unwrap();
+        assert_eq!(find(None).unwrap(), bin.join(NAME));
+        fs::remove_file(bin.join(NAME)).unwrap();
+        assert!(
+            find(None)
+                .unwrap_err()
+                .to_string()
+                .contains("Missing Difftastic")
+        );
+    }
+
+    #[test]
+    fn difftastic_requires_the_pinned_version_and_reports_the_detected_one() {
+        assert!(validate(b"Difftastic 0.72.0\r\nMore information").is_ok());
+        for version in ["0.71.0", "0.72.0-pre", "1.0"] {
+            let error = validate(format!("Difftastic {version}\n").as_bytes())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(version) && error.contains(VERSION));
+        }
+        assert!(
+            validate(b"unknown")
+                .unwrap_err()
+                .to_string()
+                .contains("unknown version")
+        );
+    }
 }
