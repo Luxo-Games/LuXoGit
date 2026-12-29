@@ -433,38 +433,18 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
     } else {
         submit_key = fields(&mut pane(ui, form, "fields"), session, compact, local);
     }
-    let blocked = status
-        .commit_blocker()
-        .map(|message| {
-            if status
-                .reviews(&session.changes.saved)
-                .any(|f| f.unmerged && !session.changes.saved.contains(&f.path))
-            {
-                "Resolve all conflicts first.".into()
-            } else if status.files.iter().any(|f| f.unmerged) {
-                "Stage the saved file to continue.".into()
-            } else if message == "Stage a change before committing." {
-                "Stage a file to commit.".into()
-            } else {
-                message
-            }
-        })
-        .or_else(|| {
-            session
-                .changes
-                .message
-                .summary
-                .trim()
-                .is_empty()
-                .then(|| "Enter a commit summary.".into())
-        });
+    let blocked = session.changes.commit_blocker.clone().or_else(|| {
+        session
+            .changes
+            .message
+            .summary
+            .trim()
+            .is_empty()
+            .then(|| "Enter a commit summary.".into())
+    });
     let details = blocked.clone().unwrap_or_else(|| {
         let n = session.changes.staged_count;
-        let part = status
-            .files
-            .iter()
-            .filter(|f| f.staged.is_some() && f.unstaged.is_some())
-            .count();
+        let part = session.changes.partial_count;
         let extra = if part > 0 {
             format!(" · {part} partial")
         } else {

@@ -7,9 +7,11 @@ impl Inspector {
         if self.description.is_none() && matches!(self.view.files, Read::Ready(_)) {
             let repo = self.view.repo.clone();
             let id = self.commit.id.clone();
-            self.description = Some(Read::Loading(Job::spawn(ctx, move || {
-                repo.commit_description(&id)
-            })));
+            self.description = Some(Read::Loading(
+                self.view.reads.message.submit(ctx, move |cancel| {
+                    repo.commit_description_cancellable(&id, cancel)
+                }),
+            ));
         }
         if let Some(Read::Loading(job)) = &self.description
             && let Some(data) = job.poll()

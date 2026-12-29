@@ -267,6 +267,10 @@ impl Workbench {
         self.form.as_ref().is_some_and(|f| f.job.is_some())
     }
 
+    pub fn reset_fetch_timers(&mut self) {
+        self.due.clear();
+    }
+
     pub fn complete(&mut self, result: Result<String, String>) -> Option<PathBuf> {
         let form = self.form.as_mut()?;
         match result {

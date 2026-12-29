@@ -241,12 +241,17 @@ fn config_dir(get: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
 }
 
 impl Profile {
+    #[cfg(test)]
     pub fn load(path: &Path) -> io::Result<Self> {
         let data = match fs::read(path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
             result => result?,
         };
-        let mut profile: Self = serde_json::from_slice(&data)?;
+        Self::decode(&data)
+    }
+
+    pub fn decode(data: &[u8]) -> io::Result<Self> {
+        let mut profile: Self = serde_json::from_slice(data)?;
         profile.columns.normalize();
         if !(80..=200).contains(&profile.zoom) {
             profile.zoom = 100;
@@ -260,6 +265,7 @@ impl Profile {
         Ok(profile)
     }
 
+    #[cfg(test)]
     pub fn save(&self, path: &Path) -> io::Result<()> {
         save_json(path, self)
     }

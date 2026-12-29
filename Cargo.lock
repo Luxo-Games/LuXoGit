@@ -1928,6 +1928,7 @@ dependencies = [
  "tempfile",
  "url",
  "webbrowser",
+ "windows",
 ]
 
 [[package]]

@@ -29,6 +29,7 @@ mod drafts;
 mod edit;
 mod panel;
 mod patch;
+mod rows;
 pub(crate) use conflicts::editor_header;
 pub(crate) use drafts::DraftStore;
 pub use edit::EditReview;
@@ -249,6 +250,8 @@ pub struct Changes {
     focus_row: bool,
     focus_file: Option<FileKey>,
     staged_count: usize,
+    partial_count: usize,
+    commit_blocker: Option<String>,
     paused: bool,
     saved: Vec<PathBuf>,
     conflicts: conflicts::Progress,
@@ -276,6 +279,7 @@ pub struct Changes {
     confirm_replay: Option<RebaseAction>,
     filter: String,
     folders: FolderState<FileKey>,
+    projection: Option<rows::Projection>,
     additions: usize,
     deletions: usize,
     layout: patch::Layout,
@@ -514,12 +518,29 @@ impl Changes {
             .iter()
             .filter(|file| file.staged.is_some())
             .count();
+        self.partial_count = status
+            .files
+            .iter()
+            .filter(|file| file.staged.is_some() && file.unstaged.is_some())
+            .count();
+        self.projection = None;
         self.paused =
             !status.operations.is_empty() || status.files.iter().any(|file| file.unmerged);
         self.snapshot = Some(status.clone());
         self.saved = resolutions.saved;
         self.conflicts
             .update(&status, &self.saved, resolutions.pending);
+        self.commit_blocker = status.commit_blocker().map(|message| {
+            if !self.conflicts.unresolved.is_empty() {
+                "Resolve all conflicts first.".into()
+            } else if status.files.iter().any(|f| f.unmerged) {
+                "Stage the saved file to continue.".into()
+            } else if message == "Stage a change before committing." {
+                "Stage a file to commit.".into()
+            } else {
+                message
+            }
+        });
         if enter && self.open && self.editor.is_none() {
             let paths = self.conflicts.unresolved.clone();
             self.editor = resolve::Editor::first(ctx, repo, paths);
@@ -607,7 +628,8 @@ impl Changes {
         let status = self.snapshot.as_ref()?;
         let key = self.selection.as_ref()?;
         let mode = self.open_viewer.take().or(active)?;
-        if self.saved.contains(&key.0) || status.files.iter().any(|f| f.path == key.0 && f.unmerged)
+        if self.saved.contains(&key.0)
+            || working_file(&status.files, &key.0).is_some_and(|f| f.unmerged)
         {
             return None;
         }
@@ -737,24 +759,37 @@ impl Changes {
     }
 }
 
+fn working_file<'a>(files: &'a [WorkingFile], path: &Path) -> Option<&'a WorkingFile> {
+    let i = files
+        .binary_search_by(|file| file.path.as_path().cmp(path))
+        .ok()?;
+    Some(&files[i])
+}
+
 // Stay on the reviewed side while it still has changes, then follow that
 // same path across the index. Never jump to an unrelated file.
 fn after_refresh(files: &[WorkingFile], (path, side): FileKey) -> Option<FileKey> {
-    let file = files.iter().find(|f| f.path == path)?;
+    let file = working_file(files, &path)?;
     [side, other(side)]
         .into_iter()
         .find(|&s| status_for(file, s).is_some())
         .map(|s| (path, s))
 }
 
-fn reveal_parents(folders: &mut FolderState<FileKey>, path: &Path, side: ChangeSide) {
+fn reveal_parents(folders: &mut FolderState<FileKey>, path: &Path, side: ChangeSide) -> bool {
+    let mut changed = false;
     for parent in path
         .ancestors()
         .skip(1)
         .filter(|p| !p.as_os_str().is_empty())
     {
-        folders.set_collapsed((parent.to_owned(), side), false);
+        let key = (parent.to_owned(), side);
+        if folders.is_collapsed(&key) {
+            folders.set_collapsed(key, false);
+            changed = true;
+        }
     }
+    changed
 }
 
 fn other(side: ChangeSide) -> ChangeSide {

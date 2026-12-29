@@ -8,7 +8,10 @@ mod progress;
 mod structural;
 use crate::icons;
 use crate::workspace::{Preferences, Side, View, pane, split};
-use crate::{session::Job, theme::*};
+use crate::{
+    session::{Job, Latest},
+    theme::*,
+};
 use eframe::egui::*;
 use list::{List, ListState, path_id};
 use luxogit_core::{Change, Commit, Diff, Repository};
@@ -63,7 +66,26 @@ pub struct Inspector {
     browse: bool,
 }
 
+// Keep follow-up work independent: expensive counts or image decoding
+// must never put the latest commit's file list behind a patch.
+#[derive(Clone, Default)]
+pub(crate) struct Reads {
+    files: Latest,
+    counts: Latest,
+    patch: Latest,
+    message: Latest,
+    structural: Latest,
+    #[cfg(test)]
+    reader: Option<Arc<TestReader>>,
+}
+
+#[cfg(test)]
+type TestReader = dyn Fn(&Diff, &Repository, &std::sync::atomic::AtomicBool) -> io::Result<Vec<Change>>
+    + Send
+    + Sync;
+
 pub struct FileView {
+    reads: Reads,
     find: crate::document_find::Find,
     repo: Arc<Repository>,
     range: Diff,
@@ -111,15 +133,12 @@ impl Inspector {
         }
     }
 
-    pub fn new(ctx: &Context, repo: Arc<Repository>, commit: &Commit) -> Self {
-        Self::resume(ctx, repo, commit, Inspection::default())
-    }
-
     pub(super) fn resume(
         ctx: &Context,
         repo: Arc<Repository>,
         commit: &Commit,
         saved: Inspection,
+        reads: &Reads,
     ) -> Self {
         let parent = if saved.parent < commit.parents.len() {
             saved.parent
@@ -135,11 +154,43 @@ impl Inspector {
                 resume_file: saved.file,
                 filter: saved.filter,
                 status: saved.status,
-                ..FileView::new(ctx, repo, Diff::for_commit(commit, parent).unwrap())
+                ..FileView::with_reads(
+                    ctx,
+                    repo,
+                    Diff::for_commit(commit, parent).unwrap(),
+                    reads.clone(),
+                )
             },
             menu: None,
             jump: None,
             browse: false,
+        }
+    }
+
+    // Hidden and recently closed tabs retain selection and scroll state.
+    // Keep completed results, but abandon outstanding work until reopened.
+    pub(super) fn pause(&mut self) {
+        if let Read::Loading(job) = &self.view.files {
+            job.cancel_read();
+        }
+        if matches!(self.description, Some(Read::Loading(_))) {
+            self.description = None;
+        }
+        self.view.list.pause();
+        if let Some(patch) = &mut self.view.patch {
+            if matches!(patch.data, Read::Loading(_)) {
+                self.view.resume_file = self.inspection().file;
+                self.view.patch = None;
+            } else {
+                patch.pause();
+            }
+        }
+    }
+
+    pub(super) fn reopen(&mut self, ctx: &Context) {
+        let view = &mut self.view;
+        if matches!(&view.files, Read::Loading(job) if job.cancelled()) {
+            view.files = FileView::load(ctx, view.repo.clone(), view.range.clone(), &view.reads);
         }
     }
 
@@ -180,6 +231,7 @@ impl Inspector {
                 index,
                 file,
                 view.id(),
+                &view.reads,
             ));
             view.open_file = Some(index);
         }
@@ -581,9 +633,14 @@ impl FileView {
     }
 
     pub fn new(ctx: &Context, repo: Arc<Repository>, range: Diff) -> Self {
+        Self::with_reads(ctx, repo, range, Reads::default())
+    }
+
+    fn with_reads(ctx: &Context, repo: Arc<Repository>, range: Diff, reads: Reads) -> Self {
         Self {
             find: Default::default(),
-            files: Self::load(ctx, repo.clone(), range.clone()),
+            files: Self::load(ctx, repo.clone(), range.clone(), &reads),
+            reads,
             repo,
             range,
             conflicts: HashSet::new(),
@@ -610,12 +667,20 @@ impl FileView {
             .get_or_insert_with(|| progress::Progress::new(identity));
     }
 
-    fn load(ctx: &Context, repo: Arc<Repository>, range: Diff) -> Read<Vec<Change>> {
-        Read::Loading(Job::spawn(ctx, move || range.changes(&repo)))
+    fn load(ctx: &Context, repo: Arc<Repository>, range: Diff, reads: &Reads) -> Read<Vec<Change>> {
+        #[cfg(test)]
+        let reader = reads.reader.clone();
+        Read::Loading(reads.files.submit(ctx, move |cancel| {
+            #[cfg(test)]
+            if let Some(reader) = reader {
+                return reader(&range, &repo, cancel);
+            }
+            range.changes_cancellable(&repo, cancel)
+        }))
     }
 
     fn change(&mut self, ctx: &Context, range: Diff) {
-        self.files = Self::load(ctx, self.repo.clone(), range.clone());
+        self.files = Self::load(ctx, self.repo.clone(), range.clone(), &self.reads);
         self.range = range;
         self.patch = None;
         self.open_file = None;
@@ -789,17 +854,28 @@ impl FileView {
                 })
                 .unwrap_or_else(|| (list.first_match(), Vec2::ZERO));
             list.selected = Some(index);
-            let mut patch =
-                Patch::load(ui.ctx(), &self.repo, &self.range, index, &files[index], id);
+            let mut patch = Patch::load(
+                ui.ctx(),
+                &self.repo,
+                &self.range,
+                index,
+                &files[index],
+                id,
+                &self.reads,
+            );
             patch.position = DiffPosition(offset);
             self.patch = Some(patch);
             if viewer.is_some() {
                 self.open_file = Some(index);
             }
         }
-        let result = self
-            .list
-            .show(&mut list_ui, &mut list, &self.repo, &self.range);
+        let result = self.list.show(
+            &mut list_ui,
+            &mut list,
+            &self.repo,
+            &self.range,
+            &self.reads.counts,
+        );
         if result.clear_filter
             && let Some(progress) = &mut self.progress
         {
@@ -831,6 +907,7 @@ impl FileView {
                     index,
                     &files[index],
                     id,
+                    &self.reads,
                 ));
             }
         }

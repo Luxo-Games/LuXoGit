@@ -173,6 +173,89 @@ fn folder_staging_rejects_stale_or_blocked_groups_without_partial_writes() {
 }
 
 #[test]
+fn folder_replacements_round_trip_and_refuse_overlapping_unselected_entries() {
+    let dir = fixture();
+    let p = dir.path();
+    fs::create_dir_all(p.join("src/old")).unwrap();
+    fs::write(p.join("src/old/file"), "old child").unwrap();
+    fs::write(p.join("src/new"), "old parent").unwrap();
+    git(p, &["add", "src"]);
+    let repo = start(p, "original");
+    fs::write(p.join("toolbar"), "staged").unwrap();
+    git(p, &["add", "toolbar"]);
+    fs::write(p.join("toolbar"), "remaining edit").unwrap();
+    fs::remove_file(p.join("src/old/file")).unwrap();
+    fs::remove_dir(p.join("src/old")).unwrap();
+    fs::write(p.join("src/old"), "new parent").unwrap();
+    fs::remove_file(p.join("src/new")).unwrap();
+    fs::create_dir(p.join("src/new")).unwrap();
+    fs::write(p.join("src/new/file"), "new child").unwrap();
+
+    let folder = Path::new("src");
+    let index = || fs::read(p.join(".git/index")).unwrap();
+    let original = index();
+    let before = repo.working_changes().unwrap();
+    // A folder cannot silently stage the deletion of its namesake.
+    assert!(
+        repo.stage_folder(&before, Path::new("src/new"), Unstaged)
+            .is_err()
+    );
+    assert_eq!(index(), original);
+    repo.stage_folder(&before, folder, Unstaged).unwrap();
+    assert_eq!(git(p, &["ls-files"]), "src/new/file\nsrc/old\ntoolbar");
+    assert_eq!(git(p, &["show", ":src/new/file"]), "new child");
+    assert_eq!(git(p, &["show", ":src/old"]), "new parent");
+    assert_eq!(git(p, &["show", ":toolbar"]), "staged");
+    assert_eq!(git(p, &["diff", "--name-only"]), "toolbar");
+
+    let staged = index();
+    let after = repo.working_changes().unwrap();
+    for path in ["src/new", "src/old/file"] {
+        assert!(repo.stage_files(&after, Staged, &[path.into()]).is_err());
+        assert_eq!(index(), staged);
+    }
+    repo.stage_folder(&after, folder, Staged).unwrap();
+    assert_eq!(repo.working_changes().unwrap(), before);
+    assert_eq!(git(p, &["show", ":src/old/file"]), "old child");
+    assert_eq!(git(p, &["show", ":src/new"]), "old parent");
+    assert_eq!(git(p, &["show", ":toolbar"]), "staged");
+    assert_eq!(fs::read(p.join("src/new/file")).unwrap(), b"new child");
+    assert_eq!(fs::read(p.join("src/old")).unwrap(), b"new parent");
+    assert_eq!(fs::read(p.join("toolbar")).unwrap(), b"remaining edit");
+}
+
+#[test]
+fn selection_stages_a_literal_name_and_a_deletion_without_the_replacement_directory() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original");
+    fs::remove_file(p.join("toolbar")).unwrap();
+    fs::create_dir(p.join("toolbar")).unwrap();
+    fs::write(p.join("toolbar/child"), "keep untracked").unwrap();
+    fs::write(p.join("-a [1]"), b"one\0two").unwrap();
+    fs::write(p.join("-a 1"), "unselected").unwrap();
+    let paths = ["-a [1]", "toolbar"].map(Into::into);
+    let before = repo.working_changes().unwrap();
+    repo.stage_files(&before, Unstaged, &paths).unwrap();
+    assert_eq!(git(p, &["ls-files", "-z"]), "-a [1]\0");
+    assert_eq!(git(p, &["show", ":-a [1]"]), "one\0two");
+    assert_eq!(
+        git(p, &["ls-files", "--others", "-z"]),
+        "-a 1\0toolbar/child\0"
+    );
+    repo.stage_files(&repo.working_changes().unwrap(), Staged, &paths)
+        .unwrap();
+    assert_eq!(repo.working_changes().unwrap(), before);
+    assert_eq!(git(p, &["show", ":toolbar"]), "original");
+    assert_eq!(
+        fs::read(p.join("toolbar/child")).unwrap(),
+        b"keep untracked"
+    );
+    assert_eq!(fs::read(p.join("-a [1]")).unwrap(), b"one\0two");
+    assert_eq!(fs::read(p.join("-a 1")).unwrap(), b"unselected");
+}
+
+#[test]
 fn private_index_keeps_same_size_edits_with_a_matching_timestamp() {
     use std::time::{Duration, SystemTime};
 
@@ -1066,6 +1149,7 @@ fn hook_stage_uses_one_approval_and_passes_index_flags() {
     let p = dir.path();
     let repo = start(p, "base");
     fs::write(p.join("toolbar"), "changed").unwrap();
+    fs::write(p.join("another"), "new").unwrap();
     let changes = repo.working_changes().unwrap();
     hook(
         p,
@@ -1083,12 +1167,44 @@ fn hook_stage_uses_one_approval_and_passes_index_flags() {
     result.unwrap();
     assert!(warnings.is_empty());
     let events = fs::read_to_string(p.join(".git/index-events")).unwrap();
+    assert_eq!(events.lines().count(), 1);
     assert!(
         events
             .lines()
             .any(|e| matches!(e, "0 0" | "1 0" | "0 1" | "1 1"))
     );
     assert_eq!(git(p, &["show", ":toolbar"]), "changed");
+    assert_eq!(git(p, &["show", ":another"]), "new");
+}
+
+#[test]
+fn a_lock_or_a_file_deleted_during_the_private_batch_preserves_the_original_index() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "base");
+    fs::write(p.join("toolbar"), "staged").unwrap();
+    git(p, &["add", "toolbar"]);
+    fs::write(p.join("toolbar"), "working").unwrap();
+    fs::write(p.join("another"), "new").unwrap();
+    let changes = repo.working_changes().unwrap();
+    let stage = || repo.stage_files(&changes, Unstaged, &["another".into(), "toolbar".into()]);
+    let index = || fs::read(p.join(".git/index")).unwrap();
+    let original = index();
+    let lock = p.join(".git/index.lock");
+    fs::write(&lock, "busy").unwrap();
+    assert!(stage().is_err());
+    assert_eq!(fs::read(&lock).unwrap(), b"busy");
+    assert_eq!(index(), original);
+    fs::remove_file(&lock).unwrap();
+
+    hook(p, "post-index-change", "rm -- another");
+    let (result, _) = luxogit_core::with_hook_permissions(|_| Ok(()), stage);
+    assert!(result.unwrap_err().to_string().contains("changed"));
+    assert!(!p.join("another").exists());
+    assert!(!lock.exists());
+    assert_eq!(index(), original);
+    assert_eq!(git(p, &["show", ":toolbar"]), "staged");
+    assert_eq!(fs::read(p.join("toolbar")).unwrap(), b"working");
 }
 
 #[test]
@@ -1138,8 +1254,20 @@ fn selected_files_refuse_stale_wrong_side_missing_and_filtered_paths_as_one_batc
     let error = repo.stage_files(&first, Unstaged, &both).unwrap_err();
     assert!(error.to_string().contains("changed"), "{error}");
     let current = repo.working_changes().unwrap();
+    let original = fs::read(p.join(".git/index")).unwrap();
     let error = repo.stage_files(&current, Unstaged, &both).unwrap_err();
     assert!(error.to_string().contains("content filter"), "{error}");
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), original);
+    // Let Git process the first path, then fail conversion on the second.
+    fs::write(
+        p.join(".git/info/attributes"),
+        "z -filter working-tree-encoding=UTF-16\n",
+    )
+    .unwrap();
+    let error = repo.stage_files(&current, Unstaged, &both).unwrap_err();
+    assert!(error.to_string().contains("UTF-16"), "{error}");
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), original);
+    assert!(!p.join(".git/index.lock").exists());
     for other in ["toolbar", "missing", ".gitattributes"] {
         assert!(
             repo.stage_files(&current, Unstaged, &["toolbar".into(), other.into()])

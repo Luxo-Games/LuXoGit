@@ -1,5 +1,6 @@
 use super::*;
 use crate::{file_tree::Folder, icons};
+use rows::{Group, Item, Projection, Row};
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -44,29 +45,22 @@ impl Picked {
         self.anchor = Some(path.to_owned());
     }
 
-    fn range(&mut self, visible: &[&PathBuf], end: usize, side: ChangeSide) {
-        let Some(start) = visible
-            .iter()
-            .position(|p| self.side == Some(side) && Some(*p) == self.anchor.as_ref())
-        else {
-            self.only(visible[end], side);
+    // Include offscreen rows in either direction, skipping folded or filtered files.
+    fn range(&mut self, rows: &[Row], files: &[WorkingFile], end: usize, side: ChangeSide) {
+        let Some(start) = rows.iter().position(|row| {
+            self.side == Some(side)
+                && row
+                    .file(files)
+                    .is_some_and(|f| Some(&f.path) == self.anchor.as_ref())
+        }) else {
+            self.only(rows[end].path(files), side);
             return;
         };
-        self.paths = visible[start.min(end)..=start.max(end)]
+        self.paths = rows[start.min(end)..=start.max(end)]
             .iter()
-            .copied()
-            .cloned()
+            .filter_map(|row| row.file(files).map(|file| file.path.clone()))
             .collect();
     }
-}
-
-// Use the actual display order for Shift-click, skipping collapsed folders
-// and filtered-out rows. The anchor can be below the clicked row.
-struct Rows<'a> {
-    status: &'a Arc<WorkingChanges>,
-    side: ChangeSide,
-    visible: Vec<&'a PathBuf>,
-    range_end: Option<usize>,
 }
 
 fn file_menu(
@@ -223,7 +217,7 @@ fn title(ui: &mut Ui, session: &mut Session, status: Option<&WorkingChanges>, re
         session.changes.open = false;
     }
     right -= 30.;
-    if status.is_some_and(|s| s.operations.is_empty() && !s.files.iter().any(|f| f.unmerged)) {
+    if status.is_some() && !session.changes.paused {
         let rect = Rect::from_center_size(pos2(right - 39., center), vec2(78., 28.));
         edit::actions(ui, session, rect);
         right -= 86.;
@@ -359,17 +353,17 @@ fn file_button(ui: &Ui, row: Rect, action: &str) -> Rect {
     )
 }
 
-fn path_line<'a>(
+fn path_line(
     ui: &mut Ui,
     session: &mut Session,
-    rows: &mut Rows<'a>,
-    file: &'a WorkingFile,
-    depth: usize,
-) {
-    let side = rows.side;
-    let status = rows.status;
+    status: &Arc<WorkingChanges>,
+    side: ChangeSide,
+    rows: &[Row],
+    index: usize,
+) -> bool {
+    let file = rows[index].file(&status.files).unwrap();
+    let depth = rows[index].depth;
     let path = &file.path;
-    rows.visible.push(path);
     let key = (path.clone(), side);
     let changes = &mut session.changes;
     let saved = changes.saved.contains(path);
@@ -391,11 +385,8 @@ fn path_line<'a>(
         _ => AMBER,
     };
     let action = if unresolved { "Resolve" } else { verb(side) };
-    let (_, r) = ui.allocate_space(vec2(ui.available_width(), 32.));
+    let r = ui.max_rect();
     let restore_focus = ui.is_enabled() && changes.focus_file.as_ref() == Some(&key);
-    if !restore_focus && !reviewing && !ui.is_rect_visible(r.expand(32.)) {
-        return;
-    }
     let button = file_button(ui, r, action);
     let path_area = Rect::from_min_max(r.min, pos2(button.left() - 4., r.bottom()));
     let hit = ui.interact(path_area, ui.id().with("file"), Sense::click_and_drag());
@@ -543,7 +534,7 @@ fn path_line<'a>(
     {
         hit.request_focus();
         if ui.input(|i| i.modifiers.shift) {
-            rows.range_end = Some(rows.visible.len() - 1);
+            changes.picked.range(rows, &status.files, index, side);
         } else {
             changes.picked.toggle(path, side);
         }
@@ -572,6 +563,7 @@ fn path_line<'a>(
         }
     }
     file_menu(&hit, session, status, path, side);
+    let focused = hit.has_focus();
     hit.on_hover_cursor(if unresolved {
         CursorIcon::PointingHand
     } else {
@@ -598,16 +590,11 @@ fn path_line<'a>(
                 Some(Request::Changes(Box::new(Write::File(status.clone(), key))));
         }
     }
+    focused || action_button.has_focus()
 }
 
 fn indent(depth: usize, width: f32) -> f32 {
     (depth as f32 * 18.).min((width - 110.).max(0.))
-}
-
-fn resolved(changes: &Changes, files: &[&WorkingFile]) -> bool {
-    files
-        .iter()
-        .all(|f| !f.unmerged || changes.saved.contains(&f.path))
 }
 
 fn folder_line(
@@ -616,13 +603,13 @@ fn folder_line(
     status: &Arc<WorkingChanges>,
     side: ChangeSide,
     folder: &Folder,
-    files: &[&WorkingFile],
+    unresolved: bool,
     depth: usize,
-) -> bool {
+) -> (bool, bool) {
     let changes = &mut session.changes;
     let key = (folder.path.clone(), side);
     let mut collapsed = changes.filter.is_empty() && changes.folders.is_collapsed(&key);
-    let (_, row) = ui.allocate_space(vec2(ui.available_width(), 26.));
+    let row = ui.max_rect();
     let action = if side == Staged {
         "Unstage folder"
     } else {
@@ -634,7 +621,7 @@ fn folder_line(
         Some("Clear the path filter to act on the whole folder")
     } else if session.viewer.as_ref().is_some_and(|v| v.busy()) {
         Some("Save or discard the open edits first")
-    } else if !resolved(changes, files) {
+    } else if unresolved {
         Some("Resolve and save all conflicts in this folder first")
     } else {
         None
@@ -647,7 +634,8 @@ fn folder_line(
             folder: true,
         });
     }
-    if hit.clicked() && changes.filter.is_empty() {
+    let toggled = hit.clicked() && changes.filter.is_empty();
+    if toggled {
         collapsed = !collapsed;
         changes.folders.set_collapsed(key.clone(), collapsed);
     }
@@ -697,6 +685,7 @@ fn folder_line(
         font,
         MUTED,
     );
+    let focused = hit.has_focus();
     hit.on_hover_cursor(if blocked.is_none() {
         CursorIcon::Grab
     } else {
@@ -708,56 +697,81 @@ fn folder_line(
         actions.disable();
     }
     let ink = if side == Staged { TEXT } else { TEAL };
-    if outlined(&mut actions, button, action, ink)
+    let action_button = outlined(&mut actions, button, action, ink)
         .on_hover_text(format!(
             "{action} {} including subfolders",
             folder.path.display()
         ))
-        .on_disabled_hover_text(blocked.unwrap_or_default())
-        .clicked()
-    {
+        .on_disabled_hover_text(blocked.unwrap_or_default());
+    if action_button.clicked() {
         session.branches.request = Some(Request::Changes(Box::new(Write::Folder(
             status.clone(),
             key,
         ))));
     }
-    collapsed
+    (focused || action_button.has_focus(), toggled)
 }
 
-fn tree_lines<'a>(
+// Reserve the whole scroll extent, including mixed file and folder heights.
+// Keep one extra row alive for focus while the viewport scrolls to it.
+fn visible_rows(
     ui: &mut Ui,
     session: &mut Session,
-    rows: &mut Rows<'a>,
-    mut files: &[&'a WorkingFile],
-    depth: usize,
-    level: usize,
-) {
-    while let Some(file) = files.first() {
-        let paths = files.iter().map(|f| f.path.as_path());
-        if let Some(folder) = Folder::first(paths, depth, level) {
-            let (children, rest) = files.split_at(folder.count);
-            let folded = ui
-                .push_id(("folder", &folder.path), |ui| {
-                    folder_line(
-                        ui,
-                        session,
-                        rows.status,
-                        rows.side,
-                        &folder,
-                        children,
-                        depth,
-                    )
-                })
-                .inner;
-            if !folded {
-                tree_lines(ui, session, rows, children, depth + 1, folder.level);
+    status: &Arc<WorkingChanges>,
+    side: ChangeSide,
+    group: &mut Group,
+) -> bool {
+    let rows = &group.rows;
+    let (_, area) = ui.allocate_space(vec2(ui.available_width(), group.height));
+    let clip = ui.clip_rect().expand(32.);
+    let start = rows.partition_point(|r| r.top + r.height() < clip.top() - area.top());
+    let end = rows.partition_point(|r| r.top <= clip.bottom() - area.top());
+    let changes = &session.changes;
+    let target = changes
+        .focus_file
+        .as_ref()
+        .or_else(|| changes.selection.as_ref().filter(|_| changes.reveal_file))
+        .filter(|(_, s)| *s == side)
+        .and_then(|(path, _)| {
+            rows.iter()
+                .position(|row| row.file(&status.files).is_some_and(|f| f.path == *path))
+        })
+        .or(group.focused.take());
+    let before = target.filter(|&i| i < start);
+    let after = target.filter(|&i| i >= end);
+    let mut folded = false;
+    for i in before.into_iter().chain(start..end).chain(after) {
+        let row = &rows[i];
+        let rect = Rect::from_min_size(
+            area.min + vec2(0., row.top),
+            vec2(area.width(), row.height()),
+        );
+        let child = UiBuilder::new().max_rect(rect);
+        let focused = match &row.item {
+            Item::File(index) => {
+                let mut line = ui.new_child(child.id_salt(&status.files[*index].path));
+                path_line(&mut line, session, status, side, rows, i)
             }
-            files = rest;
-        } else {
-            ui.push_id(&file.path, |ui| path_line(ui, session, rows, file, depth));
-            files = &files[1..];
+            Item::Folder(folder, unresolved) => {
+                let mut line = ui.new_child(child.id_salt(("folder", &folder.path)));
+                let (focus, changed) = folder_line(
+                    &mut line,
+                    session,
+                    status,
+                    side,
+                    folder,
+                    *unresolved,
+                    row.depth,
+                );
+                folded |= changed;
+                focus
+            }
+        };
+        if focused {
+            group.focused = Some(i);
         }
     }
+    folded
 }
 
 fn group(
@@ -765,10 +779,11 @@ fn group(
     session: &mut Session,
     status: &Arc<WorkingChanges>,
     side: ChangeSide,
-    files: &[&WorkingFile],
-    total: usize,
-) {
-    let tree = session.workspace.prefs.tree;
+    group: &mut Group,
+    tree: bool,
+    missing_saved: &[usize],
+) -> bool {
+    let total = group.total;
     let r = ui.max_rect();
     let drop = ui.interact(r, ui.id().with("drop"), Sense::hover());
     if let Some(payload) = DragAndDrop::payload::<DragPath>(ui.ctx())
@@ -799,7 +814,7 @@ fn group(
             session.branches.request = Some(Request::Changes(Box::new(write)));
         }
     }
-    let hidden = files.len() < total;
+    let hidden = group.matched < total;
     let batch = session.changes.picked.side == Some(side) && session.changes.picked.multiple();
     let second_row = batch && r.width() < if side == Unstaged { 385. } else { 290. };
     let header = if second_row {
@@ -822,7 +837,7 @@ fn group(
             let mut job = text::LayoutJob::default();
             job.append(&format!("{side:?}"), 0., TextFormat::simple(bold(13.), INK));
             let count = if hidden {
-                format!("   {} of {total} visible", files.len())
+                format!("   {} of {total} visible", group.matched)
             } else {
                 format!("   {total}")
             };
@@ -839,6 +854,7 @@ fn group(
             }
         })
         .inner;
+    let filter_was_open = session.changes.filter_open;
     pane(ui, actions, "actions").with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.spacing_mut().item_spacing.x = 4.;
         let clear = session.changes.filter.is_empty();
@@ -855,9 +871,9 @@ fn group(
             {
                 session.branches.request = Some(picked.request(status, side));
             }
-        } else if !files.is_empty()
+        } else if group.matched > 0
             && clear
-            && resolved(&session.changes, files)
+            && !group.unresolved
             && ui
                 .add_enabled(
                     !session.viewer.as_ref().is_some_and(|v| v.busy()),
@@ -891,10 +907,15 @@ fn group(
     });
     let mut list = pane(ui, body.shrink2(vec2(8., 0.)), "paths");
     list.spacing_mut().item_spacing.y = 0.;
-    ScrollArea::vertical()
+    let mut scroll = ScrollArea::vertical()
         .id_salt(side)
         .min_scrolled_height(0.)
-        .auto_shrink(false)
+        .auto_shrink(false);
+    if side == Unstaged && !filter_was_open && session.changes.filter_open {
+        // The text box is at the top even when the file viewport is at the end.
+        scroll = scroll.vertical_scroll_offset(0.);
+    }
+    scroll
         .show(&mut list, |ui| {
             if side == Unstaged
                 && session.changes.filter_open
@@ -911,7 +932,7 @@ fn group(
             if !tree {
                 session.workspace.prefs.file_order.headings(ui);
             }
-            if files.is_empty() {
+            if group.matched == 0 {
                 let msg = if !session.changes.filter.is_empty() {
                     "No files match.".into()
                 } else if status.files.is_empty() {
@@ -926,40 +947,16 @@ fn group(
                 ui.add_space(6.);
                 ui.label(RichText::new(msg).size(12.).color(MUTED));
             }
-            let mut rows = Rows {
-                status,
-                side,
-                visible: Vec::new(),
-                range_end: None,
-            };
-            if tree {
-                tree_lines(ui, session, &mut rows, files, 0, 0);
-                if session.changes.picked.side == Some(side) {
-                    // Tree rows are sorted by path. Drop hidden targets even
-                    // when switching from List into a previously folded tree.
-                    session
-                        .changes
-                        .picked
-                        .paths
-                        .retain(|p| rows.visible.binary_search(&p).is_ok());
-                }
-            } else {
-                for file in files {
-                    ui.push_id(&file.path, |ui| path_line(ui, session, &mut rows, file, 0));
-                }
-            }
-            if let Some(end) = rows.range_end {
-                session.changes.picked.range(&rows.visible, end, side);
-            }
+            let folded = visible_rows(ui, session, status, side, group);
             if side == Staged {
-                for path in &session.changes.saved {
-                    if status.file_status(path).is_none()
-                        && ui
-                            .add_enabled(
-                                !session.viewer.as_ref().is_some_and(|v| v.busy()),
-                                Button::new(format!("Edit result   {}", path.display())),
-                            )
-                            .clicked()
+                for &index in missing_saved {
+                    let path = &session.changes.saved[index];
+                    if ui
+                        .add_enabled(
+                            !session.viewer.as_ref().is_some_and(|v| v.busy()),
+                            Button::new(format!("Edit result   {}", path.display())),
+                        )
+                        .clicked()
                     {
                         session.changes.editor =
                             Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
@@ -967,98 +964,86 @@ fn group(
                 }
             }
             ui.add_space(5.);
-        });
+            folded
+        })
+        .inner
 }
 
 // The composer uses the same filtered set that the user sees, including
 // aliases for a competing rename. The filter never changes commit scope.
 fn groups(ui: &mut Ui, session: &mut Session, status: &Arc<WorkingChanges>) -> usize {
     let changes = &mut session.changes;
-    let filter = changes.filter.to_lowercase();
     let prefs = &session.workspace.prefs;
     let default_changed = changes.folders.set_default(prefs.collapse_folders);
-    if prefs.tree && filter.is_empty() {
+    let mut rebuild = default_changed;
+    if prefs.tree && changes.filter.is_empty() {
         // Focus follows a keyboard stage/unstage even without a selected patch.
         let reveal = changes
             .selection
             .as_ref()
             .filter(|_| changes.reveal_file && !default_changed);
         for (path, side) in reveal.into_iter().chain(&changes.focus_file) {
-            reveal_parents(&mut changes.folders, path, *side);
+            rebuild |= reveal_parents(&mut changes.folders, path, *side);
         }
     }
-    let [(unstaged, total_unstaged), (staged, total_staged)] = [Unstaged, Staged].map(|side| {
-        let mut total = 0;
-        let mut files = status
-            .reviews(&changes.saved)
-            .filter(|f| status_for(f, side).is_some())
-            .inspect(|_| total += 1)
-            .filter(|f| {
-                filter.is_empty()
-                    || f.path.to_string_lossy().to_lowercase().contains(&filter)
-                    || status.rename_paths(&f.path).is_some_and(|paths| {
-                        paths
-                            .iter()
-                            .any(|name| name.to_string_lossy().to_lowercase().contains(&filter))
-                    })
-            })
-            .collect::<Vec<_>>();
-        if prefs.tree {
-            files.sort_by_key(|file| &file.path);
-        } else {
-            files.sort_by(|a, b| {
-                prefs.file_order.compare(
-                    (&a.path, status_for(a, side).unwrap()),
-                    (&b.path, status_for(b, side).unwrap()),
-                )
-            });
-        }
-        (files, total)
-    });
-    let area = ui.max_rect();
-    let estimate = |files: &[&WorkingFile]| {
-        let mut previous = None;
-        let mut height = 48_f32;
-        for f in files.iter().take(10) {
-            let parent = f.path.parent();
-            if prefs.tree && parent != previous && parent.is_some_and(|p| !p.as_os_str().is_empty())
+    let mut projection = changes
+        .projection
+        .take()
+        .filter(|p| !rebuild && p.matches(changes, prefs))
+        .unwrap_or_else(|| {
+            let projection = Projection::new(changes, status, prefs);
+            // Returning from List or folding a parent must immediately remove
+            // hidden batch targets, even if they are far outside the viewport.
+            if prefs.tree
+                && let Some(side) = changes.picked.side
             {
-                height += 26.;
+                let rows = &projection.groups[usize::from(side == Staged)].rows;
+                changes.picked.paths.retain(|p| {
+                    rows.binary_search_by(|row| row.path(&status.files).cmp(p))
+                        .is_ok()
+                });
             }
-            previous = parent;
-            height += 32.;
-        }
-        height
-    };
+            projection
+        });
+    let [unstaged, staged] = &mut projection.groups;
+    let area = ui.max_rect();
     let h = area.height();
     let min = h.min(200.) * 0.5;
     let height = session
         .changes
         .split
         .map_or_else(
-            || (h + (estimate(&unstaged) - estimate(&staged)).clamp(-h * 0.4, h * 0.4)) / 2.,
+            || (h + (unstaged.estimate - staged.estimate).clamp(-h * 0.4, h * 0.4)) / 2.,
             |fraction| fraction * h,
         )
         .round()
         .clamp(min, h - min);
     let y = area.top() + height;
     let (upper, lower) = area.split_top_bottom_at_y(y);
-    group(
+    let upper_changed = group(
         &mut pane(ui, upper, "unstaged"),
         session,
         status,
         Unstaged,
-        &unstaged,
-        total_unstaged,
+        unstaged,
+        projection.tree,
+        &[],
     );
-    group(
+    let lower_changed = group(
         &mut pane(ui, lower, "staged"),
         session,
         status,
         Staged,
-        &staged,
-        total_staged,
+        staged,
+        projection.tree,
+        &projection.missing_saved,
     );
+    let hidden = staged.total - staged.matched;
+    if upper_changed || lower_changed {
+        ui.ctx().request_repaint();
+    } else {
+        session.changes.projection = Some(projection);
+    }
     let grip = Rect::from_center_size(pos2(area.center().x, y), vec2(area.width(), 7.));
     let hit = ui
         .interact(grip, ui.id().with("divider"), Sense::click_and_drag())
@@ -1092,7 +1077,7 @@ fn groups(ui: &mut Ui, session: &mut Session, status: &Arc<WorkingChanges>) -> u
     ui.painter()
         .hline(area.x_range(), y, if hot { (2., TEAL) } else { (1., LINE) });
     session.changes.reveal_file = false;
-    total_staged - staged.len()
+    hidden
 }
 
 pub(super) fn show(ui: &mut Ui, session: &mut Session) {

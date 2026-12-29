@@ -346,9 +346,17 @@ impl Page {
             return;
         };
         let id = ui.id().with(diff);
-        let patch = self
-            .patch
-            .get_or_insert_with(|| Box::new(Patch::load(ui.ctx(), repo, diff, 0, change, id)));
+        let patch = self.patch.get_or_insert_with(|| {
+            Box::new(Patch::load(
+                ui.ctx(),
+                repo,
+                diff,
+                0,
+                change,
+                id,
+                &Reads::default(),
+            ))
+        });
         patch.show(
             ui,
             change,

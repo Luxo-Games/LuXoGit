@@ -28,8 +28,8 @@ pub use git::{Commit, History, Ref, RefKind, Repository};
 pub use hooks::{HOOKS, Hook, Hook as CheckoutHook, HookIdentity, with_hook_permissions};
 pub use inspect::{Change, Diff};
 pub use review::{
-    Forecast, MergeKind, MergePlan, RebaseKind, RebasePlan, ReplayStep, Review, Revision, Side,
-    StepStatus,
+    Forecast, MergeKind, MergePlan, RebaseKind, RebasePlan, RebasePreview, ReplayStep, Review,
+    Revision, Side, StepStatus,
 };
 pub mod clone;
 pub mod dependency;

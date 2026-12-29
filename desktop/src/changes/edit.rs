@@ -629,7 +629,7 @@ pub(super) fn file_menu(ui: &mut Ui, session: &mut Session, rect: Rect) {
     let Some((path, side)) = &c.selection else {
         return;
     };
-    let Some(file) = status.files.iter().find(|f| &f.path == path) else {
+    let Some(file) = working_file(&status.files, path) else {
         return;
     };
     let hit = panel::outlined(

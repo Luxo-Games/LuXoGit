@@ -96,7 +96,10 @@ impl App {
         // Until acknowledged, bypass every ordinary input, save, auto-fetch,
         // credential and update-check path. The original process owns the session.
         self.poll_restore(ctx);
-        if self.error.is_some() || self.updates.storage_error.is_some() {
+        if self.error.is_some()
+            || self.settings.profile_error().is_some()
+            || self.updates.storage_error.is_some()
+        {
             return Err(Error::other("Restore failed."));
         }
         let fingerprint = if self.resume.can_restart() {

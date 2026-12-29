@@ -13,18 +13,24 @@ use std::{
 
 use crate::{
     branches::Branches,
-    inspector::{Inspection, Inspector},
+    inspector::{Inspection, Inspector, Reads},
     watch::StashVersion,
     workspace::{Dock, View, Workspace},
 };
 
 const PAGE_SIZE: usize = 256;
+mod latest;
+pub(crate) use latest::Latest;
 mod timeline;
 use timeline::{GraphRows, Pending, StashRow};
 
 /// Replacing a job drops its receiver. A late result can only reach the
 /// repository, selection or file that requested it.
-pub struct Job<T>(mpsc::Receiver<io::Result<T>>);
+pub struct Job<T> {
+    receiver: mpsc::Receiver<io::Result<T>>,
+    // Only opt-in inspector reads are cancelled when their view goes away.
+    cancel: Option<latest::Cancel>,
+}
 
 impl<T: Send + 'static> Job<T> {
     pub fn spawn(ctx: &Context, read: impl FnOnce() -> io::Result<T> + Send + 'static) -> Self {
@@ -43,11 +49,17 @@ impl<T: Send + 'static> Job<T> {
                 ctx.request_repaint();
             }
         });
-        Self(receiver)
+        Self {
+            receiver,
+            cancel: None,
+        }
     }
 
     pub fn poll(&self) -> Option<io::Result<T>> {
-        match self.0.try_recv() {
+        if self.cancelled() {
+            return None;
+        }
+        match self.receiver.try_recv() {
             Ok(result) => Some(result),
             Err(mpsc::TryRecvError::Empty) => None,
             Err(mpsc::TryRecvError::Disconnected) => Some(Err(io::Error::other("Reader stopped."))),
@@ -58,7 +70,7 @@ impl<T: Send + 'static> Job<T> {
     #[cfg(test)]
     pub(super) fn hold_result(&mut self) -> (T, mpsc::Sender<io::Result<T>>) {
         let (send, receiver) = mpsc::channel();
-        let read = std::mem::replace(&mut self.0, receiver);
+        let read = std::mem::replace(&mut self.receiver, receiver);
         let result = read
             .recv_timeout(std::time::Duration::from_secs(15))
             .unwrap();
@@ -246,6 +258,7 @@ pub struct Session {
     pub lane_count: usize,
     pub selected: Option<usize>,
     pub inspector: Option<Inspector>,
+    pub(crate) inspector_reads: Reads,
     pub workspace: Workspace,
     pub visible_rows: f32,
     pub scroll_to: Option<usize>,
@@ -291,6 +304,7 @@ impl Session {
             selected: None,
             lane_count: 1,
             inspector: None,
+            inspector_reads: Reads::default(),
             workspace: Workspace::default(),
             visible_rows: 0.0,
             reader: None,
@@ -400,9 +414,19 @@ impl Session {
         self.selected = Some(index);
         self.missing = None;
         if inspect {
-            self.inspector.get_or_insert_with(|| {
-                Inspector::new(ctx, self.repo.clone(), &self.entries[index].commit)
-            });
+            self.inspector
+                .get_or_insert_with(|| {
+                    Inspector::resume(
+                        ctx,
+                        self.repo.clone(),
+                        &self.entries[index].commit,
+                        Inspection::default(),
+                        &self.inspector_reads,
+                    )
+                })
+                .reopen(ctx);
+        } else if let Some(inspector) = &mut self.inspector {
+            inspector.pause();
         }
         self.workspace.view = if inspect {
             View::Details
@@ -417,7 +441,8 @@ impl Session {
 
     pub fn dock(&mut self, ctx: &Context, dock: Dock) {
         self.workspace.prefs.dock = dock;
-        if self.inspector.is_some() {
+        if let Some(inspector) = &mut self.inspector {
+            inspector.reopen(ctx);
             self.workspace.view = View::Details;
         } else if let Some(index) = self.selected {
             self.select(ctx, index, true);
@@ -426,6 +451,9 @@ impl Session {
     }
 
     pub fn hide_details(&mut self) {
+        if let Some(inspector) = &mut self.inspector {
+            inspector.pause();
+        }
         self.workspace.view = View::History;
         self.workspace.focus_graph = true;
         self.scroll_to = self.selected;
@@ -606,7 +634,13 @@ impl Session {
         self.workspace = std::mem::take(&mut previous.workspace);
         self.visible_rows = previous.visible_rows;
         // The displayed patch compares immutable objects in the same checkout.
+        self.inspector_reads = std::mem::take(&mut previous.inspector_reads);
         self.inspector = previous.inspector.take();
+        if self.workspace.view != View::History
+            && let Some(inspector) = &mut self.inspector
+        {
+            inspector.reopen(ctx);
+        }
         if let Some(location) = location {
             let live_view = self.inspector.is_some() || location.position.view == View::History;
             self.resume(ctx, location, live_view);
@@ -638,6 +672,7 @@ impl Session {
                                 self.repo.clone(),
                                 &self.entries[index].commit,
                                 position.inspection.unwrap_or_default(),
+                                &self.inspector_reads,
                             )
                         });
                         self.workspace.view = view;
@@ -728,6 +763,9 @@ impl Session {
     // Closing a tab must release its Git history process. Keep only the page
     // containing the selected row for restore, and the per-worktree drafts.
     pub fn suspend(&mut self) {
+        if let Some(inspector) = &mut self.inspector {
+            inspector.pause();
+        }
         self.top -= (self.top as usize - self.top_commit()) as f32;
         self.head_row = None;
         self.entries.stashes.clear();

@@ -128,6 +128,10 @@ impl List<'_> {
 }
 
 impl ListState {
+    pub(super) fn pause(&mut self) {
+        self.reading = None;
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.key = None;
     }
@@ -220,6 +224,7 @@ impl ListState {
         list: &mut List<'_>,
         repo: &Arc<Repository>,
         range: &Diff,
+        counts: &Latest,
     ) -> Selection {
         let mut result = Selection::default();
         if let Some(result) = self.reading.as_ref().and_then(Job::poll) {
@@ -371,7 +376,9 @@ impl ListState {
             {
                 let repo = repo.clone();
                 let range = range.clone();
-                self.reading = Some(Job::spawn(ui.ctx(), move || range.line_counts(&repo)));
+                self.reading = Some(counts.submit(ui.ctx(), move |cancel| {
+                    range.line_counts_cancellable(&repo, cancel)
+                }));
             }
             headings(ui, list.order, stats);
         }

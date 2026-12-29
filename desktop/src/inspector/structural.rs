@@ -1,7 +1,6 @@
 //! Optional syntax-aware view of the selected immutable comparison.
 use super::*;
 use luxogit_core::structural::{Line, StructuralDiff};
-use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(super) fn selector(ui: &mut Ui, bar: Rect, active: &mut bool) -> Rect {
     let compact = bar.width() < 395.;
@@ -34,24 +33,24 @@ pub(super) struct Preview {
     repo: Arc<Repository>,
     range: Diff,
     data: Option<Read<Layout>>,
-    cancel: Arc<AtomicBool>,
+    reads: Latest,
     position: DiffPosition,
 }
 
-impl Drop for Preview {
-    fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Relaxed);
-    }
-}
-
 impl Preview {
-    pub(super) fn new(repo: Arc<Repository>, range: Diff) -> Self {
+    pub(super) fn new(repo: Arc<Repository>, range: Diff, reads: Latest) -> Self {
         Self {
             repo,
             range,
             data: None,
-            cancel: Arc::default(),
+            reads,
             position: DiffPosition::default(),
+        }
+    }
+
+    pub(super) fn pause(&mut self) {
+        if matches!(self.data, Some(Read::Loading(_) | Read::Ready(Err(_)))) {
+            self.data = None;
         }
     }
 
@@ -67,10 +66,7 @@ impl Preview {
         find: &mut crate::document_find::Find,
     ) -> bool {
         if !active {
-            if matches!(self.data, Some(Read::Loading(_) | Read::Ready(Err(_)))) {
-                self.cancel.store(true, Ordering::Relaxed);
-                self.data = None;
-            }
+            self.pause();
             return false;
         }
         if !matches!(change.status, 'M' | 'R')
@@ -84,12 +80,8 @@ impl Preview {
             let repo = self.repo.clone();
             let range = self.range.clone();
             let file = change.clone();
-            self.cancel = Arc::default();
-            let cancel = self.cancel.clone();
-            self.data = Some(Read::Loading(Job::spawn(ui.ctx(), move || {
-                range
-                    .structural_diff(&repo, &file, &cancel)
-                    .map(Layout::new)
+            self.data = Some(Read::Loading(self.reads.submit(ui.ctx(), move |cancel| {
+                range.structural_diff(&repo, &file, cancel).map(Layout::new)
             })));
         }
         if let Some(Read::Loading(job)) = &mut self.data

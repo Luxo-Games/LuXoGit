@@ -69,7 +69,9 @@ impl Changes {
         self.select(ctx, repo, key.clone());
         self.focus_file = Some(key);
         self.reveal_file = true;
-        reveal_parents(&mut self.folders, &path, Unstaged);
+        if reveal_parents(&mut self.folders, &path, Unstaged) {
+            self.projection = None;
+        }
         if !self.conflicts.unresolved.is_empty() {
             self.editor = Some(resolve::Editor::new(ctx, repo, path));
         } else {
