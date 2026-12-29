@@ -1,4 +1,4 @@
 interface:
-  display_name: "LuXoGit Graph Stress Test"
-  short_description: "Benchmark LuXoGit graph speed and memory on Windows"
-  default_prompt: "Use $luxogit-stress-test to run the narrow and wide LuXoGit benchmarks and investigate any memory spikes."
+  display_name: "LuXoGit Feature Benchmarks"
+  short_description: "Measure LuXoGit workflows, graph speed and memory"
+  default_prompt: "Use $luxogit-stress-test to benchmark LuXoGit features, verify slowdowns and report reproducible findings."
