@@ -7,6 +7,7 @@ use crate::{
     review::{GitOperation, git_path, operation_markers},
 };
 use std::{
+    collections::BTreeSet,
     fs,
     io::{Error, Result, Write},
     path::{Component, Path, PathBuf},
@@ -65,9 +66,21 @@ impl Resolution {
     }
 
     pub fn has_conflict_markers(&self, draft: &str) -> bool {
-        draft
-            .lines()
-            .any(|line| marker(line, self.marker_width).is_some())
+        // Attributes may have changed since Git wrote the file. A matching
+        // pair of boundaries at another width still marks a conflict even
+        // after the separator was edited. Allow isolated quotes and headings.
+        let mut opened = BTreeSet::new();
+        for (ch, width) in draft.lines().filter_map(marker) {
+            if width == self.marker_width {
+                return true;
+            }
+            if ch == b'<' {
+                opened.insert(width);
+            } else if ch == b'>' && opened.contains(&width) {
+                return true;
+            }
+        }
+        false
     }
 
     /// The worktree text can change during editing. Only reuse line choices
@@ -468,13 +481,14 @@ fn text_marker_width(root: &Path, path: &Path) -> Result<usize> {
 }
 
 // Start with the current side of each unresolved region, retaining Git's
-// automatic changes elsewhere. A file without markers is an external edit.
+// automatic changes elsewhere. Leave other widths intact for manual review.
 fn initial_draft(disk: &str, width: usize) -> Result<String> {
     let mut draft = String::new();
     let mut state = 0;
     for line in disk.split_inclusive('\n') {
         let trimmed = line.trim_end_matches(['\n', '\r']);
-        match (state, marker(trimmed, width)) {
+        let active = marker(trimmed).and_then(|(ch, n)| (n == width).then_some(ch));
+        match (state, active) {
             (0, Some(b'<')) => state = 1,
             (1, Some(b'|')) => state = 2,
             (1 | 2, Some(b'=')) => state = 3,
@@ -496,14 +510,13 @@ fn initial_draft(disk: &str, width: usize) -> Result<String> {
     Ok(draft)
 }
 
-fn marker(line: &str, width: usize) -> Option<u8> {
+fn marker(line: &str) -> Option<(u8, usize)> {
     let bytes = line.as_bytes();
     let &ch @ (b'<' | b'|' | b'=' | b'>') = bytes.first()? else {
         return None;
     };
-    let label = bytes.get(width..)?;
-    (bytes[..width].iter().all(|&b| b == ch) && (label.is_empty() || label.starts_with(b" ")))
-        .then_some(ch)
+    let width = bytes.iter().take_while(|&&b| b == ch).count();
+    matches!(bytes.get(width), None | Some(b' ')).then_some((ch, width))
 }
 
 fn manifest(

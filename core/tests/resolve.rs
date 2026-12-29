@@ -213,6 +213,56 @@ fn configured_conflict_markers_are_parsed_and_cannot_be_saved() {
 }
 
 #[test]
+fn marker_width_changed_before_open_or_reopen_cannot_hide_a_conflict() {
+    use luxogit_core::ChangeSide::Unstaged;
+    for (original, current, reopen) in [(7, 5, false), (3, 10, true)] {
+        let (dir, repo, source, target) = fixture(true);
+        let p = dir.path();
+        let path = Path::new("toolbar");
+        let set_width = |width| {
+            fs::write(
+                p.join(".git/info/attributes"),
+                format!("toolbar conflict-marker-size={width}\n"),
+            )
+            .unwrap();
+        };
+        set_width(original);
+        repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+        let disk = fs::read_to_string(p.join(path)).unwrap();
+        assert!(disk.contains(&format!("{} HEAD", "<".repeat(original))));
+        if reopen {
+            assert_eq!(repo.resolution(path).unwrap().draft, "Open\nSave\nPrint\n");
+        }
+        set_width(current);
+        let input = repo.resolution(path).unwrap();
+        let stages = git(p, &["ls-files", "-u"]);
+        assert!(input.has_conflict_markers(&input.draft));
+        assert!(repo.save_resolution(&input, &input.draft).is_err());
+        let partial = disk.replace(&format!("{}\n", "=".repeat(original)), "");
+        assert_ne!(partial, disk);
+        assert!(input.has_conflict_markers(&partial));
+        assert!(repo.save_resolution(&input, &partial).is_err());
+        let pasted = "<< ours\r\nA\r\n|| base\r\nB\r\n==\r\nC\r\n>> theirs\r\n";
+        assert!(input.has_conflict_markers(pasted));
+        assert!(repo.save_resolution(&input, pasted).is_err());
+        assert!(!repo.resolution_saved(path).unwrap());
+        assert!(
+            repo.stage_file(&repo.working_changes().unwrap(), path, Unstaged)
+                .is_err()
+        );
+        assert_eq!(git(p, &["ls-files", "-u"]), stages);
+        assert_eq!(fs::read_to_string(p.join(path)).unwrap(), disk);
+
+        let result = "Title\n=======\n> quote\n=\nOpen\nSave\nPrint\nShare\n";
+        assert!(!input.has_conflict_markers(result));
+        repo.save_resolution(&input, result).unwrap();
+        repo.stage_file(&repo.working_changes().unwrap(), path, Unstaged)
+            .unwrap();
+        assert_eq!(git(p, &["show", ":toolbar"]), result.trim_end());
+    }
+}
+
+#[test]
 fn external_edit_survives_and_old_merge_cannot_resume() {
     let (dir, repo, source, target) = fixture(true);
     let root = dir.path();
