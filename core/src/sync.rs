@@ -183,12 +183,34 @@ pub(crate) fn valid_branch(name: &str) -> bool {
             .all(|s| !s.is_empty() && !s.starts_with('.') && !s.ends_with(".lock"))
 }
 
+// Preserve even local and unsupported upstreams in the review snapshot.
+// Only named remotes usable for Pull appear in Routes::upstream.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Tracking {
+    remote: Option<String>,
+    merge: Option<String>,
+}
+
+impl Tracking {
+    fn unset(&self) -> bool {
+        self.remote.is_none() && self.merge.is_none()
+    }
+
+    fn branch(&self) -> Option<&str> {
+        self.merge
+            .as_deref()?
+            .strip_prefix("refs/heads/")
+            .filter(|s| valid_branch(s))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Routes {
     root: PathBuf,
     branch: Option<String>,
     head: Option<String>,
     pub remotes: Vec<Remote>,
+    tracking: Tracking,
     pub upstream: Option<(String, String)>,
     pub preferred: Option<String>,
 }
@@ -212,21 +234,20 @@ impl Routes {
             .as_deref()
             .and_then(|b| b.strip_prefix("refs/heads/"))
             .map(str::to_owned);
+        let mut tracking = Tracking::default();
         let mut upstream = None;
         let mut preferred = None;
         if let Some(b) = &branch {
-            let remote = config.one(&format!("branch.{b}.remote"))?;
-            let merge = config.one(&format!("branch.{b}.merge"))?;
+            tracking.remote = config.one(&format!("branch.{b}.remote"))?;
+            tracking.merge = config.one(&format!("branch.{b}.merge"))?;
             preferred = config
                 .one(&format!("branch.{b}.pushremote"))?
                 .or(config.one("remote.pushdefault")?)
-                .or_else(|| remote.clone());
-            if let (Some(name), Some(reference)) = (remote, merge)
-                && let Some(dest) = reference.strip_prefix("refs/heads/")
-                && valid_branch(dest)
+                .or_else(|| tracking.remote.clone());
+            if let (Some(name), Some(dest)) = (&tracking.remote, tracking.branch())
                 && names.contains(&name.as_str())
             {
-                upstream = Some((name, dest.to_owned()));
+                upstream = Some((name.clone(), dest.to_owned()));
             }
         }
         if preferred.is_none() && names.len() == 1 {
@@ -237,6 +258,7 @@ impl Routes {
             branch,
             head: repo.head.clone(),
             remotes,
+            tracking,
             upstream,
             preferred,
         })
@@ -259,6 +281,21 @@ impl Routes {
     pub fn tracked_push(&self) -> Option<(&str, &str)> {
         let (name, branch) = self.upstream.as_ref()?;
         (self.preferred.as_ref() == Some(name)).then_some((name, branch))
+    }
+
+    pub fn tracking_label(&self) -> Option<String> {
+        if self.tracking.unset() {
+            return None;
+        }
+        if let Some((name, branch)) = &self.upstream {
+            return Some(format!("{name}/{branch}"));
+        }
+        if self.tracking.remote.as_deref() == Some(".")
+            && let Some(branch) = self.tracking.branch()
+        {
+            return Some(format!("local branch {branch}"));
+        }
+        Some("existing Git tracking settings".into())
     }
 
     pub fn destination(
@@ -793,7 +830,7 @@ impl Destination {
         } else {
             "Pushed"
         };
-        if self.selected_tip.is_none() && self.routes.upstream.is_none() {
+        if self.selected_tip.is_none() && self.routes.tracking.unset() {
             let remember = || -> Result<()> {
                 self.routes.verify(repo, after_commit)?;
                 run(command().args([
