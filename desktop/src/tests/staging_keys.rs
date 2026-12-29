@@ -700,6 +700,42 @@ fn tree_stages_nonadjacent_rows_and_keyboard_unstages_the_reviewed_selection() {
 }
 
 #[test]
+fn filtered_batch_unstage_preserves_hidden_commit_scope_and_draft() {
+    let mut ui = BranchUi::new();
+    ui.size.y = 1100.;
+    let root = ui._dir.path().to_owned();
+    for name in ["a.txt", "b.md", "c.txt", "d.md", "e.md", "f.md", "g.md"] {
+        std::fs::write(root.join(name), name).unwrap();
+    }
+    output(&ui, &["add", "a.txt", "b.md", "c.txt"]);
+    std::fs::write(root.join("b.md"), "later edit\n").unwrap();
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.click("7 files · 3 staged");
+    ui.click_icon("List");
+    ui.click_icon("Filter");
+    ui.click("Filter paths");
+    ui.frame(vec![Event::Text(".txt".into())]);
+    ui.wait("Commit includes 3 staged · 1 hidden");
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Keep the staged version".into())]);
+    pick(&mut ui, "a.txt", Modifiers::CTRL);
+    pick(&mut ui, "c.txt", Modifiers::SHIFT);
+    ui.click("Unstage selected (2)");
+    ui.wait_for_operation();
+    ui.wait("Staged   0 of 1 visible");
+    ui.wait("Commit includes 1 staged · 1 hidden");
+    ui.click("Review all");
+    ui.wait("Staged   1");
+    ui.wait("Keep the staged version");
+    assert_eq!(output(&ui, &["diff", "--cached", "--name-only"]), "b.md");
+    assert_eq!(output(&ui, &["show", ":b.md"]), "b.md");
+    assert_eq!(
+        std::fs::read_to_string(root.join("b.md")).unwrap(),
+        "later edit\n"
+    );
+}
+
+#[test]
 fn list_range_uses_only_filtered_rows_and_context_click_outside_targets_one() {
     let mut ui = BranchUi::new();
     ui.size.y = 1100.;
