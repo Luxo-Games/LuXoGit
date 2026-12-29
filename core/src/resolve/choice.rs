@@ -138,38 +138,61 @@ fn ambiguous() -> Error {
 pub(super) fn verify_paths(
     repo: &Repository,
     source: ResolutionSource,
-    incoming: &str,
+    tip: &str,
     path: &Path,
     ids: &[String; 3],
 ) -> Result<()> {
     let head = repo.head.as_deref().ok_or_else(invalid)?;
     let root = &repo.root;
-    let base = if matches!(
+    let comparison = if matches!(
         source,
         ResolutionSource::Merge | ResolutionSource::Transplant(Transplant::Squash)
     ) {
-        let raw = run(git(root).args(["merge-base", "--all", head, incoming]))?;
+        let raw = run(git(root).args(["merge-base", "--all", head, tip]))?;
         String::from_utf8(raw)
             .map_err(Error::other)?
             .trim()
             .to_owned()
     } else {
-        let raw = run(git(root).args(["rev-list", "--parents", "-1", incoming, "--"]))?;
+        let raw = run(git(root).args(["rev-list", "--parents", "-1", tip, "--"]))?;
         let line = std::str::from_utf8(&raw).map_err(Error::other)?;
         let mut words = line.split_whitespace();
-        if words.next() != Some(incoming) {
+        if words.next() != Some(tip) {
             return Err(ambiguous());
         }
-        let parent = words.next().ok_or_else(ambiguous)?;
-        if source != ResolutionSource::Stash && words.next().is_some() {
-            return Err(ambiguous());
+        let parents = words.map(str::to_owned).collect::<Vec<_>>();
+        if source == ResolutionSource::Stash {
+            parents.first().ok_or_else(ambiguous)?.clone()
+        } else {
+            if let Some(reason) = crate::changes::ancestry_blocker(root, tip, &parents)? {
+                return Err(Error::other(reason));
+            }
+            let mainline = if parents.len() > 1 {
+                let pending = crate::transplant::pending(repo)?
+                    .filter(|p| p.id == tip && source == ResolutionSource::Transplant(p.op))
+                    .ok_or_else(ambiguous)?;
+                match pending.op {
+                    Transplant::Revert(n) | Transplant::CherryPick(n) => n,
+                    _ => return Err(ambiguous()),
+                }
+            } else {
+                None
+            };
+            crate::transplant::patch_parent(root, &parents, mainline)?
         }
-        parent.to_owned()
     };
-    if !oid(&base) {
+    if !oid(&comparison) {
         return Err(ambiguous());
     }
-    for (tree, id) in [base.as_str(), head, incoming].into_iter().zip(ids) {
+    // REVERT_HEAD is the patch base. Its selected parent is the incoming
+    // version, including for rename checks on absent sides.
+    let (base, incoming) = if matches!(source, ResolutionSource::Transplant(Transplant::Revert(_)))
+    {
+        (tip, comparison.as_str())
+    } else {
+        (comparison.as_str(), tip)
+    };
+    for (tree, id) in [base, head, incoming].into_iter().zip(ids) {
         let entry = run(git(root).args(["ls-tree", "-z", tree, "--"]).arg(path))?;
         let expected = if id.is_empty() {
             String::new()
@@ -195,7 +218,7 @@ pub(super) fn verify_paths(
                 "--no-textconv",
                 "--find-renames",
                 "--diff-filter=R",
-                &base,
+                base,
                 tip,
                 "--",
             ]))?;
