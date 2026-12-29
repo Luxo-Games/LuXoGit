@@ -386,6 +386,11 @@ impl BranchUi {
     }
 
     fn wait(&mut self, text: &str) -> Pos2 {
+        // Preview and staging jobs launch several Git processes on busy runners.
+        self.wait_with_timeout(text, Duration::from_secs(15))
+    }
+
+    fn wait_with_timeout(&mut self, text: &str, timeout: Duration) -> Pos2 {
         let start = Instant::now();
         loop {
             self.frame(vec![]);
@@ -393,10 +398,8 @@ impl BranchUi {
                 return *pos;
             }
             assert!(
-                // Preview and staging jobs launch several Git processes. Allow
-                // for a busy Windows build host while still polling each frame.
-                start.elapsed() < Duration::from_secs(15),
-                "Missing {text} in {:?}",
+                start.elapsed() < timeout,
+                "Missing {text} after {timeout:?} in {:?}",
                 self.labels
             );
             std::thread::sleep(Duration::from_millis(8));
