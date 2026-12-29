@@ -417,6 +417,23 @@ impl WriteGuard {
         Ok(guard)
     }
 
+    /// Adding a worktree populates every path, even when both tips are equal.
+    /// Only the destination tree supplies the new checkout's attributes.
+    pub(crate) fn for_worktree(root: &Path, tip: &str) -> Result<Self> {
+        let guard = Self::only(
+            root,
+            &[
+                "post-index-change",
+                "reference-transaction",
+                "post-checkout",
+            ],
+        )?;
+        // A required driver may have no command installed, hence no override.
+        let paths = run(git(root).args(["ls-tree", "-r", "--name-only", "-z", tip, "--"]))?;
+        check_filter_sources(root, &paths, [Some(tip)])?;
+        Ok(guard)
+    }
+
     pub(crate) fn only(root: &Path, events: &[&str]) -> Result<Self> {
         Ok(Self {
             hooks: HookDir::new(root, events)?,
@@ -464,12 +481,20 @@ fn check_filters(root: &Path, head: &str, tip: &str) -> Result<()> {
 }
 
 pub(crate) fn check_path_filters(root: &Path, paths: &[u8], tip: Option<&str>) -> Result<()> {
+    check_filter_sources(root, paths, std::iter::once(None).chain(tip.map(Some)))
+}
+
+fn check_filter_sources<'a>(
+    root: &Path,
+    paths: &[u8],
+    sources: impl IntoIterator<Item = Option<&'a str>>,
+) -> Result<()> {
     if paths.is_empty() {
         return Ok(());
     }
     let mut input = tempfile::tempfile()?;
     input.write_all(paths)?;
-    for tree in std::iter::once(None).chain(tip.map(Some)) {
+    for tree in sources {
         input.rewind()?;
         let values = run(git(root)
             .arg("check-attr")

@@ -824,6 +824,82 @@ fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_desti
 }
 
 #[test]
+fn linked_worktrees_check_unchanged_files_for_content_filters_at_the_chosen_tip() {
+    use luxogit_core::Revision;
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    let older = change(&p, ".gitattributes", "readme filter=content");
+    git(&p, &["branch", "older"]);
+    let head = change(&p, "next", "advance");
+    git(&p, &["branch", "same"]);
+    let repo = Repository::open(&p).unwrap();
+    let before = tools::worktrees(&repo).unwrap();
+    let branches = git(&p, &["show-ref", "--heads"]);
+    let linked = tmp.path().join("linked");
+    for (required, installed) in [("true", false), ("true", true), ("false", true)] {
+        if installed {
+            git(&p, &["config", "filter.content.smudge", "cat"]);
+        }
+        git(&p, &["config", "filter.content.required", required]);
+        for (branch, id) in [("older", &older), ("same", &head)] {
+            for action in [
+                Action::AddWorktree {
+                    path: linked.clone(),
+                    branch: branch.into(),
+                },
+                Action::NewWorktree {
+                    path: linked.clone(),
+                    branch: "new-topic".into(),
+                    start: Revision::Commit(id.clone()),
+                },
+            ] {
+                let error = action
+                    .review(&repo)
+                    .unwrap()
+                    .apply(&repo)
+                    .unwrap_err()
+                    .to_string();
+                assert!(
+                    error.contains("readme") && error.contains("content filter"),
+                    "{error}"
+                );
+                assert!(!linked.exists());
+                assert_eq!(git(&p, &["show-ref", "--heads"]), branches);
+                assert_eq!(tools::worktrees(&repo).unwrap(), before);
+            }
+        }
+    }
+
+    // A configured but unused driver is fine. A different, uncommitted
+    // attribute in the original checkout must not affect the new checkout.
+    let tip = change(&p, ".gitattributes", "unused filter=content");
+    fs::write(p.join(".gitattributes"), "readme filter=content\n").unwrap();
+    git(&p, &["branch", "plain"]);
+    let repo = Repository::open(&p).unwrap();
+    let fresh = tmp.path().join("fresh");
+    apply(
+        &repo,
+        Action::NewWorktree {
+            path: fresh.clone(),
+            branch: "new-topic".into(),
+            start: Revision::Commit(tip.clone()),
+        },
+    );
+    apply(
+        &repo,
+        Action::AddWorktree {
+            path: linked.clone(),
+            branch: "plain".into(),
+        },
+    );
+    for path in [linked, fresh] {
+        assert_eq!(git(&path, &["rev-parse", "HEAD"]), tip);
+        assert_eq!(fs::read_to_string(path.join("readme")).unwrap(), "hello\n");
+    }
+}
+
+#[test]
 fn new_worktree_preserves_original_files_index_and_branch_at_an_older_start() {
     use luxogit_core::Revision;
     let tmp = tempfile::tempdir().unwrap();
