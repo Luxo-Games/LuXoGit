@@ -17,6 +17,94 @@ fn enter(ui: &mut BranchUi, label: &str, value: &str) {
 }
 
 #[test]
+fn terminal_inline_prompt_keeps_focus_and_recalls_edits_by_session() {
+    let mut ui = BranchUi::new();
+    let open = |ui: &mut BranchUi| {
+        ui.click_icon("More");
+        press(ui, "Terminal");
+        ui.wait(">");
+        let id = Id::new("terminal command").with(&ui.app.tabs[ui.app.active].repo.root);
+        assert!(
+            ui.ctx.memory(|m| m.has_focus(id)),
+            "Expected {id:?}, found {:?}",
+            ui.ctx.memory(|m| m.focused())
+        );
+        id
+    };
+    let id = open(&mut ui);
+    ui.frame(vec![Event::Text("git statux".into())]);
+    ui.key(Key::Backspace, Modifiers::NONE);
+    ui.frame(vec![Event::Text("s".into())]);
+    let input = ui.wait("git status");
+    let prompt = ui.wait(">");
+    assert!(input.x > prompt.x && (input.y - prompt.y).abs() < 2.);
+    for next in ["git branch", "partial"] {
+        ui.key(Key::Enter, Modifiers::NONE);
+        assert!(ui.ctx.memory(|m| m.has_focus(id)));
+        ui.frame(vec![Event::Text(next.into())]);
+        ui.wait(next);
+    }
+    for (key, line) in [
+        (Key::ArrowUp, "git branch"),
+        (Key::ArrowUp, "git status"),
+        (Key::ArrowDown, "git branch"),
+        (Key::ArrowDown, "partial"),
+        (Key::ArrowUp, "git branch"),
+    ] {
+        ui.key(key, Modifiers::NONE);
+        ui.wait(line);
+    }
+    ui.frame(vec![Event::Text(" --show-current".into())]);
+    ui.wait("git branch --show-current");
+    ui.key(Key::Enter, Modifiers::NONE);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        ui.frame(vec![]);
+        if let Some((transcript, _)) = ui
+            .labels
+            .iter()
+            .find(|(text, _)| text.starts_with("> git status") && text.ends_with("main"))
+        {
+            for command in ["git status", "git branch", "git branch --show-current"] {
+                assert_eq!(
+                    transcript
+                        .lines()
+                        .filter(|line| *line == format!("> {command}"))
+                        .count(),
+                    1
+                );
+            }
+            break;
+        }
+        assert!(Instant::now() < deadline, "{:?}", ui.labels);
+    }
+    ui.click("Hide");
+    open(&mut ui);
+    ui.key(Key::ArrowUp, Modifiers::NONE);
+    ui.wait("git branch --show-current");
+
+    let other = tempfile::tempdir().unwrap();
+    fixture(other.path());
+    ui.app
+        .tabs
+        .push(Session::open(other.path().into()).unwrap());
+    ui.app.active = 1;
+    ui.frame(vec![]);
+    let other_id = open(&mut ui);
+    assert_ne!(other_id, id);
+    ui.key(Key::ArrowUp, Modifiers::NONE);
+    ui.frame(vec![Event::Text("other".into())]);
+    ui.wait("other");
+    ui.app.active = 0;
+    ui.wait("git branch --show-current");
+    ui.click("End session");
+    open(&mut ui);
+    ui.key(Key::ArrowUp, Modifiers::NONE);
+    ui.frame(vec![Event::Text("fresh".into())]);
+    ui.wait("fresh");
+}
+
+#[test]
 fn terminal_keeps_dragged_height_across_repaints_and_reopening() {
     let mut ui = BranchUi::new();
     let id = Id::new("terminal").with(&ui.app.tabs[0].repo.root);
@@ -213,4 +301,81 @@ fn automatic_fetch_can_be_enabled_and_paused_per_worktree() {
     ui.frame(vec![]);
     ui.frame(vec![]);
     assert!(ui.app.operation.is_none());
+}
+
+#[test]
+fn browse_open_requests_pages_and_keeps_comments_with_their_request_and_account() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(1280., 1120.);
+    let root = ui.app.tabs[0].repo.root.clone();
+    let endpoint = "https://git.example/studio/Folio.git";
+    assert!(
+        git(&root)
+            .args(["remote", "add", "origin", endpoint])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.app.settings.view.accounts = serde_json::from_value(serde_json::json!({
+        "hosts": {"https://git.example": ["sam", "alex"]},
+        "connected": {"https://git.example@sam": 7, "https://git.example@alex": 8},
+        "checkouts": {}, "projects": {}
+    }))
+    .unwrap();
+    ui.app.settings.view.accounts.assign(&root, endpoint, "sam");
+    let open = |ui: &mut BranchUi| {
+        ui.click_icon("More");
+        press(ui, "Repository tools…");
+        press(ui, "Integrations");
+        press(ui, "Pull / merge requests");
+        press(ui, "Inspect and review");
+        ui.wait("Browse open requests");
+    };
+    open(&mut ui);
+    press(&mut ui, "Browse open requests");
+    ui.wait("Page 1");
+    press(&mut ui, "Next");
+    press(&mut ui, "#21   Change 21\ndev   ·   work → main");
+    ui.wait("+diff for sam #21");
+    press(&mut ui, "Browse open requests");
+    press(&mut ui, "Previous");
+    press(&mut ui, "#1   Change 1\ndev   ·   work → main");
+    ui.wait("+diff for sam #1");
+    enter(&mut ui, "Review comment", "For one");
+    ui.wait("For one");
+
+    enter(&mut ui, "Request number", "42");
+    press(&mut ui, "Load request and diff");
+    ui.wait("+diff for sam #42");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "For one"));
+    enter(&mut ui, "Review comment", "For forty-two");
+    press(&mut ui, "Browse open requests");
+    press(&mut ui, "#1   Change 1\ndev   ·   work → main");
+    ui.wait("+diff for sam #1");
+    ui.wait("For one");
+    enter(&mut ui, "Request number", "42");
+    ui.wait("For forty-two");
+
+    ui.app
+        .settings
+        .view
+        .accounts
+        .assign(&root, endpoint, "alex");
+    ui.wait("alex");
+    enter(&mut ui, "Request number", "42");
+    press(&mut ui, "Load request and diff");
+    ui.wait("+diff for alex #42");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "For forty-two"));
+    ui.app.settings.view.accounts.assign(&root, endpoint, "sam");
+    ui.wait("sam");
+    enter(&mut ui, "Request number", "42");
+    ui.wait("For forty-two");
+    assert!(ui.app.operation.is_none());
+
+    press(&mut ui, "Close");
+    open(&mut ui);
+    enter(&mut ui, "Request number", "42");
+    ui.wait("Review comment");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "For forty-two"));
 }

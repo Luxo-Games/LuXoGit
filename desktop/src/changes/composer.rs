@@ -355,6 +355,7 @@ fn fields(ui: &mut Ui, session: &mut Session, compact: bool, local: bool) -> boo
             field.add(edit)
         };
         if response.changed() {
+            session.changes.recovery.edited(ui.ctx());
             session.changes.message.edited = true;
             session.changes.message.last_description = multi;
         }
@@ -406,8 +407,7 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
         .commit_blocker()
         .map(|message| {
             if status
-                .files
-                .iter()
+                .reviews(&session.changes.saved)
                 .any(|f| f.unmerged && !session.changes.saved.contains(&f.path))
             {
                 "Resolve all conflicts first.".into()

@@ -4,6 +4,9 @@ mod form;
 mod requests;
 mod terminal;
 
+#[cfg(windows)]
+pub(crate) use terminal::windows::{INTERRUPT, interrupt_console};
+
 use crate::{
     App, Job, Session,
     accounts::{Accounts, sheet},
@@ -132,6 +135,7 @@ struct Form {
     error: String,
     permissions: Option<String>,
     requests: requests::Browser,
+    comments: requests::Comments,
     open_after: Option<PathBuf>,
 }
 

@@ -15,7 +15,7 @@ Keep **Pull**, **Push**, **Stash** and **Pop** visible at the top. Each has an i
 | Action | First click | What to check |
 | --- | --- | --- |
 | **Fetch** | Fetch the configured remote, or choose one if ambiguous. | Update remote-tracking refs. Put incoming and outgoing counts in branch details. Keep local files and the current branch in place. |
-| **Pull** | Show the upstream and checked-out branch. Fetch before planning integration. | Offer a fast-forward when possible. For divergence, choose Merge or Rebase and review its direction. |
+| **Pull** | Show the upstream and checked-out branch. Fetch before planning integration. | Fast-forward when possible. For divergence, **Settings → Repository** defaults to **Ask every time**. A saved **Merge** or **Rebase** opens that review. Switch reviews for this pull before confirming. |
 | **Push** | Push immediately when the destination and account are known and fully visible. | Review a clipped or uncertain route first. A missing linked account opens the repository picker. On rejection, offer **Compare**. |
 | **Stash** | Review the changes to set aside, add a message and choose whether to include untracked files. | Include tracked staged and unstaged edits by default. Keep ignored files out. Show what remains on disk. |
 | **Pop** ▾ | Open the stash picker with the newest entry selected. | Verify the entry, destination and local edits before applying it. Offer **Apply** to keep a copy. |
@@ -43,7 +43,7 @@ Try [the clean merge in Folio](../Prototype/LuXoGit.html#clean). Choose **Start 
 - **Rebase…** names the branch to replay and the new base. Show the affected commits in [[Rebase preview]].
 - **Compare…** opens two revisions. **Refresh** rereads the local repository. Fetch contacts the remote.
 - **Repository tools…** groups repository settings, advanced Git operations and integrations. Under **Automatic fetch**, choose a remote and an interval from 1 to 1440 minutes. The schedule belongs to this worktree and runs while its tab is open. Pause it in the same view. If the destination changes, review the new address before enabling it again.
-- **Terminal** opens this worktree’s command line. Hide the panel to keep its session, or choose **End session** to stop the shell. Press **F5** after making Git changes there.
+- **Terminal** opens this worktree’s command line. Type beside `>` and press **Enter**. Use **Up** and **Down** to recall commands. **Ctrl+C** copies selected text or interrupts the command when the prompt has focus. Hide the panel to keep the shell and history, or choose **End session** to clear them. Local changes refresh automatically. Press **F5** for an immediate refresh.
 
 ## Pop a specific stash
 

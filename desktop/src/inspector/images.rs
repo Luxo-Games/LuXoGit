@@ -1,27 +1,51 @@
 //! Decode committed PNG/JPEG bytes on the patch worker. Limit compressed
 //! input in core, then bound dimensions, allocation and texture upload here.
 use super::*;
-use ::image::{ImageFormat, ImageReader, Limits};
-use std::io::Cursor;
+use ::image::{ImageError, ImageFormat, ImageReader, Limits};
+use std::{io::Cursor, path::Path};
+
+pub(crate) fn supported(path: &Path) -> bool {
+    path.extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|ext| {
+            ["png", "jpg", "jpeg"]
+                .iter()
+                .any(|kind| ext.eq_ignore_ascii_case(kind))
+        })
+}
 
 pub(super) fn decode(ctx: &Context, bytes: &[u8]) -> Option<TextureHandle> {
-    let format @ (ImageFormat::Png | ImageFormat::Jpeg) = ::image::guess_format(bytes).ok()? else {
-        return None;
+    preview(ctx, bytes).ok()
+}
+
+pub(crate) fn preview(ctx: &Context, bytes: &[u8]) -> Result<TextureHandle, &'static str> {
+    const INVALID: &str = "invalid PNG or JPEG";
+    const LARGE: &str = "image exceeds preview limits";
+    let reason = |error| match error {
+        ImageError::Limits(_) => LARGE,
+        _ => INVALID,
+    };
+    let Ok(format @ (ImageFormat::Png | ImageFormat::Jpeg)) = ::image::guess_format(bytes) else {
+        return Err(INVALID);
     };
     let max = ctx.input(|i| i.max_texture_side.min(4096)) as u32;
     let mut limits = Limits::default();
     limits.max_image_width = Some(max);
     limits.max_image_height = Some(max);
     limits.max_alloc = Some(48 * 1024 * 1024);
-    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
-    reader.limits(limits);
-    let image = reader.decode().ok()?;
-    if image.width() * image.height() > 8 * 1024 * 1024 {
-        return None;
+    let reader = || {
+        let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+        reader.limits(limits.clone());
+        reader
+    };
+    let (width, height) = reader().into_dimensions().map_err(reason)?;
+    if width > max || height > max || u64::from(width) * u64::from(height) > 8 * 1024 * 1024 {
+        return Err(LARGE);
     }
+    let image = reader().decode().map_err(reason)?;
     let rgba = image.into_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
-    Some(ctx.load_texture(
+    Ok(ctx.load_texture(
         "Git snapshot",
         ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()),
         TextureOptions::LINEAR,
@@ -37,8 +61,7 @@ impl Images {
         range: &Diff,
         change: &Change,
     ) -> Option<Self> {
-        let path = change.path.extension()?.to_str()?.to_ascii_lowercase();
-        if !matches!(path.as_str(), "png" | "jpg" | "jpeg") {
+        if !supported(&change.path) {
             return None;
         }
         let mut sides = [None, None];
@@ -59,30 +82,11 @@ impl Images {
             let size = texture.size_vec2();
             scale.min(width / size.x).min(height / size.y)
         });
-        let mut scale = zoom.unwrap_or(fit);
         ui.horizontal(|ui| {
             ui.add_space(5.);
-            if ui.button("Fit").clicked() {
-                *zoom = None;
-                scale = fit;
-            }
-            if ui.button("−").on_hover_text("Zoom out").clicked() {
-                scale = (scale / 1.25).max(0.001);
-                *zoom = Some(scale);
-            }
-            if ui.button("+").on_hover_text("Zoom in").clicked() {
-                scale = (scale * 1.25).min(8.);
-                *zoom = Some(scale);
-            }
-            if ui
-                .button(format!("{:.0}%", scale * 100.))
-                .on_hover_text("Actual size")
-                .clicked()
-            {
-                scale = 1.;
-                *zoom = Some(scale);
-            }
+            zoom_controls(ui, zoom, fit);
         });
+        let scale = zoom.unwrap_or(fit);
         ui.columns(columns, |panes| {
             let mut panes = panes.iter_mut();
             for (name, image) in ["Before", "After"].into_iter().zip(&self.0) {
@@ -101,6 +105,25 @@ impl Images {
                     });
             }
         });
+    }
+}
+
+pub(crate) fn zoom_controls(ui: &mut Ui, zoom: &mut Option<f32>, fit: f32) {
+    if ui.button("Fit").clicked() {
+        *zoom = None;
+    }
+    if ui.button("−").on_hover_text("Zoom out").clicked() {
+        *zoom = Some((zoom.unwrap_or(fit) / 1.25).max(0.001));
+    }
+    if ui.button("+").on_hover_text("Zoom in").clicked() {
+        *zoom = Some((zoom.unwrap_or(fit) * 1.25).min(8.));
+    }
+    if ui
+        .button(format!("{:.0}%", zoom.unwrap_or(fit) * 100.))
+        .on_hover_text("Actual size")
+        .clicked()
+    {
+        *zoom = Some(1.);
     }
 }
 

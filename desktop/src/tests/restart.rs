@@ -28,6 +28,158 @@ fn roots(ui: &BranchUi) -> Vec<&Path> {
         .collect()
 }
 
+fn message(ui: &mut BranchUi, summary: &str, description: &str) {
+    ui.app.tabs[ui.app.active].changes.open = true;
+    ui.click("Summary");
+    ui.frame(vec![Event::Text(summary.into())]);
+    ui.click("Description (optional)");
+    ui.frame(vec![Event::Text(description.into())]);
+    ui.wait(description);
+}
+
+#[test]
+fn keep_review_commit_and_discard_drafts_in_separate_worktrees() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let linked = dir.path().join("linked");
+    assert!(
+        git(&root)
+            .args(["worktree", "add", "-q"])
+            .arg(&linked)
+            .arg("feature/share")
+            .status()
+            .unwrap()
+            .success()
+    );
+    for (field, value) in [("user.name", "Test"), ("user.email", "test@example.org")] {
+        assert!(
+            git(&root)
+                .args(["config", field, value])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    fs::write(root.join("new"), "staged").unwrap();
+    assert!(git(&root).args(["add", "new"]).status().unwrap().success());
+    restart(&mut ui, &file, Some(&root));
+    restart(&mut ui, &file, Some(&linked));
+    ui.app.active = 0;
+    message(&mut ui, "First summary", "Line one\nLine two");
+    ui.app.active = 1;
+    message(&mut ui, "Second summary", "Other\nMore");
+    assert!(ui.close_cancelled());
+    ui.click("Keep drafts and quit");
+    assert!(ui.app.exit == crate::exit::State::Approved);
+    assert!(!fs::read_to_string(&file).unwrap().contains("summary"));
+    restart(&mut ui, &file, None);
+    for (index, expected) in [
+        (0, "First summary\n\nLine one\nLine two"),
+        (1, "Second summary\n\nOther\nMore"),
+    ] {
+        ui.app.active = index;
+        ui.wait("Summary");
+        ui.click("Review saved draft");
+        ui.wait(expected.lines().next().unwrap());
+        if index == 1 {
+            ui.click("Discard saved draft");
+            assert!(ui.app.tabs[index].changes.message_draft().is_none());
+            continue;
+        }
+        ui.click("Restore draft");
+        ui.wait("First summary");
+        assert_eq!(
+            ui.app.tabs[index].changes.message_draft().as_deref(),
+            Some(expected)
+        );
+        ui.click("First summary");
+        ui.key(Key::Enter, Modifiers::COMMAND);
+        ui.wait_for_operation();
+        assert!(
+            String::from_utf8_lossy(
+                &git(&root)
+                    .args(["log", "-1", "--format=%B"])
+                    .output()
+                    .unwrap()
+                    .stdout
+            )
+            .starts_with(expected)
+        );
+    }
+    restart(&mut ui, &file, None);
+    for i in 0..2 {
+        ui.app.active = i;
+        ui.frame(vec![]);
+        assert!(ui.app.tabs[i].changes.message_draft().is_none());
+        assert!(!ui.labels.iter().any(|(s, _)| s == "Review saved draft"));
+    }
+}
+
+#[test]
+fn crash_recovery_reviews_original_branch_before_replacing_new_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    restart(&mut ui, &file, Some(&root));
+    message(&mut ui, "Unfinished", "A\nB");
+    std::thread::sleep(Duration::from_millis(450));
+    ui.frame(vec![]);
+    // Drop the UI without a close event, switch branches and leave both
+    // staged and unstaged changes for the new session.
+    ui.app.tabs.clear();
+    assert!(
+        git(&root)
+            .args(["switch", "-q", "feature/share"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    fs::write(root.join("data"), "staged").unwrap();
+    assert!(git(&root).args(["add", "data"]).status().unwrap().success());
+    fs::write(root.join("data"), "unstaged").unwrap();
+    let snapshot = || {
+        (
+            git(&root)
+                .args(["rev-parse", "HEAD"])
+                .output()
+                .unwrap()
+                .stdout,
+            git(&root)
+                .args(["ls-files", "--stage"])
+                .output()
+                .unwrap()
+                .stdout,
+            fs::read(root.join("data")).unwrap(),
+        )
+    };
+    let before = snapshot();
+    restart(&mut ui, &file, None);
+    ui.wait("Review saved draft");
+    assert!(ui.app.tabs[0].changes.message_draft().is_none());
+    message(&mut ui, "Newer", "Leave this");
+    ui.click("Review saved draft");
+    ui.wait("Replace current text");
+    assert!(
+        ui.labels
+            .iter()
+            .any(|(s, _)| s.contains("Saved on main") && s.contains("feature/share"))
+    );
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.wait("Newer");
+    ui.click("Review saved draft");
+    ui.click("Replace current text");
+    ui.wait("Unfinished");
+    assert_eq!(
+        ui.app.tabs[0].changes.message_draft().as_deref(),
+        Some("Unfinished\n\nA\nB")
+    );
+    assert_eq!(before, snapshot());
+    assert!(ui.app.operation.is_none());
+}
+
 #[test]
 fn tab_changes_survive_a_restart_without_a_window_close_event() {
     let dir = tempfile::tempdir().unwrap();
@@ -198,6 +350,17 @@ fn closing_last_tab_and_discarding_a_draft_keeps_only_recent_navigation() {
         .memory_mut(|m| m.request_focus(Id::new("worktree tab").with(&root)));
     ui.key(Key::Delete, Modifiers::NONE);
     assert!(ui.app.tabs.is_empty());
+    // Let the pending autosave finish after the tab has moved to Recent.
+    std::thread::sleep(Duration::from_millis(450));
+    ui.frame(vec![]);
+    let saved = || {
+        fs::read_dir(dir.path().join("commit-drafts"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|ext| ext == "json"))
+            .count()
+    };
+    assert_eq!(saved(), 1);
     let before_quit = fs::read_to_string(&file).unwrap();
     assert!(!before_quit.contains("Never persist"));
     assert!(ui.close_cancelled());
@@ -205,6 +368,7 @@ fn closing_last_tab_and_discarding_a_draft_keeps_only_recent_navigation() {
     assert_eq!(fs::read_to_string(&file).unwrap(), before_quit);
     assert!(ui.close_cancelled());
     ui.click("Discard and quit");
+    assert_eq!(saved(), 0);
     assert!(!fs::read_to_string(&file).unwrap().contains("Never persist"));
     restart(&mut ui, &file, None);
     ui.wait("Recently closed");

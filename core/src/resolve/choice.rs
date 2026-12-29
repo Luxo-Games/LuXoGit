@@ -2,9 +2,9 @@
 //! zero-byte blob, and an unmerged entry alone cannot prove a deletion.
 use super::*;
 
-const FILE_LIMIT: u64 = 8 * 1024 * 1024;
+pub(super) const FILE_LIMIT: u64 = 8 * 1024 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ConflictChoice {
     Current,
     Incoming,
@@ -120,7 +120,7 @@ pub(super) fn verify_paths(
     Ok(())
 }
 
-fn read_disk(root: &Path, path: &Path) -> Result<Option<Vec<u8>>> {
+pub(super) fn read_disk(root: &Path, path: &Path) -> Result<Option<Vec<u8>>> {
     let (full, meta) = checked_path(root, path)?;
     let Some(meta) = meta else { return Ok(None) };
     if meta.len() > FILE_LIMIT {
@@ -220,12 +220,19 @@ impl Repository {
         }
         verify_paths(self, operation, &tip, path, &ids)?;
         attributes(root, path)?;
-        let read = |id: &str| {
+        let read = |side: &str, id: &str| {
             (!id.is_empty())
                 .then(|| blob_bytes(root, id, FILE_LIMIT))
                 .transpose()
+                .map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::FileTooLarge {
+                        Error::new(error.kind(), format!("{side} preview unavailable. This version exceeds the 8 MiB whole-file limit. Resolve it externally."))
+                    } else {
+                        error
+                    }
+                })
         };
-        let versions = [read(&ids[1])?, read(&ids[2])?];
+        let versions = [read("Current", &ids[1])?, read("Incoming", &ids[2])?];
         let disk = read_disk(root, path)?;
         if let Some(record) = &saved {
             if !self.resolution_saved(path)? {

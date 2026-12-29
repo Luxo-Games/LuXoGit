@@ -216,8 +216,15 @@ impl App {
             return false;
         }
 
+        self.track_commit_drafts(ctx);
         let drafts = self.drafts();
         if drafts.is_empty() {
+            if let Err(error) = self.finish_messages(true) {
+                self.exit =
+                    State::SaveFailed(format!("Could not update saved commit drafts. {error}"));
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+                return true;
+            }
             self.finish_quit(ctx, false);
             return true;
         }
@@ -234,6 +241,9 @@ impl App {
         let mut keep = false;
         let mut review = None;
         let mut discard = false;
+        let mut save = false;
+        let can_save =
+            self.resume.draft_dir().is_some() && drafts.iter().all(|row| row.message.is_some());
         let title = match drafts.len() {
             1 => "Review 1 unsaved draft".to_owned(),
             count => format!("Review {count} unsaved drafts"),
@@ -241,7 +251,11 @@ impl App {
         keep |= sheet::show(ctx, "quit", "BEFORE YOU QUIT", &title, |ui| {
             sheet::note(
                 ui,
-                "These drafts are kept in memory. Quitting will discard them.",
+                if can_save {
+                    "Keep commit messages locally for review when you reopen each worktree, or discard them."
+                } else {
+                    "Review or save your work before quitting. Discard and quit removes the listed drafts."
+                },
             );
             ui.add_space(3.);
             for (index, row) in drafts.iter().enumerate() {
@@ -255,13 +269,22 @@ impl App {
             ui.separator();
             ui.horizontal_wrapped(|ui| {
                 keep |= primary(ui, "Keep working").clicked();
+                if can_save {
+                    save = ui.button("Keep drafts and quit").clicked();
+                }
                 discard = ui
                     .button(RichText::new("Discard and quit").color(CORAL))
                     .clicked();
             });
         });
-        if discard {
-            self.finish_quit(ctx, true);
+        if discard || save {
+            if let Err(error) = self.finish_messages(save) {
+                self.exit = State::Idle;
+                self.error = Some(format!("Couldn't update commit drafts. {error}"));
+                ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            } else {
+                self.finish_quit(ctx, true);
+            }
         } else {
             if requested {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);

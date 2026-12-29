@@ -31,21 +31,21 @@ impl Files {
             .merge_parents
             .get(1)
             .cloned()
-            .or(status.transplant_source);
+            .or_else(|| status.transplant_source.clone());
         let saved = repo.saved_resolutions().unwrap_or_default();
         files.saved =
             saved.iter().any(|f| f == path) && repo.resolution_saved(path).unwrap_or(false);
-        for f in status.files {
+        for f in status.reviews(&saved) {
             if f.path == path {
                 continue;
             }
             if f.unmerged {
-                files.conflicts.push(f.path)
+                files.conflicts.push(f.path.clone())
             } else if f.staged.is_some() {
                 if status.merge_parents.len() == 2 && !saved.contains(&f.path) {
-                    files.automatic.push(f.path)
+                    files.automatic.push(f.path.clone())
                 } else {
-                    files.staged.push(f.path)
+                    files.staged.push(f.path.clone())
                 }
             }
         }

@@ -819,9 +819,33 @@ impl Picker {
         store: &mut Accounts,
         session: &crate::Session,
         hooks: &mut crate::hooks::Policies,
+        pulls: &mut BTreeMap<PathBuf, crate::profile::PullPreference>,
     ) -> bool {
         let result = sheet::body(ui, "repository account", |ui| {
             let enabled = self.repository_fields(ui, store, session);
+            sheet::panel(ui, |ui| {
+                use crate::profile::PullPreference::{Ask, Merge, Rebase};
+                sheet::heading(ui, "When branches diverge on pull");
+                let root = &session.repo.root;
+                let selected = match pulls.get(root).copied().unwrap_or_default() {
+                    Ask => 0,
+                    Merge => 1,
+                    Rebase => 2,
+                };
+                if let Some(index) =
+                    sheet::sections(ui, selected, &["Ask every time", "Merge", "Rebase"])
+                {
+                    if index == 0 {
+                        pulls.remove(root);
+                    } else {
+                        pulls.insert(root.clone(), if index == 1 { Merge } else { Rebase });
+                    }
+                }
+                sheet::note(
+                    ui,
+                    "Saved for this repository. You can switch reviews before confirming. Fast-forwards follow your Git and Merges settings.",
+                );
+            });
             crate::hooks::settings(ui, &session.repo.root, hooks);
             enabled
         });
@@ -1253,7 +1277,13 @@ impl App {
                 done = match picker.section {
                     Section::Accounts => picker.profiles(ui, store),
                     Section::Repository => repository.is_none_or(|session| {
-                        picker.repository(ui, store, session, &mut self.settings.view.git_hooks)
+                        picker.repository(
+                            ui,
+                            store,
+                            session,
+                            &mut self.settings.view.git_hooks,
+                            &mut self.settings.view.pull_preferences,
+                        )
                     }),
                     Section::Cloning => picker.cloning(ui, default),
                     Section::Git => Picker::confirmations(

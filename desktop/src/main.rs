@@ -43,6 +43,7 @@ mod theme;
 mod tools;
 mod updates;
 mod viewer;
+mod watch;
 mod welcome;
 mod workspace;
 
@@ -76,6 +77,10 @@ impl eframe::App for Glow {
 }
 
 fn main() -> DesktopResult {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(tools::INTERRUPT)) {
+        return Ok(tools::interrupt_console()?);
+    }
     #[cfg(feature = "g4")]
     let started = std::time::Instant::now();
     // Let Git read the first page while the native window and renderer start.
@@ -133,6 +138,7 @@ fn main() -> DesktopResult {
             active: 0,
             opening,
             operation: None,
+            watch: None,
             tools: Default::default(),
             error: error.or(restore_error),
             settings,
@@ -203,6 +209,7 @@ struct App {
     active: usize,
     opening: Option<Opening>,
     operation: Option<operation::Operation>,
+    watch: Option<watch::Watch>,
     tools: tools::Workbench,
     error: Option<String>,
     settings: Settings,
@@ -283,6 +290,7 @@ impl App {
                 self.error = session.warning.take();
             }
         }
+        self.watch_active(ctx);
     }
 
     fn toolbar(&mut self, ui: &mut Ui) {
@@ -535,6 +543,7 @@ impl App {
                 || s.branches.busy()
                 || s.stash.busy()
                 || s.sync.busy()
+                || s.changes.reviewing_draft()
                 || s.changes.editor.is_some()
         }) {
             return;
@@ -661,6 +670,7 @@ impl Client for App {
             self.error = Some(error);
         }
         self.poll(ctx);
+        self.track_commit_drafts(ctx);
         self.updates.poll(ctx);
         if self.setup.show(ctx, &self.updates) {
             if self.opening.is_some() || self.resume.restoring() {
@@ -769,10 +779,11 @@ impl Client for App {
             .tabs
             .get(self.active)
             .and_then(|tab| tab.branches.checkout_blocker.as_ref());
-        if let Some(error) = self.error.as_ref().or(checkout) {
+        let watch_error = self.watch.as_ref().and_then(|watch| watch.error.as_ref());
+        if let Some(error) = self.error.as_ref().or(checkout).or(watch_error) {
             // Keep checkout recovery attached to its own tab. A warning from a
             // different operation must never acquire a stash or retry action.
-            let blocked = self.error.is_none();
+            let blocked = self.error.is_none() && checkout.is_some();
             let can_stash = blocked
                 && self.tabs.get(self.active).is_some_and(|tab| {
                     tab.repo.head.is_some()
@@ -853,7 +864,11 @@ impl Client for App {
                     tab.stash.load(ctx, &tab.repo, false);
                 }
             } else if dismiss {
-                self.error = None;
+                if self.error.is_some() {
+                    self.error = None;
+                } else if let Some(watch) = &mut self.watch {
+                    watch.error = None;
+                }
             }
         }
         if self.opening.is_some() || self.resume.restoring() {
@@ -948,6 +963,9 @@ impl Client for App {
                 });
         }
         self.tools.terminal(ctx, session, working || editing);
+        session
+            .changes
+            .recover_message(ctx, &session.repo, !working && !editing);
         let review_target = CentralPanel::default()
             .frame(Frame::NONE.fill(CANVAS))
             .show(ctx, |ui| {
@@ -989,7 +1007,7 @@ impl Client for App {
         }
         if !working
             && !editing
-            && let Some(cmd) = sync::dialogs(ctx, session, self.settings.view.always_preview_merges)
+            && let Some(cmd) = sync::dialogs(ctx, session, &self.settings.view)
         {
             session.branches.request = Some(operation::Request::Sync(cmd));
         }

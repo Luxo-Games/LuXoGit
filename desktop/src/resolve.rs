@@ -3,6 +3,7 @@
 mod bars;
 mod choice;
 mod recovery;
+mod rename;
 use recovery::Command;
 mod sources;
 mod toolbar;
@@ -25,6 +26,7 @@ pub enum Action {
 enum Opened {
     Text(Box<Document>),
     File(Box<FileConflict>),
+    Rename(Box<luxogit_core::RenameConflict>),
     External { reason: String, stages: String },
 }
 
@@ -40,6 +42,7 @@ pub struct Editor {
     load: Option<Opening>,
     document: Option<Document>,
     choice: Option<choice::Chooser>,
+    rename: Option<rename::Review>,
     external_stages: String,
     save: Option<Job<()>>,
     warning: Option<String>,
@@ -497,6 +500,10 @@ impl Editor {
                     Err(error) => match worker.file_conflict(&file) {
                         Ok(input) => whole = Some((file, Opened::File(Box::new(input)))),
                         Err(reason) => {
+                            if let Ok(input) = worker.rename_conflict(&file) {
+                                whole = Some((file, Opened::Rename(Box::new(input))));
+                                continue;
+                            }
                             first_error.get_or_insert_with(|| {
                                 if error.to_string() == reason.to_string() {
                                     error.to_string()
@@ -531,6 +538,7 @@ impl Editor {
             }),
             document: None,
             choice: None,
+            rename: None,
             external_stages: String::new(),
             save: None,
             warning: None,
@@ -569,6 +577,7 @@ impl Editor {
                         }
                         Opened::Text(doc) => self.document = Some(*doc),
                         Opened::File(input) => self.choice = Some(choice::Chooser::new(*input)),
+                        Opened::Rename(input) => self.rename = Some(rename::Review::new(*input)),
                     }
                 }
                 Err(error) => self.warning = Some(error.to_string()),
@@ -577,9 +586,14 @@ impl Editor {
         if let Some(result) = self.save.as_ref().and_then(Job::poll) {
             self.save = None;
             match result {
-                Ok(()) => return Action::Saved(self.path.clone()),
+                Ok(()) => {
+                    if let Some(review) = &self.rename {
+                        return Action::Saved(review.destination().to_owned());
+                    }
+                    return Action::Saved(self.path.clone());
+                }
                 Err(error) => {
-                    self.warning = Some(if self.choice.is_some() {
+                    self.warning = Some(if self.choice.is_some() || self.rename.is_some() {
                         format!("Save failed. Your selection is still here. {error}")
                     } else {
                         format!("Save failed. Your draft is still open. {error}")
@@ -604,6 +618,24 @@ impl Editor {
         let mut close = !self.recovery.reviewing()
             && !Popup::is_any_open(ui.ctx())
             && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape));
+        if let Some(review) = &mut self.rename {
+            return match review.show(ui, self.warning.as_deref(), close) {
+                rename::Command::Stay => Action::Stay,
+                rename::Command::Close => Action::Close,
+                rename::Command::Reload => {
+                    *self = Self::new(ui.ctx(), &self.repo, self.path.clone());
+                    Action::Stay
+                }
+                rename::Command::Save(target, content) => {
+                    let repo = self.repo.clone();
+                    let input = review.input.clone();
+                    self.save = Some(Job::spawn(ui.ctx(), move || {
+                        repo.save_rename_conflict(&input, target, content)
+                    }));
+                    Action::Stay
+                }
+            };
+        }
         if let Some(chooser) = &mut self.choice {
             return chooser.show(
                 ui,

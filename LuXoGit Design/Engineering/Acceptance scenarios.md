@@ -67,6 +67,7 @@ These are proposed checks for the future Rust client. Run write scenarios in ind
 | T8 | Complete the clean merge on main. Select a feature commit and press Push twice. | The toolbar shows origin/main throughout. The first click advances only that remote branch without a dialog. The second reports that it is up to date. |
 | T9 | Check out a branch without an upstream. Open Push, cancel, then publish to an explicit destination. Switch tabs and return. Narrow the window until the destination clips. | Cancelling leaves the remote unchanged. The chosen destination follows the correct branch and worktree. A clipped or ambiguous destination requires a full review before sending. |
 | T10 | Push with an account name too long for the toolbar. Repeat with an unverified SSH identity and with a rejected push. | Review shows the full account or explains the unknown identity alongside the host and destination. Cancelling leaves both tips unchanged. Rejection names the account and preserves the local commit. |
+| T11 | Save Merge and Rebase in two disposable repositories with diverged branches. Restart, pull in each, switch reviews and close. Restore Ask every time. Repeat on a clean fast-forward with Pull immediately, then with Always preview merges. | Each repository opens its saved preview. Closing preserves the branch tip, index, working files and saved choice. Ask every time offers both choices. Clean fast-forwards follow the confirmation settings. |
 
 ## Branch management
 
@@ -100,6 +101,7 @@ These checks cover the [[Branch management]] menu. Start with a disposable copy 
 | M11 | Try an invalid save, then save the combined Folio toolbar. Stage it in the [[Commit panel]], clear the summary, restore it and finish. | A failed save keeps the draft open. Success closes the editor and selects the unstaged file. Both Rust files are staged. Only the final action moves the target, with both parents and the reviewed message. |
 | M12 | Stage the saved file, edit the message, visit History and return to Changes. Reopen via **Edit result**. First discard a new edit, then reopen, change and save again. | Original inputs and line choices survive reopening. Discard preserves the saved version and staging. A changed save requires staging again. The message and other staged paths survive. |
 | M13 | Merge into `main` while a linked worktree holds it. Choose **Review in main’s worktree**. Repeat with the target tab open, with local edits and after moving a tip. | One target tab shows the same merge for confirmation. The source checkout stays intact. Target edits block the merge. A moved tip requires a fresh review. |
+| M14 | Merge two renames of `notes.txt` to `guide.txt` and `manual.txt`. Try each path with the other side’s contents. Cancel, save and separately stage. Repeat after changing a destination externally. | One review shows all three names and the removals. Cancel preserves disk and index. Save leaves the index alone. Stage resolves only these entries. External changes block saving and offer a fresh review. Uncertain matches retain **Copy details**. |
 
 ## Staging
 

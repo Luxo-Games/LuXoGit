@@ -27,6 +27,7 @@ pub struct Viewer {
     warning: Option<String>,
     recovery: recovery::Recovery,
     load: Option<Job<Snapshot>>,
+    disk: Option<Job<Snapshot>>,
     save: Option<Job<Snapshot>>,
     close_after_save: bool,
     confirm: bool,
@@ -49,6 +50,7 @@ impl Viewer {
             warning: None,
             recovery: Default::default(),
             load: Some(load),
+            disk: None,
             save: None,
             close_after_save: false,
             confirm: false,
@@ -96,6 +98,10 @@ impl Viewer {
         self.save.is_some() || self.recovery.busy().is_some()
     }
 
+    pub(super) fn loading_or_saving(&self) -> bool {
+        self.load.is_some() || self.saving()
+    }
+
     pub fn busy(&self) -> bool {
         self.dirty() || self.saving() || self.confirm || self.recovery.reviewing()
     }
@@ -103,6 +109,27 @@ impl Viewer {
     pub fn full_file(&mut self) {
         self.diff = false;
         self.focus = true;
+    }
+
+    pub(super) fn check_disk(&mut self, ctx: &Context) {
+        if let Some(doc) = self.document.as_ref().filter(|doc| doc.editable()) {
+            let loaded = doc.clone();
+            let repo = self.repo.clone();
+            self.disk = Some(Job::spawn(ctx, move || loaded.edit(&repo)));
+        }
+    }
+
+    pub(super) fn check_staged(&mut self, ctx: &Context, status: &Arc<WorkingChanges>) {
+        if self.side == Some(ChangeSide::Staged)
+            && self.document.as_ref().is_some_and(|doc| !doc.editable())
+        {
+            let repo = self.repo.clone();
+            let path = self.path.clone();
+            let seen = status.clone();
+            self.disk = Some(Job::spawn(ctx, move || {
+                repo.change_file(&seen, &path, ChangeSide::Staged)
+            }));
+        }
     }
 
     pub fn defer_switch(&mut self, next: NextFile) -> bool {
@@ -129,10 +156,31 @@ impl Viewer {
         self.recovery.clear_notice();
         self.warning = None;
         self.confirm = false;
+        self.disk = None;
         self.save = Some(Job::spawn(ctx, move || document.save(&repo, &draft)));
     }
 
     fn poll(&mut self, ctx: &Context, session: &mut Session) -> bool {
+        if let Some(result) = self.disk.as_ref().and_then(Job::poll) {
+            self.disk = None;
+            // Check for edits at delivery, including keys typed during the read.
+            if let Some(loaded) = &self.document {
+                match result {
+                    Ok(fresh) if loaded.text() == fresh.text()
+                        && loaded.crlf() == fresh.crlf()
+                        && loaded.exists() == fresh.exists() => {}
+                    Ok(fresh) if !self.busy() => {
+                        self.draft = fresh.text().into();
+                        self.document = Some(fresh);
+                        self.saved = false;
+                        self.warning = None;
+                        self.changed.clear();
+                    }
+                    Ok(_) => self.warning = Some("File changed on disk. Your draft is still open. Review disk changes before saving.".into()),
+                    Err(error) => self.warning = Some(format!("Could not verify this file. {error}")),
+                }
+            }
+        }
         if let Some(result) = self.load.as_ref().and_then(Job::poll) {
             self.load = None;
             match result {

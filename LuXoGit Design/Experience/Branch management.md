@@ -25,7 +25,7 @@ If `feature/share` appears and you no longer need that local name, remove it wit
 git branch -d -- feature/share
 ```
 
-Press **F5** in LuXoGit to refresh. The remote branch stays in place. If Git refuses, check whether another worktree holds the branch or its upstream still lacks commits. Compare the tips before deciding what to keep.
+The active tab refreshes automatically after a local branch change. Press **F5** for a manual refresh. The remote branch stays in place. If Git refuses, check whether another worktree holds the branch or its upstream still lacks commits. Compare the tips before deciding what to keep.
 
 > [!important] Which branch contains the work?
 > [Git’s normal delete check](https://git-scm.com/docs/git-branch) uses the branch’s configured upstream when present and otherwise uses HEAD. A feature branch can be fully pushed to its own upstream while still missing from `main`. Check the intended target separately. A squash merge can also include the changes without making the original commits reachable from `main`.
