@@ -27,6 +27,14 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 fn fixture(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision) {
+    fixture_with_modes(conflict, false, false)
+}
+
+fn fixture_with_modes(
+    conflict: bool,
+    executable: bool,
+    change_mode: bool,
+) -> (tempfile::TempDir, Repository, Revision, Revision) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     git(root, &["init", "-b", "main"]);
@@ -40,6 +48,12 @@ fn fixture(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision
     }
     fs::write(root.join("toolbar"), "Open\nSave\n").unwrap();
     git(root, &["add", "."]);
+    if executable || change_mode {
+        git(root, &["config", "core.filemode", "false"]);
+    }
+    if executable {
+        git(root, &["add", "--chmod=+x", "toolbar"]);
+    }
     git(root, &["commit", "-m", "Base"]);
     git(root, &["switch", "-c", "feature/share"]);
     fs::write(root.join("share.rs"), "Share\n").unwrap();
@@ -47,6 +61,9 @@ fn fixture(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision
         fs::write(root.join("toolbar"), "Open\nSave\nShare\n").unwrap();
     }
     git(root, &["add", "."]);
+    if change_mode {
+        git(root, &["add", "--chmod=+x", "toolbar"]);
+    }
     git(root, &["commit", "-m", "Share"]);
     git(root, &["switch", "main"]);
     fs::write(root.join("toolbar"), "Open\nSave\nPrint\n").unwrap();
@@ -98,6 +115,62 @@ fn guarded_clean_merge_is_final_and_keeps_source() {
     );
     assert_eq!(git(p, &["rev-parse", "feature/share"]), source.id());
     assert!(git(p, &["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn staging_saved_text_preserves_executable_mode_without_filesystem_mode_bits() {
+    use luxogit_core::ChangeSide::Unstaged;
+    for (executable, mode) in [(true, "100755"), (false, "100644")] {
+        for all in [false, true] {
+            let (dir, repo, source, target) = fixture_with_modes(true, executable, false);
+            let p = dir.path();
+            git(p, &["config", "core.filemode", "false"]);
+            repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+            let path = Path::new("toolbar");
+            let stages = git(p, &["ls-files", "-u", "--", "toolbar"]);
+            assert_eq!(stages.lines().count(), 3);
+            assert!(stages.lines().all(|line| line.starts_with(mode)));
+            let conflict = repo.resolution(path).unwrap();
+            repo.save_resolution(&conflict, "resolved\n").unwrap();
+            let id = git(p, &["hash-object", "--no-filters", "toolbar"]);
+            let changes = repo.working_changes().unwrap();
+            if all {
+                repo.stage_group(&changes, Unstaged).unwrap();
+            } else {
+                repo.stage_file(&changes, path, Unstaged).unwrap();
+            }
+            assert_eq!(
+                git(p, &["ls-files", "-s", "toolbar"]),
+                format!("{mode} {id} 0\ttoolbar")
+            );
+            repo.commit_staged(&repo.working_changes().unwrap(), "Combined", "")
+                .unwrap();
+            assert_eq!(
+                git(p, &["ls-tree", "HEAD", "toolbar"]),
+                format!("{mode} blob {id}\ttoolbar")
+            );
+        }
+    }
+}
+
+#[test]
+fn conflicting_modes_require_external_resolution() {
+    let (dir, repo, source, target) = fixture_with_modes(true, false, true);
+    let p = dir.path();
+    repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+    let stages = git(p, &["ls-files", "-u"]);
+    assert!(stages.contains("100755") && stages.contains("100644"));
+    let path = Path::new("toolbar");
+    let err = repo.resolution(path).unwrap_err();
+    assert!(err.to_string().contains("file mode"));
+    assert!(
+        repo.stage_group(
+            &repo.working_changes().unwrap(),
+            luxogit_core::ChangeSide::Unstaged
+        )
+        .is_err()
+    );
+    assert_eq!(git(p, &["ls-files", "-u"]), stages);
 }
 
 #[test]

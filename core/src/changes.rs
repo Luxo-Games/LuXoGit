@@ -787,6 +787,11 @@ impl Repository {
             index.set(root, path, entry.as_ref())?;
         } else if side == ChangeSide::Staged {
             index.set(root, path, file.head.as_ref())?;
+        } else if file.unmerged {
+            // Only a saved regular text file can reach this branch. Git add
+            // carries its unmerged mode forward on core.filemode=false,
+            // whereas update-index would replace 100755 with 100644.
+            run(index.command(root).args(["add", "--"]).arg(path))?;
         } else {
             // update-index accepts an exact filename, never a recursive
             // pathspec if a directory replaced the selected file.

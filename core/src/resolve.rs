@@ -325,6 +325,7 @@ fn stages(root: &Path, path: &Path) -> Result<Vec<u8>> {
 fn inputs(index: &[u8], path: &Path) -> Result<Option<[String; 3]>> {
     let mut ids = [String::new(), String::new(), String::new()];
     let mut unmerged = false;
+    let mut reviewed_mode = None;
     for entry in index.split(|b| *b == 0).filter(|s| !s.is_empty()) {
         let (info, raw) = std::str::from_utf8(entry)
             .map_err(Error::other)?
@@ -340,6 +341,14 @@ fn inputs(index: &[u8], path: &Path) -> Result<Option<[String; 3]>> {
             )));
         }
         if stage != "0" {
+            if reviewed_mode
+                .replace(mode)
+                .is_some_and(|previous| previous != mode)
+            {
+                return Err(Error::other(
+                    "The conflict includes a file mode change. Resolve the file and its executable bit externally.",
+                ));
+            }
             let slot = match stage {
                 "1" => 0,
                 "2" => 1,
