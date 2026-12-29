@@ -1,4 +1,4 @@
 interface:
   display_name: "LuXoGit Feature Issues"
-  short_description: "Find and update LuXoGit feature issues on GitHub"
-  default_prompt: "Use $github-feature-issues to find the corresponding LuXoGit issues, update verified progress and draft any untracked gaps."
+  short_description: "Find, claim and update LuXoGit issues on GitHub"
+  default_prompt: "Use $github-feature-issues to find LuXoGit issues, claim the one I am starting, update verified progress and draft any untracked gaps."
