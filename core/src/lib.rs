@@ -22,7 +22,7 @@ pub use changes::*;
 mod hooks;
 pub use checkout::{Checkout, WorktreeInUse};
 pub use forward::{MergeStep, merge_message};
-pub use git::{Commit, History, Ref, RefKind, Repository};
+pub use git::{Commit, GraphTips, History, Ref, RefKind, Repository};
 pub use hooks::{HOOKS, Hook, Hook as CheckoutHook, HookIdentity, with_hook_permissions};
 pub use inspect::{Change, Diff};
 pub use review::{

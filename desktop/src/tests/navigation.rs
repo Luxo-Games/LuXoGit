@@ -8,6 +8,41 @@ fn find_in_graph(ui: &mut BranchUi) {
 }
 
 #[test]
+fn find_navigates_to_the_displayed_stash_base_until_refresh() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let run = |args: &[&str]| {
+        let out = git(&root).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    run(&["switch", "-q", "--detach", "HEAD"]);
+    std::fs::write(root.join("toolbar.toml"), "stash base content\n").unwrap();
+    run(&["commit", "-qam", "Unique detached revision"]);
+    let id = run(&["rev-parse", "HEAD"]);
+    std::fs::write(root.join("toolbar.toml"), "later edit\n").unwrap();
+    run(&["stash", "push", "-qm", "held changes"]);
+    run(&["switch", "-q", "main"]);
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.wait("Unique detached revision");
+    run(&["stash", "drop"]);
+    find_in_graph(&mut ui);
+    ui.wait(&id[..8]);
+    ui.frame(vec![Event::Text(id.clone())]);
+    ui.wait("1 match");
+    ui.key(Key::Enter, Modifiers::NONE);
+    ui.wait("+stash base content");
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    find_in_graph(&mut ui);
+    ui.frame(vec![Event::Text(id)]);
+    ui.wait("No matching commits");
+}
+
+#[test]
 fn history_search_resumes_filtered_selection_scroll_and_back_after_new_commits() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();

@@ -1,6 +1,6 @@
 use eframe::egui::Context;
 use luxogit_core::{
-    Commit, History, Repository,
+    Commit, GraphTips, History, Repository,
     graph::{Layout, Row},
 };
 use std::{
@@ -85,6 +85,7 @@ pub struct Entry {
 /// pages without copying the entire history or allocating a second copy.
 #[derive(Default)]
 pub struct Entries {
+    pub tips: GraphTips,
     chunks: Vec<Box<[Entry]>>,
     stashes: Vec<StashRow>,
     // Each span covers the outgoing edges of one stash, in graph slots
@@ -120,6 +121,7 @@ impl std::ops::Index<usize> for Entries {
 }
 
 struct Page {
+    tips: GraphTips,
     chunks: Vec<Box<[Entry]>>,
     stashes: Vec<StashRow>,
     warning: Option<String>,
@@ -208,6 +210,7 @@ impl Reader {
             .map(|_| entries.by_ref().take(PAGE_SIZE).collect())
             .collect();
         Ok(Page {
+            tips: self.history.tips(),
             chunks,
             stashes,
             warning: self.warning.take(),
@@ -293,6 +296,7 @@ impl Session {
     }
 
     fn append(&mut self, page: Page) {
+        self.entries.tips = page.tips;
         if page.warning.is_some() {
             self.warning = page.warning;
         }
