@@ -248,6 +248,91 @@ fn root_pick_uses_the_empty_tree_and_retains_authorship() {
 }
 
 #[test]
+fn shallow_boundaries_are_not_roots_for_amend_pick_or_revert() {
+    use luxogit_core::TipEdit;
+    let source = tempfile::tempdir().unwrap();
+    let p = source.path();
+    git(p, &["init", "-b", "main"]);
+    for (name, value) in [
+        ("user.name", "Test"),
+        ("user.email", "test@example.org"),
+        ("commit.gpgsign", "false"),
+    ] {
+        git(p, &["config", name, value]);
+    }
+    for name in ["readme", "b"] {
+        fs::write(p.join(name), name).unwrap();
+        git(p, &["add", name]);
+        git(p, &["commit", "-m", name]);
+    }
+    let clone = tempfile::tempdir().unwrap();
+    let c = clone.path();
+    git(
+        c,
+        &["clone", "--no-local", "--depth=1", p.to_str().unwrap(), "."],
+    );
+    git(c, &["config", "user.name", "Test"]);
+    git(c, &["config", "user.email", "test@example.org"]);
+    git(c, &["config", "commit.gpgsign", "false"]);
+    let repo = Repository::open(c).unwrap();
+    let tip = Revision::Commit(repo.head.clone().unwrap());
+    let target = Revision::Named(
+        repo.refs
+            .iter()
+            .find(|r| r.short() == "main")
+            .unwrap()
+            .clone(),
+    );
+    let state = || {
+        (
+            git(c, &["rev-parse", "HEAD"]),
+            fs::read(c.join(".git/index")).unwrap(),
+            fs::read(c.join(".git/shallow")).unwrap(),
+            fs::read(c.join("readme")).unwrap(),
+            fs::read(c.join("b")).unwrap(),
+        )
+    };
+    let before = state();
+    let review = repo.review_tip(TipEdit::Amend).unwrap();
+    assert!(review.blocked.as_deref().unwrap().contains("--deepen"));
+    assert!(repo.plan_amendment(&review, "Revised", false).is_err());
+    for op in [CherryPick(None), Revert(None)] {
+        let plan = repo.transplant_preview(&tip, &target, op).unwrap();
+        assert!(
+            plan.blockers
+                .iter()
+                .any(|reason| reason.contains("--deepen"))
+        );
+        assert!(plan.diff.is_none());
+        assert!(repo.transplant(&tip, &target, op, false).is_err());
+    }
+    assert_eq!(before, state());
+    assert_eq!(repo.history().unwrap().next_page(10).unwrap().len(), 1);
+
+    // The branch and tip stay identical when a user changes clone depth.
+    // Refuse plans prepared on the deeper history after shortening it again.
+    git(c, &["fetch", "--deepen=1"]);
+    let review = repo.review_tip(TipEdit::Amend).unwrap();
+    let plan = repo.plan_amendment(&review, "Revised", false).unwrap();
+    assert!(
+        repo.transplant_preview(&tip, &target, Revert(None))
+            .unwrap()
+            .blockers
+            .is_empty()
+    );
+    git(c, &["fetch", "--depth=1"]);
+    let before = state();
+    assert!(repo.amend_tip(&review, &plan).is_err());
+    assert!(repo.transplant(&tip, &target, Revert(None), false).is_err());
+    assert_eq!(before, state());
+    assert_eq!(git(c, &["log", "--format=%H"]), tip.id());
+    git(c, &["fetch", "--deepen=1"]);
+    repo.transplant(&tip, &target, Revert(None), false).unwrap();
+    assert_eq!(git(c, &["ls-tree", "--name-only", "HEAD"]), "readme");
+    assert_eq!(fs::read(c.join("readme")).unwrap(), b"readme");
+}
+
+#[test]
 fn revert_merge_requires_mainline_and_previews_the_inverse_patch() {
     let (dir, _, _, _) = fixture(false);
     let p = dir.path();
