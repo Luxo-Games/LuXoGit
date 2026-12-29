@@ -54,6 +54,7 @@ impl Updates {
                 });
                 if let Some(message) = &self.error {
                     ui.colored_label(AMBER, message);
+                    crate::setup::button(ui);
                 }
                 if let Some(release) = self.available().cloned() {
                     let v = release.version.clone();

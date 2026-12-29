@@ -15,6 +15,7 @@ use std::{
 use tempfile::{NamedTempFile, TempDir};
 
 pub(crate) const PROBE: &str = "--luxogit-restore-update";
+const LAUNCHER: &str = "LUXOGIT_ORIGINAL_LAUNCHER";
 const TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(super) struct Staged {
@@ -124,7 +125,8 @@ impl Runtime {
 
     /// None means the stable launcher successfully forwarded the launch.
     pub fn start(profile: &Path, installed: &Version, probe: bool) -> io::Result<Option<Self>> {
-        let exe = env::current_exe()?.canonicalize()?;
+        let launcher = env::current_exe()?;
+        let exe = launcher.canonicalize()?;
         let store = profile.join("versions");
         fs::create_dir_all(&store)?;
         let store = store.canonicalize()?;
@@ -152,6 +154,7 @@ impl Runtime {
                 if slot.version > *installed
                     && let Some(program) = slot.program(&runtime.root)
                     && Command::new(program)
+                        .env(LAUNCHER, &launcher)
                         .args(env::args_os().skip(1))
                         .spawn()
                         .is_ok()
@@ -219,10 +222,12 @@ impl Trial {
             .program(root)
             .ok_or_else(|| Error::other("Staged files changed. Download again."))?;
         let previous = read_pointer(root).map(|p| p.current);
-        let child = Command::new(program)
-            .arg(PROBE)
-            .current_dir(staged.dir.path())
-            .spawn()?;
+        let mut command = Command::new(program);
+        let exe = env::current_exe()?;
+        if matches_launcher(root, &exe) {
+            command.env(LAUNCHER, exe);
+        }
+        let child = command.arg(PROBE).current_dir(staged.dir.path()).spawn()?;
         Ok(Self {
             _guard: guard,
             child,
@@ -253,6 +258,55 @@ impl Trial {
         atomic(&dir.parent().unwrap().join("current.json"), &self.pointer)?;
         let _ = self.staged.take().unwrap().dir.keep();
         Ok(true)
+    }
+}
+
+fn matches_launcher(root: &Path, path: &Path) -> bool {
+    path.is_absolute()
+        && path.is_file()
+        && path
+            .canonicalize()
+            .is_ok_and(|exe| root.ends_with(package::digest(exe.as_os_str().as_encoded_bytes())))
+}
+
+impl super::Updates {
+    // A version folder can be retired. Only link to the original executable
+    // whose canonical path identifies this installation, even on older launchers.
+    pub(crate) fn shortcut_target(
+        &self,
+        ctx: &eframe::egui::Context,
+    ) -> io::Result<Option<PathBuf>> {
+        let exe = env::current_exe()?;
+        let Some(file) = &self.file else {
+            return Ok(Some(exe));
+        };
+        let Ok(store) = file.with_file_name("versions").canonicalize() else {
+            return Ok(Some(exe));
+        };
+        let real = exe.canonicalize()?;
+        let Some(root) = real
+            .ancestors()
+            .nth(2)
+            .filter(|p| p.parent() == Some(&store))
+        else {
+            return Ok(Some(exe));
+        };
+        if let Some(path) = env::var_os(LAUNCHER).map(PathBuf::from)
+            && matches_launcher(root, &path)
+        {
+            return Ok(Some(path));
+        }
+        let Some(folder) = crate::folders::pick(ctx, "Choose the original LuXoGit folder", None)
+        else {
+            return Ok(None);
+        };
+        let path = folder.join(package::PROGRAM);
+        if !matches_launcher(root, &path) {
+            return Err(Error::other(
+                "Choose the original folder you extracted for this installation.",
+            ));
+        }
+        Ok(Some(path))
     }
 }
 
@@ -302,6 +356,27 @@ impl Probe {
 mod tests {
     use super::*;
     use std::{process::Stdio, thread};
+
+    #[test]
+    fn shortcut_must_match_the_original_portable_installation() {
+        let temp = tempfile::tempdir().unwrap();
+        let launcher = temp.path().join(package::PROGRAM);
+        fs::write(&launcher, "launcher").unwrap();
+        let root = temp.path().join(package::digest(
+            launcher
+                .canonicalize()
+                .unwrap()
+                .as_os_str()
+                .as_encoded_bytes(),
+        ));
+        fs::create_dir(&root).unwrap();
+        let version = root.join(package::PROGRAM);
+        fs::write(&version, "version").unwrap();
+        assert!(matches_launcher(&root, &launcher));
+        assert!(!matches_launcher(&root, &version));
+        fs::remove_file(&launcher).unwrap();
+        assert!(!matches_launcher(&root, &launcher));
+    }
 
     #[test]
     fn exclusive_restart_blocks_peers_and_releases_after_failure() {

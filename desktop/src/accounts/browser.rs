@@ -160,6 +160,7 @@ impl Browser {
         });
         if !self.message.is_empty() {
             ui.colored_label(AMBER, &self.message);
+            crate::setup::button(ui);
         }
         if !projects.is_empty() {
             if !projects.contains(&self.selected) {

@@ -181,9 +181,15 @@ check() {
         return
     fi
     echo "Checking optional account sign-in"
-    if [ ! -x ./libexec/gcm/git-credential-manager ] ||
-       [ ! -f ./libexec/gcm/libSkiaSharp.so ] || [ ! -f ./libexec/gcm/libHarfBuzzSharp.so ]; then
-        echo "Extract the entire archive including libexec for Git Credential Manager."
+    if [ -e ./libexec/gcm ]; then
+        if [ ! -x ./libexec/gcm/git-credential-manager ] ||
+           [ ! -f ./libexec/gcm/libSkiaSharp.so ] || [ ! -f ./libexec/gcm/libHarfBuzzSharp.so ] ||
+           [ ! -f ./libexec/gcm/libmsalruntime.so ]; then
+            echo "Extract the entire archive including libexec for Git Credential Manager."
+            missing=yes
+        fi
+    elif ! command -v git-credential-manager >/dev/null; then
+        echo "For sign-in, extract the complete Linux archive or install Git Credential Manager."
         missing=yes
     fi
     curl --disable --version 2>/dev/null | grep -qw https || need 'curl with HTTPS' curl curl curl

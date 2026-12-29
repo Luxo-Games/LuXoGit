@@ -783,6 +783,9 @@ impl App {
                         if self.recent_tabs(ui,rect,recent) {ui.close();}
                         ui.separator();
                     }
+                    if item(ui, "Tools", "Check dependencies") {
+                        crate::setup::request(ui.ctx());
+                    }
                     if item(ui, "Tools", "Settings…") {
                         settings = true;
                     }

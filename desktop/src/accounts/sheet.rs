@@ -38,7 +38,7 @@ pub(super) fn account_header(ui: &mut Ui, title: &str, subtitle: &str) -> bool {
     settings_header(ui, "Remote", title, subtitle)
 }
 
-pub(super) fn settings_header(ui: &mut Ui, icon: &str, title: &str, subtitle: &str) -> bool {
+pub(crate) fn settings_header(ui: &mut Ui, icon: &str, title: &str, subtitle: &str) -> bool {
     let area = ui.ctx().content_rect().size();
     ui.set_width((area.x - 64.0).clamp(200.0, 546.0));
     ui.set_max_height((area.y - 64.0).max(204.0));

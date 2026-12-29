@@ -33,6 +33,7 @@ mod resume;
 mod review;
 mod session;
 mod settings;
+mod setup;
 mod stash;
 mod sync;
 mod tabs;
@@ -123,6 +124,11 @@ fn main() -> DesktopResult {
             closed,
             resume,
             exit: Default::default(),
+            setup: if benchmark {
+                Default::default()
+            } else {
+                setup::Setup::new(profile::path().map(|p| p.with_file_name("setup.json")))
+            },
             updates,
             active: 0,
             opening,
@@ -193,6 +199,7 @@ struct App {
     resume: resume::Resume,
     exit: exit::State,
     updates: updates::Updates,
+    setup: setup::Setup,
     active: usize,
     opening: Option<Opening>,
     operation: Option<operation::Operation>,
@@ -669,6 +676,12 @@ impl Client for App {
         }
         self.poll(ctx);
         self.updates.poll(ctx);
+        if self.setup.show(ctx, &self.updates) {
+            if self.opening.is_some() || self.resume.restoring() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            }
+            return;
+        }
         self.show_tools(ctx);
         self.show_clone(ctx);
         self.account_dialog(ctx);
@@ -743,6 +756,7 @@ impl Client for App {
                 .show(ctx, |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         self.update_button(ui);
+                        setup::button(ui);
                     });
                 });
         } else {
@@ -803,7 +817,7 @@ impl Client for App {
                         let reserve = if blocked {
                             if can_stash { 277. } else { 201. }
                         } else {
-                            96.
+                            246.
                         };
                         let width = (ui.available_width() - reserve).max(100.0);
                         ui.vertical(|ui| {
@@ -838,6 +852,7 @@ impl Client for App {
                                 });
                             });
                         } else {
+                            setup::button(ui);
                             dismiss = ui.button("Dismiss").clicked();
                         }
                     });

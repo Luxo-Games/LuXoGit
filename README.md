@@ -4,14 +4,19 @@ LuXoGit is a desktop client for Git. Follow branches through a commit graph, sta
 
 The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample data. The desktop client runs Git against real files and refs. Use a trusted checkout and try the [Folio merge](LuXoGit%20Design/Reference/The%20Folio%20merge.md) in a disposable repository first.
 
-## Find LuXoGit in desktop search
+## First launch and dependency checks
 
-Extract the portable build into a folder you want to keep. In packages with the `--shortcut` option, add LuXoGit to search for your account from that folder.
+Extract LuXoGit into a folder you want to keep. On first launch, **Set up LuXoGit** checks Git and desktop requirements, then checks optional account sign-in. You can use local Git features without signing in.
 
-- **Windows** — Double-click `setup.cmd` and answer **Y** when prompted, or run `.\setup.cmd --shortcut` in PowerShell. Press the Windows key and type **LuXoGit**.
-- **Linux** — Run `./setup.sh --shortcut` and search for **LuXoGit** in your applications menu.
+- If setup lists missing packages, choose **Review installation…** to see the proposed changes in a separate window. Confirm there to run WinGet on Windows or the distribution’s package manager on Linux. For requirements that need manual setup, follow the instructions in the check results. Restart LuXoGit after changes to PATH.
+- Choose **Add LuXoGit to search** to create or update a personal shortcut. Press the Windows key or open your Linux applications menu and type **LuXoGit**. An older launcher may ask you to locate your original extracted folder.
+- Choose **Continue** to finish or skip setup. LuXoGit records completion in `setup.json` beside `session.json`. Both installation and the shortcut are optional.
 
-The shortcut opens the original launcher and resumes your tabs. In-app updates keep it working. After a manual upgrade or move, run the shortcut command in the new folder. To remove the entry, delete `LuXoGit.lnk` from `shell:Programs` on Windows or `applications/luxogit.desktop` under `$XDG_DATA_HOME` (normally `~/.local/share`) on Linux.
+Use **Check dependencies** on the welcome screen, in the **+** menu or beside an error. Choose **Check again** after a fix. Closing the check returns to the previous screen without repeating the failed operation.
+
+If LuXoGit cannot open a window, run `.\setup.cmd --check` on Windows or `./setup.sh --check` on Linux. In packages with the `--shortcut` option, you can also run it from the extracted folder to add the shortcut without opening the app.
+
+In-app updates keep using the original launcher. After a manual upgrade or move, add the shortcut again from the new folder. To remove it, delete `LuXoGit.lnk` from `shell:Programs` on Windows or `applications/luxogit.desktop` under `$XDG_DATA_HOME` (normally `~/.local/share`) on Linux.
 
 ## Check for desktop updates
 

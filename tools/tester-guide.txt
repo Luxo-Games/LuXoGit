@@ -17,11 +17,16 @@ included disposable repository first. It has no remote.
 
 Extract the ZIP into a fresh folder to try again. Keep your edited sample.
 
-To launch from Windows Search, answer Y when setup.cmd offers to add
-LuXoGit to Start, or run .\setup.cmd --shortcut in PowerShell. Press
-the Windows key and type LuXoGit. Keep this folder in place. If you
-switch folders, run the command again in the new one. To remove the
-shortcut, open shell:Programs with Win+R and delete LuXoGit.lnk.
+On first launch, LuXoGit checks Git and optional sign-in. Choose Review
+installation to confirm any proposed packages in a separate window.
+Choose Add LuXoGit to search for a personal Start shortcut, or Continue
+to skip setup. Reopen Check dependencies from the welcome screen, the
++ menu or an error message. Restart LuXoGit after a PATH change.
+
+You can also run .\setup.cmd --shortcut in PowerShell. Press the Windows
+key and type LuXoGit. Keep this folder in place. If you switch folders,
+add the shortcut again. To remove it, open shell:Programs with Win+R
+and delete LuXoGit.lnk.
 
 Use Updates on the welcome screen or + > Settings > Updates to check
 your build. Configured builds use Windows system curl to check daily.

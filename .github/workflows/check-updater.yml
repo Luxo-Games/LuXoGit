@@ -9,6 +9,11 @@ on:
       - 'desktop/src/exit.rs'
       - 'desktop/src/resume.rs'
       - 'desktop/src/tests/updates.rs'
+      - 'desktop/src/setup.rs'
+      - 'desktop/src/setup/**'
+      - 'desktop/src/tests/setup.rs'
+      - 'tools/setup.cmd'
+      - 'tools/setup.sh'
       - 'tools/test-update-startup.py'
 
 permissions:
@@ -41,11 +46,11 @@ jobs:
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev libgl1-mesa-dri \
             libglx-mesa0 libegl1 libegl-mesa0 libxkbcommon-x11-0 libxcursor1 libxi6 libxrandr2 \
             xvfb xauth fonts-dejavu-core
-      - name: Test installation, rollback, session recovery and quit guards
+      - name: Test first launch, updates, rollback, session recovery and quit guards
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: cargo test --locked -p luxogit -- --test-threads=1 updates tests::restart tests::exit
+        run: 'cargo test --locked -p luxogit -- --test-threads=1 setup:: updates tests::restart tests::exit'
       - run: cargo build --locked -p luxogit
       - if: runner.os == 'Windows'
         run: python tools/test-update-startup.py target/debug/luxogit.exe

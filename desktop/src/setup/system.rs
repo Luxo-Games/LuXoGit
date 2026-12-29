@@ -1,0 +1,313 @@
+//! Use the setup code compiled into this build, even after an in-app update.
+//! Never execute a setup file from the checkout or a user-selected folder.
+use std::{
+    env, io,
+    path::Path,
+    process::{Command, Output, Stdio},
+};
+
+#[derive(Debug)]
+pub(super) struct Report {
+    pub core: bool,
+    pub accounts: bool,
+    pub details: String,
+    pub proposal: Option<String>,
+}
+
+impl Report {
+    fn from_check(core: bool, success: bool, stdout: &[u8]) -> Self {
+        let output = String::from_utf8_lossy(stdout);
+        let mut proposal = None;
+        let mut lines = Vec::new();
+        if !success {
+            for line in output.lines().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(command) = line.strip_prefix("Proposed command: ") {
+                    // For display only. The installer recomputes its own fixed arguments.
+                    proposal = Some(command.to_owned());
+                } else if !line.starts_with("git version ")
+                    && !line.starts_with("Run .")
+                    && !line.starts_with("Checking optional")
+                    && !line.starts_with("Some checks still")
+                    && !line.starts_with("Keep your Secret Service")
+                    && !line.starts_with(|c: char| c.is_ascii_digit())
+                {
+                    lines.push(line);
+                }
+            }
+            if lines.is_empty() && proposal.is_none() {
+                lines.push(
+                    "The check could not finish. Run setup from the extracted folder for details.",
+                );
+            }
+        }
+        Self {
+            core,
+            accounts: core && success,
+            details: lines.join("\n"),
+            proposal,
+        }
+    }
+}
+
+pub(super) fn check() -> io::Result<Report> {
+    let exe = env::current_exe()?;
+    let basic = run(&exe, &["--check"])?;
+    if !basic.status.success() {
+        return Ok(Report::from_check(false, false, &basic.stdout));
+    }
+    let optional = run(&exe, &["--check", "--accounts"])?;
+    Ok(Report::from_check(
+        true,
+        optional.status.success(),
+        &optional.stdout,
+    ))
+}
+
+pub(super) fn shortcut(exe: &Path) -> io::Result<()> {
+    let output = run(exe, &["--shortcut"])?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let message = if output.stderr.is_empty() {
+        output.stdout
+    } else {
+        output.stderr
+    };
+    let message = String::from_utf8_lossy(&message);
+    Err(io::Error::other(
+        message
+            .lines()
+            .next()
+            .unwrap_or("Could not create the shortcut.")
+            .to_owned(),
+    ))
+}
+
+#[cfg(windows)]
+fn command(dir: &Path, exe: &Path) -> io::Result<Command> {
+    // Use a private, fixed filename. No user path is substituted into cmd syntax.
+    let script = include_str!("../../../tools/setup.cmd")
+        .replace("\r\n", "\n")
+        .replace('\n', "\r\n")
+        .replace("%~dp0LuXoGit.exe", "%LUXOGIT_SETUP_TARGET%");
+    std::fs::write(dir.join("setup.cmd"), script)?;
+    let system = env::var_os("SystemRoot")
+        .ok_or_else(|| io::Error::other("Missing Windows system directory."))?;
+    let mut cmd = Command::new(Path::new(&system).join("System32").join("cmd.exe"));
+    cmd.current_dir(dir)
+        .args(["/d", "/c", r".\setup.cmd"])
+        .env("LUXOGIT_SETUP_TARGET", exe);
+    Ok(cmd)
+}
+
+#[cfg(windows)]
+fn run(exe: &Path, args: &[&str]) -> io::Result<Output> {
+    use std::os::windows::process::CommandExt;
+    let dir = tempfile::tempdir()?;
+    command(dir.path(), exe)?
+        .args(args)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env("GIT_CONFIG_GLOBAL", "NUL")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .creation_flags(0x08000000)
+        .stdin(Stdio::null())
+        .output()
+}
+
+#[cfg(windows)]
+pub(super) fn install(_accounts: bool) -> io::Result<String> {
+    use std::os::windows::process::CommandExt;
+    let dir = tempfile::tempdir()?;
+    // The setup script asks again in a visible console before starting WinGet.
+    let status = command(dir.path(), &env::current_exe()?)?
+        .arg("--install")
+        .creation_flags(0x00000010)
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other(
+            "Installation was cancelled or failed. You can also use the Git for Windows installer.",
+        ));
+    }
+    Ok("Restart LuXoGit after installation to pick up changes to PATH.".into())
+}
+
+#[cfg(target_os = "linux")]
+fn script(shortcut: bool) -> String {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let script = include_str!("../../../tools/setup.sh").replace("\r\n", "\n");
+    if shortcut {
+        let cup = include_bytes!("../../../LuXoGit Design/Figures/LuXoGit cup.svg");
+        script.replace(
+            "cup_base64=\n",
+            &format!("cup_base64={}\n", STANDARD.encode(cup)),
+        )
+    } else {
+        script
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn run(exe: &Path, args: &[&str]) -> io::Result<Output> {
+    // Pass the executable as $0. setup.sh resolves its folder independently of cwd.
+    Command::new("/bin/sh")
+        .current_dir("/")
+        .arg("-c")
+        .arg(script(args == ["--shortcut"]))
+        .arg(exe)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn install(accounts: bool) -> io::Result<String> {
+    let exe = env::current_exe()?;
+    // Keep sudo and the package manager in the user's terminal. No password
+    // or package name is ever read from the UI or passed through LuXoGit.
+    let script = format!(
+        "(\n{}\n)\nprintf '\\nPress Enter to close. '\nread -r _",
+        script(false)
+    );
+    for (terminal, flag) in [
+        ("/usr/bin/x-terminal-emulator", "-e"),
+        ("/usr/bin/konsole", "-e"),
+        ("/usr/bin/gnome-terminal", "--"),
+        ("/usr/bin/xfce4-terminal", "-x"),
+        ("/usr/bin/kitty", "--"),
+        ("/usr/bin/xterm", "-e"),
+    ] {
+        if !Path::new(terminal).is_file() {
+            continue;
+        }
+        let mut cmd = Command::new(terminal);
+        cmd.current_dir("/")
+            .args([flag, "/bin/sh", "-c"])
+            .arg(&script)
+            .arg(&exe)
+            .arg("--install");
+        if accounts {
+            cmd.arg("--accounts");
+        }
+        if let Ok(mut child) = cmd.spawn() {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            return Ok(
+                "Review the command in your terminal. When it finishes, choose Check again.".into(),
+            );
+        }
+    }
+    let extra = if accounts { " --accounts" } else { "" };
+    Err(io::Error::other(format!(
+        "Open a terminal in the extracted folder and run ./setup.sh --install{extra}."
+    )))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn run(_: &Path, _: &[&str]) -> io::Result<Output> {
+    Err(io::Error::other(
+        "Automatic setup supports Windows and Linux.",
+    ))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+pub(super) fn install(_: bool) -> io::Result<String> {
+    Err(io::Error::other(
+        "Automatic setup supports Windows and Linux.",
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn distinguish_required_installs_from_optional_and_manual_fixes() {
+        let missing = Report::from_check(false, false,
+            b"Missing Git 2.45+\nProposed command: sudo apt-get --no-remove install git\nRun ./setup.sh --install\n");
+        assert!(!missing.core);
+        assert_eq!(missing.details, "Missing Git 2.45+");
+        assert_eq!(
+            missing.proposal.unwrap(),
+            "sudo apt-get --no-remove install git"
+        );
+        let optional = Report::from_check(true, false,
+            b"git version 2.51.0\r\nChecking optional account sign-in\r\nMissing curl with HTTPS\r\n");
+        assert!(optional.core && !optional.accounts);
+        assert_eq!(optional.details, "Missing curl with HTTPS");
+        assert!(optional.proposal.is_none());
+        let ready = Report::from_check(true, true, b"git version 2.51.0");
+        assert!(ready.accounts && ready.details.is_empty() && ready.proposal.is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn missing_git_offers_winget_without_running_it() {
+        let dir = tempfile::tempdir().unwrap();
+        // Only where.exe can find this stand-in. No installer is needed.
+        std::fs::write(dir.path().join("winget.exe"), []).unwrap();
+        let system = Path::new(&env::var_os("SystemRoot").unwrap()).join("System32");
+        let result = command(dir.path(), Path::new("unused.exe"))
+            .unwrap()
+            .env("PATH", env::join_paths([dir.path(), &system]).unwrap())
+            .arg("--check")
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        let report = Report::from_check(false, false, &result.stdout);
+        assert!(report.details.contains("Git 2.45"), "{result:?}");
+        assert_eq!(
+            report.proposal.as_deref(),
+            Some("winget install --id Git.Git --exact --source winget --interactive")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn embedded_windows_check_runs_from_private_folder_without_a_launcher() {
+        let output = run(Path::new("missing.exe"), &["--check"]).unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("git version"));
+        assert!(
+            !run(Path::new("missing.exe"), &["--shortcut"])
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn embedded_linux_shortcut_uses_the_launcher_and_installs_its_icon() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let folder = tempfile::Builder::new()
+            .prefix("Git & tools ")
+            .tempdir()
+            .unwrap();
+        let exe = folder.path().join("luxogit");
+        fs::write(&exe, "#!/bin/sh\nexit 1\n").unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+        let data = folder.path().join("data");
+        let run = |arg: &str| {
+            Command::new("/bin/sh")
+                .arg("-c")
+                .arg(script(true))
+                .arg(&exe)
+                .arg(arg)
+                .env("XDG_DATA_HOME", &data)
+                .output()
+                .unwrap()
+        };
+        run("--check");
+        assert!(!data.exists());
+        let output = run("--shortcut");
+        assert!(output.status.success(), "{output:?}");
+        let entry = fs::read_to_string(data.join("applications/luxogit.desktop")).unwrap();
+        assert!(entry.contains(&format!("Exec=\"{}\"", exe.display())));
+        assert!(
+            data.join("icons/hicolor/scalable/apps/luxogit.svg")
+                .is_file()
+        );
+    }
+}

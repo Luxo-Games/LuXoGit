@@ -1042,6 +1042,7 @@ pub fn dialogs(ctx: &Context, session: &mut Session, always_preview: bool) -> Op
             endpoint(ui, route.remote());
             route_line(ui, &route.label());
             ui.colored_label(AMBER, message);
+            crate::setup::button(ui);
             sheet::note(
                 ui,
                 "Local commits remain in history. Fetch the latest remote changes and compare both tips before retrying.",

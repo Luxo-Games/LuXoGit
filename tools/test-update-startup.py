@@ -68,6 +68,7 @@ def run(executable, home):
             process.wait(timeout=10)
         for path, contents in before.items():
             assert path.read_bytes() == contents, f"trial modified {path.name}"
+        assert not (profile / "setup.json").exists(), "trial marked setup complete"
 
     probe(True)
     ready.unlink()

@@ -320,6 +320,7 @@ impl BranchUi {
             resume: Default::default(),
             exit: Default::default(),
             updates: Default::default(),
+            setup: Default::default(),
             opening: None,
             operation: None,
             tools: Default::default(),
@@ -1390,6 +1391,7 @@ mod navigation;
 mod pull;
 mod repository_tools;
 mod restart;
+mod setup;
 mod staging_keys;
 #[path = "tabs/tests.rs"]
 mod tab_navigation;

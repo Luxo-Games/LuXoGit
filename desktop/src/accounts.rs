@@ -408,6 +408,7 @@ impl Add {
             sheet::step(ui, 2, 2, |ui| self.method_fields(ui));
             if !self.error.is_empty() {
                 ui.colored_label(AMBER, &self.error);
+                crate::setup::button(ui);
             }
             let add_only = existing.is_none() && username_only(ui, host.is_some() && valid(&login));
             (host, login, add_only)

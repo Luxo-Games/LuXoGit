@@ -388,6 +388,7 @@ impl App {
                     }
                     if !form.error.is_empty() {
                         ui.colored_label(CORAL, &form.error);
+                        crate::setup::button(ui);
                     }
                     if !form.output.is_empty() {
                         ui.separator();
