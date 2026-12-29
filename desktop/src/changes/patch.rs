@@ -465,10 +465,12 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, interactive: bool) {
         return;
     };
     let saved = c.saved.contains(&path);
-    let conflict = c
+    let file = c
         .snapshot
         .as_ref()
-        .is_some_and(|s| s.files.iter().any(|f| f.path == path && f.unmerged));
+        .and_then(|s| working_file(&s.files, &path));
+    let conflict = file.is_some_and(|f| f.unmerged);
+    let partial = file.is_some_and(|f| f.staged.is_some() && f.unstaged.is_some());
     let area = ui.max_rect();
     let (head, mut body) =
         area.split_top_bottom_at_y(area.top() + if area.height() < 208. { 37. } else { 50. });
@@ -502,11 +504,6 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, interactive: bool) {
         }
         right -= size.x + 11.;
     }
-    let partial = c.snapshot.as_ref().is_some_and(|s| {
-        s.files
-            .iter()
-            .any(|file| file.path == path && file.staged.is_some() && file.unstaged.is_some())
-    });
     if interactive && partial {
         let (caption, width) = if side == Staged {
             ("Show unstaged", 108.)

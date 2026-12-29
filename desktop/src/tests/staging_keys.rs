@@ -421,6 +421,180 @@ fn pick(ui: &mut BranchUi, name: &str, modifiers: Modifiers) {
     }
 }
 
+fn many_paths() -> BranchUi {
+    let mut ui = BranchUi::new();
+    ui.size.y = 960.;
+    let root = ui._dir.path();
+    for folder in 0..3 {
+        let dir = root.join(format!("dir{folder}"));
+        std::fs::create_dir(&dir).unwrap();
+        for i in 0..24 {
+            let name = format!("path-{:02}.txt", folder * 24 + i);
+            std::fs::write(dir.join(&name), &name).unwrap();
+        }
+    }
+    ui.app.tabs[0] = Session::open(root.into()).unwrap();
+    ui.click("72 files · 0 staged");
+    ui.wait("path-00.txt");
+    ui
+}
+
+fn scroll_paths(ui: &mut BranchUi, at: Pos2, points: f32) {
+    ui.frame(vec![
+        Event::PointerMoved(at),
+        Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: vec2(0., points),
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    // Let wheel smoothing finish before clicking or checking the final positions.
+    for _ in 0..30 {
+        ui.frame(vec![]);
+    }
+}
+
+#[test]
+fn scrolled_tree_range_skips_a_folded_middle_folder_and_reviews_only_expanded_files() {
+    let mut ui = many_paths();
+    let index = output(&ui, &["write-tree"]);
+    let first = ui.wait("path-00.txt");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "dir2"));
+    pick(&mut ui, "path-00.txt", Modifiers::CTRL);
+    scroll_paths(&mut ui, first, -(26. + 24. * 32.));
+    let middle = ui.wait("path-24.txt");
+    assert!((middle.y - first.y).abs() < 1.);
+    ui.click("dir1");
+    ui.wait("path-48.txt");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "path-24.txt"));
+    scroll_paths(&mut ui, middle, -3000.);
+    pick(&mut ui, "path-71.txt", Modifiers::SHIFT);
+    ui.wait("Stage selected (48)");
+    let end = ui.wait("path-71.txt");
+    ui.context(end);
+    ui.wait("48 files selected");
+    ui.click("Delete untracked files…");
+    ui.wait("Permanently delete from disk (48)");
+    ui.wait("dir0/path-00.txt");
+    assert!(!ui.labels.iter().any(|(s, _)| s.starts_with("dir1/")));
+    ui.click("Cancel");
+
+    ui.click_icon("Filter");
+    ui.click("Filter paths");
+    ui.frame(vec![Event::Text("PATH-24".into())]);
+    ui.wait("Unstaged   1 of 72 visible");
+    ui.wait("path-24.txt");
+    assert!(!ui.labels.iter().any(|(s, _)| s.contains("selected (")));
+    ui.click_icon("Filter");
+    ui.wait("path-00.txt");
+    scroll_paths(&mut ui, first, -(26. + 24. * 32.));
+    ui.wait("path-48.txt");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "path-24.txt"));
+    ui.click("dir1");
+    ui.wait("path-24.txt");
+    assert_idle(&ui);
+    assert_eq!(output(&ui, &["write-tree"]), index);
+}
+
+#[test]
+fn scrolled_list_uses_display_order_across_pages_and_drag_targets_the_refreshed_path() {
+    let mut ui = many_paths();
+    let index = output(&ui, &["write-tree"]);
+    ui.click_icon("List");
+    ui.click("Path ↑");
+    let first = ui.wait("dir2/path-71.txt");
+    pick(&mut ui, "dir2/path-71.txt", Modifiers::CTRL);
+    scroll_paths(&mut ui, first, -36. * 32.);
+    pick(&mut ui, "dir1/path-35.txt", Modifiers::SHIFT);
+    ui.wait("Stage selected (37)");
+    scroll_paths(&mut ui, first, -3000.);
+    pick(&mut ui, "dir0/path-00.txt", Modifiers::SHIFT);
+    ui.wait("Stage selected (72)");
+    assert_idle(&ui);
+    assert_eq!(output(&ui, &["write-tree"]), index);
+
+    let root = ui._dir.path();
+    std::fs::rename(root.join("dir0/path-00.txt"), root.join("dir2/path-72.txt")).unwrap();
+    ui.key(Key::F5, Modifiers::NONE);
+    ui.wait("Stage all");
+    let last = ui.wait("dir0/path-01.txt");
+    scroll_paths(&mut ui, last, 3000.);
+    let from = ui.wait("dir2/path-72.txt");
+    assert!(from.y < ui.wait("dir2/path-71.txt").y);
+    let to = ui.wait("Drop files here to stage");
+    ui.pointer(from, true);
+    ui.frame(vec![Event::PointerMoved(to)]);
+    ui.pointer(to, false);
+    ui.wait_for_operation();
+    assert_eq!(
+        output(&ui, &["diff", "--cached", "--name-only"]),
+        "dir2/path-72.txt"
+    );
+}
+
+#[test]
+fn keyboard_stage_scrolls_to_an_offscreen_destination_and_preserves_focus() {
+    let mut ui = many_paths();
+    output(&ui, &["add", "dir0", "dir1"]);
+    let index = output(&ui, &["write-tree"]);
+    ui.key(Key::F5, Modifiers::NONE);
+    ui.wait("Staged   48");
+    ui.click("path-48.txt");
+    ui.wait("Stage hunk");
+    ui.key(Key::Space, Modifiers::NONE);
+    ui.wait_for_operation();
+    ui.wait("Staged   49");
+    ui.wait("Unstage hunk");
+    for _ in 0..30 {
+        ui.frame(vec![]);
+    }
+    let file = ui.wait("path-48.txt");
+    assert!(file.y > ui.wait("Staged   49").y && file.y < ui.wait("Summary").y);
+    let focus = ui.ctx.memory(|m| m.focused()).unwrap();
+    assert!(ui.ctx.read_response(focus).unwrap().rect.contains(file));
+    ui.key(Key::Space, Modifiers::NONE);
+    ui.wait_for_operation();
+    ui.wait("Staged   48");
+    assert_eq!(output(&ui, &["write-tree"]), index);
+}
+
+#[test]
+fn reviewing_a_saved_conflict_reveals_its_stage_button_without_writing_the_index() {
+    let mut ui = many_paths();
+    let root = ui._dir.path();
+    let merge = git(root).args(["merge", "feature/share"]).output().unwrap();
+    assert_eq!(merge.status.code(), Some(1));
+    let index = output(&ui, &["ls-files", "--stage"]);
+    let repo = &ui.app.tabs[0].repo;
+    let conflict = repo.resolution(Path::new("toolbar.toml")).unwrap();
+    repo.save_resolution(&conflict, "Print\nShare\n").unwrap();
+    ui.app.tabs[0] = Session::open(root.into()).unwrap();
+    ui.app.tabs[0].changes.open = true;
+    ui.wait("0 unresolved · 1 saved awaiting staging");
+    ui.wait("path-00.txt");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "toolbar.toml"));
+    ui.click("Review saved results");
+    ui.wait("Edit result");
+    for _ in 0..30 {
+        ui.frame(vec![]);
+    }
+    let focus = ui.ctx.memory(|m| m.focused()).unwrap();
+    let action = ui.ctx.read_response(focus).unwrap().rect;
+    assert!(
+        ui.labels
+            .iter()
+            .any(|(s, p)| s == "Stage" && action.contains(*p))
+    );
+    assert!(
+        ui.labels
+            .iter()
+            .any(|(s, p)| s == "toolbar.toml" && (p.y - action.center().y).abs() < 2.)
+    );
+    assert!(action.bottom() < ui.wait("Staged   0").y);
+    assert_idle(&ui);
+    assert_eq!(output(&ui, &["ls-files", "--stage"]), index);
+}
+
 #[test]
 fn discard_from_unstaged_reviews_mixed_selection_and_refreshes_partial_diff() {
     let mut ui = BranchUi::new();
