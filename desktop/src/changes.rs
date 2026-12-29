@@ -478,11 +478,18 @@ impl Changes {
         self.images = None;
         self.diff_job = None;
         let repo = repo.clone();
-        self.job = Some(Job::spawn(ctx, move || Self::read(&repo)));
+        self.job = Some(Job::spawn(ctx, move || Self::read(&repo, None)));
     }
 
-    pub(super) fn read(repo: &Repository) -> io::Result<Snapshot> {
-        let status = repo.working_changes()?;
+    pub(super) fn review(&self) -> Option<Arc<WorkingChanges>> {
+        self.snapshot.clone()
+    }
+
+    pub(super) fn read(
+        repo: &Repository,
+        previous: Option<&WorkingChanges>,
+    ) -> io::Result<Snapshot> {
+        let status = repo.refresh_working_changes(previous)?;
         let replay = if status
             .operations
             .iter()

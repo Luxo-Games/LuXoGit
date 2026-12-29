@@ -5,7 +5,7 @@ use crate::{
     changes::{Changes, Snapshot},
 };
 use eframe::egui::Context;
-use luxogit_core::{Repository, sync::Routes};
+use luxogit_core::{Repository, WorkingChanges, sync::Routes};
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     fs, io,
@@ -179,6 +179,7 @@ impl Update {
     fn read(
         previous: Arc<Repository>,
         stash_version: Option<StashVersion>,
+        review: Option<&WorkingChanges>,
         change: Change,
     ) -> io::Result<Self> {
         let mut session = None;
@@ -199,7 +200,7 @@ impl Update {
         }
         let repo = session.as_ref().map_or(&previous, |tab| &tab.repo);
         Ok(Self {
-            status: Changes::read(repo)?,
+            status: Changes::read(repo, review)?,
             // A config include or global override may live outside every watched root.
             // New sessions already read effective routes in their own background job.
             routes: (change == Change::CatchUp && session.is_none()).then(|| Routes::read(repo)),
@@ -345,9 +346,12 @@ impl Watch {
         }
         let previous = tab.repo.clone();
         let stash_version = tab.stash_version;
+        let review = tab.changes.review();
         self.read = Some((
             change,
-            Job::spawn(ctx, move || Update::read(previous, stash_version, change)),
+            Job::spawn(ctx, move || {
+                Update::read(previous, stash_version, review.as_deref(), change)
+            }),
         ));
     }
 }
