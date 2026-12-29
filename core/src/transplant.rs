@@ -220,10 +220,13 @@ impl Repository {
             };
             match forecast_patch(root, &dest.tip, incoming, from) {
                 Ok((tree, forecast)) => {
-                    if lookup(
-                        root,
-                        &["rev-parse", "--verify", &format!("{}^{{tree}}", dest.tip)],
-                    )? == Some(tree)
+                    // A tentative conflict tree can retain our blob (e.g.
+                    // for binary files). The user must still choose a side.
+                    if matches!(forecast, Forecast::Clean)
+                        && lookup(
+                            root,
+                            &["rev-parse", "--verify", &format!("{}^{{tree}}", dest.tip)],
+                        )? == Some(tree)
                         && blockers.is_empty()
                     {
                         blockers.push("This patch makes no changes on the target.".into());

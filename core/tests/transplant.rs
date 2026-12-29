@@ -28,6 +28,16 @@ fn git(dir: &Path, args: &[&str]) -> String {
         .to_owned()
 }
 
+fn named(repo: &Repository, name: &str) -> Revision {
+    Revision::Named(
+        repo.refs
+            .iter()
+            .find(|r| r.short() == name)
+            .unwrap()
+            .clone(),
+    )
+}
+
 fn fixture(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
@@ -54,17 +64,31 @@ fn fixture(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision
     fs::write(root.join("toolbar"), "Open\nSave\nPrint\n").unwrap();
     git(root, &["commit", "-am", "Print"]);
     let repo = Repository::open(root).unwrap();
-    let get = |name| {
-        Revision::Named(
-            repo.refs
-                .iter()
-                .find(|r| r.short() == name)
-                .unwrap()
-                .clone(),
-        )
-    };
-    let (a, b) = (get("feature/share"), get("main"));
+    let (a, b) = (named(&repo, "feature/share"), named(&repo, "main"));
     (dir, repo, a, b)
+}
+
+fn binary_patch(linear: bool, extra: bool) -> (tempfile::TempDir, Repository, Revision, Revision) {
+    let (dir, _, _, _) = fixture(false);
+    let p = dir.path();
+    fs::write(p.join("toolbar"), b"start\0a\n").unwrap();
+    git(p, &["commit", "-am", "A"]);
+    git(p, &["switch", "-c", "change"]);
+    fs::write(p.join("toolbar"), b"second\0b\n").unwrap();
+    if extra {
+        fs::write(p.join("extra"), "extra\n").unwrap();
+        git(p, &["add", "extra"]);
+    }
+    git(p, &["commit", "-am", "B"]);
+    git(p, &["switch", "main"]);
+    if linear {
+        git(p, &["merge", "--ff-only", "change"]);
+    }
+    fs::write(p.join("toolbar"), b"third\0c\n").unwrap();
+    git(p, &["commit", "-am", "C"]);
+    let repo = Repository::open(p).unwrap();
+    let (source, target) = (named(&repo, "change"), named(&repo, "main"));
+    (dir, repo, source, target)
 }
 
 #[test]
@@ -148,6 +172,62 @@ fn merge_commit_pick_needs_a_valid_mainline_and_projects_one_parent() {
         .unwrap();
     assert_eq!(git(p, &["show", "-s", "--format=%P"]), b.id());
     assert_eq!(git(p, &["show", "HEAD:share.rs"]), "Share");
+}
+
+#[test]
+fn binary_conflict_is_actionable_even_when_the_preview_tree_keeps_our_version() {
+    for op in [Revert(None), CherryPick(None), Squash] {
+        let (dir, repo, branch, target) = binary_patch(op == Revert(None), false);
+        let p = dir.path();
+        let source = if op == Squash {
+            branch
+        } else {
+            Revision::Commit(branch.id().to_owned())
+        };
+        let plan = repo.transplant_preview(&source, &target, op).unwrap();
+        assert!(
+            matches!(&plan.forecast, luxogit_core::Forecast::Conflicts(paths)
+            if paths == &[Path::new("toolbar")])
+        );
+        assert!(plan.blockers.is_empty(), "{plan:?}");
+        repo.transplant(&source, &target, op, false).unwrap();
+        assert_eq!(git(p, &["ls-files", "-u", "toolbar"]).lines().count(), 3);
+        let changes = repo.working_changes().unwrap();
+        assert_eq!(changes.transplant, Some(op));
+        if op != Revert(None) {
+            let file = repo.file_conflict(Path::new("toolbar")).unwrap();
+            assert_eq!(
+                file.preview_bytes(luxogit_core::ConflictChoice::Incoming)
+                    .unwrap(),
+                b"second\0b\n"
+            );
+        }
+        repo.abort_transplant(&changes).unwrap();
+        assert_eq!(git(p, &["rev-parse", "HEAD"]), target.id());
+        assert_eq!(fs::read(p.join("toolbar")).unwrap(), b"third\0c\n");
+        assert!(git(p, &["status", "--short"]).is_empty());
+    }
+}
+
+#[test]
+fn clean_empty_patch_remains_blocked() {
+    let (dir, _, _, _) = fixture(false);
+    let p = dir.path();
+    git(p, &["switch", "-c", "empty"]);
+    git(p, &["commit", "--allow-empty", "-m", "Empty"]);
+    git(p, &["switch", "main"]);
+    let repo = Repository::open(p).unwrap();
+    let target = named(&repo, "main");
+    for op in [Revert(None), CherryPick(None), Squash] {
+        let source = if op == Squash {
+            named(&repo, "empty")
+        } else {
+            Revision::Commit(named(&repo, "empty").id().to_owned())
+        };
+        let plan = repo.transplant_preview(&source, &target, op).unwrap();
+        assert!(matches!(plan.forecast, luxogit_core::Forecast::Clean));
+        assert!(plan.blockers.iter().any(|b| b.contains("makes no changes")));
+    }
 }
 
 #[test]
