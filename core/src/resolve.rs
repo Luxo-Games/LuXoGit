@@ -52,6 +52,7 @@ pub struct Resolution {
     pub draft: String,
     path: PathBuf,
     disk: String,
+    marker_width: usize,
     inputs: [String; 3],
     index: Vec<u8>,
     identity: String,
@@ -63,6 +64,12 @@ impl Resolution {
         &self.disk
     }
 
+    pub fn has_conflict_markers(&self, draft: &str) -> bool {
+        draft
+            .lines()
+            .any(|line| marker(line, self.marker_width).is_some())
+    }
+
     /// The worktree text can change during editing. Only reuse line choices
     /// and history when Git still describes exactly the same conflict.
     pub fn same_inputs(&self, other: &Self) -> bool {
@@ -70,6 +77,7 @@ impl Resolution {
             && self.source == other.source
             && self.progress == other.progress
             && self.identity == other.identity
+            && self.marker_width == other.marker_width
             && self.inputs == other.inputs
             && self.index == other.index
     }
@@ -437,24 +445,46 @@ fn index_version<'a>(index: &'a [u8], path: &Path) -> Result<IndexVersion<'a>> {
     }
 }
 
+// A path marked binary can still contain only UTF-8 bytes. Honor its merge
+// driver and use the same path-specific marker width as Git.
+fn text_marker_width(root: &Path, path: &Path) -> Result<usize> {
+    let attrs = run(git(root)
+        .args(["check-attr", "-z", "merge", "conflict-marker-size", "--"])
+        .arg(path))?;
+    let mut values = attrs.split(|b| *b == 0).skip(2).step_by(3);
+    if matches!(values.next().ok_or_else(invalid)?, b"unset" | b"binary") {
+        return Err(Error::other("Git treats this file as binary."));
+    }
+    match values.next().ok_or_else(invalid)? {
+        b"unspecified" | b"unset" => Ok(7),
+        value => std::str::from_utf8(value)
+            .ok()
+            .and_then(|n| n.parse::<usize>().ok())
+            .filter(|&n| (1..=LIMIT as usize).contains(&n))
+            .ok_or_else(|| {
+                Error::other("Unsupported conflict-marker-size. Resolve this path externally.")
+            }),
+    }
+}
+
 // Start with the current side of each unresolved region, retaining Git's
 // automatic changes elsewhere. A file without markers is an external edit.
-fn initial_draft(disk: &str) -> Result<String> {
+fn initial_draft(disk: &str, width: usize) -> Result<String> {
     let mut draft = String::new();
     let mut state = 0;
     for line in disk.split_inclusive('\n') {
         let trimmed = line.trim_end_matches(['\n', '\r']);
-        match state {
-            0 if trimmed.starts_with("<<<<<<< ") => state = 1,
-            1 if trimmed.starts_with("||||||| ") => state = 2,
-            1 | 2 if trimmed == "=======" => state = 3,
-            3 if trimmed.starts_with(">>>>>>> ") => state = 0,
-            _ if marker(trimmed) => {
+        match (state, marker(trimmed, width)) {
+            (0, Some(b'<')) => state = 1,
+            (1, Some(b'|')) => state = 2,
+            (1 | 2, Some(b'=')) => state = 3,
+            (3, Some(b'>')) => state = 0,
+            (_, Some(_)) => {
                 return Err(Error::other(
                     "Unexpected conflict markers. Resolve externally.",
                 ));
             }
-            0 | 1 => draft.push_str(line),
+            (0 | 1, None) => draft.push_str(line),
             _ => {}
         }
     }
@@ -466,10 +496,14 @@ fn initial_draft(disk: &str) -> Result<String> {
     Ok(draft)
 }
 
-fn marker(line: &str) -> bool {
-    ["<<<<<<<", "|||||||", "=======", ">>>>>>>"]
-        .iter()
-        .any(|prefix| line.starts_with(prefix))
+fn marker(line: &str, width: usize) -> Option<u8> {
+    let bytes = line.as_bytes();
+    let &ch @ (b'<' | b'|' | b'=' | b'>') = bytes.first()? else {
+        return None;
+    };
+    let label = bytes.get(width..)?;
+    (bytes[..width].iter().all(|&b| b == ch) && (label.is_empty() || label.starts_with(b" ")))
+        .then_some(ch)
 }
 
 fn manifest(
@@ -732,15 +766,8 @@ impl Repository {
             .then(|| blob(root, &ids[0]))
             .transpose()?;
         let disk = text(fs::read(checked_file(root, path)?)?)?;
-        // A path marked binary can still contain only UTF-8 bytes. Honor
-        // the merge driver instead of opening a destructive text draft.
-        let attrs = run(git(root)
-            .args(["check-attr", "-z", "merge", "--"])
-            .arg(path))?;
-        if matches!(attrs.split(|b| *b == 0).nth(2), Some(b"unset" | b"binary")) {
-            return Err(Error::other("Git treats this file as binary."));
-        }
-        let draft = initial_draft(&disk)?;
+        let marker_width = text_marker_width(root, path)?;
+        let draft = initial_draft(&disk, marker_width)?;
         let progress = if source == ResolutionSource::Replay {
             self.replay_state()?.map(|s| (s.current, s.total))
         } else {
@@ -757,6 +784,7 @@ impl Repository {
             draft,
             path: path.to_owned(),
             disk,
+            marker_width,
             current_name,
             incoming_name,
             inputs: ids,
@@ -766,7 +794,10 @@ impl Repository {
     }
 
     pub fn save_resolution(&self, resolution: &Resolution, draft: &str) -> Result<()> {
-        if draft.len() as u64 > LIMIT || draft.contains('\0') || draft.lines().any(marker) {
+        if draft.len() as u64 > LIMIT
+            || draft.contains('\0')
+            || resolution.has_conflict_markers(draft)
+        {
             return Err(Error::other(
                 "Remove conflict markers and keep the result UTF-8 text up to 512 KiB.",
             ));
@@ -795,6 +826,7 @@ impl Repository {
         self.check_head()?;
         if operation(self, &dir)? != Some(resolution.source)
             || stages(root, path)? != resolution.index
+            || text_marker_width(root, path)? != resolution.marker_width
             || identity(self, &dir, resolution.source)?.0 != resolution.identity
         {
             return Err(invalid());
@@ -849,6 +881,7 @@ mod tests {
             draft: "ours".into(),
             path: "a.txt".into(),
             disk: "first".into(),
+            marker_width: 7,
             inputs: ["".into(), "a".into(), "b".into()],
             index: vec![1, 2],
             identity: "merge".into(),
