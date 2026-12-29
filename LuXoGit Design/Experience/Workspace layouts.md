@@ -34,7 +34,7 @@ The strip above the [[Top toolbar]] shows one tab for each open repository. The 
 
 Try [partial staging in Folio](../Prototype/LuXoGit.html#stage). Stage one line, enter a summary and switch to Atlas. Check out `feature/pins` there and return to Folio. The selected file, its two diffs and the summary are still in place. A draft in the [[Conflict editor]] also retains its text, line choices and undo history.
 
-Keep the checked-out branch, selected commit, history position, Tree or List choice, [[History and files#File viewer|open file and draft]], [[Commit panel]] and pending operation independent per worktree. Share graph columns, date format, curves, row height and lane spacing across tabs.
+Keep the checked-out branch, selected commit, history position, Tree or List choice, [[History and files#File viewer|open file and draft]], [[Commit panel]] and pending operation independent per worktree. Share graph columns, date format, curves, stash line preferences, row height and lane spacing across tabs.
 
 ## Resume a desktop session
 
@@ -99,6 +99,12 @@ Follow the fork at **Merge shortcut guide** as you move the slider. The main lan
 Follow the blue line from **Add share targets** to **Merge shortcut guide** in both views. The two commits stay in place as the line changes shape. The same rule applies to the teal and lime lanes that meet at **Parse heading levels**.
 
 Use the arrow keys to preview a style and Enter to keep it, or click a style directly. Escape restores the previous style. Save the choice across repositories and layouts. Keep the current row height, scroll position, selection, column settings and branch drop targets in place.
+
+## Stash lines
+
+Each stash has a separate dotted line by default. Turn on **Layout → Share stash lines by commit** to stack icons for stashes with the same base on a single line. **Apply** saves this choice across repositories. **Cancel** or Escape restores the previous view.
+
+Every stash keeps its own row and opens its own files. With a clean working tree, stashes based on the checked-out commit share the first lane. When you edit a file, **Working Changes** takes the first lane and the stacked icons move together.
 
 ## Beside the graph
 

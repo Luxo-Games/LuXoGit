@@ -76,7 +76,7 @@ fn pull_with_options(diverged: bool, preview: bool, immediate: bool) -> (BranchU
 }
 
 #[test]
-fn local_pull_ignores_connected_https_push_remote_and_opens_review_by_default() {
+fn local_pull_ignores_connected_https_push_remote_and_fast_forwards_by_default() {
     let (mut ui, before, incoming) = local_upstream(false);
     let url = "https://git.example/team/notes.git";
     output(&ui, &["remote", "add", "publish", url]);
@@ -98,10 +98,12 @@ fn local_pull_ignores_connected_https_push_remote_and_opens_review_by_default() 
 
     ui.click_icon("Pull");
     ui.wait_for_operation();
-    ui.wait("Pull · Review incoming commits");
-    ui.wait("origin/trunk → main");
-    ui.wait("1 incoming · 0 outgoing");
-    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), before);
+    ui.wait(&format!(
+        "Fast-forwarded main   {} → {}",
+        &before[..8],
+        &incoming[..8]
+    ));
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), incoming);
     assert_eq!(output(&ui, &["rev-parse", "origin/trunk"]), incoming);
 }
 

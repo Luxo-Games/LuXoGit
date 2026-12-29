@@ -158,6 +158,7 @@
           <button type="button" class="cursor-interaction" data-curve="rounded" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 22 18"><path d="M3 2V6A3 3 0 0 0 6 9H16A3 3 0 0 1 19 12V16"/></svg>Rounded 90°</button>
           <button type="button" class="cursor-interaction" data-curve="bezier" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 22 18"><path d="M3 2C3 15 19 3 19 16"/></svg>S-shaped Bézier</button>
         </div>
+        <div class="flex"><label title="Show one dotted line for stashes based on the same commit. Each stash keeps its own row."><input type="checkbox" class="cursor-interaction" id="lx-share-stash"> Share stash lines by commit</label></div>
         <div class="flex"><label for="lx-range">Row height</label><output aria-live="polite" id="lx-count"></output></div>
       <div class="lx-controls">
         <div class="lx-presets" role="group" aria-label="Row height presets">
@@ -730,12 +731,17 @@
 #luxo-spacing .desk.reviewing{grid-template-columns:var(--side) minmax(0,1fr);grid-template-areas:"rail changes";grid-template-rows:auto}
 /* Working Changes is a selectable row in the graph, never a Git ref. */
 #luxo-spacing .work-row{height:var(--pitch);background:#212228}
-#luxo-spacing .work-row button{
+#luxo-spacing .work-row button,#luxo-spacing .stash-row button{
   display:grid;grid-template-columns:var(--refs) var(--lanes) minmax(0,1fr);
   width:100%;height:100%;align-items:center;padding:0 var(--gap);border-radius:0;
   white-space:nowrap;font-size:var(--graph-font);font-weight:600;color:var(--amber);text-align:left;
 }
 #luxo-spacing .work-row button:hover{background:#302e2a}
+#luxo-spacing .stash-row{height:var(--pitch)}
+#luxo-spacing .stash-row button{color:#c0a0ff}
+#luxo-spacing .stash-row button:hover{background:#292638}
+#luxo-spacing .stash-row .stash-label{justify-self:end;padding-right:6px;font-size:12px}
+#luxo-spacing .stash-row .truncate{grid-column:3;padding:0 6px;font-weight:400;color:var(--text)}
 #luxo-spacing .work-row button[aria-pressed=true]{background:#373128;color:#ffcf88;box-shadow:inset 2px 0 var(--amber)}
 #luxo-spacing .work-row button:focus-visible{outline-offset:-2px}
 #luxo-spacing .work-row .work-counts{justify-self:end;padding-right:6px;font-size:12px;font-weight:400;color:#d4c6b6}
@@ -1099,7 +1105,8 @@
   const readSpacing=s=>isSpacing(s?.modelContent?.laneSpacing)?s.modelContent.laneSpacing:29;
   const read=s=>valid(s?.modelContent?.commitRowHeight)?s.modelContent.commitRowHeight:24;
   const readCurve=s=>s?.modelContent?.graphCurve==="bezier"?"bezier":"rounded";
-  const view={height:read(stored),curve:readCurve(stored),spacing:readSpacing(stored)};
+  const shareStashes=s=>s?.modelContent?.shareStashLines===true;
+  const view={height:read(stored),curve:readCurve(stored),spacing:readSpacing(stored),shareStashLines:shareStashes(stored)};
   const curves=Array.from(stage.querySelectorAll("button[data-curve]"));
   let previewCurve=null;
   const panel=get(".lx-panel"), controls=get("#lx-columns"), bar=get(".lx-headers"), mode=get("#lx-mode"), open=get(".lx-open");
@@ -1585,8 +1592,8 @@
     data.forEach(([n,,id])=>{if(n)refs[n]=id});
     refs["origin/main"]=idAt(0);refs["v0.1.0"]=idAt(6);
     head="main";detached=null;scope="";seq=0;focusId=idAt(1);closed=new Set();fileIndex=0;
-    stashes=[{msg:"Adjust toolbar spacing",on:"main",files:[file("theme/toolbar.css","gap: 6px;","gap: 8px;")]},
-      {msg:"Draft sharing labels",on:"feature/share",files:[file("src/labels.rs","",'pub const SHARE: &str = "Share";')]}];
+    stashes=[{msg:"Adjust toolbar spacing",on:"main",base:headId(),time:"2026-01-10 10:09",files:[file("theme/toolbar.css","gap: 6px;","gap: 8px;")]},
+      {msg:"Draft sharing labels",on:"feature/share",base:refs["feature/share"],time:data[1][3],files:[file("src/labels.rs","",'pub const SHARE: &str = "Share";')]}];
     working=[];ordinary=draftMessage(working);pending=null;review.hidden=true;review.innerHTML="";
     opUndo=null;expanded=false;area.scrollTop=0;
   }
@@ -1622,7 +1629,7 @@
     commits=lines.map(([subject,parents,change],i)=>({id:id(i),subject,parents:parents.map(id),time:data[i][3],author:(i+2)%names.length,files:[change],seed:i}));
     refs=Object.assign(Object.create(null),{main:id(0),[topic]:id(1),"origin/main":id(0),"origin/stable":id(6),"v0.1.0":id(6)});
     head="main";detached=null;scope="";seq=0;focusId=id(0);closed=new Set();fileIndex=0;
-    stashes=url?[]:[{msg:"Adjust "+setting,on:head,files:[file(config,version(12),version(14))]}];
+    stashes=url?[]:[{msg:"Adjust "+setting,on:head,base:headId(),time:"2026-01-10 10:09",files:[file(config,version(12),version(14))]}];
     if(url){refs["origin/"+topic]=refs[topic];delete refs[topic]}
     working=[];ordinary=draftMessage(working);pending=null;opUndo=null;expanded=false;area.scrollTop=0;
     review.hidden=true;review.innerHTML="";
@@ -2164,13 +2171,27 @@
   function layoutRows(){
     const keep=new Set();
     for(const id of (scope&&refs[scope]?[refs[scope]]:[...Object.values(refs),headId()]))for(const k of ancestry(id))keep.add(k);
-    const pending=[],out=[];
+    if(!scope)for(const stash of stashes)for(const k of ancestry(stash.base))keep.add(k);
+    const pending=keep.has(headId())?[headId()]:[],out=[];
     const reserve=id=>{let i=pending.indexOf(null);if(i<0)i=pending.length;pending[i]=id;return i};
+    const saved=stashes.map((s,i)=>({...s,index:i})).filter(s=>keep.has(s.base));
+    const stashLanes=new Map();
+    let headLaneFree=changeSet().files.length===0;
     for(const node of commits){
       if(!keep.has(node.id))continue;
+      for(const s of saved){
+        if(s.placed||!(s.base===node.id||(!scope&&s.time>=node.time)))continue;
+        s.placed=true;
+        const shared=stashLanes.has(s.base);
+        const atHead=headLaneFree&&s.base===headId();
+        if(atHead)headLaneFree=false;
+        const lane=shared?stashLanes.get(s.base):atHead?0:reserve(s.base);
+        if(view.shareStashLines)stashLanes.set(s.base,lane);
+        out.push({id:"stash-"+s.index,lane,stash:s,shared});
+      }
       let laneNo=pending.indexOf(node.id);
       if(laneNo<0)laneNo=reserve(node.id);
-      pending[laneNo]=null;
+      pending.forEach((id,i)=>{if(id===node.id)pending[i]=null});
       node.parents.forEach((p,k)=>{
         if(pending.includes(p))return;
         if(!k)pending[laneNo]=p;else reserve(p);
@@ -2199,7 +2220,7 @@
     historyRows=layoutRows();
     const tip=historyRows.findIndex(r=>r.id===headId());
     const hasChanges=tip>=0&&changeSet().files.length>0;
-    if(hasChanges)historyRows.splice(tip,0,{id:"working",lane:historyRows[tip].lane,work:true});
+    if(hasChanges)historyRows.unshift({id:"working",lane:historyRows[tip].lane,work:true});
     const h=view.height,wide=w>=840,spacing=view.spacing,refWidth=w<390?110:w<570?130:wide?176:138,gap=w<480?4:wide?14:7;
     const maxLane=Math.max(1,...historyRows.map(r=>r.lane)),left=wide?19:14;
     const lanes=left+spacing*maxLane+(wide?20:11);
@@ -2213,17 +2234,28 @@
     const rounded=(previewCurve||view.curve)==="rounded";
     curves.forEach(el=>el.setAttribute("aria-pressed",String(el.dataset.curve===(previewCurve||view.curve))));
     presets.forEach(el=>el.setAttribute("aria-pressed",String(Number(el.dataset.size)===h)));
+    get("#lx-share-stash").checked=view.shareStashLines;
     if(field.valueAsNumber!==h)field.value=String(h);
     if(laneInput.valueAsNumber!==spacing)laneInput.value=String(spacing);
     slider.value=String(h);lane.value=String(spacing);
     slider.setAttribute("aria-valuetext",h+" pixels");lane.setAttribute("aria-valuetext",spacing+" pixels");
     get("#lx-error").hidden=true;
     const capacity=Math.min(historyRows.length,Math.floor(area.clientHeight/h));
-    get("#lx-count").textContent=(hasChanges&&tip<capacity?capacity-1:capacity)+" commits in view";
+    get("#lx-count").textContent=historyRows.slice(0,capacity).filter(r=>!r.work&&!r.stash).length+" commits in view";
     const nodes=new Map(historyRows.map((n,i)=>[n.id,{...n,x:left+n.lane*spacing,y:(i+.5)*h}]));
     const pieces=[],dots=[],html=[];
     for(const [id,r] of nodes){
       const {x,y,color,author}=r;
+      if(r.stash){
+        const s=r.stash,q=nodes.get(s.base),label="stash@{"+s.index+"}";
+        const mid=q.y-h/2,ink="#c0a0ff";
+        pieces.push('<path d="M2 '+y+' H'+(x-8)+'" stroke="'+ink+'" stroke-opacity=".55"/>');
+        if(!r.shared)pieces.push('<path d="M'+x+' '+y+' V'+(q.y-h)+' C'+x+' '+mid+' '+q.x+' '+mid+' '+q.x+' '+q.y+'" fill="none" stroke="'+ink+'" stroke-width="2.4" stroke-linecap="round" stroke-dasharray="0.1 4.9"/>');
+        dots.push('<circle cx="'+x+'" cy="'+y+'" r="7" fill="var(--surface)"/><use href="#ic-Stash" x="'+(x-8)+'" y="'+(y-8)+'" width="16" height="16" color="'+ink+'"/>');
+        const title="On "+s.on+": "+s.msg;
+        html.push('<div role="listitem" class="stash-row">'+btn("stashpick:"+s.index,'<span class="stash-label">'+label+'</span><span class="truncate">'+esc(title)+'</span>',"",label+" · "+title+" · "+s.base)+'</div>');
+        continue;
+      }
       if(r.work){
         pieces.push('<path d="M'+x+' '+y+' V'+nodes.get(headId()).y+'" stroke="var(--amber)" stroke-dasharray="3 3" stroke-width="1.6"/>');
         dots.push('<g transform="translate('+x+' '+y+')" stroke="var(--amber)" stroke-width="1.6"><circle r="6.4" fill="var(--surface)"/><path d="M-3.5 0H3.5 M0 -3.5V3.5"/></g>');
@@ -2264,8 +2296,11 @@
     }
     const focus=document.activeElement;
     const refKey=list.contains(focus)&&focus.dataset.ref, rowKey=list.contains(focus)&&focus.closest("[data-id]")?.dataset.id;
+    const stashKey=focus?.closest(".stash-row")&&focus.dataset.act;
     lines.style.height=historyRows.length*h+"px";lines.setAttribute("width",lanes);lines.setAttribute("height",historyRows.length*h);
     lines.innerHTML=pieces.concat(dots).join("");list.innerHTML=html.join("");
+    all(".stash-row button").forEach(el=>el.disabled=!!pending);
+    if(stashKey)list.querySelector('[data-act="'+stashKey+'"]')?.focus({preventScroll:true});
     if(focus?.dataset.act==="working")get(".work-row button")?.focus({preventScroll:true});
     if(rowKey)(refKey?refButton(refKey):get('[data-id="'+rowKey+'"] .lx-subject'))?.focus({preventScroll:true});
   }
@@ -3516,6 +3551,8 @@
   document.addEventListener("pointercancel",cancelDrag);
   window.addEventListener("blur",()=>{cancelDrag();hidePop()});
   stage.addEventListener("contextmenu",e=>{
+    const stash=e.target.closest(".stash-row button");
+    if(stash){e.preventDefault();stash.click();return}
     const o=objectAt(e.target);if(!o)return;
     e.preventDefault();cancelDrag();lastTap=null;
     if(fileDirty()){requestFileClose();return}
@@ -3587,10 +3624,12 @@
     if(o&&(ev.key==="ContextMenu"||ev.shiftKey&&ev.key==="F10")){
       ev.preventDefault();context(o,pointFor(ev.target));return;
     }
-    const onWork=ev.target.dataset.act==="working";
-    if((o||onWork)&&["ArrowUp","ArrowDown"].includes(ev.key)&&list.contains(ev.target)){
-      ev.preventDefault();const next=historyRows[historyRows.findIndex(r=>r.id===(onWork?"working":o.id))+(ev.key==="ArrowUp"?-1:1)];
+    const act=ev.target.dataset.act;
+    const current=act==="working"?act:act?.startsWith("stashpick:")?"stash-"+act.split(":")[1]:o?.id;
+    if(current&&["ArrowUp","ArrowDown"].includes(ev.key)&&list.contains(ev.target)){
+      ev.preventDefault();const next=historyRows[historyRows.findIndex(r=>r.id===current)+(ev.key==="ArrowUp"?-1:1)];
       if(next?.work)get(".work-row button").focus();
+      else if(next?.stash)list.querySelector('[data-act="stashpick:'+next.stash.index+'"]')?.focus();
       else if(next){select(next.id);get('[data-id="'+next.id+'"] .lx-subject')?.focus({preventScroll:true})}
     }
     if(ev.key==="Enter"&&o?.ref&&!ev.target.closest(".branchpick")){ev.preventDefault();activate(o.ref)}
@@ -3620,7 +3659,7 @@
     if(!working.length){dialog("Stash changes","<p>The working tree is clean. Pop a sample stash to try setting changes aside.</p>",[cancel,["Open stashes",()=>stashPicker()]]);return}
     const paths=working.map(f=>f.path).join(", ");
     dialog("Stash changes",`<p>${esc(paths)}</p><input id="stashmsg" aria-label="Stash message" value="${esc(paths)}">`,[cancel,["Stash",()=>{
-      checkpoint();stashes.unshift({msg:get("#stashmsg").value||paths,on:headText(),files:working});working=[];ordinary=draftMessage(working);closeDialog();redraw();renderChanges();toast("Changes stashed");
+      checkpoint();stashes.unshift({msg:get("#stashmsg").value||paths,on:headText(),base:headId(),time:commits[0].time,files:working});working=[];ordinary=draftMessage(working);closeDialog();redraw();renderChanges();toast("Changes stashed");
     }]]);
   }
   // One-click Push requires both a known destination and a legible linked identity.
@@ -3815,10 +3854,15 @@
     select(o.id);
   });
   function save(){
-    const state={modelContent:{commitRowHeight:view.height,graphCurve:view.curve,laneSpacing:view.spacing,graphColumns:copy(selected)},privateContent:null};
+    const state={modelContent:{commitRowHeight:view.height,graphCurve:view.curve,laneSpacing:view.spacing,shareStashLines:view.shareStashLines,graphColumns:copy(selected)},privateContent:null};
     if(window.openai)window.openai.setWidgetState?.(state)?.catch(()=>{});
     else try{localStorage.setItem("luxogit-layout-v1",JSON.stringify(state))}catch{}
   }
+  get("#lx-share-stash").addEventListener("change",e=>{
+    view.shareStashLines=e.target.checked;
+    draw();
+    save();
+  });
   curves.forEach((b,i)=>{
     b.addEventListener("click",()=>{
       view.curve=b.dataset.curve;
@@ -3877,6 +3921,7 @@
       }
       view.curve=readCurve(globals.widgetState);
       view.spacing=readSpacing(globals.widgetState);
+      view.shareStashLines=shareStashes(globals.widgetState);
       previewCurve=null;
       setHeight(read(globals.widgetState));
     }

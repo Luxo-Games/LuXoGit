@@ -6,14 +6,28 @@ param(
     [string]$State = 'open',
 
     [Parameter(ParameterSetName = 'View', Mandatory)]
+    [Parameter(ParameterSetName = 'Comment', Mandatory)]
+    [Parameter(ParameterSetName = 'Update', Mandatory)]
     [ValidateRange(1, 2147483647)]
     [int]$Number,
+
+    [Parameter(ParameterSetName = 'Comment', Mandatory)]
+    [ValidatePattern('\S')]
+    [string]$Comment,
+
+    [Parameter(ParameterSetName = 'Update', Mandatory)]
+    [AllowEmptyString()]
+    [string]$ExpectedBody,
+    [Parameter(ParameterSetName = 'Update')]
+    [switch]$Complete,
 
     [Parameter(ParameterSetName = 'Create')]
     [switch]$Create,
     [Parameter(ParameterSetName = 'Create')]
     [string]$Title,
     [Parameter(ParameterSetName = 'Create')]
+    [Parameter(ParameterSetName = 'Update', Mandatory)]
+    [ValidatePattern('\S')]
     [string]$Body
 )
 
@@ -63,8 +77,40 @@ $fields = 'number', 'state', 'state_reason', 'title', 'body', 'html_url', 'comme
 if ($Number) {
     $issue = Invoke-RestMethod @api -Uri "$base/$Number"
     if ($issue.pull_request) { throw "#$Number is a pull request." }
+    if ($PSCmdlet.ParameterSetName -eq 'Update') {
+        if ($issue.state -ne 'open') { throw "#$Number is no longer open." }
+        if (![string]::Equals([string]$issue.body, $ExpectedBody, [StringComparison]::Ordinal)) {
+            throw "Issue #$Number changed. Review the current body before updating."
+        }
+        $patch = @{ body = $Body }
+        $action = 'Update issue body'
+        if ($Complete) {
+            $patch.state = 'closed'
+            $patch.state_reason = 'completed'
+            $action = 'Update issue body and close as completed'
+        }
+        if ($Complete -or $Body -cne $ExpectedBody) {
+            if (!$PSCmdlet.ShouldProcess("$repo#$Number", $action)) { return }
+            $payload = $patch | ConvertTo-Json
+            $null = Invoke-RestMethod @api -Uri "$base/$Number" -Method Patch -ContentType 'application/json; charset=utf-8' -Body $payload
+            $issue = Invoke-RestMethod @api -Uri "$base/$Number"
+            $expectedState = if ($Complete) { 'closed' } else { 'open' }
+            if ($issue.body -cne $Body -or $issue.state -ne $expectedState -or ($Complete -and $issue.state_reason -ne 'completed')) {
+                throw "Could not verify the update to #$Number. Read it again before retrying."
+            }
+        }
+    }
     $result = $issue | Select-Object $fields
     $result.comments = @(Get-IssuePages "/$Number/comments?sort=created" | Select-Object body, html_url)
+    if ($PSCmdlet.ParameterSetName -eq 'Comment' -and $result.comments.body -cnotcontains $Comment) {
+        if (!$PSCmdlet.ShouldProcess("$repo#$Number", 'Post issue comment')) { return }
+        $payload = @{ body = $Comment } | ConvertTo-Json
+        $posted = Invoke-RestMethod @api -Uri "$base/$Number/comments" -Method Post -ContentType 'application/json; charset=utf-8' -Body $payload
+        $result.comments = @(Get-IssuePages "/$Number/comments?sort=created" | Select-Object body, html_url)
+        if (!($result.comments | Where-Object { $_.html_url -eq $posted.html_url -and $_.body -ceq $Comment })) {
+            throw "Could not verify the comment on #$Number. Read it again before retrying."
+        }
+    }
 } elseif ($Create) {
     $match = Get-IssuePages '?state=all' | Where-Object { $_.title.Trim() -eq $Title.Trim() }
     if ($match) { throw "Title already tracked at $($match.html_url -join ', ')" }

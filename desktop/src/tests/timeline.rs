@@ -1,0 +1,316 @@
+use super::*;
+
+fn run(dir: &Path, args: &[&str]) {
+    let output = git(dir).args(args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn save(dir: &Path, name: &str) {
+    std::fs::write(dir.join(format!("{name}.txt")), name).unwrap();
+    run(dir, &["stash", "push", "-q", "-u", "-m", name]);
+}
+
+#[test]
+fn working_row_above_newer_tip_and_stashes_opens_and_returns_to_the_top() {
+    let mut ui = BranchUi::new();
+    let dir = ui._dir.path();
+    run(dir, &["switch", "--detach", "-q", "main~1"]);
+    save(dir, "Draft");
+    std::fs::write(dir.join("toolbar.toml"), "unfinished").unwrap();
+    ui.app.tabs[0] = Session::open(dir.to_owned()).unwrap();
+    let work = ui.wait("Working Changes");
+    let stash = ui.wait("stash@{0}");
+    let tip = ui.wait("Print");
+    let head = ui.wait("Start");
+    assert!(work.y < stash.y && stash.y < tip.y && tip.y < head.y);
+    let tab = &ui.app.tabs[0];
+    let rows = tab.graph_rows();
+    assert_eq!(tab.entries.len(), 3);
+    assert_eq!(rows.visual(0), 2);
+    assert_eq!(rows.visual(3), 5);
+    assert_eq!(
+        rows.stash(1).unwrap().entry.commit.parents[0],
+        tab.repo.head.clone().unwrap()
+    );
+    assert_eq!(tab.entries[tab.head_row.unwrap()].row.lane, 0);
+    assert!((1..4).all(|i| rows.entry(i).unwrap().row.lane != 0));
+    let stash_lane = rows.stash(1).unwrap().entry.row.lane;
+    assert!((1..4).all(|i| rows.stash_edge(i, stash_lane)));
+    assert!(!rows.stash_edge(4, stash_lane));
+    let frame = ui.ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, ui.size)),
+            ..Default::default()
+        },
+        |ctx| ui.app.update(ctx, 0.),
+    );
+    let dashes: Vec<_> = frame
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            Shape::LineSegment { points, stroke }
+                if stroke.color == AMBER
+                    && points[0].x == points[1].x
+                    && (points[1].y - points[0].y - 4.).abs() < 0.1 =>
+            {
+                Some(*points)
+            }
+            _ => None,
+        })
+        .collect();
+    let dots: Vec<_> = frame
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            Shape::Circle(c) if c.fill == lanes::STASH && c.radius > 1. => Some(c.center),
+            _ => None,
+        })
+        .collect();
+    assert!(dots.len() > 10);
+    assert!(
+        dots.iter()
+            .all(|p| p.y >= stash.y - 2. && p.y <= head.y + 2.)
+    );
+    assert!(dashes.len() >= 9);
+    assert!(
+        dashes
+            .iter()
+            .all(|[a, b]| a.y > work.y && b.y <= head.y && a.x == dashes[0][0].x)
+    );
+    assert!(
+        dashes
+            .windows(2)
+            .all(|pair| (pair[1][0].y - pair[0][1].y - 4.).abs() < 0.1)
+    );
+    ui.click_at(work);
+    assert!(ui.app.tabs[0].changes.open);
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(!ui.app.tabs[0].changes.open);
+    assert_eq!(ui.app.tabs[0].top, 0.);
+    ui.key(Key::ArrowDown, Modifiers::NONE);
+    let stash_id = ui.app.tabs[0].graph_rows().stash(1).unwrap().id();
+    assert!(ui.ctx.memory(|m| m.has_focus(stash_id)));
+    ui.key(Key::ArrowDown, Modifiers::NONE);
+    assert_eq!(ui.app.tabs[0].selected, Some(0));
+    ui.key(Key::Home, Modifiers::NONE);
+    assert!(ui.ctx.memory(|m| m.has_focus(ui.app.tabs[0].working_id())));
+    ui.key(Key::Enter, Modifiers::NONE);
+    assert!(ui.app.tabs[0].changes.open);
+}
+
+#[test]
+fn clean_checkout_draws_the_matching_stash_straight_down_to_head() {
+    let mut ui = BranchUi::new();
+    let dir = ui._dir.path();
+    run(dir, &["switch", "-qc", "older", "main~1"]);
+    save(dir, "Local draft");
+    ui.app.tabs[0] = Session::open(dir.to_owned()).unwrap();
+    let stash = ui.wait("stash@{0}");
+    let head = ui.wait("Start");
+    let frame = ui.ctx.run(
+        RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, ui.size)),
+            ..Default::default()
+        },
+        |ctx| ui.app.update(ctx, 0.),
+    );
+    let tab = &ui.app.tabs[0];
+    let rows = tab.graph_rows();
+    let source = rows.stash(0).unwrap().entry.row.lane;
+    assert!(rows.source_lanes(0..1).contains(&source));
+    assert_eq!(rows.lane(0, source), 0);
+    assert_eq!(rows.lane(1, tab.entries[0].row.lane), 1);
+    let mut dots = Vec::new();
+    let mut checkout = None;
+    for shape in &frame.shapes {
+        if let Shape::Circle(circle) = &shape.shape {
+            if circle.fill == lanes::STASH && circle.radius > 1. {
+                dots.push(circle.center);
+            } else if circle.stroke.color == GREEN && (circle.center.y - head.y).abs() < 2. {
+                checkout = Some(circle.center);
+            }
+        }
+    }
+    let checkout = checkout.unwrap();
+    assert!(frame.shapes.iter().any(|s| matches!(&s.shape,
+        Shape::LineSegment { points: [a, b], stroke }
+        if stroke.color == lanes::STASH.gamma_multiply(0.55)
+            && (a.y - stash.y).abs() < 2. && a.y == b.y && a.x < b.x && b.x == checkout.x - 8.
+    )));
+    assert!(dots.len() > 10);
+    assert!(
+        dots.iter()
+            .all(|p| p.x == checkout.x && p.y >= stash.y - 2. && p.y < checkout.y)
+    );
+
+    // A status-only refresh must give the first lane back without reloading history.
+    std::fs::write(ui._dir.path().join("toolbar.toml"), "unfinished").unwrap();
+    let tab = &mut ui.app.tabs[0];
+    tab.changes.refresh(&ui.ctx, &tab.repo);
+    ui.wait("Working Changes");
+    let rows = ui.app.tabs[0].graph_rows();
+    assert_eq!(rows.lane(1, source), source);
+    assert_ne!(source, 0);
+}
+
+#[test]
+fn sharing_stacks_only_stashes_with_the_same_base_and_keeps_each_clickable() {
+    let mut ui = BranchUi::new();
+    let dir = ui._dir.path();
+    run(dir, &["switch", "-q", "feature/share"]);
+    save(dir, "Other");
+    save(dir, "Another");
+    run(dir, &["switch", "-q", "main"]);
+    save(dir, "First");
+    save(dir, "Second");
+    save(dir, "Third");
+    ui.app.tabs[0] = Session::open(dir.to_owned()).unwrap();
+    ui.wait("stash@{4}");
+    let tab = &ui.app.tabs[0];
+    for changes in [false, true] {
+        let start = usize::from(changes);
+        let separate = tab.entries.graph_rows(changes);
+        let shared = separate.with_shared_lines(true);
+        assert!(shared.lane_count(tab.lane_count) < tab.lane_count);
+        let mut original = std::collections::HashSet::new();
+        let mut positions = Vec::new();
+        for i in 0..5 {
+            let item = start + i;
+            let stash = shared.stash(item).unwrap();
+            let raw = stash.entry.row.lane;
+            assert_eq!(stash.index, i);
+            assert!(original.insert(separate.lane(item, raw)));
+            assert!(!separate.hidden_edge(item, raw));
+            assert_eq!(shared.hidden_edge(item, raw), matches!(i, 1 | 2 | 4));
+            positions.push(shared.lane(item, raw));
+        }
+        assert_eq!(positions, [start, start, start, start + 1, start + 1]);
+        let last = shared.visual(tab.entries.len() - 1);
+        assert!((0..tab.lane_count).all(|lane| !shared.hidden_edge(last, lane)));
+    }
+
+    ui.app.settings.view.share_stash_lines = true;
+    let second = ui.wait("stash@{1}");
+    ui.click_at(second);
+    ui.wait("Second.txt");
+}
+
+#[test]
+fn timeline_reviews_the_clicked_object_even_after_stash_numbers_change() {
+    let mut ui = BranchUi::new();
+    save(ui._dir.path(), "First");
+    save(ui._dir.path(), "Second");
+    ui.app.tabs[0] = Session::open(ui._dir.path().to_owned()).unwrap();
+    let first = ui.wait("stash@{1}");
+    assert!(ui.wait("stash@{0}").y < first.y);
+    let rows = ui.app.tabs[0].graph_rows();
+    assert!(!rows.changes);
+    assert_eq!(rows.commit(0), 0);
+    assert_eq!(rows.commit(1), 0);
+    assert_eq!(rows.commit(2), 0);
+    assert_eq!(rows.commit(3), 1);
+    assert_eq!(rows.visual(0), 2);
+    let first_lane = rows.stash(0).unwrap().entry.row.lane;
+    let second_lane = rows.stash(1).unwrap().entry.row.lane;
+    assert_eq!(rows.lane(0, first_lane), 0);
+    assert_ne!(rows.lane(1, second_lane), 0);
+    assert!(rows.stash_edge(0, first_lane));
+    assert!(!rows.stash_edge(0, second_lane));
+    assert!(rows.stash_edge(1, first_lane) && rows.stash_edge(1, second_lane));
+    save(ui._dir.path(), "Third");
+    ui.click_at(first);
+    ui.wait("First.txt");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(ui.app.tabs[0].repo.stashes().unwrap().len(), 3);
+}
+
+#[test]
+fn stash_base_survives_branch_deletion_but_does_not_leak_into_a_filtered_branch() {
+    let ui = BranchUi::new();
+    let dir = ui._dir.path();
+    run(dir, &["switch", "-q", "feature/share"]);
+    save(dir, "Draft");
+    run(dir, &["switch", "-q", "main"]);
+    run(dir, &["branch", "-D", "feature/share"]);
+    let mut tab = Session::open(dir.to_owned()).unwrap();
+    let rows = tab.graph_rows();
+    assert_eq!(tab.entries.len(), 3);
+    let stash = rows.stash(0).unwrap();
+    assert_ne!(rows.lane(0, stash.entry.row.lane), 0);
+    let base = &stash.entry.commit.parents[0];
+    assert!((0..tab.entries.len()).any(|i| &tab.entries[i].commit.id == base));
+    tab.choose_scope(&ui.ctx, Some("refs/heads/main".into()));
+    wait_for_page(&mut tab, &ui.ctx);
+    assert_eq!(tab.entries.len(), 2);
+    assert_eq!(tab.graph_rows().visual(2), 2);
+}
+
+#[test]
+fn distant_head_and_dated_stash_keep_real_commit_pages_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(root);
+    run(root, &["switch", "-q", "--detach", "main~257"]);
+    std::fs::write(root.join("draft.txt"), "draft").unwrap();
+    assert!(
+        git(root)
+            .env("GIT_COMMITTER_DATE", "1700000003 +0000")
+            .args(["stash", "push", "-u", "-q", "-m", "At page break"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    save(root, "Spans both pages");
+    std::fs::write(root.join("pending.txt"), "pending").unwrap();
+    let ctx = Context::default();
+    let mut tab = Session::open(root.to_owned()).unwrap();
+    let start = Instant::now();
+    while tab.changes.counts().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(10));
+        tab.poll(&ctx);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(tab.head_row, None);
+    assert!(tab.has_changes_row());
+    assert_eq!(tab.graph_rows().visual(256), 258);
+    let long_lane = tab.graph_rows().stash(1).unwrap().entry.row.lane;
+    assert!(tab.graph_rows().stash_edge(257, long_lane));
+    assert_eq!(tab.entries.graph_rows(false).lane(256, long_lane), 0);
+    tab.load_more(&ctx);
+    wait_for_page(&mut tab, &ctx);
+    let rows = tab.graph_rows();
+    assert_eq!(tab.entries.len(), 259);
+    assert!(
+        rows.stash(258)
+            .unwrap()
+            .entry
+            .commit
+            .subject
+            .ends_with("At page break")
+    );
+    assert_eq!(rows.visual(256), 259);
+    assert_eq!(rows.commit(258), 256);
+    let lane = rows.stash(258).unwrap().entry.row.lane;
+    assert!(!rows.stash_edge(257, lane));
+    assert!(rows.stash_edge(258, lane));
+    assert!(rows.stash_edge(258, long_lane));
+    let grouped = rows.with_shared_lines(true);
+    assert_eq!(grouped.lane(258, lane), grouped.lane(1, long_lane));
+    assert!(!grouped.hidden_edge(257, lane));
+    assert!(grouped.hidden_edge(258, lane));
+    assert!(!grouped.hidden_edge(rows.visual(tab.head_row.unwrap()), lane));
+    assert!(!rows.stash_edge(rows.visual(tab.head_row.unwrap()), long_lane));
+    let clean = tab.entries.graph_rows(false);
+    let base = clean.visual(tab.head_row.unwrap());
+    assert_eq!(clean.lane(base - 1, long_lane), 0);
+    assert_eq!(clean.lane(base, long_lane), long_lane);
+    assert!(!rows.stash_edge(rows.visual(tab.head_row.unwrap()), lane));
+    assert_eq!(tab.entries[tab.head_row.unwrap()].row.lane, 0);
+    for i in 0..=tab.entries.len() {
+        assert_eq!(rows.commit(rows.visual(i)), i);
+    }
+}

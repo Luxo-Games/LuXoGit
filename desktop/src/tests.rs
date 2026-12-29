@@ -1395,6 +1395,7 @@ mod setup;
 mod staging_keys;
 #[path = "tabs/tests.rs"]
 mod tab_navigation;
+mod timeline;
 mod tracking;
 mod updates;
 mod viewer;

@@ -9,6 +9,7 @@ pub(super) struct Preview {
     row: f32,
     lane: f32,
     curve: Curve,
+    share_stash_lines: bool,
     row_text: String,
     lane_text: String,
     top: f32,
@@ -35,6 +36,7 @@ impl Preview {
             row: view.row,
             lane: view.lane,
             curve: view.curve,
+            share_stash_lines: view.share_stash_lines,
             row_text: view.row.to_string(),
             lane_text: view.lane.to_string(),
             top,
@@ -134,6 +136,8 @@ impl Settings {
                         let focus_curve =
                             !ui.is_sizing_pass() && std::mem::take(&mut preview.focus_curve);
                         save_curve = curves(ui, &mut self.view.curve, focus_curve);
+                        sheet::toggle(ui, "Share stash lines by commit", &mut self.view.share_stash_lines)
+                            .on_hover_text("Show one dotted line for stashes based on the same commit. Each stash keeps its own row.");
                         heading(ui, "Commit row height", |ui| {
                             let actual = effective(ui, self.view.row);
                             let full = full_rows(pane, actual);
@@ -166,7 +170,8 @@ impl Settings {
                     ui.ctx().request_repaint();
                 }
                 let direct =
-                    save_curve && self.view.row == preview.row && self.view.lane == preview.lane;
+                    save_curve && self.view.row == preview.row && self.view.lane == preview.lane
+                    && self.view.share_stash_lines == preview.share_stash_lines;
                 let action = footer(ui, valid, None);
                 if valid && (direct || action == Action::Apply) {
                     self.layout = None;
@@ -204,6 +209,7 @@ impl Settings {
         self.view.row = preview.row;
         self.view.lane = preview.lane;
         self.view.curve = preview.curve;
+        self.view.share_stash_lines = preview.share_stash_lines;
         ctx.request_repaint();
     }
 }
