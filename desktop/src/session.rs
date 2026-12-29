@@ -242,6 +242,9 @@ pub struct Session {
     /// Fractional row at the top of the viewport, independent of pixel height.
     pub top: f32,
     pub warning: Option<String>,
+    // A confirmed write can outlive a failed graph read. Match its full ID
+    // when the next manual or watcher refresh eventually succeeds.
+    pub(super) unrefreshed_commit: Option<String>,
     pub missing: Option<String>,
     reader: Option<Reader>,
     loading: Option<Job<Page>>,
@@ -283,6 +286,7 @@ impl Session {
             scroll_to: None,
             top: 0.0,
             warning: None,
+            unrefreshed_commit: None,
             missing: None,
         };
         session.append(reader.page(PAGE_SIZE)?);
@@ -568,8 +572,22 @@ impl Session {
         self.branches.picks = std::mem::take(&mut previous.branches.picks);
         self.find.restore(&mut previous.find);
         let location = previous.location();
-        self.changes
-            .restore(&mut previous.changes, &previous.repo, &self.repo, created);
+        let pending = previous.unrefreshed_commit.take();
+        if created.is_none()
+            && pending.is_some()
+            && pending == self.repo.head
+            && previous.repo.branch == self.repo.branch
+            && self.branches.receipt.is_none()
+        {
+            self.branches.receipt = previous.branches.receipt.take();
+            self.branches.published = previous.branches.published.take();
+        }
+        self.changes.restore(
+            &mut previous.changes,
+            &previous.repo,
+            &self.repo,
+            created.or(pending.as_deref()),
+        );
         self.sync.restore(&previous.sync);
         self.workspace = std::mem::take(&mut previous.workspace);
         self.visible_rows = previous.visible_rows;

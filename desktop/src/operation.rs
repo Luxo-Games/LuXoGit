@@ -40,7 +40,7 @@ pub(super) struct Operation {
 
 struct Completed {
     siblings: Vec<(Arc<Repository>, io::Result<Session>)>,
-    session: Session,
+    session: io::Result<Session>,
     request: Request,
     result: io::Result<()>,
     hook_warnings: Vec<String>,
@@ -112,7 +112,7 @@ impl Request {
         mut self,
         repo: &Repository,
         authorize: &dyn Fn(luxogit_core::CheckoutHook) -> io::Result<()>,
-    ) -> io::Result<Completed> {
+    ) -> Completed {
         let result = match &mut self {
             Self::BranchAdmin(op) => op.perform(repo),
             Self::Tool(op) => op.perform(repo),
@@ -148,27 +148,22 @@ impl Request {
             Self::Merge(pair, step) => repo.merge_step(&pair.source, &pair.target, *step),
             Self::Refresh(_) => Ok(()),
         };
-        let session = Session::open(repo.root.clone()).map_err(|error| {
-            let outcome = match &result {
-                Ok(()) => "Git finished.".to_owned(),
-                Err(e) => format!("Operation failed. {e}"),
-            };
-            Error::other(format!(
-                "{outcome} Could not reload the worktree. {error} Refresh before continuing."
-            ))
-        })?;
-        if session.repo.root != repo.root {
-            return Err(Error::other(
-                "The worktree changed. Reopen this repository.",
-            ));
-        }
-        Ok(Completed {
+        let session = Session::open(repo.root.clone()).and_then(|session| {
+            if session.repo.root == repo.root {
+                Ok(session)
+            } else {
+                Err(Error::other(
+                    "The worktree changed. Reopen this repository.",
+                ))
+            }
+        });
+        Completed {
             siblings: Vec::new(),
             session,
             request: self,
             hook_warnings: vec![],
             result,
-        })
+        }
     }
 }
 
@@ -198,8 +193,32 @@ fn refreshed(repo: &Repository, pair: &Pair) -> io::Result<Pair> {
 }
 
 impl Completed {
-    fn apply(mut self, ctx: &Context, tab: &mut Session) {
-        let fresh = &mut self.session;
+    fn apply(self, ctx: &Context, tab: &mut Session) {
+        let mut session = match self.session {
+            Ok(session) => session,
+            Err(error) => {
+                if let Request::Changes(op) = self.request
+                    && let Some(id) = op.reconcile_commit(&mut tab.changes)
+                {
+                    tab.unrefreshed_commit = Some(id.to_owned());
+                    tab.warning = Some(format!(
+                        "Committed {}. History and Changes are out of date. Press F5 to refresh.\n{error}",
+                        &id[..8]
+                    ));
+                    op.apply(tab, self.result);
+                    return;
+                }
+                let outcome = match self.result {
+                    Ok(()) => "Git finished.".to_owned(),
+                    Err(e) => format!("Git reported an error. {e}"),
+                };
+                tab.warning = Some(format!(
+                    "{outcome} Could not reload the worktree. {error} Refresh before continuing."
+                ));
+                return;
+            }
+        };
+        let fresh = &mut session;
         if let Err(error) = &self.result
             && let Some(worktree) = error
                 .get_ref()
@@ -214,7 +233,7 @@ impl Completed {
                 fresh.branches.review = tab.branches.review.take();
                 fresh.branches.worktree = Some(worktree.clone());
             }
-            *tab = self.session;
+            *tab = session;
             return;
         }
         let repo = &fresh.repo;
@@ -232,7 +251,7 @@ impl Completed {
                 if tool.graph_picks && self.result.is_ok() {
                     fresh.branches.picks = Default::default();
                 }
-                *tab = self.session;
+                *tab = session;
                 return;
             }
             Request::BranchAdmin(op) => {
@@ -241,7 +260,7 @@ impl Completed {
                 }
                 fresh.restore(ctx, tab);
                 op.apply(fresh, self.result);
-                *tab = self.session;
+                *tab = session;
                 return;
             }
             Request::CreateBranch { name, .. } => match self.result {
@@ -266,7 +285,7 @@ impl Completed {
                 } else if repo.head.as_deref() == Some(pair.target.id()) {
                     fresh.restore(ctx, tab);
                     fresh.changes.open_conflict();
-                    *tab = self.session;
+                    *tab = session;
                     return;
                 } else {
                     select_head = true;
@@ -308,14 +327,11 @@ impl Completed {
                         fresh.seek(ctx, id, false);
                     }
                 }
-                *tab = self.session;
+                *tab = session;
                 return;
             }
             Request::Changes(op) => {
-                let created = match &*op {
-                    crate::changes::Write::Commit { created, .. } => created.as_deref(),
-                    _ => None,
-                };
+                let created = op.reconcile_commit(&mut tab.changes);
                 fresh.restore_after_write(ctx, tab, created);
                 if self.result.is_ok()
                     && matches!(&*op, crate::changes::Write::Edit(_))
@@ -334,19 +350,19 @@ impl Completed {
                     fresh.branches.after = Some(crate::navigation::After::compare(before, &after));
                     fresh.seek(ctx, after, true);
                 }
-                *tab = self.session;
+                *tab = session;
                 return;
             }
             Request::Stash(op) => {
                 fresh.restore(ctx, tab);
                 op.apply(fresh, self.result);
-                *tab = self.session;
+                *tab = session;
                 return;
             }
             Request::Sync(op) => {
                 fresh.restore(ctx, tab);
                 op.apply(fresh, self.result);
-                *tab = self.session;
+                *tab = session;
                 return;
             }
             Request::Merge(pair, MergeStep::Merge) => {
@@ -366,7 +382,7 @@ impl Completed {
                         fresh.changes.open = true;
                     }
                     fresh.warning = self.result.err().map(message);
-                    *tab = self.session;
+                    *tab = session;
                     return;
                 }
             }
@@ -480,7 +496,7 @@ impl Completed {
             fresh.restore(ctx, tab);
         }
         fresh.branches.review = review;
-        *tab = self.session;
+        *tab = session;
     }
 }
 
@@ -513,11 +529,10 @@ impl App {
         let job = Job::spawn(ctx, move || {
             let authorize = std::rc::Rc::new(authorize);
             let direct = authorize.clone();
-            let (completed, warnings) = luxogit_core::with_hook_permissions(
+            let (mut completed, warnings) = luxogit_core::with_hook_permissions(
                 move |hook| authorize(hook),
                 || request.perform(&repo, &*direct),
             );
-            let mut completed = completed?;
             completed.hook_warnings = warnings;
             if !siblings.is_empty()
                 && let Ok(common) = repo.common_directory()
@@ -581,20 +596,28 @@ impl App {
                 }
             }
         }
-        let Some(tab) = self
+        let Some(index) = self
             .tabs
-            .iter_mut()
-            .find(|t| Arc::ptr_eq(&t.repo, &op.original))
+            .iter()
+            .position(|t| Arc::ptr_eq(&t.repo, &op.original))
         else {
             return;
         };
+        let tab = &mut self.tabs[index];
         match result {
             Err(error) => self.error = Some(error.to_string()),
             Ok(mut completed) => {
                 let mut warnings = std::mem::take(&mut completed.hook_warnings);
                 completed.apply(ctx, tab);
+                // A failed reload kept the original Repository Arc. Discard
+                // any watcher read started before the confirmed commit.
+                if index == self.active && tab.unrefreshed_commit.is_some() {
+                    self.watch = None;
+                }
                 if !warnings.is_empty() {
-                    warnings.extend(tab.warning.take());
+                    if let Some(outcome) = tab.warning.take() {
+                        warnings.insert(0, outcome);
+                    }
                     tab.warning = Some(warnings.join("\n"));
                 }
             }

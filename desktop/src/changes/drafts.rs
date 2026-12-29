@@ -72,7 +72,7 @@ impl Recovery {
         self.due = Some(Instant::now());
     }
 
-    fn set_aside(&mut self, message: &mut CommitMessage) {
+    pub(super) fn set_aside(&mut self, message: &mut CommitMessage) {
         let draft = std::mem::take(message);
         if draft.is_draft() {
             self.reviewing = false;
@@ -457,6 +457,66 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_confirmed_commit_of_the_same_review_can_clear_the_live_text() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let repo = Repository::open(dir.path()).unwrap();
+        let snapshot = Arc::new(repo.working_changes().unwrap());
+        let submitted = CommitMessage {
+            summary: "Same summary".into(),
+            description: "Submitted".into(),
+            context: context(&repo),
+            edited: true,
+            ..Default::default()
+        };
+        let mut changes = Changes {
+            snapshot: Some(snapshot.clone()),
+            message: submitted.clone(),
+            paused_message: CommitMessage {
+                context: "other · 12345678".into(),
+                ..submitted.clone()
+            },
+            ..Default::default()
+        };
+        let write = |created: Option<String>, snapshot| Write::Commit {
+            snapshot,
+            summary: submitted.summary.clone(),
+            description: submitted.description.clone(),
+            context: submitted.context.clone(),
+            route: None,
+            created,
+            receipt: None,
+        };
+        let unconfirmed = write(None, snapshot.clone());
+        assert!(unconfirmed.reconcile_commit(&mut changes).is_none());
+        let mut uncertain_merge = Changes {
+            snapshot: Some(snapshot.clone()),
+            parents: vec!["first".into(), "second".into()],
+            message: submitted.clone(),
+            paused_message: changes.paused_message.clone(),
+            ..Default::default()
+        };
+        unconfirmed.reconcile_commit(&mut uncertain_merge);
+        uncertain_merge.sync_message(&snapshot);
+        assert_eq!(uncertain_merge.message.context, "other · 12345678");
+        assert!(uncertain_merge.recovery.pending == [submitted.clone()]);
+        let earlier = write(repo.head.clone(), Arc::new((*snapshot).clone()));
+        earlier.reconcile_commit(&mut changes);
+        assert!(changes.message == submitted && changes.paused_message.is_draft());
+        let confirmed = write(repo.head.clone(), snapshot);
+        changes.message.description.push_str("\nNewer line");
+        confirmed.reconcile_commit(&mut changes);
+        assert_eq!(changes.message.description, "Submitted\nNewer line");
+        changes.message = changes.paused_message.clone();
+        confirmed.reconcile_commit(&mut changes);
+        assert!(changes.message == changes.paused_message && changes.paused_message.is_draft());
+        changes.message = submitted;
+        confirmed.reconcile_commit(&mut changes);
+        assert_eq!(changes.message.context, "other · 12345678");
+        assert!(changes.paused_draft().is_none());
+    }
 
     #[test]
     fn a_stale_window_cannot_replace_or_discard_another_windows_newer_message() {
