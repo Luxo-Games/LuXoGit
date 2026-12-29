@@ -837,14 +837,13 @@ impl App {
                     Some("Save or discard your conflict edits before closing the tab.".into());
                 return;
             }
-            let mut closed = self.tabs.remove(i);
-            self.tools.closed(&closed.repo.root);
-            closed.suspend();
-            self.closed.push(resume::Closed::Live(Box::new(closed)));
-            if self.active > i || self.active == self.tabs.len() {
-                self.active = self.active.saturating_sub(1);
+            let root = &self.tabs[i].repo.root;
+            if self.tools.terminal_active(root) {
+                self.exit = crate::exit::State::CloseTerminal(root.clone());
+                ui.ctx().request_repaint();
+                return;
             }
-            self.error = None;
+            self.remove_tab(i);
         } else if let Some((from, to)) = reorder {
             let moved = self.tabs.remove(from);
             self.tabs.insert(to, moved);
@@ -858,6 +857,17 @@ impl App {
         if close.is_some() || reorder.is_some() || self.active != previous {
             self.save_tab_change();
         }
+    }
+
+    pub(super) fn remove_tab(&mut self, i: usize) {
+        let mut closed = self.tabs.remove(i);
+        self.tools.closed(&closed.repo.root);
+        closed.suspend();
+        self.closed.push(resume::Closed::Live(Box::new(closed)));
+        if self.active > i || self.active == self.tabs.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+        self.error = None;
     }
 }
 #[cfg(test)]

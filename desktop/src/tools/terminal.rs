@@ -91,6 +91,10 @@ impl Drop for Terminal {
 }
 
 impl Terminal {
+    fn active(&self) -> bool {
+        self.child.is_some() || !self.input.is_empty()
+    }
+
     fn start(&mut self, ctx: &Context, root: &Path) -> io::Result<()> {
         let mut shell = Command::new(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" });
         shell
@@ -226,6 +230,9 @@ impl Terminal {
         if ui.is_enabled() && ui.memory(|m| m.has_focus(id)) {
             for key in [Key::ArrowUp, Key::ArrowDown] {
                 if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                    // A newly reopened prompt can still have an arrow-key
+                    // focus move queued from the modal on the previous frame.
+                    ui.memory_mut(|m| m.move_focus(FocusDirection::None));
                     self.history.recall(&mut self.input, key == Key::ArrowUp);
                     // A recalled command starts with the caret at the end.
                     text_edit::TextEditState::default().store(ui.ctx(), id);
@@ -282,9 +289,18 @@ impl Terminal {
 
 impl Workbench {
     pub fn has_terminal_session(&self) -> bool {
-        self.terminals
-            .values()
-            .any(|term| term.child.is_some() || !term.input.is_empty())
+        self.terminals.values().any(Terminal::active)
+    }
+
+    pub fn terminal_active(&self, root: &Path) -> bool {
+        self.terminals.get(root).is_some_and(Terminal::active)
+    }
+
+    pub fn review_terminal(&mut self, root: &Path) {
+        if let Some(terminal) = self.terminals.get_mut(root) {
+            terminal.open = true;
+            terminal.focus_prompt = true;
+        }
     }
 
     pub fn terminal_open(&self, s: &Session) -> bool {
