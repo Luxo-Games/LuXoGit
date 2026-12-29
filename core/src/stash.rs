@@ -274,12 +274,13 @@ fn path_key(p: PathBuf) -> PathBuf {
     p
 }
 
-fn overlaps(affected: &BTreeSet<PathBuf>, name: &Path) -> bool {
-    name.ancestors().any(|a| affected.contains(a))
-        || affected
+fn overlapping<'a>(affected: &'a BTreeSet<PathBuf>, name: &Path) -> Option<&'a PathBuf> {
+    name.ancestors().find_map(|a| affected.get(a)).or_else(|| {
+        affected
             .range(name.to_path_buf()..)
             .next()
-            .is_some_and(|p| p.starts_with(name))
+            .filter(|p| p.starts_with(name))
+    })
 }
 
 /// Reject hidden edits on affected paths. Return whether other flagged
@@ -295,7 +296,7 @@ pub(crate) fn check_stash_flags(cmd: &mut Command, files: &[PathBuf]) -> Result<
             _ => continue,
         };
         let name = path(record.get(2..).ok_or_else(stale)?)?;
-        if overlaps(&affected, &path_key(name.clone())) {
+        if overlapping(&affected, &path_key(name.clone())).is_some() {
             return Err(Error::other(format!(
                 "Git can hide edits to {}. Clear {flag} in Git and review the file again before saving or restoring a stash.",
                 name.display()
@@ -419,7 +420,7 @@ pub(crate) fn guard(
     ]))?;
     for item in paths(&ignored) {
         let name = path_key(item?);
-        if overlaps(&affected, &name) {
+        if overlapping(&affected, &name).is_some() {
             return Err(Error::other(format!(
                 "Move the ignored file {} out of the way first.",
                 name.display()
@@ -443,7 +444,11 @@ impl Review {
     }
 
     pub(crate) fn verify(&self, repo: &Repository) -> Result<()> {
-        if self != &repo.stash_review()? {
+        self.verify_review(&repo.stash_review()?)
+    }
+
+    fn verify_review(&self, current: &Review) -> Result<()> {
+        if self != current {
             return Err(stale());
         }
         if let Some(reason) = self.blocker() {
@@ -474,7 +479,25 @@ impl Review {
             ));
         }
         let guard = guard(repo, &files, None)?;
-        self.verify(repo)?;
+        // Stash push can remove untracked obstructions during its hard reset.
+        // Check the fresh status after hook approval, including either direction
+        // of a file/directory replacement, before Git creates a stash.
+        let current = repo.stash_review()?;
+        if !include_untracked {
+            let affected = files.iter().cloned().map(path_key).collect();
+            for file in &current.changes.files {
+                if file.unstaged == Some('?')
+                    && let Some(tracked) = overlapping(&affected, &path_key(file.path.clone()))
+                {
+                    return Err(Error::other(format!(
+                        "Restoring {} could remove the untracked path {} marked Keep. Move it before stashing.",
+                        tracked.display(),
+                        file.path.display()
+                    )));
+                }
+            }
+        }
+        self.verify_review(&current)?;
         if check_stash_flags(&mut guard.command(&repo.root), &files)? {
             // A tracked file can be absent from status yet still be reset by
             // Git. Limit cleanup to the files the user could actually review.
