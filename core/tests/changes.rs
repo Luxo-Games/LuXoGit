@@ -464,6 +464,113 @@ fn discard_only_reviewed_parts_preserves_index_and_separates_untracked_deletion(
 }
 
 #[test]
+fn discard_files_restores_only_selected_index_versions_and_deletes_reviewed_untracked_files() {
+    let dir = fixture();
+    let p = dir.path();
+    fs::write(p.join("missing file"), "restore me").unwrap();
+    git(p, &["add", "missing file"]);
+    let repo = start(p, "original");
+    fs::remove_file(p.join("missing file")).unwrap();
+    fs::write(p.join("toolbar"), "staged").unwrap();
+    git(p, &["add", "toolbar"]);
+    fs::write(p.join("toolbar"), vec![0; 600_000]).unwrap();
+    fs::write(p.join("tmp[1]"), b"\0binary").unwrap();
+    fs::write(p.join("tmp1"), "keep").unwrap();
+    let paths = ["toolbar".into(), "tmp[1]".into(), "missing file".into()];
+    let review = repo
+        .review_discard(&repo.working_changes().unwrap(), &paths)
+        .unwrap();
+    assert_eq!(review.restore().collect::<Vec<_>>(), [&paths[2], &paths[0]]);
+    assert_eq!(review.delete().collect::<Vec<_>>(), [&paths[1]]);
+    let index = git(p, &["ls-files", "--stage"]);
+    repo.discard_files(&review).unwrap();
+    assert_eq!(git(p, &["ls-files", "--stage"]), index);
+    assert_eq!(fs::read(p.join("toolbar")).unwrap(), b"staged");
+    assert_eq!(fs::read(p.join("missing file")).unwrap(), b"restore me");
+    assert!(!p.join("tmp[1]").exists());
+    assert_eq!(fs::read(p.join("tmp1")).unwrap(), b"keep");
+    assert!(repo.discard_files(&review).is_err());
+}
+
+#[test]
+fn discard_files_rechecks_all_contents_and_the_index_before_writing() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original");
+    let scratch = p.join("scratch");
+    fs::write(p.join("toolbar"), "local").unwrap();
+    fs::write(&scratch, "before").unwrap();
+    let paths = ["toolbar".into(), "scratch".into()];
+    let review = || {
+        repo.review_discard(&repo.working_changes().unwrap(), &paths)
+            .unwrap()
+    };
+    let seen = review();
+    let modified = scratch.metadata().unwrap().modified().unwrap();
+    fs::write(&scratch, "after!").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&scratch)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert!(repo.discard_files(&seen).is_err());
+    assert_eq!(fs::read(p.join("toolbar")).unwrap(), b"local");
+    assert_eq!(fs::read(&scratch).unwrap(), b"after!");
+
+    let seen = review();
+    git(p, &["add", "scratch"]);
+    assert!(repo.discard_files(&seen).is_err());
+    assert!(
+        repo.review_discard(&repo.working_changes().unwrap(), &paths)
+            .is_err()
+    );
+    assert_eq!(fs::read(p.join("toolbar")).unwrap(), b"local");
+    assert_eq!(fs::read(&scratch).unwrap(), b"after!");
+}
+
+#[test]
+fn discard_files_rechecks_filters_before_restoring_or_deleting() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original");
+    fs::write(p.join("toolbar"), "local").unwrap();
+    fs::write(p.join("scratch"), "unsaved").unwrap();
+    let paths = ["toolbar".into(), "scratch".into()];
+    let seen = repo.working_changes().unwrap();
+    let review = repo.review_discard(&seen, &paths).unwrap();
+    fs::write(p.join(".git/info/attributes"), "toolbar filter=external\n").unwrap();
+    let error = repo.discard_files(&review).unwrap_err();
+    assert!(error.to_string().contains("content filter"), "{error}");
+    assert!(repo.review_discard(&seen, &paths).is_err());
+    assert_eq!(fs::read(p.join("toolbar")).unwrap(), b"local");
+    assert_eq!(fs::read(p.join("scratch")).unwrap(), b"unsaved");
+}
+
+#[test]
+fn discard_files_does_not_install_staged_edits_from_a_post_index_hook() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original");
+    fs::write(p.join("toolbar"), "local").unwrap();
+    fs::write(p.join("other"), "keep unstaged").unwrap();
+    let review = repo
+        .review_discard(&repo.working_changes().unwrap(), &["toolbar".into()])
+        .unwrap();
+    hook(
+        p,
+        "post-index-change",
+        "git -c core.hooksPath=.git/no-hooks add other",
+    );
+    let (result, _) =
+        luxogit_core::with_hook_permissions(|_| Ok(()), || repo.discard_files(&review));
+    assert!(result.unwrap_err().to_string().contains("original index"));
+    assert_eq!(git(p, &["ls-files"]), "toolbar");
+    assert_eq!(fs::read(p.join("toolbar")).unwrap(), b"original");
+    assert_eq!(fs::read(p.join("other")).unwrap(), b"keep unstaged");
+}
+
+#[test]
 fn ignore_escapes_literals_and_stop_tracking_is_a_separate_write() {
     use luxogit_core::IgnoreReview;
     let dir = fixture();

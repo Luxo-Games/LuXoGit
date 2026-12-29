@@ -6,9 +6,12 @@ use crate::{
     inspector::Read,
     review::ReviewView,
 };
-use luxogit_core::{Amendment, IgnoreReview, ResetMode, Revision, TipEdit, TipReview};
+use luxogit_core::{
+    Amendment, DiscardReview, IgnoreReview, ResetMode, Revision, TipEdit, TipReview,
+};
 
 pub enum Action {
+    DiscardFiles(Arc<DiscardReview>),
     Discard(Arc<WorkingDiff>, Option<StageSelection>),
     Delete(Arc<WorkingDiff>),
     Ignore(Arc<IgnoreReview>, String),
@@ -20,6 +23,7 @@ pub enum Action {
 impl Action {
     pub(super) fn label(&self) -> &'static str {
         match self {
+            Self::DiscardFiles(_) => "Discarding unstaged changes…",
             Self::Discard(..) => "Restoring from the index…",
             Self::Delete(_) => "Deleting untracked file…",
             Self::Ignore(..) => "Updating .gitignore…",
@@ -32,6 +36,7 @@ impl Action {
 
     pub(super) fn perform(&self, repo: &Repository) -> io::Result<()> {
         match self {
+            Self::DiscardFiles(review) => repo.discard_files(review),
             Self::Discard(view, selection) => repo.discard(view, *selection),
             Self::Delete(view) => repo.delete_untracked(view),
             Self::Ignore(review, rule) => repo.add_ignore_rule(review, rule),
@@ -44,6 +49,18 @@ impl Action {
     pub(super) fn apply(self, session: &mut Session) {
         let changes = &mut session.changes;
         let note = match self {
+            Self::DiscardFiles(review) => {
+                let noun = |n| if n == 1 { "file" } else { "files" };
+                match (review.restore().len(), review.delete().len()) {
+                    (n, 0) => format!("Restored {n} {} from the index", noun(n)),
+                    (0, n) => format!("Deleted {n} untracked {}", noun(n)),
+                    (n, m) => format!(
+                        "Restored {n} {} · Deleted {m} untracked {}",
+                        noun(n),
+                        noun(m)
+                    ),
+                }
+            }
             Self::Discard(view, _) => {
                 format!("Discarded unstaged edits in {}", view.path.display())
             }
@@ -92,6 +109,7 @@ impl Action {
 }
 
 enum Form {
+    DiscardFiles(Read<Arc<DiscardReview>>),
     Discard(Arc<WorkingDiff>, Option<StageSelection>),
     Ignore {
         review: Read<Arc<IgnoreReview>>,
@@ -143,6 +161,19 @@ impl EditReview {
         Self::new(Form::Discard(diff, selection))
     }
 
+    pub(super) fn discard_files(
+        ctx: &Context,
+        repo: &Arc<Repository>,
+        snapshot: Arc<WorkingChanges>,
+        paths: Vec<PathBuf>,
+    ) -> Self {
+        let repo = repo.clone();
+        Self::new(Form::DiscardFiles(Read::Loading(Job::spawn(
+            ctx,
+            move || repo.review_discard(&snapshot, &paths).map(Arc::new),
+        ))))
+    }
+
     fn ignore(
         ctx: &Context,
         repo: &Arc<Repository>,
@@ -166,6 +197,42 @@ impl EditReview {
 
     fn show(&mut self, ui: &mut Ui, repo: &Arc<Repository>) -> Option<Outcome> {
         match &mut self.form {
+            Form::DiscardFiles(review) => {
+                let ready = review.show(ui)?;
+                let restore = ready.restore().len();
+                let delete = ready.delete().len();
+                let label = match (restore, delete) {
+                    (0, 1) => "Delete untracked file",
+                    (0, _) => "Delete untracked files",
+                    (_, 0) => "Discard changes",
+                    _ => "Discard changes and delete files",
+                };
+                ui.heading(format!("{label}?"));
+                if restore > 0 {
+                    ui.label("Staged changes stay intact. Unstaged edits will be lost.");
+                    ui.strong(format!("Restore from the index ({restore})"));
+                    for path in ready.restore() {
+                        ui.monospace(path.display().to_string());
+                    }
+                }
+                if delete > 0 {
+                    ui.add_space(6.);
+                    ui.colored_label(CORAL, format!("Permanently delete from disk ({delete})"));
+                    for path in ready.delete() {
+                        ui.monospace(path.display().to_string());
+                    }
+                    ui.checkbox(
+                        &mut self.confirmed,
+                        if delete == 1 {
+                            "Delete this untracked file permanently"
+                        } else {
+                            "Delete these untracked files permanently"
+                        },
+                    );
+                }
+                confirm(ui, label, delete == 0 || self.confirmed)
+                    .then(|| Outcome::Apply(Action::DiscardFiles(ready.clone())))
+            }
             Form::Discard(diff, selection) => {
                 let untracked = diff.untracked();
                 let label = match selection {

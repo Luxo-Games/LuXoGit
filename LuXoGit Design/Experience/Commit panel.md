@@ -20,7 +20,9 @@ Double-click an **Unstaged** file to edit the full working copy in the [[History
 
 ## Correct a file or commit in the desktop app
 
-Select an unstaged path and open **File**. To keep the staged version, review **Discard hunks or lines** against the index. Discarding saved edits changes the file immediately after confirmation. Deleting an untracked file has its own warning. Review the proposed rule before adding it to `.gitignore`. For an already tracked path, **Stop tracking** stages its removal while leaving the file on disk.
+In **Unstaged**, right-click a file in Tree or List and choose **Discard changes…**. Use **Ctrl-click** to toggle individual files or **Shift-click** to select a range. Right-clicking outside the selection targets only that file. Review the paths to restore from the index and the untracked files to delete. Permanent deletion requires an extra checkbox. **Cancel** leaves every file untouched.
+
+To keep some unstaged edits, open the diff and choose **File → Discard hunks or lines…**. Both methods preserve staged changes. The **File** menu also lets you review a rule before adding it to `.gitignore`. For an already tracked path, **Stop tracking** stages its removal while leaving the file on disk.
 
 Open **Changes → Actions** to amend the tip or undo a clean, unpublished single-parent commit. Undo returns the patch to Staged and the message to the composer. Publication checks use the remote-tracking refs available locally. Fetch first if a branch may have been published elsewhere.
 

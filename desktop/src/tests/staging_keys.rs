@@ -240,6 +240,127 @@ fn ctrl_enter_in_commit_push_mode_never_submits_the_message() {
     );
 }
 
+fn pick(ui: &mut BranchUi, name: &str, modifiers: Modifiers) {
+    let pos = ui.wait(name);
+    for pressed in [true, false] {
+        ui.frame(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers,
+            },
+        ]);
+    }
+}
+
+#[test]
+fn discard_from_unstaged_reviews_mixed_selection_and_refreshes_partial_diff() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_owned();
+    let tracked = root.join("toolbar.toml");
+    let scratch = root.join("scratch");
+    std::fs::write(&tracked, "Print\nStaged\n").unwrap();
+    output(&ui, &["add", "toolbar.toml"]);
+    // A CRLF restore changes the size compared with the LF file Git staged.
+    output(&ui, &["config", "core.autocrlf", "true"]);
+    std::fs::write(&tracked, "Print\nStaged\nLocal\n").unwrap();
+    std::fs::write(&scratch, "unsaved").unwrap();
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.click("2 files · 1 staged");
+    ui.click("toolbar.toml");
+    ui.wait("+Local");
+    pick(&mut ui, "scratch", Modifiers::CTRL | Modifiers::COMMAND);
+    for cancel in [true, false] {
+        let pos = ui.wait("scratch");
+        ui.context(pos);
+        ui.wait("2 files selected");
+        ui.click("Discard changes and delete untracked files…");
+        ui.wait("Restore from the index (1)");
+        ui.wait("Permanently delete from disk (1)");
+        ui.click("Discard changes and delete files");
+        assert_idle(&ui);
+        ui.click("Delete this untracked file permanently");
+        if cancel {
+            ui.click("Cancel");
+            ui.wait("+Local");
+            assert_idle(&ui);
+            assert_eq!(std::fs::read(&tracked).unwrap(), b"Print\nStaged\nLocal\n");
+            assert_eq!(std::fs::read(&scratch).unwrap(), b"unsaved");
+        } else {
+            ui.click("Discard changes and delete files");
+            ui.wait_for_operation();
+        }
+    }
+    ui.wait("Unstaged   0");
+    ui.wait("Staged   1");
+    ui.wait("+Staged");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "+Local"));
+    assert_eq!(output(&ui, &["show", ":toolbar.toml"]), "Print\nStaged");
+    assert_eq!(output(&ui, &["diff", "--name-only"]), "");
+    assert!(!scratch.exists());
+}
+
+#[test]
+fn discard_from_list_right_click_outside_a_range_targets_only_that_file() {
+    let mut ui = BranchUi::new();
+    output(&ui, &["config", "core.autocrlf", "false"]);
+    let root = ui._dir.path().to_owned();
+    for path in ["a.txt", "b.txt", "c.txt", "toolbar.toml"] {
+        std::fs::write(root.join(path), "local").unwrap();
+    }
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.click("4 files · 0 staged");
+    ui.click_icon("List");
+    pick(&mut ui, "c.txt", Modifiers::CTRL);
+    pick(&mut ui, "a.txt", Modifiers::SHIFT);
+    let pos = ui.wait("b.txt");
+    ui.context(pos);
+    ui.wait("3 files selected");
+    ui.click("Delete untracked files…");
+    ui.wait("Permanently delete from disk (3)");
+    ui.click("Cancel");
+    let pos = ui.wait("toolbar.toml");
+    ui.context(pos);
+    ui.click("Discard changes…");
+    ui.wait("Restore from the index (1)");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "← Graph"));
+    ui.click("Discard changes");
+    ui.wait_for_operation();
+    ui.wait("Unstaged   3");
+    assert_eq!(output(&ui, &["diff", "--name-only"]), "");
+    for path in ["a.txt", "b.txt", "c.txt"] {
+        assert_eq!(std::fs::read(root.join(path)).unwrap(), b"local");
+    }
+}
+
+#[test]
+fn discard_from_tree_excludes_files_hidden_by_collapsed_folders() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_owned();
+    std::fs::create_dir(root.join("src")).unwrap();
+    std::fs::write(root.join("src/hidden.txt"), "keep").unwrap();
+    std::fs::write(root.join("scratch.txt"), "delete").unwrap();
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.click("2 files · 0 staged");
+    ui.click("src");
+    ui.click_icon("List");
+    pick(&mut ui, "src/hidden.txt", Modifiers::CTRL);
+    pick(&mut ui, "scratch.txt", Modifiers::CTRL);
+    ui.click_icon("Tree");
+    let pos = ui.wait("scratch.txt");
+    ui.context(pos);
+    ui.click("Delete untracked file…");
+    ui.wait("Permanently delete from disk (1)");
+    ui.click("Delete this untracked file permanently");
+    ui.click("Delete untracked file");
+    ui.wait_for_operation();
+    ui.wait("Unstaged   1");
+    assert!(!root.join("scratch.txt").exists());
+    assert_eq!(std::fs::read(root.join("src/hidden.txt")).unwrap(), b"keep");
+}
+
 #[test]
 fn change_review_discard_line_preserves_staged_and_other_lines() {
     let mut ui = BranchUi::new();

@@ -189,6 +189,8 @@ pub struct Changes {
     job: Option<Job<Snapshot>>,
     error: Option<String>,
     selection: Option<FileKey>,
+    // The context menu can target several rows without switching the open diff.
+    picked: panel::Picked,
     open_viewer: bool,
     diff: Option<Arc<WorkingDiff>>,
     marks: crate::viewer::Marks,
@@ -314,6 +316,7 @@ impl Changes {
     }
 
     fn clear_file(&mut self) {
+        self.picked = Default::default();
         self.open_viewer = false;
         self.discard_mode = false;
         self.layout.clear();
@@ -366,6 +369,7 @@ impl Changes {
         self.refresh(ctx, repo);
     }
     pub fn refresh(&mut self, ctx: &Context, repo: &Arc<Repository>) {
+        self.picked = Default::default();
         self.error = None;
         self.snapshot = None;
         self.diff = None;
@@ -500,6 +504,10 @@ impl Changes {
     }
 
     fn load_file(&mut self, ctx: &Context, repo: &Arc<Repository>, key: FileKey) {
+        self.picked = Default::default();
+        if key.1 == Unstaged {
+            self.picked.only(&key.0);
+        }
         self.discard_mode = false;
         self.layout.invalidate();
         self.diff = None;

@@ -177,7 +177,8 @@ Right-click a label in the graph or sidebar, or focus it and press **Shift+F10**
 
 ## Discard changes and correct commits
 
-- In **Changes**, select an unstaged file and open **File**. Review a whole-file discard, or choose **Discard hunks or lines** and select a hunk or changed line. The staged version stays intact. Deleting an untracked file requires a separate confirmation. The file menu also offers ignore rules. **Stop tracking** stages the removal and keeps the file on disk.
+- In **Changes → Unstaged**, right-click a file and choose **Discard changes…**. Use **Ctrl-click** to select several files or **Shift-click** to select a range. Review the paths before confirming. Tracked files return to their staged versions. Deleting untracked files permanently requires a separate checkbox.
+- To discard only part of a file, open its diff and choose **File → Discard hunks or lines…**, then select a hunk or changed line. The file menu also offers ignore rules. **Stop tracking** stages the removal and keeps the file on disk.
 - Under **Changes → Actions**, amend the latest message with or without staged work, undo a clean unpublished single-parent tip, or revert it. Undo restores the previous message to the composer and leaves the patch staged. Amend refuses signed or specially encoded commits.
 - Right-click a graph commit to **Revert** it in a new commit or **Reset** the current branch. Choose a mainline parent for a merge revert. **Soft** preserves staged and working changes. **Mixed** replaces the index too. **Hard** also updates files and can destroy local edits. Read the affected paths and obstructions before confirming. Publication warnings use local remote-tracking refs.
 

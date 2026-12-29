@@ -20,7 +20,7 @@ mod tip;
 mod work;
 pub use partial::{StageSelection, WorkingDiff, WorkingLine};
 pub use tip::{Amendment, ResetMode, TipEdit, TipReview};
-pub use work::IgnoreReview;
+pub use work::{DiscardReview, IgnoreReview};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum ChangeSide {

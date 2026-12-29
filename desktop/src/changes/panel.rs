@@ -1,5 +1,103 @@
 use super::*;
 use crate::{file_tree::Folder, icons};
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+pub(super) struct Picked {
+    paths: BTreeSet<PathBuf>,
+    anchor: Option<PathBuf>,
+}
+
+impl Picked {
+    pub(super) fn only(&mut self, path: &Path) {
+        self.paths.clear();
+        self.paths.insert(path.to_owned());
+        self.anchor = Some(path.to_owned());
+    }
+
+    fn toggle(&mut self, path: &Path) {
+        if !self.paths.remove(path) {
+            self.paths.insert(path.to_owned());
+        }
+        self.anchor = Some(path.to_owned());
+    }
+
+    fn range(&mut self, visible: &[&PathBuf], end: usize) {
+        let Some(start) = visible
+            .iter()
+            .position(|p| Some(*p) == self.anchor.as_ref())
+        else {
+            self.only(visible[end]);
+            return;
+        };
+        self.paths = visible[start.min(end)..=start.max(end)]
+            .iter()
+            .copied()
+            .cloned()
+            .collect();
+    }
+}
+
+// Use the actual display order for Shift-click, skipping collapsed folders
+// and filtered-out rows. The anchor can be below the clicked row.
+struct Rows<'a> {
+    status: &'a Arc<WorkingChanges>,
+    side: ChangeSide,
+    visible: Vec<&'a PathBuf>,
+    range_end: Option<usize>,
+}
+
+fn discard_menu(hit: &Response, session: &mut Session, status: &Arc<WorkingChanges>, path: &Path) {
+    let picked = &mut session.changes.picked;
+    if hit.secondary_clicked() && !picked.paths.contains(path) {
+        picked.only(path);
+    }
+    hit.context_menu(|ui| {
+        if !picked.paths.contains(path) {
+            return;
+        }
+        let mut files = status
+            .files
+            .iter()
+            .filter(|f| picked.paths.contains(&f.path));
+        let count = picked.paths.len();
+        let untracked = files.clone().filter(|f| f.unstaged == Some('?')).count();
+        let label = if untracked == 0 {
+            "Discard changes…"
+        } else if untracked < count {
+            "Discard changes and delete untracked files…"
+        } else if count == 1 {
+            "Delete untracked file…"
+        } else {
+            "Delete untracked files…"
+        };
+        let blocked = if session.viewer.as_ref().is_some_and(|viewer| viewer.busy()) {
+            Some("Save or discard the open edits first")
+        } else if session.changes.paused {
+            Some("Finish the current operation first")
+        } else if !files.all(WorkingFile::can_discard) {
+            Some("Choose only regular unstaged files")
+        } else {
+            None
+        };
+        if count > 1 {
+            ui.weak(format!("{count} files selected"));
+        }
+        if ui
+            .add_enabled(blocked.is_none(), Button::new(label))
+            .on_disabled_hover_text(blocked.unwrap_or_default())
+            .clicked()
+        {
+            session.branches.edit = Some(EditReview::discard_files(
+                ui.ctx(),
+                &session.repo,
+                status.clone(),
+                picked.paths.iter().cloned().collect(),
+            ));
+            ui.close();
+        }
+    });
+}
 
 fn heading_width(ui: &Ui, value: &str, font: FontId) -> f32 {
     ui.painter()
@@ -218,19 +316,28 @@ fn file_button(ui: &Ui, row: Rect, action: &str) -> Rect {
     )
 }
 
-fn path_line(
+fn path_line<'a>(
     ui: &mut Ui,
     session: &mut Session,
-    status: &Arc<WorkingChanges>,
-    side: ChangeSide,
-    file: &WorkingFile,
+    rows: &mut Rows<'a>,
+    file: &'a WorkingFile,
     depth: usize,
 ) {
+    let side = rows.side;
+    let status = rows.status;
     let path = &file.path;
+    if side == Unstaged {
+        rows.visible.push(path);
+    }
     let key = (path.clone(), side);
     let changes = &mut session.changes;
     let saved = changes.saved.contains(path);
-    let selected = changes.selection.as_ref() == Some(&key);
+    let reviewing = changes.selection.as_ref() == Some(&key);
+    let selected = if side == Unstaged {
+        changes.picked.paths.contains(path)
+    } else {
+        reviewing
+    };
     let unresolved = file.unmerged && !saved;
     let partial = file.staged.is_some() && file.unstaged.is_some();
     let label = if depth > 0 {
@@ -249,7 +356,7 @@ fn path_line(
     let action = if unresolved { "Resolve" } else { verb(side) };
     let (_, r) = ui.allocate_space(vec2(ui.available_width(), 32.));
     let restore_focus = ui.is_enabled() && changes.focus_file.as_ref() == Some(&key);
-    if !restore_focus && !selected && !ui.is_rect_visible(r.expand(32.)) {
+    if !restore_focus && !reviewing && !ui.is_rect_visible(r.expand(32.)) {
         return;
     }
     let button = file_button(ui, r, action);
@@ -318,12 +425,15 @@ fn path_line(
     } else {
         format!("\nSpace to {}", verb(side).to_lowercase())
     };
-    let tip = format!(
+    let mut tip = format!(
         "{} · {side:?}{}{}\nDouble-click or press Enter to open{shortcut}",
         path.display(),
         if state == '?' { " · Untracked" } else { "" },
         if partial { " · Partially staged" } else { "" }
     );
+    if side == Unstaged && !changes.paused {
+        tip.push_str("\nCtrl-click or Shift-click to select files · Right-click to discard");
+    }
     hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &tip));
     if !unresolved {
         hit.dnd_set_drag_payload(DragPath {
@@ -332,7 +442,7 @@ fn path_line(
             folder: false,
         });
     }
-    if hit.gained_focus() || (selected && changes.reveal_file) {
+    if hit.gained_focus() || (reviewing && changes.reveal_file) {
         hit.scroll_to_me(None);
     }
     let move_key = if hit.has_focus() && hit.enabled() && !unresolved {
@@ -364,12 +474,23 @@ fn path_line(
                 key.clone(),
             ))));
         }
+    } else if side == Unstaged
+        && hit.clicked()
+        && !changes.paused
+        && ui.input(|i| i.modifiers.command || i.modifiers.ctrl || i.modifiers.shift)
+    {
+        hit.request_focus();
+        if ui.input(|i| i.modifiers.shift) {
+            rows.range_end = Some(rows.visible.len() - 1);
+        } else {
+            changes.picked.toggle(path);
+        }
     } else if hit.clicked()
         || (hit.enabled() && hit.has_focus() && ui.input(|k| k.key_pressed(Key::Enter)))
     {
         let open = file_double_click(&hit) || ui.input(|k| k.key_pressed(Key::Enter));
         hit.request_focus();
-        if !selected
+        if !reviewing
             && session.viewer.as_mut().is_some_and(|viewer| {
                 viewer.defer_switch(crate::viewer::NextFile::Changes(path.clone(), side))
             })
@@ -378,8 +499,12 @@ fn path_line(
         } else if open && (file.unmerged || saved) {
             changes.editor = Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
         } else {
-            if !selected {
+            if !reviewing {
                 changes.select(ui.ctx(), &session.repo, key.clone());
+            } else if side == Unstaged {
+                changes.picked.only(path);
+            } else {
+                changes.picked = Default::default();
             }
             if open {
                 if let Some(viewer) = &mut session.viewer {
@@ -389,6 +514,9 @@ fn path_line(
                 }
             }
         }
+    }
+    if side == Unstaged {
+        discard_menu(&hit, session, status, path);
     }
     hit.on_hover_cursor(if unresolved {
         CursorIcon::PointingHand
@@ -409,7 +537,8 @@ fn path_line(
     }
     if action_button.clicked() {
         if unresolved {
-            changes.editor = Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
+            session.changes.editor =
+                Some(resolve::Editor::new(ui.ctx(), &session.repo, path.clone()));
         } else {
             session.branches.request =
                 Some(Request::Changes(Box::new(Write::File(status.clone(), key))));
@@ -541,12 +670,11 @@ fn folder_line(
     collapsed
 }
 
-fn tree_lines(
+fn tree_lines<'a>(
     ui: &mut Ui,
     session: &mut Session,
-    status: &Arc<WorkingChanges>,
-    side: ChangeSide,
-    mut files: &[&WorkingFile],
+    rows: &mut Rows<'a>,
+    mut files: &[&'a WorkingFile],
     depth: usize,
     level: usize,
 ) {
@@ -556,17 +684,23 @@ fn tree_lines(
             let (children, rest) = files.split_at(folder.count);
             let folded = ui
                 .push_id(("folder", &folder.path), |ui| {
-                    folder_line(ui, session, status, side, &folder, children, depth)
+                    folder_line(
+                        ui,
+                        session,
+                        rows.status,
+                        rows.side,
+                        &folder,
+                        children,
+                        depth,
+                    )
                 })
                 .inner;
             if !folded {
-                tree_lines(ui, session, status, side, children, depth + 1, folder.level);
+                tree_lines(ui, session, rows, children, depth + 1, folder.level);
             }
             files = rest;
         } else {
-            ui.push_id(&file.path, |ui| {
-                path_line(ui, session, status, side, file, depth)
-            });
+            ui.push_id(&file.path, |ui| path_line(ui, session, rows, file, depth));
             files = &files[1..];
         }
     }
@@ -667,12 +801,17 @@ fn group(
         .min_scrolled_height(0.)
         .auto_shrink(false)
         .show(&mut list, |ui| {
-            if side == Unstaged && session.changes.filter_open {
-                ui.add(
-                    TextEdit::singleline(&mut session.changes.filter)
-                        .hint_text("Filter paths")
-                        .desired_width(f32::INFINITY),
-                );
+            if side == Unstaged
+                && session.changes.filter_open
+                && ui
+                    .add(
+                        TextEdit::singleline(&mut session.changes.filter)
+                            .hint_text("Filter paths")
+                            .desired_width(f32::INFINITY),
+                    )
+                    .changed()
+            {
+                session.changes.picked = Default::default();
             }
             if !tree {
                 session.workspace.prefs.file_order.headings(ui);
@@ -692,14 +831,30 @@ fn group(
                 ui.add_space(6.);
                 ui.label(RichText::new(msg).size(12.).color(MUTED));
             }
+            let mut rows = Rows {
+                status,
+                side,
+                visible: Vec::new(),
+                range_end: None,
+            };
             if tree {
-                tree_lines(ui, session, status, side, files, 0, 0);
+                tree_lines(ui, session, &mut rows, files, 0, 0);
+                if side == Unstaged {
+                    // Tree rows are sorted by path. Drop hidden targets even
+                    // when switching from List into a previously folded tree.
+                    session
+                        .changes
+                        .picked
+                        .paths
+                        .retain(|p| rows.visible.binary_search(&p).is_ok());
+                }
             } else {
                 for file in files {
-                    ui.push_id(&file.path, |ui| {
-                        path_line(ui, session, status, side, file, 0)
-                    });
+                    ui.push_id(&file.path, |ui| path_line(ui, session, &mut rows, file, 0));
                 }
+            }
+            if let Some(end) = rows.range_end {
+                session.changes.picked.range(&rows.visible, end);
             }
             if side == Staged {
                 for path in &session.changes.saved {

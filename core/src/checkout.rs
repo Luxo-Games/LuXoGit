@@ -460,12 +460,16 @@ fn check_filters(root: &Path, head: &str, tip: &str) -> Result<()> {
         tip,
         "--",
     ]))?;
+    check_path_filters(root, &paths, Some(tip))
+}
+
+pub(crate) fn check_path_filters(root: &Path, paths: &[u8], tip: Option<&str>) -> Result<()> {
     if paths.is_empty() {
         return Ok(());
     }
     let mut input = tempfile::tempfile()?;
-    input.write_all(&paths)?;
-    for tree in [None, Some(tip)] {
+    input.write_all(paths)?;
+    for tree in std::iter::once(None).chain(tip.map(Some)) {
         input.rewind()?;
         let values = run(git(root)
             .arg("check-attr")

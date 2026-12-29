@@ -1,7 +1,66 @@
 //! Working-copy edits use the reviewed index as the source of truth.
 //! A deletion of an untracked file is always a separate operation.
 use super::*;
-use crate::file::{Snapshot, checked};
+use crate::{
+    checkout::check_path_filters,
+    file::{Snapshot, checked},
+};
+use sha2::{Digest, Sha256};
+
+/// Keep one checkout snapshot for the whole selection. Restoring even one
+/// file invalidates the status used to review the remaining files.
+pub struct DiscardReview {
+    changes: WorkingChanges,
+    restore: BTreeMap<PathBuf, Option<[u8; 32]>>,
+    delete: BTreeMap<PathBuf, Option<[u8; 32]>>,
+}
+
+impl DiscardReview {
+    pub fn restore(&self) -> impl ExactSizeIterator<Item = &PathBuf> {
+        self.restore.keys()
+    }
+
+    pub fn delete(&self) -> impl ExactSizeIterator<Item = &PathBuf> {
+        self.delete.keys()
+    }
+
+    fn restore_names(&self) -> Vec<u8> {
+        let mut names = Vec::new();
+        for path in self.restore() {
+            names.extend_from_slice(path.as_os_str().as_encoded_bytes());
+            names.push(0);
+        }
+        names
+    }
+}
+
+impl WorkingFile {
+    pub fn can_discard(&self) -> bool {
+        self.unstaged.is_some()
+            && !self.unmerged
+            && matches!(self.work_mode.as_str(), "100644" | "100755" | "000000")
+            && match &self.index {
+                Some(e) => {
+                    self.unstaged != Some('?') && matches!(e.mode.as_str(), "100644" | "100755")
+                }
+                None => self.unstaged == Some('?'),
+            }
+    }
+}
+
+// Hash the raw bytes, including line endings, without loading a patch or
+// imposing the text viewer's size limit on a whole-file operation.
+fn disk_version(root: &Path, path: &Path) -> Result<Option<[u8; 32]>> {
+    let Some(meta) = checked(root, path, false)? else {
+        return Ok(None);
+    };
+    if meta.permissions().readonly() {
+        return Err(Error::other(format!("{} is read-only.", path.display())));
+    }
+    let mut hash = Sha256::new();
+    std::io::copy(&mut fs::File::open(root.join(path))?, &mut hash)?;
+    Ok(Some(hash.finalize().into()))
+}
 
 impl WorkingDiff {
     pub fn untracked(&self) -> bool {
@@ -12,19 +71,117 @@ impl WorkingDiff {
 }
 
 impl Repository {
+    pub fn review_discard(
+        &self,
+        seen: &WorkingChanges,
+        paths: &[PathBuf],
+    ) -> Result<DiscardReview> {
+        let changes = self.working_changes()?;
+        if changes != *seen {
+            return Err(stale());
+        }
+        if paths.is_empty()
+            || !changes.operations.is_empty()
+            || changes.files.iter().any(|f| f.unmerged)
+        {
+            return Err(Error::other(
+                "Choose unstaged files outside an active operation.",
+            ));
+        }
+        let paths = paths
+            .iter()
+            .map(|p| p.as_os_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut restore = BTreeMap::new();
+        let mut delete = BTreeMap::new();
+        for file in &changes.files {
+            let path = &file.path;
+            if !paths.contains(path.as_os_str()) {
+                continue;
+            }
+            if !file.can_discard() {
+                return Err(Error::other(format!(
+                    "Choose a regular unstaged file. Check {}.",
+                    path.display()
+                )));
+            }
+            let version = disk_version(&self.root, path)?;
+            if version.is_none() != (file.work_mode == "000000") {
+                return Err(stale());
+            }
+            if file.unstaged == Some('?') {
+                delete.insert(path.clone(), version);
+            } else {
+                restore.insert(path.clone(), version);
+            }
+        }
+        if restore.len() + delete.len() != paths.len() {
+            return Err(stale());
+        }
+        let review = DiscardReview {
+            changes,
+            restore,
+            delete,
+        };
+        check_path_filters(&self.root, &review.restore_names(), None)?;
+        Ok(review)
+    }
+
+    pub fn discard_files(&self, review: &DiscardReview) -> Result<()> {
+        let index = Index::new(&self.root, self.changes_guard(&[])?)?;
+        self.check_changes(&review.changes)?;
+        // Check the entire selection before the first destructive action.
+        let names = review.restore_names();
+        check_path_filters(&self.root, &names, None)?;
+        for (path, version) in review.restore.iter().chain(&review.delete) {
+            if disk_version(&self.root, path)? != *version {
+                return Err(stale());
+            }
+        }
+        if !names.is_empty() {
+            // Use exact NUL-delimited names and the locked copy of the index.
+            self.restore_files(&index, &names)?;
+        }
+        for (path, version) in &review.delete {
+            if disk_version(&self.root, path)? != *version {
+                return Err(stale());
+            }
+            fs::remove_file(self.root.join(path))
+                .map_err(|e| Error::other(format!("Could not delete {}. {e}", path.display())))?;
+        }
+        if !names.is_empty() {
+            index.install()?;
+        }
+        Ok(())
+    }
+
+    fn restore_files(&self, index: &Index, names: &[u8]) -> Result<()> {
+        // --index refreshes the stat cache without staging content. Otherwise
+        // LF to CRLF conversion can leave a clean path marked as modified.
+        run(index
+            .command(&self.root)
+            .args(["checkout-index", "--force", "--index", "-z", "--stdin"])
+            .stdin(input(names)?))?;
+        // A permitted hook can also write to the temporary index. Never
+        // publish its staged changes as part of a working-copy discard.
+        if index.guard.has_hook("post-index-change") {
+            let args = ["ls-files", "--stage", "-z"];
+            if run(index.command(&self.root).args(args))? != run(git(&self.root).args(args))? {
+                return Err(Error::other(
+                    "Files restored. A hook changed the temporary index, so the original index was kept.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     fn check_discard(&self, view: &WorkingDiff, untracked: bool) -> Result<Index> {
         let index = Index::new(&self.root, self.changes_guard(&[])?)?;
         let file = view.changes.file(&view.path, ChangeSide::Unstaged)?;
         if view.side != ChangeSide::Unstaged
             || !view.changes.operations.is_empty()
             || view.untracked() != untracked
-            || file.unmerged
-            || !matches!(file.work_mode.as_str(), "100644" | "100755" | "000000")
-            || file
-                .index
-                .as_ref()
-                .is_some_and(|e| !matches!(e.mode.as_str(), "100644" | "100755"))
-            || file.index.is_none() != untracked
+            || !file.can_discard()
         {
             return Err(Error::other(
                 "Choose a regular unstaged file outside an active operation.",
@@ -58,12 +215,10 @@ impl Repository {
             let updated = normalize(&view.rebuild(selected, false)?);
             snapshot.save(self, &updated)?;
         } else {
-            // checkout-index accepts an exact filename. It can restore a
-            // missing file and its mode without touching the actual index.
-            run(index
-                .command(&self.root)
-                .args(["checkout-index", "--force", "--"])
-                .arg(&view.path))?;
+            let mut name = view.path.as_os_str().as_encoded_bytes().to_vec();
+            name.push(0);
+            self.restore_files(&index, &name)?;
+            index.install()?;
         }
         Ok(())
     }
