@@ -75,7 +75,9 @@ impl Viewer {
             });
         } else if self.document.is_some() && body.is_positive() {
             let mut target = None;
-            if let Some(find) = session.document_search().filter(|s| s.open) {
+            if let Some(find) = session.document_search()
+                && find.visible(ui.ctx())
+            {
                 let mut bar = pane(ui, body, "file search");
                 target = find.bar(
                     &mut bar,

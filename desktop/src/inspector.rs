@@ -572,6 +572,7 @@ impl FileView {
         let Some(patch) = &self.patch else { return };
         let focused = ctx.memory(|m| m.focused());
         let active = viewer
+            || (!self.is_commit && !self.preview_history)
             || focused
                 .is_some_and(|f| patch_focus(self.id().with("diff"), f) || patch.file_id == f);
         self.find.shortcuts(ctx, active);

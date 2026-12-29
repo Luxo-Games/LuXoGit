@@ -4,6 +4,82 @@ use eframe::egui::{Event, Key, Modifiers};
 use std::fs;
 
 #[test]
+fn graph_focus_takes_precedence_over_a_visible_commit_patch() {
+    let mut ui = BranchUi::new();
+    let tab = &mut ui.app.tabs[0];
+    let row = (0..tab.entries.len())
+        .find(|&i| tab.entries[i].commit.subject == "Share")
+        .unwrap();
+    tab.select(&ui.ctx, row, true);
+    let graph = tab.row_id(row);
+    ui.wait("+Share");
+    ui.app.tabs[0].workspace.focus_graph = true;
+    ui.frame(vec![]);
+    assert_eq!(ui.ctx.memory(|m| m.focused()), Some(graph));
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in history");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.click("+Share");
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in diff");
+}
+
+#[test]
+fn branch_comparison_search_is_available_only_while_the_patch_is_visible() {
+    let mut ui = BranchUi::new();
+    ui.drag(ui.pill("feature/share"), ui.pill("main"));
+    ui.click("Merge feature/share into main");
+    ui.wait("1 predicted conflict");
+    ui.click("toolbar.toml");
+    ui.wait("+Share");
+    ui.click("‹ Back to history diagram");
+    ui.click("Show diff");
+    ui.wait("+Share");
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in diff");
+    ui.frame(vec![Event::Text("Share".into())]);
+    ui.wait("1 / 1");
+    ui.click("‹ Back to history diagram");
+    ui.wait("Proposed history");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(ui.app.tabs[0].branches.review.is_none());
+}
+
+#[test]
+fn image_history_patch_cannot_capture_find_or_swallow_escape() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    ::image::DynamicImage::new_rgb8(7, 5)
+        .save(root.join("art.png"))
+        .unwrap();
+    fs::write(root.join("toolbar.toml"), "New text\n").unwrap();
+    for args in [
+        &["add", "art.png", "toolbar.toml"][..],
+        &["commit", "-qm", "Artwork"],
+    ] {
+        assert!(super::git(&root).args(args).status().unwrap().success());
+    }
+    let mut tab = Session::open(root).unwrap();
+    let row = (0..tab.entries.len())
+        .find(|&i| tab.entries[i].commit.subject == "Artwork")
+        .unwrap();
+    tab.select(&ui.ctx, row, true);
+    ui.app.tabs[0] = tab;
+    ui.click("toolbar.toml");
+    ui.wait("+New text");
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in diff");
+    ui.click("art.png");
+    ui.wait("After · 7 × 5");
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in history");
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.wait("After · 7 × 5");
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(!ui.app.tabs[0].showing_details());
+}
+
+#[test]
 fn find_in_unsaved_file_scrolls_repeated_matches_and_escape_restores_the_caret() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();

@@ -12,7 +12,7 @@ pub(crate) struct Hit {
 
 #[derive(Default)]
 pub(crate) struct Find {
-    pub open: bool,
+    open: bool,
     query: String,
     source: Option<Id>,
     hits: Vec<Hit>,
@@ -21,6 +21,7 @@ pub(crate) struct Find {
     focus: bool,
     previous: Option<Id>,
     field: Option<Id>,
+    last_text_frame: Option<u64>,
 }
 
 impl Session {
@@ -49,6 +50,12 @@ impl Session {
 }
 
 impl Find {
+    /// Record that the surface is visible and return whether to draw its bar.
+    pub fn visible(&mut self, ctx: &Context) -> bool {
+        self.last_text_frame = Some(ctx.cumulative_frame_nr());
+        self.open
+    }
+
     pub fn invalidate(&mut self) {
         self.source = None;
         self.hits.clear();
@@ -64,6 +71,15 @@ impl Find {
     }
 
     pub fn shortcuts(&mut self, ctx: &Context, active: bool) {
+        // A selected path can outlive its patch (filters, diagrams, images).
+        // Shortcuts run before painting, so only the last displayed text may
+        // claim them. Keep the query across asynchronous comparison loads.
+        if self
+            .last_text_frame
+            .is_none_or(|frame| ctx.cumulative_frame_nr().saturating_sub(frame) > 1)
+        {
+            return;
+        }
         let focus = ctx.memory(|m| m.focused());
         let in_field = self.field.is_some() && self.field == focus;
         if self.open && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -121,7 +137,7 @@ impl Find {
         label: &str,
         lines: impl Iterator<Item = &'a str>,
     ) -> Option<Hit> {
-        if !self.open {
+        if !self.visible(ui.ctx()) {
             return None;
         }
         let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.), Sense::hover());
