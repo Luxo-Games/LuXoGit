@@ -443,9 +443,11 @@ fn compare_and_rebase() {
     run(root, &["switch", "-q", "topic"]);
     let repo = Repository::open(root).unwrap();
     let index = run(root, &["write-tree"]);
+    let mut preview = luxogit_core::RebasePreview::default();
+    let mut page = |limit| repo.rebase_page(&source, &target, limit, Some(&mut preview), || false);
     for limit in [32, 64, 96] {
         let plan = time(&format!("rebase_prefix_{limit}_ms"), || {
-            repo.rebase_preview(&source, &target, limit).unwrap()
+            page(limit).unwrap()
         });
         assert_eq!(plan.kind, RebaseKind::Replay);
         assert!(
@@ -453,6 +455,7 @@ fn compare_and_rebase() {
             "{plan:?}"
         );
         assert_eq!((plan.total, plan.steps.len()), (96, limit));
+        assert!(plan.steps.iter().map(|step| &step.id).eq(&ids[..limit]));
         assert!(plan.steps.iter().all(|s| s.status == StepStatus::Clean));
     }
     assert_eq!(run(root, &["rev-parse", "HEAD"]), source.id());

@@ -11,7 +11,7 @@ use std::{
 };
 
 mod rebase;
-pub use rebase::{RebaseKind, RebasePlan, ReplayStep, StepStatus};
+pub use rebase::{RebaseKind, RebasePlan, RebasePreview, ReplayStep, StepStatus};
 
 #[derive(Clone, Debug)]
 pub enum Revision {

@@ -1,6 +1,6 @@
 use luxogit_core::{
-    Checkout, Diff, Forecast, MergeKind, MergeStep, RebaseKind, RefKind, Repository, Revision,
-    StepStatus, WorktreeInUse, graph::Layout,
+    Checkout, Diff, Forecast, MergeKind, MergeStep, RebaseKind, RebasePreview, RefKind, Repository,
+    Revision, StepStatus, WorktreeInUse, graph::Layout,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -577,15 +577,22 @@ fn replay_order_publication_and_skipped_patches_survive_paging() {
     let second = commit(p, "extra", "one", "Second");
     let third = commit(p, "extra", "two", "Third");
     let repo = Repository::open(p).unwrap();
-    let preview = |limit| {
-        repo.rebase_preview(&named(&repo, "feature"), &named(&repo, "main"), limit)
+    let (a, b) = (named(&repo, "feature"), named(&repo, "main"));
+    let mut state = RebasePreview::default();
+    let mut preview = |limit| {
+        repo.rebase_page(&a, &b, limit, Some(&mut state), || false)
             .unwrap()
     };
     let page = preview(1);
     assert_eq!((page.steps.len(), page.total, page.published), (1, 3, 1));
     assert_eq!(page.steps[0].id, first);
     assert_eq!(page.steps[0].status, StepStatus::AlreadyApplied);
+    let partial = preview(2);
+    assert_eq!(partial.steps[1].status, StepStatus::Clean);
+    git(p, &["update-ref", "refs/remotes/team/topic", &second]);
     let all = preview(10);
+    assert_eq!(all, repo.rebase_preview(&a, &b, 10).unwrap());
+    assert_eq!(all.published, 2);
     assert_eq!(all.steps[0].status, StepStatus::AlreadyApplied);
     assert_eq!(all.steps[1].id, second);
     assert_eq!(all.steps[2].id, third);
@@ -593,6 +600,7 @@ fn replay_order_publication_and_skipped_patches_survive_paging() {
         all.steps[1..].iter().all(|s| s.status == StepStatus::Clean),
         "{all:?}"
     );
+    assert_eq!(preview(2).steps[1].status, StepStatus::Clean);
     git(p, &["config", "merge.private.driver", "false"]);
     fs::write(p.join("extra"), "dirty").unwrap();
     let blocked = preview(10);
@@ -604,6 +612,101 @@ fn replay_order_publication_and_skipped_patches_survive_paging() {
             .contains("Custom merge drivers")
     );
     assert_eq!(blocked.steps[1].status, StepStatus::Unchecked);
+}
+
+#[test]
+fn replay_resumes_after_a_skipped_parent_and_stops_at_the_first_conflict() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "file", "base\n", "Base");
+    git(p, &["branch", "feature"]);
+    commit(p, "file", "target\n", "Target");
+    commit(p, "shared", "same\n", "Applied");
+    git(p, &["switch", "feature"]);
+    commit(p, "extra", "one\n", "First");
+    commit(p, "shared", "same\n", "Equivalent");
+    // Applying this against the first parent would be an add/add conflict.
+    commit(p, "shared", "changed\n", "Edit the skipped patch");
+    commit(p, "file", "source\n", "Conflict");
+    commit(p, "file", "base\n", "Restore");
+    let repo = Repository::open(p).unwrap();
+    let (a, b) = (named(&repo, "feature"), named(&repo, "main"));
+    let index = fs::read(p.join(".git/index")).unwrap();
+    let objects = git(p, &["count-objects", "-v"]);
+    let refs = git(p, &["show-ref"]);
+    let mut state = RebasePreview::default();
+    for limit in [2, 3, 4, 5] {
+        let page = repo
+            .rebase_page(&a, &b, limit, Some(&mut state), || false)
+            .unwrap();
+        assert_eq!(page, repo.rebase_preview(&a, &b, limit).unwrap());
+        assert_eq!(page.steps[0].status, StepStatus::Clean);
+        assert_eq!(page.steps[1].status, StepStatus::AlreadyApplied);
+        if limit >= 3 {
+            assert_eq!(page.steps[2].status, StepStatus::Clean);
+        }
+        if limit >= 4 {
+            assert_eq!(
+                page.steps[3].status,
+                StepStatus::Conflicts(vec!["file".into()])
+            );
+        }
+        if limit == 5 {
+            assert_eq!(page.steps[4].status, StepStatus::Unchecked);
+        }
+    }
+    assert_eq!(git(p, &["show-ref"]), refs);
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    assert_eq!(git(p, &["count-objects", "-v"]), objects);
+    assert!(git(p, &["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn replay_rechecks_attributes_after_a_conflict_and_rejects_moved_tips() {
+    let dir = fixture();
+    let p = dir.path();
+    commit(p, "file", "base\n", "Base");
+    git(p, &["branch", "feature"]);
+    commit(p, "file", "target\n", "Target");
+    git(p, &["switch", "feature"]);
+    commit(p, "file", "source\n", "Source");
+    commit(p, "extra", "one\n", "Next");
+    commit(p, "extra", "two\n", "Last");
+    let repo = Repository::open(p).unwrap();
+    let (a, b) = (named(&repo, "feature"), named(&repo, "main"));
+    let mut state = RebasePreview::default();
+    let page = repo
+        .rebase_page(&a, &b, 1, Some(&mut state), || false)
+        .unwrap();
+    assert!(matches!(page.steps[0].status, StepStatus::Conflicts(_)));
+    fs::write(p.join(".git/info/attributes"), "file merge=union\n").unwrap();
+    let page = repo
+        .rebase_page(&a, &b, 2, Some(&mut state), || false)
+        .unwrap();
+    assert_eq!(page, repo.rebase_preview(&a, &b, 2).unwrap());
+    assert!(page.steps.iter().all(|s| s.status == StepStatus::Clean));
+    fs::write(p.join(".git/info/attributes"), "file -merge\n").unwrap();
+    let page = repo
+        .rebase_page(&a, &b, 3, Some(&mut state), || false)
+        .unwrap();
+    assert_eq!(page, repo.rebase_preview(&a, &b, 3).unwrap());
+    assert!(matches!(page.steps[0].status, StepStatus::Conflicts(_)));
+    assert_eq!(page.steps[1].status, StepStatus::Unchecked);
+
+    repo.rebase_page(&a, &b, 1, Some(&mut state), || false)
+        .unwrap();
+    git(p, &["branch", "-f", "main", "HEAD~1"]);
+    assert!(
+        repo.rebase_page(&a, &b, 2, Some(&mut state), || false)
+            .is_err()
+    );
+    let repo = Repository::open(p).unwrap();
+    let b = named(&repo, "main");
+    let page = repo
+        .rebase_page(&a, &b, 2, Some(&mut state), || false)
+        .unwrap();
+    assert_eq!(page, repo.rebase_preview(&a, &b, 2).unwrap());
+    assert_eq!(page.kind, RebaseKind::UpToDate);
 }
 
 #[test]

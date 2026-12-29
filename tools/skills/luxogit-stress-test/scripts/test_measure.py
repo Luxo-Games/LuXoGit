@@ -23,6 +23,18 @@ class Runner(unittest.TestCase):
         self.inventory = {"client": (self.root, "test-client")}
         self.cases = [("client/check", self.root, ["test-client", "--exact", "check"])]
 
+    def test_scale_rebase_pages_and_older_baseline(self):
+        source = self.root / "core/src/review/rebase.rs"
+        source.parent.mkdir(parents=True)
+        for method in ["rebase_page", "rebase_preview"]:
+            source.write_text(f"pub fn {method}(", encoding="utf-8")
+            with contextlib.redirect_stdout(io.StringIO()):
+                probe = measure.scale_probe(self.root)
+            self.assertIn(f"repo.{method}(", probe)
+            self.assertEqual("RebasePreview::default()" in probe, method == "rebase_page")
+            self.assertIn("for limit in [32, 64, 96]", probe)
+            self.assertIn("page(limit).unwrap()", probe)
+
     def test_isolation(self):
         with patch.dict(os.environ, {"GIT_DIR": "unrelated", "GIT_TRACE2_EVENT": "real",
                                      "LUXOGIT_UPDATE_KEY": "unused"}):

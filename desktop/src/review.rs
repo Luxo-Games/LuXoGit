@@ -16,8 +16,10 @@ use crate::{
     workspace::{Preferences, pane},
 };
 use eframe::egui::*;
-use luxogit_core::{Diff, Forecast, MergePlan, RebasePlan, Repository, Review, Revision, Side};
-use std::sync::Arc;
+use luxogit_core::{
+    Diff, Forecast, MergePlan, RebasePlan, RebasePreview, Repository, Review, Revision, Side,
+};
+use std::{cell::Cell, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Scope {
@@ -39,7 +41,7 @@ pub enum Action {
 
 enum Content {
     Standard(Review),
-    Rebase(RebasePlan),
+    Rebase(RebasePlan, Cell<RebasePreview>),
     Transplant(luxogit_core::Transplant, Box<luxogit_core::TransplantPlan>),
 }
 
@@ -51,6 +53,7 @@ pub struct ReviewView {
     scope: Scope,
     files: Option<(Scope, FileView)>,
     limit: usize,
+    lifetime: Arc<()>,
 }
 
 impl ReviewView {
@@ -64,7 +67,8 @@ impl ReviewView {
         // Keep the selected comparison and pinned tips. The target's own
         // index, working files and merge checks decide what can run there.
         self.files = None;
-        self.data = Self::load(ctx, repo, &self.pair, self.mode, self.limit);
+        self.lifetime = Arc::default();
+        self.data = Self::load(ctx, repo, &self.pair, self.mode, self.limit, &self.lifetime);
     }
 
     pub fn interrupted(pair: Pair, error: std::io::Error) -> Self {
@@ -76,14 +80,17 @@ impl ReviewView {
             scope: Scope::Incoming,
             files: None,
             limit: 100,
+            lifetime: Arc::default(),
         }
     }
 
     pub fn new(ctx: &Context, repo: &Arc<Repository>, pair: Pair, mode: Mode) -> Self {
         let limit = if mode == Mode::Rebase { 32 } else { 100 };
+        let lifetime = Arc::default();
         Self {
             pull: false,
-            data: Self::load(ctx, repo, &pair, mode, limit),
+            data: Self::load(ctx, repo, &pair, mode, limit, &lifetime),
+            lifetime,
             pair,
             mode,
             limit,
@@ -116,7 +123,11 @@ impl ReviewView {
         pair: &Pair,
         mode: Mode,
         limit: usize,
+        lifetime: &Arc<()>,
     ) -> Read<Content> {
+        if mode == Mode::Rebase {
+            return Self::load_rebase(ctx, repo, pair, limit, lifetime, RebasePreview::default());
+        }
         if matches!(mode, Mode::CherryPick | Mode::Squash | Mode::Revert) {
             let op = if mode == Mode::Squash {
                 luxogit_core::Transplant::Squash
@@ -130,13 +141,31 @@ impl ReviewView {
         let pair = pair.clone();
         let repo = repo.clone();
         Read::Loading(Job::spawn(ctx, move || {
-            if mode == Mode::Rebase {
-                repo.rebase_preview(&pair.source, &pair.target, limit)
-                    .map(Content::Rebase)
-            } else {
-                repo.review(&pair.source, &pair.target, mode == Mode::Merge, limit)
-                    .map(Content::Standard)
-            }
+            repo.review(&pair.source, &pair.target, mode == Mode::Merge, limit)
+                .map(Content::Standard)
+        }))
+    }
+
+    fn load_rebase(
+        ctx: &Context,
+        repo: &Arc<Repository>,
+        pair: &Pair,
+        limit: usize,
+        lifetime: &Arc<()>,
+        mut preview: RebasePreview,
+    ) -> Read<Content> {
+        let pair = pair.clone();
+        let repo = repo.clone();
+        let alive = Arc::downgrade(lifetime);
+        Read::Loading(Job::spawn(ctx, move || {
+            let plan = repo.rebase_page(
+                &pair.source,
+                &pair.target,
+                limit,
+                Some(&mut preview),
+                || alive.upgrade().is_none(),
+            )?;
+            Ok(Content::Rebase(plan, Cell::new(preview)))
         }))
     }
 
@@ -257,7 +286,7 @@ impl ReviewView {
                     name(&pair.target)
                 )
             }
-            Content::Rebase(plan) => rebase::subtitle(pair, plan),
+            Content::Rebase(plan, _) => rebase::subtitle(pair, plan),
             Content::Transplant(_, plan) => plan
                 .message
                 .lines()
@@ -302,7 +331,7 @@ impl ReviewView {
                 }
                 return action;
             }
-            Content::Rebase(plan) => {
+            Content::Rebase(plan, preview) => {
                 let mut tabs = vec![
                     (Scope::Commits, "Replay order".to_owned()),
                     (Scope::Tips, "Tip diff".to_owned()),
@@ -318,7 +347,15 @@ impl ReviewView {
                 if self.scope == Scope::Commits {
                     if rebase::show(&mut main, pair, plan, &mut action, callout) {
                         self.limit = self.limit.saturating_add(32);
-                        self.data = Self::load(ui.ctx(), repo, pair, self.mode, self.limit);
+                        self.files = None;
+                        self.data = Self::load_rebase(
+                            ui.ctx(),
+                            repo,
+                            pair,
+                            self.limit,
+                            &self.lifetime,
+                            preview.take(),
+                        );
                     }
                 } else {
                     let base = if self.scope == Scope::Incoming {
@@ -433,7 +470,7 @@ impl ReviewView {
         }
         if more {
             self.limit = self.limit.saturating_mul(2);
-            self.data = Self::load(ui.ctx(), repo, pair, self.mode, self.limit);
+            self.data = Self::load(ui.ctx(), repo, pair, self.mode, self.limit, &self.lifetime);
         }
         action
     }
