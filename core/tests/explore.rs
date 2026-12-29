@@ -10,8 +10,9 @@ impl Fixture {
         f
     }
 
-    fn git(&self, args: &[&str]) -> String {
-        let result = Command::new("git")
+    fn command(&self) -> Command {
+        let mut command = Command::new("git");
+        command
             .current_dir(self.0.path())
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env(
@@ -25,10 +26,12 @@ impl Fixture {
                 "user.email=folio@example.org",
                 "-c",
                 "core.autocrlf=false",
-            ])
-            .args(args)
-            .output()
-            .unwrap();
+            ]);
+        command
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let result = self.command().args(args).output().unwrap();
         assert!(
             result.status.success(),
             "{}",
@@ -193,6 +196,54 @@ fn reflog_recovery_pins_the_reviewed_tip_across_later_moves() {
     assert_eq!(f.git(&["status", "--porcelain"]), "");
     f.git(&["reflog", "expire", "--expire=all", "--all"]);
     assert!(repo.head_reflog().unwrap().is_empty());
+}
+
+#[test]
+fn merge_resolution_appears_once_in_history_and_patch_search() {
+    let f = Fixture::new();
+    f.write("readme", "base\n");
+    f.commit("Base");
+    f.git(&["branch", "topic"]);
+    f.write("readme", "main version\n");
+    let main = f.commit("Main");
+    f.git(&["switch", "topic"]);
+    f.write("readme", "discarded topic line\n");
+    let topic = f.commit("Topic");
+    let merge = f
+        .command()
+        .args(["merge", "--no-commit", "main"])
+        .output()
+        .unwrap();
+    assert_eq!(merge.status.code(), Some(1));
+    f.write("readme", "unique resolution\n");
+    let tip = f.commit("Resolve");
+    let repo = f.repo();
+    let file = Path::new("readme");
+    let history = repo.file_history(&tip, file).unwrap();
+    assert_eq!(history.iter().filter(|r| r.id == tip).count(), 1);
+    let (diff, change) = repo.file_diff(&tip, file).unwrap();
+    let patch = diff.patch(&repo, &change).unwrap();
+    assert!(patch.contains("+unique resolution") && patch.contains("-discarded topic line"));
+    for path in [None, Some(file.to_owned())] {
+        for (needle, expected) in [
+            ("unique resolution", vec![&tip]),
+            ("discarded topic line", vec![&tip, &topic]),
+            ("main version", vec![&main]),
+        ] {
+            let filter = Filters {
+                path: path.clone(),
+                patch: needle.into(),
+                ..Default::default()
+            };
+            let mut ids = Vec::new();
+            repo.search_filtered(None, "", &filter, |page| {
+                ids.extend(page.into_iter().map(|row| row.id));
+                true
+            })
+            .unwrap();
+            assert_eq!(ids.iter().collect::<Vec<_>>(), expected, "{filter:?}");
+        }
+    }
 }
 
 #[test]
