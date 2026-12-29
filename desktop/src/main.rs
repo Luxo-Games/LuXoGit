@@ -77,6 +77,10 @@ impl eframe::App for Glow {
 }
 
 fn main() -> DesktopResult {
+    #[cfg(windows)]
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(tools::INTERRUPT)) {
+        return Ok(tools::interrupt_console()?);
+    }
     #[cfg(feature = "g4")]
     let started = std::time::Instant::now();
     // Let Git read the first page while the native window and renderer start.

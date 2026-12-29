@@ -43,7 +43,7 @@ Try [the clean merge in Folio](../Prototype/LuXoGit.html#clean). Choose **Start 
 - **Rebase…** names the branch to replay and the new base. Show the affected commits in [[Rebase preview]].
 - **Compare…** opens two revisions. **Refresh** rereads the local repository. Fetch contacts the remote.
 - **Repository tools…** groups repository settings, advanced Git operations and integrations. Under **Automatic fetch**, choose a remote and an interval from 1 to 1440 minutes. The schedule belongs to this worktree and runs while its tab is open. Pause it in the same view. If the destination changes, review the new address before enabling it again.
-- **Terminal** opens this worktree’s command line. Hide the panel to keep its session, or choose **End session** to stop the shell. Press **F5** after making Git changes there.
+- **Terminal** opens this worktree’s command line. Type beside `>` and press **Enter**. Use **Up** and **Down** to recall commands. **Ctrl+C** copies selected text or interrupts the command when the prompt has focus. Hide the panel to keep the shell and history, or choose **End session** to clear them. Local changes refresh automatically. Press **F5** for an immediate refresh.
 
 ## Pop a specific stash
 
