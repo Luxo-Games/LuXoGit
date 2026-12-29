@@ -428,11 +428,17 @@ impl Watch {
     fn poll(&mut self, ctx: &Context, tab: &mut Session) {
         if let Some(result) = self.installing.as_ref().and_then(Job::poll) {
             self.installing = None;
-            self.watcher = result.ok();
+            self.watcher = match result {
+                Ok(watcher) => Some(watcher),
+                Err(error) => {
+                    self.error = Some(format!(
+                        "Could not watch this worktree. Retrying shortly. {error}"
+                    ));
+                    self.retry = Some(Instant::now());
+                    None
+                }
+            };
             self.pending.signal(Change::CatchUp);
-            if self.watcher.is_none() {
-                self.retry = Some(Instant::now());
-            }
         }
         // Retry transient Git failures and watch registration (e.g. a
         // temporarily unavailable volume). Keep the last good view intact.
@@ -474,9 +480,13 @@ impl Watch {
                     Ok(update) => {
                         update.install(ctx, tab);
                         self.repo = tab.repo.clone();
-                        self.error = None;
                         if self.watcher.is_some() {
+                            self.error = None;
                             self.retry = None;
+                        } else if let Some(since) = self.retry {
+                            // A Git read can succeed without a listener and may
+                            // have outlasted the repaint scheduled at failure.
+                            ctx.request_repaint_after(RETRY.saturating_sub(since.elapsed()));
                         }
                     }
                     Err(error) => {
@@ -532,5 +542,65 @@ impl App {
         if self.operation.is_none() && self.opening.is_none() {
             self.watch.as_mut().unwrap().poll(ctx, tab);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn finish_catch_up(watch: &mut Watch, ctx: &Context, tab: &mut Session) {
+        // Advance the debounce and deliver the real Git result deterministically.
+        watch.pending.events.lock().unwrap().as_mut().unwrap().0 -= SETTLE;
+        watch.poll(ctx, tab);
+        let (change, job) = watch.read.as_mut().unwrap();
+        assert!(*change == Change::CatchUp);
+        let (update, send) = job.hold_result();
+        assert!(send.send(Ok(update)).is_ok());
+        watch.poll(ctx, tab);
+    }
+
+    #[test]
+    fn successful_git_read_keeps_registration_warning_until_the_watch_recovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        assert!(
+            crate::tests::git(root)
+                .args(["init", "-q", "-b", "main"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let ctx = Context::default();
+        let mut tab = Session::open(root.to_owned()).unwrap();
+        fs::write(root.join("one"), "first").unwrap();
+        let mut watch = Watch::new(&ctx, &tab.repo);
+        let (listener, send) = watch.installing.as_mut().unwrap().hold_result();
+        drop(listener);
+        assert!(
+            send.send(Err(io::Error::other("OS watch limit reached")))
+                .is_ok()
+        );
+        watch.poll(&ctx, &mut tab);
+        let warning = watch.error.clone().unwrap();
+        assert!(warning.contains("OS watch limit reached"));
+        let since = watch.retry.unwrap();
+        finish_catch_up(&mut watch, &ctx, &mut tab);
+        assert_eq!(tab.changes.counts(), Some((1, 0)));
+        assert!(watch.watcher.is_none());
+        assert_eq!(watch.retry, Some(since));
+        assert_eq!(watch.error.as_ref(), Some(&warning));
+
+        fs::write(root.join("two"), "second").unwrap();
+        watch.retry = Some(since - RETRY);
+        watch.poll(&ctx, &mut tab);
+        let (listener, send) = watch.installing.as_mut().unwrap().hold_result();
+        assert!(send.send(Ok(listener)).is_ok());
+        watch.poll(&ctx, &mut tab);
+        assert!(watch.watcher.is_some());
+        assert_eq!(watch.error.as_ref(), Some(&warning));
+        finish_catch_up(&mut watch, &ctx, &mut tab);
+        assert_eq!(tab.changes.counts(), Some((2, 0)));
+        assert!(watch.error.is_none() && watch.retry.is_none());
     }
 }

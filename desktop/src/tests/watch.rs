@@ -545,7 +545,10 @@ fn unavailable_root_warns_and_recovers_without_a_new_head_event() {
             && graph_stashes(tab).len() == 1
             && tab.sync.remote_endpoint("origin") == Some(remote)
     });
-    assert!(ui.app.watch.as_ref().unwrap().error.is_none());
+    // The fallback Git read may finish before the OS listener is available.
+    caught_up(&mut ui);
+    fs::write(root.join("three"), "3").unwrap();
+    until(&mut ui, |tab| tab.changes.counts() == Some((3, 0)));
 }
 
 #[test]
