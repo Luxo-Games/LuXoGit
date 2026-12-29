@@ -12,7 +12,7 @@ Extract LuXoGit into a folder you want to keep. On first launch, **Set up LuXoGi
 - Choose **Add LuXoGit to search** to create or update a personal shortcut. Press the Windows key or open your Linux applications menu and type **LuXoGit**. An older launcher may ask you to locate your original extracted folder.
 - Choose **Continue** to finish or skip setup. LuXoGit records completion in `setup.json` beside `session.json`. Both installation and the shortcut are optional.
 
-Use **Check dependencies** on the welcome screen, in the **+** menu or beside an error. Choose **Check again** after a fix. Closing the check returns to the previous screen without repeating the failed operation.
+Use **Check dependencies** on the welcome screen or in the **+** menu. A shortcut also appears when an error identifies a missing or unusable dependency, such as an unsupported Git version. Checks start when you choose the shortcut. Choose **Check again** after a fix. Closing the check returns to the previous screen without repeating the failed operation.
 
 If LuXoGit cannot open a window, run `.\setup.cmd --check` on Windows or `./setup.sh --check` on Linux. In packages with the `--shortcut` option, you can also run it from the extracted folder to add the shortcut without opening the app.
 
@@ -128,7 +128,7 @@ LuXoGit keeps `session.json` under `%LOCALAPPDATA%\LuXoGit` on Windows and `$XDG
 - Click a branch or tag to find its tip. During a long jump, choose **Cancel jump**, press **Esc** or select another commit to stop the jump. The green checkmark stays on the checked-out branch. Click the branch in the toolbar to return to HEAD.
 - Click a row, or use **Up**, **Down** and **Enter** to inspect a commit. **Esc** closes the inspector.
 - Choose a parent to compare a merge against it. The inspector previews the first file. Select another path to see its patch, or expand the file list to compare addition and deletion counts. Use the **Tree** and **List** icons to switch views without losing the comparison.
-- Drag across a diff and press **Ctrl+C** to copy the selection. Right-click for **Copy selection** or **Copy diff**. In Working Changes, a drag selects text and a click on a changed line still stages or unstages it.
+- Drag across a diff and press **Ctrl+C** to copy the selection. Right-click for **Copy selection** or **Copy diff**. In Working Changes, clicking a changed line stages or unstages it by default. Turn on **Layout → Use buttons for line staging** to make clicks in the text safe for selection. Use the adjacent **Stage line** or **Unstage line** button to move one logical line, even when it wraps.
 - After following a branch, search result or parent, use **← Back** or **Alt+Left** to return to the previous selection and scroll position. A missing selection keeps its ID available to copy or find.
 - Click the description below a commit subject to read or copy it. Filter a rename by either path. For a binary file, the patch pane shows its type and size when available.
 - Hover or focus a tracked branch for local ahead and behind counts. A recorded fetch time comes from the remote branch’s reflog. A fetch that moved no tips may leave no record.
@@ -156,6 +156,7 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 - Drag a path between **Unstaged** and **Staged**, use the file buttons or choose **Stage all** or **Unstage all**. With an eligible text file selected, click a changed line or hunk heading to move just that change. Press **Space** on a focused file to stage or unstage it. A partially staged file appears in both groups and counts once in the graph. Use **Show staged** and **Show unstaged** above its patch to compare the two versions.
 - In Tree or List, **Ctrl-click** or **Ctrl+Space** toggles a file in the selection. **Shift-click** selects a range of visible files. Use **Stage selected** or **Unstage selected**, or press **Space** on a selected file. Check the count before applying the selection.
 - A path filter changes which files you see. **Commit**, **Ctrl+Enter** and **Commit & Push** include every staged file. When the filter hides staged paths, choose **Review all** beside the message to reveal them and keep your draft.
+- For PNG and JPEG files, **Staged** compares HEAD with the index and **Unstaged** compares the index with your working copy. Zoom and **Fit** apply to both sides. Image actions affect the whole file. Previews have a 12 MiB limit per version and a decoded image size limit.
 - Double-click a file, press **Enter** or choose **Open large viewer** in history to open its **Diff**. The comparison uses the selected parent in history, HEAD and the index in **Staged**, or the index and disk in **Unstaged**. Unsaved edits stay out of the diff. Choose **Full file** to read or edit. Clicking another filename keeps the current mode. Closing and reopening starts in **Diff**.
 - In **Full file**, green lines show additions and red marks show deletions. From a historical or staged snapshot, **Edit working copy** loads the file on disk. **Create working copy** can restore an absent file from the snapshot. **Ctrl+S** saves to disk. Stage the resulting edits separately.
 - To recover an existing text file, open its historical **Full file** and choose **Restore this version…**. Compare the disk contents with the source commit, then confirm **Restore working file**. Staged changes stay in the index. If the file, staging or checkout changes, compare again before restoring.
@@ -179,7 +180,7 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 
 ## Switch local branches
 
-- Open the branch dropdown in the toolbar to switch branches or start a new one.
+- Open the branch dropdown in the toolbar to switch branches or start a new one. **Filter branches…** searches local branches and known remote-tracking branches without fetching. Choose a remote result to review its local tracking branch. **All branches** controls the history scope separately.
 - When branches share a commit, open **+N** in the graph. Click a local branch once to check it out. Right-click a name or focus it and press **Shift+F10** to open its actions without switching.
 - **Double-click a local branch label** in the graph or sidebar to switch the working tree to that branch. You can also focus the label, press **Shift+F10** and choose **Checkout** followed by the branch name. After Git confirms the switch, the toolbar, sidebar and graph show the checked-out branch.
 - A single click inspects the tip. Starting a drag cancels a pending double-click. Dropping a branch opens a menu or a comparison. Expand a remote under **Remotes** and double-click its branch to choose an existing tracking branch or create a local one.
@@ -241,7 +242,8 @@ See the [desktop roadmap and verification notes](LuXoGit%20Design/Product/Deskto
 - Choose **Merge feature/share into main** to apply a clean fast-forward or two-parent merge immediately when `main` is checked out in this tab. Conflicts, an uncertain forecast, a blocked checkout or an inactive target open the preview. Hold **Shift** when choosing Merge for a one-time preview. Enable **Settings → Merges → Always preview merges** to review every merge.
 - If another worktree has `main` checked out, choose **Review in main’s worktree**. LuXoGit opens or focuses that tab, carries over the preview and rechecks both branch tips and the target’s local changes. Your original checkout stays in place. Choose **Fast-forward main** or **Start merge** there to confirm.
 - In the preview, **Incoming files** compares the common ancestor with `feature/share`. **Target changes** compares it with `main`. These views require a single verified merge base. Select a file in either view to read its patch.
-- Press **F1** or choose **Details** to read the source, target, conflict forecast and any blockers. **Esc** returns to the preview.
+- In a compact comparison, choose **Previews** or press **F2**. Use the arrow keys and **Enter** to preview a merge into the target or a rebase of the source onto the target. **Esc** closes the menu.
+- Press **F1** or choose **Details** to read the full branch names, commit IDs, conflict forecast and any blockers. **Esc** returns to the preview.
 - The preview distinguishes an up-to-date branch, a fast-forward, a two-parent merge and histories without a verified common ancestor. **Conflicts** lists paths Git predicts would conflict. A missing forecast is reported separately. Local edits and in-progress operations appear as warnings. **Recheck** reruns the review. If a tip moved, use **F5** and choose the pair again.
 - Drop a branch on a commit row outside a label, a tag or a remote-tracking ref for comparison only. A drop by itself never moves a branch.
 
