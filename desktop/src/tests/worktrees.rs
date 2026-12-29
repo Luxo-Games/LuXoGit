@@ -33,8 +33,8 @@ fn occupied_worktree_offers_a_new_tab_then_focuses_it_without_losing_edits() {
     let other = linked.path().join("toolbar.toml");
     std::fs::write(&source, "Print draft").unwrap();
     std::fs::write(&other, "Share draft").unwrap();
-    // Wait for the dirty row before measuring the graph. The row above
-    // HEAD can move the target while status loads asynchronously.
+    // Wait for the top row before measuring the graph. Asynchronous
+    // status can move every commit down by one row.
     ui.size = vec2(760.0, 480.0);
     ui.app.tabs[0] = Session::open(ui._dir.path().to_owned()).unwrap();
     ui.wait("1 file · 0 staged");

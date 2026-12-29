@@ -7,6 +7,21 @@ use eframe::egui::{epaint::CubicBezierShape, *};
 use luxogit_core::graph::Row;
 use std::ops::Range;
 
+pub const STASH: Color32 = Color32::from_rgb(192, 160, 255);
+
+fn stash_dots(edge: Shape, height: f32) -> Vec<Shape> {
+    // Fit a whole number of steps to each row so the spacing stays even
+    // when the first visible segment starts halfway down a long connection.
+    let step = height / (height / 5.).round().max(1.);
+    let dots = |points: &[Pos2]| Shape::dotted_line(points, STASH, step, 1.25);
+    match edge {
+        Shape::LineSegment { points, .. } => dots(&points),
+        Shape::Path(path) => dots(&path.points),
+        Shape::CubicBezier(curve) => dots(&curve.flatten(Some(0.1))),
+        _ => unreachable!("unexpected graph edge"),
+    }
+}
+
 pub fn color(lane: usize) -> Color32 {
     const COLORS: [Color32; 6] = [GREEN, BLUE, LIME, CORAL, AMBER, TEAL];
     COLORS[lane % COLORS.len()]
@@ -101,43 +116,83 @@ pub fn draw(
     height: f32,
 ) {
     let first = range.start;
-    let rows = session.graph_rows();
-    let range = rows.commit(range.start)..rows.commit(range.end);
+    let rows = session
+        .graph_rows()
+        .with_shared_lines(view.share_stash_lines);
     let clip = p.clip_rect().expand(9.0);
     let visible = ((clip.left() - origin.x) / view.lane).floor() as usize
         ..((clip.right() - origin.x) / view.lane).ceil() as usize + 1;
+    let source_lanes = rows.source_lanes(visible.clone());
     let pos = |i: usize, lane: usize| {
         origin
             + vec2(
-                view.lane * lane as f32,
-                height * (rows.visual(i) as f32 - first as f32),
+                view.lane * rows.lane(i, lane) as f32,
+                height * (i as f32 - first as f32),
             )
     };
+    // Lane zero is reserved for HEAD. Clip before dashing so even an
+    // unloaded or distant checkout costs only the visible rows to paint.
+    if rows.changes && session.repo.head.is_some() && visible.contains(&0) {
+        let head = session
+            .head_row
+            .map(|i| rows.visual(i))
+            .unwrap_or(range.end);
+        let start = pos(0, 0).y + 7.;
+        let end = pos(head, 0).y.min(clip.bottom());
+        let y = start + ((clip.top() - start) / 8.).floor().max(0.) * 8.;
+        if y < end {
+            let ink = if session.changes.paused() {
+                CORAL
+            } else {
+                AMBER
+            };
+            p.extend(Shape::dashed_line(
+                &[pos2(origin.x, y), pos2(origin.x, end)],
+                (1.6, ink),
+                4.,
+                4.,
+            ));
+        }
+    }
     // Include the gap at the top even when the previous row was virtualized.
     for i in range.start.saturating_sub(1)..range.end {
-        let row = &session.entries[i].row;
-        let next = session.entries.get(i + 1).map(|entry| &entry.row);
-        edges(row, next, visible.clone(), |from, to, lane, outer| {
-            p.add(bend(
+        let Some(entry) = rows.entry(i) else { continue };
+        let row = &entry.row;
+        let next = rows.entry(i + 1).map(|entry| &entry.row);
+        edges(row, next, source_lanes.clone(), |from, to, lane, outer| {
+            if rows.hidden_edge(i, lane) {
+                return;
+            }
+            let edge = bend(
                 view.curve,
                 pos(i, from),
                 pos(i + 1, to),
                 view.lane,
                 color(lane),
                 outer,
-            ));
+            );
+            if rows.stash_edge(i, lane) {
+                p.extend(stash_dots(edge, height));
+            } else {
+                p.add(edge);
+            }
         });
     }
     for i in range {
-        let entry = &session.entries[i];
+        let Some(entry) = rows.entry(i) else { continue };
         let row = &entry.row;
-        if !visible.contains(&row.lane) {
+        if !visible.contains(&rows.lane(i, row.lane)) {
             continue;
         }
         let center = pos(i, row.lane);
+        if rows.stash(i).is_some() {
+            p.circle_filled(center, 7.5, CANVAS);
+            crate::icons::draw(p, "Stash", center, 16., STASH);
+            continue;
+        }
         let head = session.repo.head.as_ref() == Some(&entry.commit.id);
         let ink = if head { GREEN } else { color(row.lane) };
-        let selected = session.selected == Some(i) && !session.changes.open;
+        let selected = session.selected == Some(rows.commit(i)) && !session.changes.open;
         p.circle_filled(
             center,
             if selected || head { 7. } else { 6. },
@@ -158,6 +213,22 @@ pub fn draw(
 mod tests {
     use super::*;
     use luxogit_core::graph::Layout as LaneLayout;
+
+    #[test]
+    fn stash_connections_use_round_purple_dots_for_both_bend_styles() {
+        for curve in [Curve::Rounded, Curve::Bezier] {
+            for height in [20., 24., 37., 56.] {
+                for dx in [0., -14., 56.] {
+                    let edge = bend(curve, Pos2::ZERO, pos2(dx, height), 14., BLUE, false);
+                    let dots = stash_dots(edge, height);
+                    assert!(dots.len() >= 4);
+                    assert!(dots.iter().all(
+                        |dot| matches!(dot, Shape::Circle(c) if c.fill == STASH && c.radius == 1.25)
+                    ));
+                }
+            }
+        }
+    }
 
     #[test]
     fn both_styles_connect_the_same_centers_at_every_spacing() {

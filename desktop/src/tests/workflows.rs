@@ -83,7 +83,7 @@ fn rebase_requires_separate_checkout_and_confirmed_abort() {
 }
 
 #[test]
-fn changes_follow_head_and_files_drag_in_both_directions() {
+fn changes_lead_the_timeline_and_files_drag_in_both_directions() {
     let mut ui = BranchUi::new();
     let path = ui.app.tabs[0].repo.root.clone();
     for args in [
@@ -99,10 +99,11 @@ fn changes_follow_head_and_files_drag_in_both_directions() {
     let dirty = ui.wait(label);
     ui.frame(vec![]);
     let head = ui.pill("main");
-    assert!(ui.pill("child").y < dirty.y);
+    let child = ui.pill("child");
+    assert!(dirty.y < child.y && child.y < head.y);
     assert!(
-        (head.y - dirty.y - ui.app.settings.view.row).abs() < 1.0,
-        "HEAD {head:?}, edits {dirty:?}, pitch {}",
+        (child.y - dirty.y - ui.app.settings.view.row).abs() < 1.0,
+        "Newest commit {child:?}, edits {dirty:?}, pitch {}",
         ui.app.settings.view.row
     );
     ui.click(label);

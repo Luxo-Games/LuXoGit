@@ -136,7 +136,7 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 
 ## Stage, edit and commit
 
-- Open **Working Changes** immediately above HEAD, or choose **Changes**. Select a file to inspect its patch. **Esc** returns to the graph, then closes the panel. **Enter** reopens the focused row.
+- Open **Working Changes** at the top of history, or choose **Changes**. A dashed line runs from the plus sign to the checked-out commit, even when other branches have newer commits. Select a file to inspect its patch. **Esc** returns to the graph, then closes the panel. **Enter** reopens the focused row.
 - In **Tree**, choose **Stage folder** or **Unstage folder**, or drag a folder to the other group. The count includes changes in subfolders, even when collapsed. Click the folder name to expand or collapse it. Clear the path filter and save any conflict resolutions in the folder before staging it.
 - Drag a path between **Unstaged** and **Staged**, use the file buttons or choose **Stage all** or **Unstage all**. With an eligible text file selected, click a changed line or hunk heading to move just that change. Press **Space** on a focused file to stage or unstage it. A partially staged file appears in both groups and counts once in the graph. Use **Show staged** and **Show unstaged** above its patch to compare the two versions.
 - Double-click a file or press **Enter** on it to open the full text. From a historical or staged snapshot, **Edit working copy** loads the file on disk. **Create working copy** can restore an absent file from the snapshot. **Ctrl+S** saves to disk. Stage the resulting edits separately.
@@ -146,7 +146,7 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 
 ## Stash and sync
 
-- Expand **Stashes** in the sidebar to review a specific entry. If a newer stash appears, the review follows your selection by object ID. If that ID disappears or becomes ambiguous, refresh and choose again.
+- Select a purple **stash@{n}** row in history or expand **Stashes** in the sidebar to review a saved entry. **All branches** shows stashes by save time. Each purple dotted line leads to the stash’s base commit. When the working tree is clean, the newest stash based on the checked-out commit uses the first lane, with a straight dotted line down to that commit. A single-branch view shows matching stashes just above their bases. If a newer stash appears, the review follows your selection by object ID. If that ID disappears or becomes ambiguous, refresh and choose again.
 - **Delete stash…** removes the reviewed entry after confirmation. The working files and index stay untouched. A stash retained after a conflict still uses **Drop saved copy…**.
 - **Stash** previews staged and unstaged work. Opt in to include untracked files. On a clean checkout, open **Pop** and select a stash. **Apply** keeps it. **Pop stash** removes it after successful application. If a conflict occurs, the saved copy remains available while you resolve the files in Changes.
 - **Fetch** updates remote-tracking refs. **Pull** fetches the configured upstream and shows incoming and outgoing counts. For a hosted remote, review the connection first. Choose **Compare** to inspect both tips or **Fast-forward** to take a clean update.
@@ -268,6 +268,7 @@ LuXoGit remembers the split, pane sizes, sidebar, Tree or List preference and li
 - Drag a heading or use **Shift+Left/Right** with the heading focused. Drag a divider to resize or double-click it to fit visible values. Header gestures save on release. Narrow windows temporarily hide columns without changing the saved layout.
 - Use the **Date** heading for **Relative**, **Date and time**, **Hybrid** or **Customize**. Hybrid shows relative time for seven elapsed days by default, then switches to `dd.mm.yyyy HH:mm`. Try `yyyy-MM-dd HH:mm:ss` or `ddd, d MMM yyyy 'at' H:mm`. Dates use the committer’s timestamp in your local time zone. Hover the row for its recorded offset.
 - In the editors, **Apply** keeps the preview and **Cancel** or **Esc** discards it. A pattern edited inside Graph columns stays in preview until you apply the whole panel. **Reset columns** also resets the date format.
+- Stashes use separate dotted lines by default. Turn on **Layout → Share stash lines by commit** to stack stashes saved on the same commit along one line. Each row still opens its own stash. Choose **Apply** to save this across repositories or **Cancel** to undo the preview.
 - Choose **Layout → Graph curves** for **Rounded 90°** or **S-shaped Bézier**. Click a style or preview with the arrow keys and press **Enter** to save. **Esc** cancels. Preview row height from 20–56 px and lane spacing from 14–56 px under **Layout**. Check the full row count, then choose **Apply** to keep both values. **Cancel** or **Esc** restores the original position and spacing.
 
 The desktop app shares graph settings across repositories and restarts. On Windows, `%LOCALAPPDATA%\LuXoGit\graph.json` holds both the shared graph settings and per-worktree layout preferences keyed by checkout path.

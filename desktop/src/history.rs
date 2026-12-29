@@ -285,6 +285,9 @@ pub fn sidebar(ui: &mut Ui, session: &mut Session) {
     };
     if navigation(ui, "Changes", &changes, session.changes.open).clicked() {
         session.changes.open = true;
+        if session.has_changes_row() {
+            session.reveal_changes();
+        }
     }
     let available = (ui.available_height() - 40.).max(60.);
     ScrollArea::vertical()
@@ -422,7 +425,7 @@ struct Labels {
 
 fn labels(
     first_lane: f32,
-    lane_gap: f32,
+    node_x: f32,
     p: &Painter,
     rect: Rect,
     session: &Session,
@@ -440,7 +443,6 @@ fn labels(
     }
     let y = rect.center().y;
     let mut x = first_lane - 17.0;
-    let node_x = first_lane + entry.row.lane as f32 * lane_gap;
     let lane = lanes::color(entry.row.lane);
     let color = if head {
         if detached { AMBER } else { GREEN }
@@ -533,10 +535,28 @@ fn labels(
     }
 }
 
+// The timeline handles arrow navigation in visual order, including rows
+// whose nearest widget geometrically would be a reference or a header.
+pub fn lock_graph_arrows(hit: &Response) {
+    if hit.has_focus() {
+        hit.ctx.memory_mut(|m| {
+            m.set_focus_lock_filter(
+                hit.id,
+                EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            )
+        });
+    }
+}
+
 pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
     if session.entries.is_empty() {
         session.changes.row(
             ui,
+            session.working_id(),
             ui.available_width(),
             settings.row_height(ui),
             ui.next_widget_position().x + 151.,
@@ -557,7 +577,12 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
     // Also check for a changed clock or local offset while idle.
     let mut refresh = 10;
     ui.spacing_mut().item_spacing.y = 0.0;
-    let extent = (session.lane_count - 1) as f32 * settings.view.lane;
+    let share = settings.view.share_stash_lines;
+    let lanes = session
+        .graph_rows()
+        .with_shared_lines(share)
+        .lane_count(session.lane_count);
+    let extent = (lanes - 1) as f32 * settings.view.lane;
     let width = ui.available_width().max(extent + 360.0);
     let mut selected = None;
     let mut next = false;
@@ -567,14 +592,14 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
         .show(ui, |ui| {
             let (header, _) = ui.allocate_exact_size(vec2(width, 50.0), Sense::hover());
             let columns = Grid::layout(ui, header, extent, &settings.view.columns);
-            let rows = session.graph_rows();
+            let rows = session.entries.graph_rows(session.has_changes_row());
             let count = rows.visual(session.entries.len());
             let area = ScrollArea::vertical()
                 .id_salt(("history", &session.repo.root))
                 .auto_shrink(false);
             let height = settings.row_height(ui);
             let visible = ui.available_height() / height;
-            if visible < session.visible_rows
+            if !session.changes.open && visible < session.visible_rows
                 && let Some(index) = session.selected
                 && (session.top..session.top + session.visible_rows).contains(&(rows.visual(index) as f32))
             {
@@ -628,10 +653,37 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                         columns.first_lane,
                         ui.next_widget_position().y + height / 2.0,
                     );
+                    let rows = session.entries.graph_rows(session.has_changes_row()).with_shared_lines(share);
+                    let node_x = |item, lane| columns.first_lane + rows.lane(item, lane) as f32 * settings.view.lane;
                     for item in range.clone() {
-                        if rows.changes == Some(item) {
-                            let head_lane=session.entries.get(rows.commit(item)).map_or(0, |e| e.row.lane);
-                            session.changes.row(ui,width,height,columns.first_lane+head_lane as f32 * settings.view.lane,columns.first_lane+extent+16.);
+                        if rows.changes && item == 0 {
+                            session.changes.row(ui, session.working_id(), width, height, columns.first_lane, columns.first_lane + extent + 16.);
+                            continue;
+                        }
+                        if let Some(stash) = rows.stash(item) {
+                            let (_, rect) = ui.allocate_space(vec2(width, height));
+                            let entry = &stash.entry;
+                            let commit = &entry.commit;
+                            let label = format!("stash@{{{}}}", stash.index);
+                            let tip = format!("{label} · {}\n{}\nSaved on {}", commit.subject, commit.id, commit.parents[0]);
+                            let hit = ui.interact(rect, stash.id(), Sense::click());
+                            lock_graph_arrows(&hit);
+                            hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, hit.enabled(), &tip));
+                            let p = ui.painter();
+                            if hit.hovered() || hit.has_focus() {
+                                p.rect_filled(rect, 0, TOOLBAR);
+                            }
+                            let y = rect.center().y;
+                            let x = columns.first_lane - 17.;
+                            let node = node_x(item, entry.row.lane);
+                            p.hline(x..=node - 8., y, (1., lanes::STASH.gamma_multiply(0.55)));
+                            let badge = p.text(pos2(x - 7., y), Align2::RIGHT_CENTER, label, bold(13.), lanes::STASH);
+                            p.rect_filled(badge.expand2(vec2(7., 2.)), 4, lanes::STASH.gamma_multiply(0.12));
+                            columns.paint(p, rect, entry, &settings.view.columns, now, false);
+                            let hit = hit.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip);
+                            if hit.clicked() || hit.secondary_clicked() {
+                                session.stash.review_entry(ui.ctx(), &session.repo, commit.id.clone());
+                            }
                             continue;
                         }
                         let index = rows.commit(item);
@@ -643,18 +695,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                             response.request_focus();
                             session.workspace.focus_graph = false;
                         }
-                        if response.has_focus() {
-                            ui.memory_mut(|m| {
-                                m.set_focus_lock_filter(
-                                    response.id,
-                                    EventFilter {
-                                        horizontal_arrows: true,
-                                        vertical_arrows: true,
-                                        ..Default::default()
-                                    },
-                                )
-                            });
-                        }
+                        lock_graph_arrows(&response);
                         let p = ui.painter();
                         if session.selected == Some(index) && !session.changes.open {
                             p.rect_filled(rect, 0, SELECTED);
@@ -664,7 +705,7 @@ pub fn graph(ui: &mut Ui, session: &mut Session, settings: &mut Settings) {
                         }
                         let pill = labels(
                             columns.first_lane,
-                            settings.view.lane,
+                            node_x(item, entry.row.lane),
                             p,
                             rect,
                             session,

@@ -442,6 +442,9 @@ impl App {
                     if item(ui, "Changes", "Working Changes", session.changes.open).clicked() {
                         session.branches.review = None;
                         session.changes.open = true;
+                        if session.has_changes_row() {
+                            session.reveal_changes();
+                        }
                         ui.close();
                     }
                     ui.separator();
@@ -566,11 +569,8 @@ impl App {
         if session.changes.open && session.branches.review.is_none() {
             if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
                 session.changes.escape();
-                if !session.changes.open
-                    && let Some(head) = session.graph_rows().changes
-                {
-                    session.scroll_to = Some(head);
-                    session.workspace.focus_graph = false;
+                if !session.changes.open && session.has_changes_row() {
+                    session.reveal_changes();
                 }
             }
             return;
@@ -627,6 +627,7 @@ impl App {
             }
             return;
         }
+        session.navigate_rows(ctx, focus);
         if ctx.wants_keyboard_input() && focus != Some(session.row_id(current)) {
             return;
         }
@@ -635,21 +636,6 @@ impl App {
             session.inspector.as_mut().unwrap().enter();
         } else if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
             session.select(ctx, current, true);
-        } else if let Some(next) = ctx.input(|i| {
-            if i.key_pressed(Key::ArrowDown) {
-                Some(session.selected.map_or(0, |n| n + 1))
-            } else if i.key_pressed(Key::ArrowUp) {
-                Some(current.saturating_sub(1))
-            } else if i.key_pressed(Key::Home) {
-                Some(0)
-            } else {
-                None
-            }
-        }) && next < session.entries.len()
-        {
-            session.scroll_to = Some(next);
-            session.workspace.focus_graph = true;
-            session.select(ctx, next, session.showing_details());
         }
     }
 }
