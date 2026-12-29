@@ -123,9 +123,12 @@ LuXoGit reads each checkout from Git again. If you switched branches, detached H
 
 LuXoGit keeps `session.json` under `%LOCALAPPDATA%\LuXoGit` on Windows and `$XDG_CONFIG_HOME/LuXoGit` or `~/.config/LuXoGit` on Linux. The quit prompt still covers unsaved edits and commit messages. Drafts, file contents and pending Git actions stay out of the session file.
 
+If another window saved a newer session or the previous session could not be restored, automatic saves leave the file alone. At quit, choose **Keep working**, **Quit without saving session** to retain the disk copy, or **Back up, replace session and quit** to save this window and keep the previous file beside it as `session-backup-*.json`.
+
 ## Browse history
 
 - Use **Find** in the toolbar or press **Ctrl+F** in the graph to search subjects, branches, authors and commit IDs. Choose **All branches** in the graph header to limit the walk to a local branch or restore the full graph. Changing the history scope leaves the checkout in place.
+- **All branches** includes commits reachable only through a stash’s base. **Find** searches the same snapshot until refresh. File history and patch-text searches show merge changes relative to the first parent.
 - Reopen **Find** to resume the last search in this worktree. LuXoGit keeps the query, filters and position in memory for the session. It checks the selected commit against the current history and warns if the match is gone. Press **Down** and **Enter** to inspect the next match or choose **Clear search** to start over.
 - With a text diff or file focused, **Ctrl+F** searches the displayed lines for literal, case-sensitive text. This includes unsaved edits in **Full file**. Press **Enter** for the next match or **Shift+Enter** for the previous one. **Esc** returns to the document and keeps your edits.
 - Click a branch or tag to find its tip. During a long jump, choose **Cancel jump**, press **Esc** or select another commit to stop the jump. The green checkmark stays on the checked-out branch. Click the branch in the toolbar to return to HEAD.
@@ -171,6 +174,7 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 - Select a purple **stash@{n}** row in history or expand **Stashes** in the sidebar to review a saved entry. **All branches** shows stashes by save time. Each purple dotted line leads to the stash’s base commit. When the working tree is clean, the newest stash based on the checked-out commit uses the first lane, with a straight dotted line down to that commit. A single-branch view shows matching stashes just above their bases. If a newer stash appears, the review follows your selection by object ID. If that ID disappears or becomes ambiguous, refresh and choose again.
 - **Delete stash…** removes the reviewed entry after confirmation. The working files and index stay untouched. A stash retained after a conflict still uses **Drop saved copy…**.
 - In **Stash**, check the files to set aside. Each selected file includes its staged and unstaged changes. **Tracked** selects or clears all tracked files. Untracked files are opt-in. Rows marked **Keep** stay in the checkout.
+- If restoring a tracked path would overwrite an untracked file marked **Keep**, move the file out of the way and review the stash again.
 - Git can hide edits on paths marked `assume-unchanged` or `skip-worktree`. Stashing all visible files leaves unrelated hidden paths alone. If a save, Apply or Pop could touch a flagged path, LuXoGit stops so you can review the file and its flags in Git. This includes possible rename destinations when the checkout has changed since the stash. You can still inspect the stash.
 - Select a file in a saved stash to see what was staged, what changed afterward and any untracked additions. This preview works even with local edits. To restore, open **Pop** on a clean checkout and select a stash. **Apply** keeps it. **Pop stash** removes it after successful application. If a conflict occurs, the saved copy remains available while you resolve the files in Changes.
 - **Fetch immediately**, **Pull immediately** and **Push immediately** are on by default. You can turn each one off independently in **Settings → Git → Confirmations**. Saved choices stay in effect. Hold **Shift** while clicking Pull or Push to review once.
@@ -180,6 +184,7 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 - With **Ask every time**, choose **Merge** to keep both histories or **Review rebase** to see how local commits would replay on the fetched tip. Hold **Shift** when choosing Merge to preview once. Conflicts and blockers always open a preview.
 - A saved **Merge** or **Rebase** choice opens that review when the branches diverge. Switch with **Review rebase** or **Review merge** for this pull only. **Start merge** or **Start rebase** confirms the operation. **Close** leaves the local branch and your files untouched. The fetch may already have updated remote-tracking branches.
 - **Push** shows where the current branch will go. One click sends commits to a known, fully visible tracked destination on a local remote or with a connected HTTPS account. A clipped destination or account, an unverified login or a new branch requires review. Ordinary Push never retries with force. If a transfer is rejected, refresh and compare the branches before retrying.
+- A first push sets tracking only when the branch has no tracking settings. An existing upstream, including a local branch, stays in place. If tracking changes during review, refresh and check the destination again.
 - After a successful push with a verified GitHub or GitLab account, choose **Create or view request…** to inspect requests for the published branch. Check the target or enter one if the project has no known default. To create a request, enter a title, review the account and branches, then confirm.
 
 ## Switch local branches
@@ -208,6 +213,7 @@ Right-click a label in the graph or sidebar, or focus it and press **Shift+F10**
 - In **Changes → Unstaged**, right-click a file and choose **Discard changes…**. Use **Ctrl-click** to select several files or **Shift-click** to select a range. Review the paths before confirming. Tracked files return to their staged versions. Deleting untracked files permanently requires a separate checkbox.
 - To discard only part of a file, open its diff and choose **File → Discard hunks or lines…**, then select a hunk or changed line. The file menu also offers ignore rules. **Stop tracking** stages the removal and keeps the file on disk.
 - Under **Changes → Actions**, amend the latest message with or without staged work, undo a clean unpublished single-parent tip, or revert it. Undo restores the previous message to the composer and leaves the patch staged. Amend refuses signed or specially encoded commits.
+- In a shallow clone, fetch more history before amending, reverting or cherry-picking a commit whose parents are missing. Run `git fetch --deepen=1` in the checkout and refresh.
 - Right-click a graph commit to **Revert** it in a new commit or **Reset** the current branch. Choose a mainline parent for a merge revert. **Soft** preserves staged and working changes. **Mixed** replaces the index too. **Hard** also updates files and can destroy local edits. Read the affected paths and obstructions before confirming. Publication warnings use local remote-tracking refs.
 
 ## Repository tools
@@ -239,6 +245,7 @@ See the [desktop roadmap and verification notes](LuXoGit%20Design/Product/Deskto
 - Choose **Checkout commit…** or double-click a tag to see the snapshot and its short ID. Confirm with **Checkout commit** to enter detached HEAD. **Esc** cancels before switching.
 - To keep working on a branch, choose **New branch here…**, enter a local name and select **Create and switch**. Clear **Checkout after creation** to create the branch and remain on the current one.
 - While detached, new commits belong to no branch. Use **Create branch here** in the toolbar to keep them before switching away. Double-click a local branch to return to it.
+- Before removing a detached worktree, make sure a branch or tag still reaches its tip. When adding a worktree, LuXoGit checks the entire destination tree for content filters. Use Git outside LuXoGit for filtered checkouts.
 
 ## Compare branches and review a merge
 
@@ -290,6 +297,7 @@ Fast-forwarding requires a clean index and worktree, including no untracked file
 - **Swap sides** reverses the plan. **Recheck** checks the pinned tips and local state again. Use **Compare** for histories without a single verified base or when the source range includes merge commits.
 
 - For a supported linear replay, check out the source when prompted and review the plan again. **Start rebase** can rewrite local commits. If Git stops, save and stage each resolution before **Continue rebase**. Review the warning before **Skip commit** or **Abort rebase**. Publishing is a separate action.
+- If an ignored file appeared during a pause, **Continue rebase** and **Skip commit** stop when a later commit would overwrite it. Move the named file aside and try again.
 
 ## Move the inspector
 
