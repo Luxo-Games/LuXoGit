@@ -51,8 +51,16 @@ pub(crate) fn interrupt_console() -> io::Result<()> {
 #[test]
 fn console_helper() {
     // The Rust test harness supplies its own main.
-    if std::env::var_os("LUXOGIT_TEST_HELPER").as_deref() == Some(INTERRUPT.as_ref()) {
-        interrupt_console().unwrap();
+    match std::env::var("LUXOGIT_TEST_HELPER").as_deref() {
+        Ok(INTERRUPT) => interrupt_console().unwrap(),
+        // Wait inside a real child of cmd.exe. Signal readiness only once
+        // it has started, without a cold PowerShell startup on CI.
+        Ok("wait") => {
+            println!("child-ready");
+            io::stdout().flush().unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(40));
+        }
+        _ => {}
     }
 }
 

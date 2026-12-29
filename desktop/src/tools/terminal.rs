@@ -97,6 +97,8 @@ impl Terminal {
 
     fn start(&mut self, ctx: &Context, root: &Path) -> io::Result<()> {
         let mut shell = Command::new(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" });
+        #[cfg(all(windows, test))]
+        shell.env("LUXOGIT_TEST_EXE", std::env::current_exe()?);
         shell
             .current_dir(root)
             .stdin(Stdio::piped())
@@ -334,9 +336,9 @@ mod tests {
     use super::*;
 
     #[cfg(windows)]
-    const LONG_COMMAND: &str = r#"powershell.exe -NoProfile -NonInteractive -Command "Write-Output running; Start-Sleep 40""#;
+    const LONG_COMMAND: &str = r#"set "LUXOGIT_TEST_HELPER=wait" && "%LUXOGIT_TEST_EXE%" --exact tools::terminal::windows::console_helper --nocapture"#;
     #[cfg(target_os = "linux")]
-    const LONG_COMMAND: &str = "sh -c 'echo running; sleep 40'";
+    const LONG_COMMAND: &str = "sh -c 'echo child-ready; sleep 40'";
 
     fn wait_for(term: &Terminal, needle: &str) -> String {
         let deadline = Instant::now() + Duration::from_secs(8);
@@ -367,7 +369,7 @@ mod tests {
             .unwrap()
             .send(LONG_COMMAND.into())
             .unwrap();
-        wait_for(&term, "running");
+        wait_for(&term, "child-ready");
         term.output = "read only output\n".into();
 
         let frame = |term: &mut Terminal, events: Vec<Event>| {
@@ -478,7 +480,7 @@ mod tests {
                 },
             );
             send(term, LONG_COMMAND);
-            wait_for(term, "running");
+            wait_for(term, "child-ready");
         }
         interrupt(&a);
         send(&a, "git status --short --untracked-files=all");
