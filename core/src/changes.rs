@@ -32,6 +32,7 @@ pub enum ChangeSide {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WorkingChanges {
+    /// Ordered by path components, as produced by the status map.
     pub files: Vec<WorkingFile>,
     // Keep every Git path in the snapshot, including the two other entries
     // behind a single competing-rename review.
@@ -87,7 +88,13 @@ impl WorkingChanges {
     }
 
     pub fn reviews<'a>(&'a self, saved: &[PathBuf]) -> impl Iterator<Item = &'a WorkingFile> {
-        self.files.iter().filter(move |file| {
+        self.review_indices(saved).map(|i| &self.files[i])
+    }
+
+    /// Indices into this snapshot's files, one per review even for competing renames.
+    pub fn review_indices(&self, saved: &[PathBuf]) -> impl Iterator<Item = usize> {
+        (0..self.files.len()).filter(move |&i| {
+            let file = &self.files[i];
             self.rename_paths(&file.path).is_none_or(|paths| {
                 paths
                     .iter()
