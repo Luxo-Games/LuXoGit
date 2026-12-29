@@ -1383,6 +1383,7 @@ mod account_forms;
 mod branch_admin;
 mod compact;
 mod conflict_entry;
+mod conflict_images;
 mod exit;
 mod inspection;
 mod integration;

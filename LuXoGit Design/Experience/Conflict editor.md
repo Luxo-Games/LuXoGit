@@ -74,3 +74,9 @@ The editor opens ordinary UTF-8 text with intact inputs, including two additions
 For binary files, other encodings and modify/delete, compare the named sides, size, object ID and working copy indicator. **Export version…** writes that side’s original bytes to a new file outside the checkout. **Use current** and **Use incoming** select a version. **Save result** changes the working copy. A deletion requires **Save deletion…** and **Delete file**. **Edit result** can restore the other version before staging. Staging remains a separate action in Changes.
 
 Whole-file choices require ordinary non-executable files, up to 8 MiB per version, with verified paths and modes. If LuXoGit cannot verify the operation, source versions or file on disk, use **Copy details** to take the list of unmerged paths, modes, stages and abbreviated object IDs to another tool. Resolve externally and refresh Changes.
+
+### Compare image versions
+
+For PNG and JPEG conflicts, compare the **Current** and **Incoming** images, branch names and native pixel dimensions. **Fit** uses a common scale. **−** and **+** zoom both images together. Click the percentage for actual size. Each enlarged image scrolls independently.
+
+The chooser identifies a deleted, malformed or oversized preview on its side. The other image remains visible. Previews use the same limits as the inspector, up to 4096 pixels per side, 8,388,608 pixels in total per image and a 48 MiB decoding budget. A smaller graphics limit can apply. Within the whole-file limit, each available version keeps its original bytes for export and saving even if its preview fails. A larger file requires external resolution.

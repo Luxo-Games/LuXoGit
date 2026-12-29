@@ -1,6 +1,6 @@
 mod browse;
 pub(crate) use browse::Browser;
-mod images;
+pub(crate) mod images;
 mod list;
 mod message;
 mod patch;
