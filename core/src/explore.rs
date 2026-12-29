@@ -4,12 +4,13 @@
 use crate::{
     Change, Diff, Repository,
     git::{git, run},
-    inspect::path,
+    inspect::{path, read},
 };
 use std::{
     io::{Error, Result},
     path::{Path, PathBuf},
     process::Command,
+    sync::atomic::AtomicBool,
 };
 
 mod blame;
@@ -147,6 +148,15 @@ impl Repository {
     /// The size and ID come from the same immutable tree record. Never fetch
     /// unknown-length data or follow a submodule into another repository.
     pub fn snapshot_bytes(&self, id: &str, file: &Path) -> Result<Vec<u8>> {
+        self.snapshot_bytes_with(id, file, run)
+    }
+
+    fn snapshot_bytes_with(
+        &self,
+        id: &str,
+        file: &Path,
+        run: impl Fn(&mut Command) -> Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
         object_id(id.as_bytes())?;
         let data = run(git(&self.root).args(["ls-tree", "-lz", id, "--"]).arg(file))?;
         let list = entries(&data)?;
@@ -281,12 +291,29 @@ impl Repository {
 
 impl Diff {
     pub fn binary_sides(&self, repo: &Repository, file: &Change) -> [Option<Result<Vec<u8>>>; 2] {
-        let before = self
-            .base
-            .as_ref()
-            .filter(|_| file.status != 'A')
-            .map(|id| repo.snapshot_bytes(id, file.from.as_deref().unwrap_or(&file.path)));
-        let after = (file.status != 'D').then(|| repo.snapshot_bytes(&self.tip, &file.path));
+        self.binary_sides_with(repo, file, run)
+    }
+
+    pub fn binary_sides_cancellable(
+        &self,
+        repo: &Repository,
+        file: &Change,
+        cancel: &AtomicBool,
+    ) -> [Option<Result<Vec<u8>>>; 2] {
+        self.binary_sides_with(repo, file, |cmd| read::run(cmd, cancel))
+    }
+
+    fn binary_sides_with(
+        &self,
+        repo: &Repository,
+        file: &Change,
+        run: impl Fn(&mut Command) -> Result<Vec<u8>>,
+    ) -> [Option<Result<Vec<u8>>>; 2] {
+        let before = self.base.as_ref().filter(|_| file.status != 'A').map(|id| {
+            repo.snapshot_bytes_with(id, file.from.as_deref().unwrap_or(&file.path), &run)
+        });
+        let after =
+            (file.status != 'D').then(|| repo.snapshot_bytes_with(&self.tip, &file.path, run));
         [before, after]
     }
 }

@@ -1,12 +1,15 @@
+pub(crate) mod read;
+
 use crate::{
     Commit, Repository,
     git::{git, run},
 };
 use std::{
     collections::HashMap,
-    io::{Error, Read, Result},
+    io::{Error, Result},
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Command,
+    sync::atomic::AtomicBool,
 };
 
 #[derive(Debug, Clone)]
@@ -40,14 +43,19 @@ pub struct Diff {
 impl Diff {
     /// Use the same immutable endpoints as the patch, including the old name
     /// for a rename. Never read a similarly named working file.
-    pub(crate) fn texts(&self, repo: &Repository, file: &Change) -> Result<[String; 2]> {
+    pub(crate) fn texts(
+        &self,
+        repo: &Repository,
+        file: &Change,
+        cancel: &AtomicBool,
+    ) -> Result<[String; 2]> {
         let Some(base) = &self.base else {
             return Err(Error::other("No previous version."));
         };
         let before = file.from.as_ref().unwrap_or(&file.path);
         Ok([
-            repo.commit_text(base, before)?,
-            repo.commit_text(&self.tip, &file.path)?,
+            repo.commit_text_with(base, before, |cmd| read::run(cmd, cancel))?,
+            repo.commit_text_with(&self.tip, &file.path, |cmd| read::run(cmd, cancel))?,
         ])
     }
 
@@ -97,9 +105,23 @@ impl Diff {
 
     pub fn changes(&self, repo: &Repository) -> Result<Vec<Change>> {
         let bytes = run(&mut self.comparison(repo, &["--name-status", "-z"]))?;
+        Self::parse_changes(&bytes, &AtomicBool::new(false))
+    }
+
+    pub fn changes_cancellable(
+        &self,
+        repo: &Repository,
+        cancel: &AtomicBool,
+    ) -> Result<Vec<Change>> {
+        let bytes = read::run(&mut self.comparison(repo, &["--name-status", "-z"]), cancel)?;
+        Self::parse_changes(&bytes, cancel)
+    }
+
+    fn parse_changes(bytes: &[u8], cancel: &AtomicBool) -> Result<Vec<Change>> {
         let mut fields = bytes.split(|&b| b == 0);
         let mut changes = vec![];
         while let Some(status) = fields.next() {
+            read::active(cancel)?;
             let Some(&status) = status.first() else { break };
             let mut next = || {
                 path(
@@ -122,11 +144,20 @@ impl Diff {
     /// the quick path list so a large patch cannot delay tree navigation.
     /// Binary files have no text counts. Renames use the destination path.
     pub fn line_counts(&self, repo: &Repository) -> Result<HashMap<PathBuf, Option<[usize; 2]>>> {
-        let bytes = run(&mut self.comparison(repo, &["--numstat", "-z"]))?;
+        self.line_counts_cancellable(repo, &AtomicBool::new(false))
+    }
+
+    pub fn line_counts_cancellable(
+        &self,
+        repo: &Repository,
+        cancel: &AtomicBool,
+    ) -> Result<HashMap<PathBuf, Option<[usize; 2]>>> {
+        let bytes = read::run(&mut self.comparison(repo, &["--numstat", "-z"]), cancel)?;
         let mut fields = bytes.split(|&b| b == 0);
         let mut counts = HashMap::new();
         let bad = || Error::other("Incomplete Git line counts.");
         while let Some(record) = fields.next().filter(|s| !s.is_empty()) {
+            read::active(cancel)?;
             let mut chunks = record.splitn(3, |&b| b == b'\t');
             let a = chunks.next().ok_or_else(bad)?;
             let d = chunks.next().ok_or_else(bad)?;
@@ -157,9 +188,18 @@ impl Diff {
     /// "Binary files differ" diagnostic. Only a selected binary path needs a
     /// second query, which reads its size from the tree without opening it.
     pub fn inspect_patch(&self, repo: &Repository, file: &Change) -> Result<(String, Option<u64>)> {
+        self.inspect_patch_cancellable(repo, file, &AtomicBool::new(false))
+    }
+
+    pub fn inspect_patch_cancellable(
+        &self,
+        repo: &Repository,
+        file: &Change,
+        cancel: &AtomicBool,
+    ) -> Result<(String, Option<u64>)> {
         let mut cmd = self.comparison(repo, &["--numstat", "-p"]);
         cmd.args(&file.from).arg(&file.path);
-        let mut data = preview(cmd, "patch")?;
+        let mut data = read::preview(&mut cmd, "patch", cancel)?;
         let Some((stats, _)) = data.split_once("\n\n") else {
             return Ok((data, None));
         };
@@ -175,9 +215,12 @@ impl Diff {
             Some(&self.tip)
         }
         .ok_or_else(|| Error::other("Missing binary revision."))?;
-        let record = run(git(&repo.root)
-            .args(["ls-tree", "-l", "-z", "--end-of-options", revision, "--"])
-            .arg(&file.path))?;
+        let record = read::run(
+            git(&repo.root)
+                .args(["ls-tree", "-l", "-z", "--end-of-options", revision, "--"])
+                .arg(&file.path),
+            cancel,
+        )?;
         let size = record
             .split(|&b| b == b'\t')
             .next()
@@ -190,39 +233,17 @@ impl Diff {
     pub fn patch(&self, repo: &Repository, file: &Change) -> Result<String> {
         let mut cmd = self.comparison(repo, &["-p"]);
         cmd.args(&file.from).arg(&file.path);
-        preview(cmd, "patch")
+        read::preview(&mut cmd, "patch", &AtomicBool::new(false))
     }
-}
-
-fn preview(mut cmd: Command, kind: &str) -> Result<String> {
-    const LIMIT: u64 = 512 * 1024;
-    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
-    let mut data = vec![];
-    let read = child
-        .stdout
-        .take()
-        .unwrap()
-        .take(LIMIT + 1)
-        .read_to_end(&mut data);
-    if read.is_err() || data.len() as u64 > LIMIT {
-        let _ = child.kill();
-        let _ = child.wait();
-        read?;
-        return Err(Error::other(format!(
-            "This {kind} exceeds the 512 KiB preview limit."
-        )));
-    }
-    if !child.wait()?.success() {
-        return Err(Error::other(format!(
-            "Git could not read this {kind}. Try refreshing the repository."
-        )));
-    }
-    Ok(String::from_utf8_lossy(&data).into_owned())
 }
 
 impl Repository {
     /// Read only the selected message, keeping descriptions out of history pages.
     pub fn commit_description(&self, id: &str) -> Result<String> {
+        self.commit_description_cancellable(id, &AtomicBool::new(false))
+    }
+
+    pub fn commit_description_cancellable(&self, id: &str, cancel: &AtomicBool) -> Result<String> {
         if !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(Error::other("Expected a complete commit ID."));
         }
@@ -239,7 +260,7 @@ impl Repository {
             id,
             "--",
         ]);
-        let mut body = preview(cmd, "commit message")?;
+        let mut body = read::preview(&mut cmd, "commit message", cancel)?;
         body.truncate(body.trim_end_matches(['\r', '\n']).len());
         Ok(body)
     }

@@ -9,6 +9,7 @@ use std::{
     fs,
     io::{Error, ErrorKind, Result, Write},
     path::{Component, Path, PathBuf},
+    process::Command,
 };
 
 const LIMIT: u64 = 512 * 1024;
@@ -174,7 +175,12 @@ fn index(repo: &Repository, file: &Path) -> Result<Option<Blob>> {
 }
 
 impl Repository {
-    fn commit_blob(&self, id: &str, file: &Path) -> Result<Blob> {
+    fn commit_blob(
+        &self,
+        id: &str,
+        file: &Path,
+        run: impl Fn(&mut Command) -> Result<Vec<u8>>,
+    ) -> Result<Blob> {
         if !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(invalid());
         }
@@ -184,11 +190,20 @@ impl Repository {
     }
 
     pub(crate) fn commit_text(&self, id: &str, file: &Path) -> Result<String> {
-        self.blob_text(&self.commit_blob(id, file)?.id)
+        self.commit_text_with(id, file, run)
+    }
+
+    pub(crate) fn commit_text_with(
+        &self,
+        id: &str,
+        file: &Path,
+        run: impl Fn(&mut Command) -> Result<Vec<u8>>,
+    ) -> Result<String> {
+        self.blob_text(&self.commit_blob(id, file, &run)?.id, run)
     }
 
     pub fn commit_file(&self, id: &str, file: &Path) -> Result<Snapshot> {
-        self.snapshot(file, self.commit_blob(id, file)?)
+        self.snapshot(file, self.commit_blob(id, file, run)?)
     }
 
     pub fn preview_file_restore(&self, id: &str, file: &Path) -> Result<FileRestore> {
@@ -241,7 +256,7 @@ impl Repository {
         }
     }
 
-    fn blob_text(&self, id: &str) -> Result<String> {
+    fn blob_text(&self, id: &str, run: impl Fn(&mut Command) -> Result<Vec<u8>>) -> Result<String> {
         let size = run(git(&self.root).args(["cat-file", "-s", id]))?;
         if String::from_utf8_lossy(&size)
             .trim()
@@ -257,7 +272,7 @@ impl Repository {
     fn snapshot(&self, file: &Path, blob: Blob) -> Result<Snapshot> {
         Ok(Snapshot {
             path: file.into(),
-            text: self.blob_text(&blob.id)?,
+            text: self.blob_text(&blob.id, run)?,
             editable: false,
             executable: blob.executable,
             exists: checked(&self.root, file, false)?.is_some(),
