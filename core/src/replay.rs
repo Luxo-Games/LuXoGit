@@ -9,7 +9,7 @@ use crate::{
 };
 use std::{
     fs,
-    io::{Error, Result, Write},
+    io::{Error, Result, Seek, Write},
     path::Path,
     process::Command,
 };
@@ -115,6 +115,37 @@ fn read(dir: &Path, name: &str) -> Result<String> {
 
 fn valid(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+// A build may have produced ignored files while the user resolved a conflict.
+// Check each remaining pick against its original parent. Comparing just the
+// two tips misses a file added and removed again during the replay.
+fn check_remaining_additions(root: &Path, todo: &str) -> Result<()> {
+    if todo.is_empty() {
+        return Ok(());
+    }
+    let mut ids = tempfile::tempfile()?;
+    for line in todo.lines().filter(|line| !line.trim().is_empty()) {
+        // replay_state has verified this list against the original commits.
+        let id = line.split_whitespace().nth(1).ok_or_else(stale)?;
+        writeln!(ids, "{id}")?;
+    }
+    ids.rewind()?;
+    let additions = run(git(root)
+        .args([
+            "diff-tree",
+            "--stdin",
+            "-r",
+            "--no-commit-id",
+            "--diff-filter=A",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--name-only",
+            "-z",
+        ])
+        .stdin(ids))?;
+    check_ignored_additions(root, &additions)
 }
 
 impl Repository {
@@ -370,6 +401,9 @@ impl Repository {
         }
         verify()?;
         self.check_changes(&changes)?;
+        if action != RebaseAction::Abort {
+            check_remaining_additions(root, &state.todo)?;
+        }
         observe(
             root,
             command(&guard, root).arg(option),
