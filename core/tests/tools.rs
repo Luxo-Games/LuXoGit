@@ -4,6 +4,8 @@ use luxogit_core::{
 };
 use std::{fs, path::Path, process::Command};
 
+mod support;
+
 fn git(root: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")
@@ -266,6 +268,268 @@ fn failed_signer_keeps_the_index_and_an_ephemeral_ssh_identity_can_sign() {
 }
 
 #[test]
+fn git_flow_finishes_on_the_destination_or_switches_to_it_and_keeps_the_feature() {
+    for on_destination in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("repo");
+        let base = init(&p).head.unwrap();
+        git(&p, &["switch", "-c", "feature/docs"]);
+        change(&p, "a", "first");
+        let topic = change(&p, "b", "second");
+        if on_destination {
+            git(&p, &["switch", "main"]);
+        }
+        let repo = Repository::open(&p).unwrap();
+        let plan = finish_flow(false).review(&repo).unwrap();
+        assert!(plan.summary().contains(&base) && plan.summary().contains(&topic));
+        let receipt = plan.apply(&repo).unwrap();
+        assert!(receipt.contains("kept the source branch"));
+        assert_eq!(git(&p, &["branch", "--show-current"]), "main");
+        for name in ["main", "feature/docs"] {
+            assert_eq!(git(&p, &["rev-parse", name]), topic);
+        }
+        assert!(git(&p, &["status", "--short"]).is_empty());
+    }
+}
+
+fn finish_flow(release: bool) -> Action {
+    Action::Flow(Flow {
+        develop: if release { "develop" } else { "main" }.into(),
+        production: "main".into(),
+        prefix: if release { "release/" } else { "feature/" }.into(),
+        name: if release { "1.2" } else { "docs" }.into(),
+        release,
+        finish: true,
+    })
+}
+
+#[test]
+fn git_flow_refuses_a_moved_source_or_destination_and_preserves_late_edits() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    git(&p, &["switch", "-c", "feature/docs"]);
+    let topic = change(&p, "a", "feature");
+    git(&p, &["switch", "main"]);
+    let repo = Repository::open(&p).unwrap();
+    let plan = finish_flow(false).review(&repo).unwrap();
+    git(&p, &["branch", "-f", "feature/docs", "main"]);
+    assert!(plan.apply(&repo).is_err());
+    assert_eq!(git(&p, &["rev-parse", "main"]), base);
+    git(&p, &["branch", "-f", "feature/docs", &topic]);
+
+    let plan = finish_flow(false).review(&repo).unwrap();
+    fs::write(p.join("readme"), "late edit").unwrap();
+    assert!(plan.apply(&repo).is_err());
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "late edit");
+    assert_eq!(git(&p, &["rev-parse", "main"]), base);
+    fs::write(p.join("readme"), "hello\n").unwrap();
+    git(&p, &["switch", "feature/docs"]);
+    let repo = Repository::open(&p).unwrap();
+    let plan = finish_flow(false).review(&repo).unwrap();
+    git(&p, &["branch", "-f", "main", &topic]);
+    assert!(plan.apply(&repo).is_err());
+    assert_eq!(git(&p, &["branch", "--show-current"]), "feature/docs");
+    assert_eq!(git(&p, &["rev-parse", "main"]), topic);
+}
+
+#[test]
+fn git_flow_rechecks_the_source_after_checkout_hook_approval() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "feature/docs"]);
+    change(&p, "a", "feature");
+    git(&p, &["switch", "-c", "other", "main"]);
+    let repo = Repository::open(&p).unwrap();
+    support::install_hook(&p, "post-checkout", "echo ran > .git/hook-log");
+    let plan = || finish_flow(false).review(&repo).unwrap();
+    assert!(
+        plan()
+            .apply(&repo)
+            .unwrap_err()
+            .to_string()
+            .contains("post-checkout")
+    );
+    let checkout = p.clone();
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "post-checkout");
+            git(&checkout, &["branch", "-f", "feature/docs", "main"]);
+            Ok(())
+        },
+        || plan().apply(&repo),
+    );
+    assert!(result.is_err());
+    assert!(!p.join(".git/hook-log").exists());
+    assert_eq!(git(&p, &["branch", "--show-current"]), "other");
+}
+
+#[test]
+fn git_flow_rechecks_dirty_targets_even_when_the_topic_is_already_merged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    git(&p, &["switch", "-c", "feature/docs"]);
+    let repo = Repository::open(&p).unwrap();
+    let plan = finish_flow(false).review(&repo).unwrap();
+    support::install_hook(&p, "post-checkout", "echo local > readme");
+    let (result, _) = luxogit_core::with_hook_permissions(|_| Ok(()), || plan.apply(&repo));
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("stopped at main") && error.contains("Unstaged changes"),
+        "{error}"
+    );
+    assert_eq!(git(&p, &["rev-parse", "main"]), base);
+    assert_eq!(
+        fs::read_to_string(p.join("readme")).unwrap().trim(),
+        "local"
+    );
+}
+
+#[test]
+fn git_flow_fast_forward_requires_merge_hook_consent_and_rechecks_after_the_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    git(&p, &["switch", "-c", "feature/docs"]);
+    let topic = change(&p, "a", "feature");
+    git(&p, &["switch", "main"]);
+    let repo = Repository::open(&p).unwrap();
+    let plan = || finish_flow(false).review(&repo).unwrap();
+    support::install_hook(
+        &p,
+        "post-merge",
+        "git update-ref refs/heads/feature/docs HEAD^",
+    );
+    assert!(
+        plan()
+            .apply(&repo)
+            .unwrap_err()
+            .to_string()
+            .contains("post-merge")
+    );
+    assert_eq!(git(&p, &["rev-parse", "main"]), base);
+    assert_eq!(git(&p, &["rev-parse", "feature/docs"]), topic);
+    let file = p.join("readme");
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |_| fs::write(&file, "edited while waiting"),
+        || plan().apply(&repo),
+    );
+    assert!(result.is_err());
+    assert_eq!(git(&p, &["rev-parse", "main"]), base);
+    assert_eq!(
+        fs::read_to_string(p.join("readme")).unwrap(),
+        "edited while waiting"
+    );
+    fs::write(p.join("readme"), "hello\n").unwrap();
+    let (result, _) = luxogit_core::with_hook_permissions(|_| Ok(()), || plan().apply(&repo));
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("feature/docs") && error.contains(&topic),
+        "{error}"
+    );
+    assert_eq!(git(&p, &["rev-parse", "main"]), topic);
+    assert_eq!(git(&p, &["rev-parse", "feature/docs"]), base);
+}
+
+#[test]
+fn git_flow_stops_when_a_post_merge_hook_switches_to_the_topic_at_the_same_tip() {
+    for (release, destination) in [(false, "main"), (true, "main"), (true, "develop")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("repo");
+        let base = init(&p).head.unwrap();
+        let topic = if release {
+            "release/1.2"
+        } else {
+            "feature/docs"
+        };
+        if release {
+            git(&p, &["branch", "develop"]);
+        }
+        git(&p, &["switch", "-c", topic]);
+        let tip = change(&p, "notes", "topic");
+        git(&p, &["switch", "main"]);
+        let repo = Repository::open(&p).unwrap();
+        let plan = finish_flow(release).review(&repo).unwrap();
+        support::install_hook(
+            &p,
+            "post-merge",
+            &format!(
+                r#"
+if test "$(git symbolic-ref HEAD)" = refs/heads/{destination}; then
+    git switch -q -- {topic}
+fi"#
+            ),
+        );
+        let (result, warnings) = luxogit_core::with_hook_permissions(
+            |hook| {
+                assert_eq!(hook.name, "post-merge");
+                Ok(())
+            },
+            || plan.apply(&repo),
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(git(&p, &["branch", "--show-current"]), topic);
+        for name in ["HEAD", topic, destination] {
+            assert_eq!(git(&p, &["rev-parse", name]), tip);
+        }
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("stopped at {destination}")) && error.contains("HEAD changed"),
+            "{error}"
+        );
+        assert!(!error.contains("Integrated"), "{error}");
+        if destination == "develop" {
+            assert!(error.contains("Created tag 1.2"), "{error}");
+            assert_eq!(git(&p, &["rev-parse", "refs/tags/1.2^{}"]), tip);
+        } else if release {
+            assert_eq!(git(&p, &["rev-parse", "develop"]), base);
+            assert!(git(&p, &["tag", "--list"]).is_empty());
+        }
+    }
+}
+
+#[test]
+fn git_flow_distinguishes_a_same_tip_checkout_switch_from_changed_merge_parents() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    git(&p, &["branch", "develop"]);
+    git(&p, &["switch", "-c", "release/1.2"]);
+    let topic = change(&p, "notes", "topic");
+    git(&p, &["switch", "main"]);
+    let previous = change(&p, "production", "independent");
+    let repo = Repository::open(&p).unwrap();
+    let plan = finish_flow(true).review(&repo).unwrap();
+    // Keep the new merge commit and its parents intact. Only the name
+    // checked out at that commit changes.
+    support::install_hook(
+        &p,
+        "post-merge",
+        "git update-ref refs/heads/same-tip HEAD && git symbolic-ref HEAD refs/heads/same-tip",
+    );
+    let (result, warnings) = luxogit_core::with_hook_permissions(|_| Ok(()), || plan.apply(&repo));
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(git(&p, &["branch", "--show-current"]), "same-tip");
+    assert_eq!(
+        git(&p, &["rev-parse", "HEAD"]),
+        git(&p, &["rev-parse", "main"])
+    );
+    assert_eq!(
+        git(&p, &["log", "-1", "--format=%P"]),
+        format!("{previous} {topic}")
+    );
+    assert_eq!(git(&p, &["rev-parse", "develop"]), base);
+    assert!(git(&p, &["tag", "--list"]).is_empty());
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("stopped at main") && error.contains("HEAD changed"),
+        "{error}"
+    );
+}
+
+#[test]
 fn git_flow_release_preserves_the_topic_and_updates_both_branches_and_tag() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -283,10 +547,120 @@ fn git_flow_release_preserves_the_topic_and_updates_both_branches_and_tag() {
     apply(&repo, Action::Flow(flow.clone()));
     let tip = change(&p, "notes", "release notes");
     flow.finish = true;
-    apply(&Repository::open(&p).unwrap(), Action::Flow(flow));
+    let receipt = apply(&Repository::open(&p).unwrap(), Action::Flow(flow));
+    assert!(
+        receipt.contains("Created tag 1.2") && receipt.contains(&tip),
+        "{receipt}"
+    );
+    assert_eq!(git(&p, &["branch", "--show-current"]), "develop");
+    assert_eq!(git(&p, &["cat-file", "-t", "refs/tags/1.2"]), "tag");
     for rev in ["main", "develop", "release/1.2", "refs/tags/1.2^{}"] {
         assert_eq!(git(&p, &["rev-parse", rev]), tip);
     }
+}
+
+#[test]
+fn git_flow_release_preserves_a_late_tag_and_reports_the_completed_production_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    git(&p, &["branch", "develop"]);
+    git(&p, &["switch", "-c", "release/1.2"]);
+    let tip = change(&p, "notes", "release");
+    let repo = Repository::open(&p).unwrap();
+    let plan = finish_flow(true).review(&repo).unwrap();
+    support::install_hook(&p, "post-merge", "git update-ref refs/tags/1.2 HEAD^");
+    let (result, _) = luxogit_core::with_hook_permissions(|_| Ok(()), || plan.apply(&repo));
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("stopped at tag 1.2")
+            && error.contains(&format!("Finished main at {tip}"))
+            && !error.contains("Created tag"),
+        "{error}"
+    );
+    assert_eq!(git(&p, &["branch", "--show-current"]), "main");
+    for name in ["main", "release/1.2"] {
+        assert_eq!(git(&p, &["rev-parse", name]), tip);
+    }
+    for name in ["develop", "refs/tags/1.2"] {
+        assert_eq!(git(&p, &["rev-parse", name]), base);
+    }
+}
+
+#[test]
+fn git_flow_release_keeps_the_worktree_handoff_when_development_is_in_use() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    let linked = tmp.path().join("linked");
+    git(
+        &p,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "develop",
+            linked.to_str().unwrap(),
+            "main",
+        ],
+    );
+    git(&p, &["switch", "-c", "release/1.2"]);
+    let tip = change(&p, "notes", "release");
+    let repo = Repository::open(&p).unwrap();
+    let error = finish_flow(true)
+        .review(&repo)
+        .unwrap()
+        .apply(&repo)
+        .unwrap_err();
+    let message = error.to_string();
+    assert!(
+        message.contains("stopped at develop")
+            && message.contains(&tip)
+            && message.contains("Created tag 1.2"),
+        "{message}"
+    );
+    let owner = error
+        .get_ref()
+        .unwrap()
+        .downcast_ref::<luxogit_core::WorktreeInUse>()
+        .unwrap();
+    assert_eq!(owner.branch(), "develop");
+    assert_eq!(owner.open().unwrap().head, Some(base));
+    assert_eq!(git(&p, &["branch", "--show-current"]), "main");
+    assert_eq!(git(&p, &["rev-parse", "refs/tags/1.2^{}"]), tip);
+}
+
+#[test]
+fn git_flow_release_tags_the_production_merge_and_reports_a_later_development_conflict() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "develop"]);
+    let development = change(&p, "readme", "development");
+    git(&p, &["switch", "-c", "release/1.2", "main"]);
+    let topic = change(&p, "readme", "release");
+    git(&p, &["switch", "main"]);
+    let production = change(&p, "production", "independent");
+    let repo = Repository::open(&p).unwrap();
+    let plan = finish_flow(true).review(&repo).unwrap();
+    let error = plan.apply(&repo).unwrap_err().to_string();
+    let merged = git(&p, &["rev-parse", "main"]);
+    assert_eq!(
+        git(&p, &["log", "-1", "--format=%P", "main"]),
+        format!("{production} {topic}")
+    );
+    assert!(
+        error.contains("stopped at develop")
+            && error.contains(&merged)
+            && error.contains("Created tag 1.2"),
+        "{error}"
+    );
+    assert_eq!(git(&p, &["rev-parse", "refs/tags/1.2^{}"]), merged);
+    assert_eq!(git(&p, &["rev-parse", "release/1.2"]), topic);
+    assert_eq!(git(&p, &["rev-parse", "develop"]), development);
+    assert_eq!(git(&p, &["branch", "--show-current"]), "develop");
+    assert!(git(&p, &["status", "--short"]).is_empty());
+    assert!(!p.join(".git/MERGE_HEAD").exists());
 }
 
 #[test]

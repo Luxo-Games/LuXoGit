@@ -101,6 +101,22 @@ impl Repository {
         self.verify_record(&records, branch, check_owner)
     }
 
+    /// Recheck a few pinned local refs together. After a merge the expected
+    /// tip of the destination can differ from the original history snapshot.
+    pub(crate) fn verify_local_tips(&self, branches: &[&Ref]) -> Result<()> {
+        if branches.is_empty() || !branches.iter().all(|r| local_name(r)) {
+            return Err(Error::other(
+                "Choose local branches from the current history.",
+            ));
+        }
+        let names: Vec<_> = branches.iter().map(|r| r.name.as_str()).collect();
+        let records = self.branch_records(&names)?;
+        for branch in branches {
+            self.verify_record(&records, branch, false)?;
+        }
+        Ok(())
+    }
+
     fn branch_records(&self, names: &[&str]) -> Result<Vec<u8>> {
         run(git(&self.root).args([
             "for-each-ref",

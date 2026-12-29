@@ -541,15 +541,98 @@ pub struct Flow {
     pub finish: bool,
 }
 
-fn local(repo: &Repository, name: &str) -> Result<Ref> {
-    let full = reference(&repo.root, "heads", name)?;
+fn local<'a>(repo: &'a Repository, name: &str) -> Result<&'a Ref> {
+    let full = format!("refs/heads/{name}");
     let branch = repo
         .refs
         .iter()
         .find(|r| r.name == full)
         .ok_or_else(|| Error::other(format!("Missing local branch {name}.")))?;
-    Revision::Named(branch.clone()).verify(&repo.root)?;
-    Ok(branch.clone())
+    repo.check_local_snapshot(branch)?;
+    Ok(branch)
+}
+
+fn integrate(repo: &Repository, from: &Ref, branch: &Ref) -> Result<Ref> {
+    use crate::MergeStep;
+
+    let source = Revision::Named(from.clone());
+    let dest = Revision::Named(branch.clone());
+    // Plan::recheck verified the original checkout after hook approval.
+    // Only a switch needs a new checkout snapshot. Never adopt a new tip.
+    let switched;
+    let current = if repo.branch.as_ref() == Some(&branch.name) {
+        repo
+    } else {
+        repo.checkout_checked(&Checkout::Branch(branch.clone()), Some(&source))?;
+        switched = Repository::open(&repo.root)?;
+        &switched
+    };
+    if current.root != repo.root
+        || current.branch.as_ref() != Some(&branch.name)
+        || current.head.as_ref() != Some(&branch.tip)
+        || !current.refs.contains(from)
+        || !current.refs.contains(branch)
+    {
+        return Err(stale());
+    }
+
+    let base = read(&repo.root, &["merge-base", &from.tip, &branch.tip])?;
+    let mut result = branch.clone();
+    if base == from.tip {
+        current.check_head()?;
+    } else if base == branch.tip {
+        // The guarded fast-forward already rechecks ancestry, both refs,
+        // the worktree and hooks, and performs a private-index dry run.
+        current.merge_step(&source, &dest, MergeStep::FastForward)?;
+        result.tip.clone_from(&from.tip);
+    } else {
+        if current.merge_if_clean(&source, &dest)? != Some(MergeStep::Merge) {
+            return Err(invalid(
+                "Compare the branches and review the merge in this checkout.",
+            ));
+        }
+        // A late conflict can leave an in-progress merge. Never tag the old
+        // destination as if the two-parent commit had been created.
+        let line = read(
+            &repo.root,
+            &[
+                "show",
+                "-s",
+                "--no-show-signature",
+                "--no-notes",
+                "--format=%H %P",
+                "HEAD",
+            ],
+        )?;
+        let (id, parents) = line.split_once(' ').ok_or_else(stale)?;
+        if !oid(id) || parents != format!("{} {}", branch.tip, from.tip) {
+            return Err(invalid("Check the merge result before continuing."));
+        }
+        result.tip = id.to_owned();
+    }
+    // Post-checkout and post-merge hooks can move the source or leave
+    // edits even when Git reports success, including an up-to-date merge.
+    clean(current)
+        .and_then(|_| current.verify_local_tips(&[from, &result]))
+        .map_err(|error| {
+            Error::other(format!(
+                "{} reached {}. {error}",
+                branch.short(),
+                result.tip
+            ))
+        })?;
+    Ok(result)
+}
+
+fn stopped(step: &str, completed: &str, error: Error) -> Error {
+    let context = format!("Git Flow stopped at {step}. {completed}");
+    if let Some(owner) = error
+        .get_ref()
+        .and_then(|e| e.downcast_ref::<crate::WorktreeInUse>())
+    {
+        return Error::other(owner.with_context(context));
+    }
+    Error::other(format!("{context}{error}"))
 }
 
 impl Flow {
@@ -563,6 +646,7 @@ impl Flow {
         let topic = self.topic();
         let develop = local(repo, &self.develop)?;
         if !self.finish {
+            repo.verify_local_tips(&[develop])?;
             repo.check_new_branch(&topic)?;
             reference(&repo.root, "heads", &topic)?;
             return Ok(format!(
@@ -575,8 +659,10 @@ impl Flow {
             return Err(invalid("Choose a distinct topic branch."));
         }
         let mut plan = format!("Keep {topic} at {}.\n", from.tip);
+        let mut branches = vec![from, develop];
         if self.release {
             let production = local(repo, &self.production)?;
+            branches.push(production);
             if production.name == from.name || production.name == develop.name {
                 return Err(invalid(
                     "Choose distinct release, production and development branches.",
@@ -591,6 +677,7 @@ impl Flow {
                 self.production, production.tip, self.name
             ));
         }
+        repo.verify_local_tips(&branches)?;
         Ok(format!(
             "{plan}Merge {topic} into {} at {}. Stay there. Each step requires a clean merge. Completed steps remain if a later step stops.",
             self.develop, develop.tip
@@ -602,40 +689,76 @@ impl Flow {
         if !self.finish {
             repo.checkout(&Checkout::Create {
                 name: topic.clone(),
-                at: Revision::Named(local(repo, &self.develop)?),
+                at: Revision::Named(local(repo, &self.develop)?.clone()),
             })?;
             return Ok(format!("Created and checked out {topic}."));
         }
-        let source = Revision::Named(local(repo, &topic)?);
-        let integrate = |target: &str| -> Result<Repository> {
-            let branch = local(repo, target)?;
-            let current = Repository::open(&repo.root)?;
-            if current.branch.as_ref() != Some(&branch.name) {
-                current.checkout_local(&branch)?;
-            }
-            let current = Repository::open(&repo.root)?;
-            let dest = Revision::Named(branch);
-            if read(&repo.root, &["merge-base", source.id(), dest.id()])? != source.id()
-                && current.merge_if_clean(&source, &dest)?.is_none()
-            {
-                return Err(invalid(
-                    "Git Flow stopped. Compare the branches and review the merge in this checkout.",
-                ));
-            }
-            Repository::open(&repo.root)
+        let from = local(repo, &topic)?;
+        let develop = local(repo, &self.develop)?;
+        let mut completed = String::new();
+        let release = if self.release {
+            let production = integrate(repo, from, local(repo, &self.production)?)
+                .map_err(|e| stopped(&self.production, "", e))?;
+            completed = format!("Finished {} at {}. ", self.production, production.tip);
+            let current = self
+                .tag_release(repo, &production, from, develop)
+                .map_err(|e| stopped(&format!("tag {}", self.name), &completed, e))?;
+            completed.push_str(&format!("Created tag {}. ", self.name));
+            current
+                .verify_local_tips(&[&production, from, develop])
+                .and_then(|_| clean(&current))
+                .map_err(|e| stopped(&self.develop, &completed, e))?;
+            Some((current, production))
+        } else {
+            None
         };
-        if self.release {
-            let production = integrate(&self.production)?;
-            Action::Tag {
-                name: self.name.clone(),
-                commit: production.head.clone().ok_or_else(stale)?,
-                message: format!("Release {}", self.name),
-            }
-            .review(&production)?
-            .apply(&production)?;
+        let current = release.as_ref().map_or(repo, |(current, _)| current);
+        integrate(current, from, develop).map_err(|e| stopped(&self.develop, &completed, e))?;
+        if let Some((_, production)) = release {
+            repo.verify_local_tips(&[&production])
+                .and_then(|_| self.verify_tag(repo, &production))
+                .map_err(|e| stopped("release verification", &completed, e))?;
         }
-        integrate(&self.develop)?;
-        Ok(format!("Integrated {topic} and kept the source branch."))
+        Ok(format!(
+            "{completed}Integrated {topic} and kept the source branch."
+        ))
+    }
+
+    fn tag_release(
+        &self,
+        repo: &Repository,
+        production: &Ref,
+        from: &Ref,
+        develop: &Ref,
+    ) -> Result<Repository> {
+        let current = Repository::open(&repo.root)?;
+        if current.root != repo.root
+            || current.branch.as_ref() != Some(&production.name)
+            || current.head.as_ref() != Some(&production.tip)
+            || ![production, from, develop]
+                .iter()
+                .all(|r| current.refs.contains(r))
+        {
+            return Err(stale());
+        }
+        Action::Tag {
+            name: self.name.clone(),
+            commit: production.tip.clone(),
+            message: format!("Release {}", self.name),
+        }
+        .review(&current)?
+        .apply(&current)?;
+        self.verify_tag(&current, production)?;
+        Ok(current)
+    }
+
+    fn verify_tag(&self, repo: &Repository, production: &Ref) -> Result<()> {
+        if commit(&repo.root, &format!("refs/tags/{}", self.name))? != production.tip {
+            return Err(invalid(
+                "The release tag moved. Check the production branch and tag.",
+            ));
+        }
+        Ok(())
     }
 }
 

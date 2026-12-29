@@ -207,6 +207,34 @@ fn revert_reset_and_recover() {
 }
 
 #[test]
+fn flow_finish_on_destination() {
+    let dir = init();
+    let root = dir.path();
+    change(root, "base", "base\n");
+    run(root, &["switch", "-qc", "feature/docs"]);
+    change(root, "a", "one\n");
+    let tip = change(root, "b", "two\n");
+    run(root, &["switch", "-q", "main"]);
+    let finish = Flow {
+        develop: "main".into(),
+        production: String::new(),
+        prefix: "feature/".into(),
+        name: "docs".into(),
+        release: false,
+        finish: true,
+    };
+    apply(
+        &Repository::open(root).unwrap(),
+        "flow_finish_active",
+        Action::Flow(finish),
+    );
+    assert_eq!(run(root, &["branch", "--show-current"]), "main");
+    assert_eq!(run(root, &["rev-parse", "main"]), tip);
+    assert_eq!(run(root, &["rev-parse", "feature/docs"]), tip);
+    assert!(run(root, &["status", "--porcelain"]).is_empty());
+}
+
+#[test]
 fn flow_bisect_and_interactive() {
     let dir = init();
     let root = dir.path();
@@ -226,6 +254,9 @@ fn flow_bisect_and_interactive() {
     let b = change(root, "b", "two\n");
     flow.finish = true;
     apply(&open(), "flow_finish", Action::Flow(flow));
+    assert_eq!(run(root, &["branch", "--show-current"]), "main");
+    assert_eq!(run(root, &["rev-parse", "feature/docs"]), b);
+    assert!(run(root, &["status", "--porcelain"]).is_empty());
     assert_eq!(run(root, &["rev-parse", "HEAD"]), b);
     apply(
         &open(),
