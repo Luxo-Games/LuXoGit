@@ -203,12 +203,18 @@ fn module_review(root: &Path, path: &str) -> Result<String> {
     {
         return Err(invalid("Select a repository-relative submodule path."));
     }
-    let entry = read(root, &["ls-files", "--stage", "--", path])?;
-    if !entry.starts_with("160000 ")
-        || entry.lines().count() != 1
-        || !entry.ends_with(&format!("\t{path}"))
+    // Git C-quotes non-ASCII paths by default unless records end in NUL.
+    let raw = read(root, &["ls-files", "--stage", "-z", "--", path])?;
+    let select_one = || invalid("Select one tracked submodule path.");
+    let entry = raw.strip_suffix('\0').ok_or_else(select_one)?;
+    let (meta, recorded) = entry.split_once('\t').ok_or_else(select_one)?;
+    if recorded != path
+        || !meta
+            .strip_prefix("160000 ")
+            .and_then(|rest| rest.strip_suffix(" 0"))
+            .is_some_and(oid)
     {
-        return Err(invalid("Select one tracked submodule path."));
+        return Err(select_one());
     }
     let config = read(
         root,
@@ -216,14 +222,19 @@ fn module_review(root: &Path, path: &str) -> Result<String> {
             "config",
             "--file",
             ".gitmodules",
+            "-z",
             "--get-regexp",
             r"^submodule\..*\.path$",
         ],
     )?;
-    let key = config
-        .lines()
-        .find_map(|s| s.strip_suffix(&format!(" {path}"))?.strip_suffix(".path"))
-        .ok_or_else(stale)?;
+    let mut keys = config.split_terminator('\0').filter_map(|record| {
+        let (key, value) = record.split_once('\n')?;
+        (value == path).then_some(key.strip_suffix(".path")?)
+    });
+    let key = keys.next().ok_or_else(stale)?;
+    if keys.next().is_some() {
+        return Err(invalid("Multiple submodules use the selected path."));
+    }
     let key = format!("{key}.url");
     let url = lookup(root, &["config", "--get", &key])?.unwrap_or(read(
         root,
