@@ -241,7 +241,8 @@ fn blob_bytes(root: &Path, id: &str, limit: u64) -> Result<Vec<u8>> {
         .map_err(Error::other)?
         > limit
     {
-        return Err(Error::other(
+        return Err(Error::new(
+            std::io::ErrorKind::FileTooLarge,
             "This file exceeds the editor size limit. Resolve it externally.",
         ));
     }

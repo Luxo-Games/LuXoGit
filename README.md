@@ -256,6 +256,7 @@ Fast-forwarding requires a clean index and worktree, including no untracked file
 - **Abort merge** lists the paths at risk. **Export work…** creates a new JSON file outside the checkout with tracked text, staging status and the edited message. It excludes untracked files. Binary or unsupported content, snapshots over 512 KiB and combined text over 16 MiB can prevent export. Keep the file private and use it for manual recovery.
 - When both sides add ordinary text, the editor shows the two additions without a common version. For binary files, other encodings and modify/delete conflicts, choose **Use current** or **Use incoming**. **Export version…** copies the original bytes to a new file outside the checkout. **Save deletion…** requires a second confirmation. Save first, then stage in Changes.
 - The whole-file chooser accepts ordinary non-executable files up to 8 MiB per version. For ambiguous renames, links, submodules, unsupported modes, unsafe transformations or unexpected disk changes, use **Copy details** to keep the list of unmerged paths, stages and file modes. Resolve externally and refresh.
+- Compare PNG and JPEG conflicts under **Current** and **Incoming**. Each preview shows its original pixel dimensions. **Fit**, **−** and **+** control both images together. Click the percentage for actual size. A missing or unreadable image has an explanation on its side. **Export version…** and **Save result** use the original bytes. **Back to Changes** cancels the selection.
 
 ### Squash or cherry-pick
 

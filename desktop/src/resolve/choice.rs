@@ -4,11 +4,14 @@ use super::*;
 use crate::workspace::pane;
 use std::path::Path;
 
+mod images;
+
 pub(super) struct Chooser {
     input: Arc<FileConflict>,
     selected: Option<ConflictChoice>,
     deleting: bool,
     previews: [Option<String>; 2],
+    images: Option<images::Comparison>,
     on_disk: [bool; 2],
     export: Option<Job<PathBuf>>,
     notice: Option<(Color32, String)>,
@@ -39,6 +42,7 @@ impl Chooser {
         Self {
             input: Arc::new(input),
             previews,
+            images: None,
             on_disk,
             export: None,
             notice: None,
@@ -108,7 +112,9 @@ impl Chooser {
                                     .color(MUTED),
                             )
                             .on_hover_text(id);
-                            if let Some(preview) = &self.previews[index] {
+                            if self.images.is_none()
+                                && let Some(preview) = &self.previews[index]
+                            {
                                 ui.add(
                                     Label::new(RichText::new(preview).monospace().size(12.))
                                         .truncate(),
@@ -116,9 +122,16 @@ impl Chooser {
                             }
                         }
                         None => {
-                            ui.label(RichText::new("Deleted on this side").color(CORAL));
-                            ui.colored_label(MUTED, "Removes the working file");
+                            if self.images.is_some() {
+                                ui.colored_label(CORAL, "Removes the working file");
+                            } else {
+                                ui.label(RichText::new("Deleted on this side").color(CORAL));
+                                ui.colored_label(MUTED, "Removes the working file");
+                            }
                         }
+                    }
+                    if let Some(images) = &self.images {
+                        images.side(ui, index, caption);
                     }
                     ui.add_space(5.);
                     let (rect, _) =
@@ -155,6 +168,9 @@ impl Chooser {
     ) -> Action {
         let area = ui.available_rect_before_wrap();
         let (body, footer) = area.split_top_bottom_at_y(area.bottom() - 50.);
+        if self.images.is_none() && crate::inspector::images::supported(path) {
+            self.images = Some(images::Comparison::start(ui.ctx(), self.input.clone()));
+        }
         let mut panel = pane(ui, body.shrink2(vec2(16., 8.)), "whole-file conflict");
         let mut actions = pane(ui, footer, "whole-file actions");
         if self.deleting {
@@ -185,7 +201,11 @@ impl Chooser {
                 } else {
                     "Choose one complete file. Neither version will be converted to text."
                 };
-                ui.label(RichText::new(kind).color(MUTED).size(13.));
+                if let Some(images) = &mut self.images {
+                    images.controls(ui, body.height());
+                } else {
+                    ui.label(RichText::new(kind).color(MUTED).size(13.));
+                }
                 if let Some(error) = warning {
                     ui.colored_label(AMBER, error);
                 }
