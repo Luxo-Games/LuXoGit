@@ -1,0 +1,31 @@
+build,shape,run,commands,stash_finished_before_log,ref_enumerations_during_log,status_calls_during_log,command_counts
+alpha8,narrow,1,16,0,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 status=1 symbolic-ref=2
+alpha8,narrow,2,16,0,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 status=1 symbolic-ref=2
+alpha8,wide,1,16,0,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 status=1 symbolic-ref=2
+alpha8,wide,2,16,0,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 status=1 symbolic-ref=2
+alpha9,narrow,1,17,1,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 stash=1 status=1 symbolic-ref=2
+alpha9,narrow,2,17,1,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 stash=1 status=1 symbolic-ref=2
+alpha9,wide,1,17,1,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 stash=1 status=1 symbolic-ref=2
+alpha9,wide,2,17,1,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 stash=1 status=1 symbolic-ref=2
+empty_stash,narrow,1,29,0,2,2,config=3 diff-tree=3 for-each-ref=4 log=1 rev-parse=12 status=2 symbolic-ref=4
+empty_stash,narrow,2,29,0,2,2,config=3 diff-tree=3 for-each-ref=4 log=1 rev-parse=12 status=2 symbolic-ref=4
+main,narrow,1,30,1,2,2,config=3 diff-tree=3 for-each-ref=4 log=1 rev-parse=12 stash=1 status=2 symbolic-ref=4
+main,narrow,2,30,1,2,2,config=3 diff-tree=3 for-each-ref=4 log=1 rev-parse=12 stash=1 status=2 symbolic-ref=4
+main,wide,1,30,1,2,2,config=3 diff-tree=3 for-each-ref=4 log=1 rev-parse=12 stash=1 status=2 symbolic-ref=4
+main,wide,2,30,1,2,2,config=3 diff-tree=3 for-each-ref=4 log=1 rev-parse=12 stash=1 status=2 symbolic-ref=4
+normal,narrow,1,30,1,2,2,config=3 diff-tree=3 for-each-ref=4 log=1 rev-parse=12 stash=1 status=2 symbolic-ref=4
+normal,narrow,2,30,1,2,2,config=3 diff-tree=3 for-each-ref=4 log=1 rev-parse=12 stash=1 status=2 symbolic-ref=4
+previous,narrow,1,16,0,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 status=1 symbolic-ref=2
+previous,narrow,2,16,0,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 status=1 symbolic-ref=2
+previous,wide,1,16,0,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 status=1 symbolic-ref=2
+previous,wide,2,16,0,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 status=1 symbolic-ref=2
+settled_refs,narrow,1,19,1,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=7 stash=1 status=1 symbolic-ref=2
+settled_refs,narrow,2,19,1,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=7 stash=1 status=1 symbolic-ref=2
+stash,narrow,1,17,1,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 stash=1 status=1 symbolic-ref=2
+stash,narrow,2,17,1,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 stash=1 status=1 symbolic-ref=2
+stash,wide,1,17,1,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 stash=1 status=1 symbolic-ref=2
+stash,wide,2,17,1,0,1,config=2 diff-tree=3 for-each-ref=2 log=1 rev-parse=5 stash=1 status=1 symbolic-ref=2
+watch,narrow,1,30,1,2,2,config=3 diff-tree=3 for-each-ref=4 log=1 rev-parse=12 stash=1 status=2 symbolic-ref=4
+watch,narrow,2,30,1,2,2,config=3 diff-tree=3 for-each-ref=4 log=1 rev-parse=12 stash=1 status=2 symbolic-ref=4
+watch,wide,1,30,1,2,2,config=3 diff-tree=3 for-each-ref=4 log=1 rev-parse=12 stash=1 status=2 symbolic-ref=4
+watch,wide,2,30,1,2,2,config=3 diff-tree=3 for-each-ref=4 log=1 rev-parse=12 stash=1 status=2 symbolic-ref=4

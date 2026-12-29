@@ -1,0 +1,6 @@
+check,result,run_1_ms,run_2_ms,run_3_ms,median_ms
+extract_alpha8,passed,1183.9455,1125.9848,1132.4081,1132.4081
+extract_alpha9,passed,1077.7546,1142.7772,1078.5345,1078.5345
+download_alpha9_curl_resolve,passed,2173.1718,1504.1111,1484.5658,1504.1111
+startup_validation,passed,4218.7257,4089.8015,4111.2089,4111.2089
+download_alpha9_default_dns,failed to resolve host,650.2445,90.7189,76.1888,90.7189

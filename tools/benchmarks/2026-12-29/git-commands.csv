@@ -1,0 +1,210 @@
+probe,metric,total,commands
+branches_and_worktrees,checkout_ms,16,config=2 rev-parse=10 switch=1 symbolic-ref=3
+branches_and_worktrees,create_branch_ms,15,branch=1 config=2 for-each-ref=1 rev-parse=8 symbolic-ref=3
+branches_and_worktrees,delete_merged_ms,14,branch=1 config=2 for-each-ref=2 merge-base=1 rev-parse=6 symbolic-ref=2
+branches_and_worktrees,delete_review_ms,11,for-each-ref=2 merge-base=1 rev-list=1 rev-parse=6 symbolic-ref=1
+branches_and_worktrees,initialize_ms,8,check-ref-format=1 for-each-ref=2 init=1 rev-parse=3 symbolic-ref=1
+branches_and_worktrees,list_worktrees_ms,1,worktree=1
+branches_and_worktrees,rename_ms,17,branch=1 config=2 for-each-ref=3 rev-parse=8 symbolic-ref=3
+branches_and_worktrees,worktree_add_ms,15,check-ref-format=1 config=2 reset=1 rev-parse=6 show-ref=1 symbolic-ref=2 worktree=2
+branches_and_worktrees,worktree_remove_ms,20,config=2 for-each-ref=2 rev-parse=10 status=2 symbolic-ref=3 worktree=1
+branches_and_worktrees,worktree_review_ms,6,check-ref-format=1 rev-parse=2 show-ref=1 symbolic-ref=1 worktree=1
+bulk_branch_cleanup,cleanup_apply_1_ms,14,branch=1 config=2 for-each-ref=2 merge-base=1 rev-parse=6 symbolic-ref=2
+bulk_branch_cleanup,cleanup_apply_32_ms,448,branch=32 config=64 for-each-ref=64 merge-base=32 rev-parse=192 symbolic-ref=64
+bulk_branch_cleanup,cleanup_apply_8_ms,112,branch=8 config=16 for-each-ref=16 merge-base=8 rev-parse=48 symbolic-ref=16
+bulk_branch_cleanup,cleanup_review_1_ms,5,for-each-ref=2 rev-parse=2 symbolic-ref=1
+bulk_branch_cleanup,cleanup_review_32_ms,5,for-each-ref=2 rev-parse=2 symbolic-ref=1
+bulk_branch_cleanup,cleanup_review_8_ms,5,for-each-ref=2 rev-parse=2 symbolic-ref=1
+cached_submodule,submodule_apply_ms,48,_query_=2 _run_dashed_=6 checkout=1 config=5 describe=4 ls-files=1 remote=1 rev-list=2 rev-parse=17 sh-i18n--envsubst=4 status=1 submodule--helper=2 symbolic-ref=2
+cached_submodule,submodule_review_ms,11,config=3 ls-files=1 remote=1 rev-parse=4 status=1 symbolic-ref=1
+cached_submodule,submodule_status_ms,12,_query_=1 _run_dashed_=3 rev-parse=5 sh-i18n--envsubst=2 submodule--helper=1
+changes_layout,filter_to_one_10000_ms,0,
+changes_layout,filter_to_one_100_ms,0,
+changes_layout,filter_to_one_2000_ms,0,
+changes_layout,filter_to_one_25000_ms,0,
+changes_layout,status_untracked_10000_ms,6,config=1 rev-parse=3 status=1 symbolic-ref=1
+changes_layout,status_untracked_100_ms,12,config=2 rev-parse=6 status=2 symbolic-ref=2
+changes_layout,status_untracked_2000_ms,6,config=1 rev-parse=3 status=1 symbolic-ref=1
+changes_layout,status_untracked_25000_ms,6,config=1 rev-parse=3 status=1 symbolic-ref=1
+compare_and_rebase,compare_96_ms,8,log=2 merge-base=1 rev-list=1 rev-parse=4
+compare_and_rebase,control_metadata_96_ms,1,log=1
+compare_and_rebase,line_counts_97_ms,1,diff-tree=1
+compare_and_rebase,merge_forecast_96_ms,26,config=8 diff-tree=1 log=2 ls-files=1 merge-base=1 merge-tree=1 rev-list=1 rev-parse=9 status=1 symbolic-ref=1
+compare_and_rebase,pick_review_16_ms,54,config=1 rev-parse=19 show=32 status=1 symbolic-ref=1
+compare_and_rebase,pick_review_2_ms,12,config=1 rev-parse=5 show=4 status=1 symbolic-ref=1
+compare_and_rebase,pick_review_96_ms,294,config=1 rev-parse=99 show=192 status=1 symbolic-ref=1
+compare_and_rebase,rebase_prefix_32_ms,50,config=3 log=1 merge-base=1 merge-tree=32 rev-list=3 rev-parse=8 status=1 symbolic-ref=1
+compare_and_rebase,rebase_prefix_64_ms,82,config=3 log=1 merge-base=1 merge-tree=64 rev-list=3 rev-parse=8 status=1 symbolic-ref=1
+compare_and_rebase,rebase_prefix_96_ms,114,config=3 log=1 merge-base=1 merge-tree=96 rev-list=3 rev-parse=8 status=1 symbolic-ref=1
+compare_and_rebase,tip_diff_97_ms,1,diff-tree=1
+competing_rename_and_image,image_conflict_read_both_ms,2,cat-file=2
+competing_rename_and_image,image_conflict_review_ms,14,cat-file=2 check-attr=1 hash-object=1 ls-files=1 ls-tree=3 merge-base=1 rev-parse=4 symbolic-ref=1
+competing_rename_and_image,image_conflict_save_ms,13,cat-file=1 check-attr=1 config=1 hash-object=3 ls-files=1 rev-parse=5 symbolic-ref=1
+competing_rename_and_image,image_conflict_stage_ms,30,check-attr=2 config=5 hash-object=2 ls-files=1 rev-parse=14 status=2 symbolic-ref=3 update-index=1
+competing_rename_and_image,rename_review_ms,22,cat-file=6 check-attr=3 diff-tree=2 ls-files=1 ls-tree=4 merge-base=1 rev-parse=4 symbolic-ref=1
+competing_rename_and_image,rename_save_ms,29,cat-file=7 check-attr=4 config=2 diff-tree=2 hash-object=1 ls-files=1 ls-tree=4 merge-base=1 rev-parse=6 symbolic-ref=1
+competing_rename_and_image,rename_stage_ms,58,cat-file=5 check-attr=5 config=6 diff-tree=6 hash-object=1 ls-files=1 ls-tree=4 merge-base=3 rev-parse=18 status=2 symbolic-ref=4 update-index=3
+ephemeral_signing,ssh_sign_apply_ms,37,commit=1 config=10 diff=1 rev-parse=17 show=1 status=2 symbolic-ref=5
+ephemeral_signing,ssh_sign_review_ms,14,config=5 diff=1 rev-parse=5 status=1 symbolic-ref=2
+external_tools,external_diff_apply_ms,23,cat-file=8 config=2 ls-tree=4 rev-parse=7 symbolic-ref=2
+external_tools,external_diff_review_ms,11,cat-file=4 ls-tree=2 rev-parse=4 symbolic-ref=1
+external_tools,external_merge_open_ms,13,cat-file=6 check-attr=1 ls-files=1 rev-parse=4 symbolic-ref=1
+external_tools,external_merge_save_ms,8,hash-object=1 ls-files=1 rev-parse=5 symbolic-ref=1
+find_in_file,find_20000_matches_ms,0,
+find_in_file,next_match_ms,0,
+flow_bisect_and_interactive,bisect_good_apply_ms,26,bisect=2 config=4 diff-tree=2 for-each-ref=1 log=1 ls-files=1 rev-parse=10 show=1 status=1 symbolic-ref=3
+flow_bisect_and_interactive,bisect_good_review_ms,10,bisect=1 for-each-ref=1 ls-files=1 rev-parse=5 status=1 symbolic-ref=1
+flow_bisect_and_interactive,bisect_reset_apply_ms,25,bisect=2 checkout=1 config=4 diff-tree=3 log=1 ls-files=1 rev-parse=9 status=1 symbolic-ref=3
+flow_bisect_and_interactive,bisect_reset_review_ms,9,bisect=1 diff-tree=1 ls-files=1 rev-parse=4 status=1 symbolic-ref=1
+flow_bisect_and_interactive,bisect_start_apply_ms,31,bisect=1 checkout=1 config=6 diff-tree=4 log=1 ls-files=1 merge-base=1 rev-parse=11 status=2 symbolic-ref=3
+flow_bisect_and_interactive,bisect_start_review_ms,10,config=1 ls-files=1 merge-base=1 rev-parse=5 status=1 symbolic-ref=1
+flow_bisect_and_interactive,flow_finish_apply_ms,104,check-ref-format=4 config=16 diff-tree=2 for-each-ref=6 ls-files=2 merge=1 merge-base=3 read-tree=2 rev-list=1 rev-parse=48 status=4 switch=1 symbolic-ref=12 update-index=2
+flow_bisect_and_interactive,flow_finish_review_ms,10,check-ref-format=2 config=1 rev-parse=5 status=1 symbolic-ref=1
+flow_bisect_and_interactive,flow_start_apply_ms,34,check-ref-format=3 config=5 for-each-ref=1 rev-parse=18 status=1 switch=1 symbolic-ref=5
+flow_bisect_and_interactive,flow_start_review_ms,9,check-ref-format=2 config=1 rev-parse=4 status=1 symbolic-ref=1
+flow_bisect_and_interactive,interactive_rebase_apply_ms,40,config=6 diff-tree=6 log=3 merge-base=1 notes=1 rebase=1 rev-list=2 rev-parse=14 status=2 symbolic-ref=4
+flow_bisect_and_interactive,interactive_rebase_review_ms,15,config=1 log=1 merge-base=1 rev-list=2 rev-parse=7 status=1 symbolic-ref=2
+folder_and_discard,control_git_add_128_ms,1,add=1
+folder_and_discard,control_git_add_16_ms,1,add=1
+folder_and_discard,control_git_add_1_ms,1,add=1
+folder_and_discard,control_git_unstage_128_ms,1,restore=1
+folder_and_discard,control_git_unstage_16_ms,1,restore=1
+folder_and_discard,control_git_unstage_1_ms,1,restore=1
+folder_and_discard,discard_batch_128_ms,12,check-attr=1 checkout-index=1 config=3 rev-parse=5 status=1 symbolic-ref=1
+folder_and_discard,discard_batch_16_ms,12,check-attr=1 checkout-index=1 config=3 rev-parse=5 status=1 symbolic-ref=1
+folder_and_discard,discard_batch_1_ms,12,check-attr=1 checkout-index=1 config=3 rev-parse=5 status=1 symbolic-ref=1
+folder_and_discard,discard_review_128_ms,7,check-attr=1 config=1 rev-parse=3 status=1 symbolic-ref=1
+folder_and_discard,discard_review_16_ms,7,check-attr=1 config=1 rev-parse=3 status=1 symbolic-ref=1
+folder_and_discard,discard_review_1_ms,7,check-attr=1 config=1 rev-parse=3 status=1 symbolic-ref=1
+folder_and_discard,stage_folder_128_ms,275,check-attr=128 config=4 rev-parse=10 status=2 symbolic-ref=3 update-index=128
+folder_and_discard,stage_folder_16_ms,51,check-attr=16 config=4 rev-parse=10 status=2 symbolic-ref=3 update-index=16
+folder_and_discard,stage_folder_1_ms,21,check-attr=1 config=4 rev-parse=10 status=2 symbolic-ref=3 update-index=1
+folder_and_discard,status_128_ms,6,config=1 rev-parse=3 status=1 symbolic-ref=1
+folder_and_discard,status_16_ms,6,config=1 rev-parse=3 status=1 symbolic-ref=1
+folder_and_discard,status_1_ms,6,config=1 rev-parse=3 status=1 symbolic-ref=1
+folder_and_discard,unstage_folder_128_ms,147,config=4 rev-parse=10 status=2 symbolic-ref=3 update-index=128
+folder_and_discard,unstage_folder_16_ms,35,config=4 rev-parse=10 status=2 symbolic-ref=3 update-index=16
+folder_and_discard,unstage_folder_1_ms,20,config=4 rev-parse=10 status=2 symbolic-ref=3 update-index=1
+history_100k,blame_ms,4,blame=1 cat-file=2 ls-tree=1
+history_100k,cleanup_1001_branches_ms,5,for-each-ref=2 rev-parse=2 symbolic-ref=1
+history_100k,clone_100k_ms,18,clone=1 config=6 hash-object=1 index-pack=1 ls-remote=1 pack-objects=1 read-tree=1 rev-list=1 rev-parse=4 upload-pack=1
+history_100k,fetch_100k_up_to_date_ms,14,config=3 fetch=1 rev-list=1 rev-parse=6 symbolic-ref=2 upload-pack=1
+history_100k,file_history_ms,1,log=1
+history_100k,first_page_256_ms,1,log=1
+history_100k,open_refs_ms,5,for-each-ref=2 rev-parse=2 symbolic-ref=1
+history_100k,patch_and_path_search_ms,1,log=1
+history_100k,tree_ms,1,ls-tree=1
+image_comparison,head_vs_index_ms,16,cat-file=4 config=2 rev-parse=6 status=2 symbolic-ref=2
+image_comparison,index_vs_disk_ms,26,cat-file=2 check-attr=1 config=3 for-each-ref=2 rev-parse=11 status=3 symbolic-ref=4
+lfs_pointers,lfs_missing_1024_ms,19,_run_dashed_=1 cat-file=1 config=4 diff-index=2 ls-tree=1 remote=1 rev-parse=8 version=1
+lfs_pointers,lfs_missing_128_ms,19,_run_dashed_=1 cat-file=1 config=4 diff-index=2 ls-tree=1 remote=1 rev-parse=8 version=1
+lfs_pointers,lfs_missing_1_ms,19,_run_dashed_=1 cat-file=1 config=4 diff-index=2 ls-tree=1 remote=1 rev-parse=8 version=1
+lfs_pointers,lfs_track_apply_ms,43,_run_dashed_=2 config=10 ls-files=6 remote=4 rev-parse=15 symbolic-ref=2 var=2 version=2
+lfs_pointers,lfs_track_review_ms,21,_run_dashed_=1 config=5 ls-files=3 remote=2 rev-parse=7 symbolic-ref=1 var=1 version=1
+local_push_lease,lease_initial_review_ms,16,check-ref-format=1 config=4 log=1 ls-remote=1 rev-parse=6 symbolic-ref=2 upload-pack=1
+local_push_lease,lease_refreshed_apply_ms,35,check-ref-format=2 config=7 for-each-ref=1 log=1 ls-remote=1 maintenance=1 pack-objects=1 push=1 receive-pack=1 rev-list=1 rev-parse=12 symbolic-ref=4 unpack-objects=1 upload-pack=1
+local_push_lease,lease_refreshed_review_ms,16,check-ref-format=1 config=4 log=1 ls-remote=1 rev-parse=6 symbolic-ref=2 upload-pack=1
+local_push_lease,lease_stale_refusal_ms,22,check-ref-format=1 config=6 log=1 ls-remote=1 rev-parse=9 symbolic-ref=3 upload-pack=1
+local_transfers,clone_ms,18,clone=1 config=6 hash-object=1 index-pack=1 ls-remote=1 pack-objects=1 read-tree=1 rev-list=1 rev-parse=4 upload-pack=1
+local_transfers,fetch_ms,16,config=3 fetch=1 pack-objects=1 rev-list=1 rev-parse=6 symbolic-ref=2 unpack-objects=1 upload-pack=1
+local_transfers,pull_fast_forward_after_fetch_ms,30,config=6 diff-tree=1 ls-files=1 merge=1 merge-base=1 read-tree=1 rev-parse=13 status=2 symbolic-ref=3 update-index=1
+local_transfers,push_first_ms,30,branch=1 config=5 for-each-ref=1 ls-remote=1 maintenance=1 pack-objects=1 push=1 receive-pack=1 rev-list=1 rev-parse=12 symbolic-ref=3 unpack-objects=1 upload-pack=1
+merge_conflicts,check_resolutions_1_ms,4,hash-object=1 ls-files=1 rev-parse=2
+merge_conflicts,check_resolutions_8_ms,18,hash-object=8 ls-files=8 rev-parse=2
+merge_conflicts,conflict_forecast_1_ms,25,config=8 diff-tree=1 log=2 merge-base=1 merge-tree=1 rev-list=1 rev-parse=9 status=1 symbolic-ref=1
+merge_conflicts,conflict_forecast_8_ms,25,config=8 diff-tree=1 log=2 merge-base=1 merge-tree=1 rev-list=1 rev-parse=9 status=1 symbolic-ref=1
+merge_conflicts,finish_merge_1_ms,23,commit=1 config=4 hash-object=1 ls-files=1 rev-parse=13 status=1 symbolic-ref=2
+merge_conflicts,finish_merge_8_ms,51,commit=1 config=4 hash-object=8 ls-files=8 rev-parse=27 status=1 symbolic-ref=2
+merge_conflicts,merge_into_conflicts_1_ms,36,config=9 diff-tree=1 ls-files=1 merge=1 merge-base=1 merge-tree=1 rev-parse=16 stash=1 status=2 symbolic-ref=3
+merge_conflicts,merge_into_conflicts_8_ms,36,config=9 diff-tree=1 ls-files=1 merge=1 merge-base=1 merge-tree=1 rev-parse=16 stash=1 status=2 symbolic-ref=3
+merge_conflicts,read_and_save_1_ms,21,cat-file=6 check-attr=1 hash-object=1 ls-files=2 rev-parse=9 symbolic-ref=2
+merge_conflicts,read_and_save_8_ms,168,cat-file=48 check-attr=8 hash-object=8 ls-files=16 rev-parse=72 symbolic-ref=16
+merge_conflicts,stage_resolved_1_ms,27,check-attr=1 config=4 hash-object=1 ls-files=1 rev-parse=14 status=2 symbolic-ref=3 update-index=1
+merge_conflicts,stage_resolved_8_ms,69,check-attr=8 config=4 hash-object=8 ls-files=8 rev-parse=28 status=2 symbolic-ref=3 update-index=8
+partial_commit_and_undo,amend_ms,26,config=5 for-each-ref=1 hash-object=1 rev-parse=11 show=1 status=2 symbolic-ref=4 update-ref=1
+partial_commit_and_undo,amend_plan_ms,27,cat-file=1 config=6 for-each-ref=1 hash-object=1 rev-parse=10 show=1 status=3 symbolic-ref=3 var=1
+partial_commit_and_undo,amend_review_ms,14,config=2 for-each-ref=1 rev-parse=6 show=1 status=2 symbolic-ref=2
+partial_commit_and_undo,partial_commit_ms,16,commit=1 config=4 rev-parse=8 status=1 symbolic-ref=2
+partial_commit_and_undo,stage_one_line_ms,35,cat-file=3 check-attr=2 config=6 diff=1 hash-object=2 rev-parse=13 status=3 symbolic-ref=4 update-index=1
+partial_commit_and_undo,undo_ms,20,config=4 for-each-ref=1 reset=1 rev-parse=8 show=1 status=2 symbolic-ref=3
+partial_commit_and_undo,undo_review_ms,14,config=2 for-each-ref=1 rev-parse=6 show=1 status=2 symbolic-ref=2
+patches_ignore_and_actions,apply_patch_apply_ms,11,apply=2 config=2 rev-parse=5 symbolic-ref=2
+patches_ignore_and_actions,apply_patch_review_ms,4,apply=1 rev-parse=2 symbolic-ref=1
+patches_ignore_and_actions,custom_local_list_apply_ms,9,config=2 rev-parse=5 symbolic-ref=2
+patches_ignore_and_actions,custom_local_list_review_ms,3,rev-parse=2 symbolic-ref=1
+patches_ignore_and_actions,export_patch_apply_ms,7,diff=1 rev-parse=4 symbolic-ref=2
+patches_ignore_and_actions,export_patch_review_ms,4,diff=1 rev-parse=2 symbolic-ref=1
+patches_ignore_and_actions,ignore_add_ms,17,config=3 ls-files=1 rev-parse=9 status=1 symbolic-ref=3
+patches_ignore_and_actions,ignore_review_ms,10,config=1 ls-files=1 rev-parse=5 status=1 symbolic-ref=2
+remote_picker_and_search_resume,find_history_2048_ms,6,config=1 log=1 rev-parse=3 symbolic-ref=1
+remote_picker_and_search_resume,open_history_match_ms,5,config=1 diff-tree=2 rev-parse=2
+remote_picker_and_search_resume,picker_find_remote_2048_ms,0,
+remote_picker_and_search_resume,picker_open_2048_ms,0,
+remote_picker_and_search_resume,resume_history_2048_ms,3,log=2 status=1
+remotes_tags_and_tracking,author_apply_ms,19,config=12 rev-parse=5 symbolic-ref=2
+remotes_tags_and_tracking,author_review_ms,7,config=4 rev-parse=2 symbolic-ref=1
+remotes_tags_and_tracking,prune_ms,16,config=4 ls-remote=1 rev-parse=7 symbolic-ref=2 update-ref=1 upload-pack=1
+remotes_tags_and_tracking,prune_preview_ms,10,config=3 ls-remote=1 rev-parse=4 symbolic-ref=1 upload-pack=1
+remotes_tags_and_tracking,remote_add_apply_ms,13,check-ref-format=1 config=3 ls-remote=1 remote=1 rev-parse=5 symbolic-ref=2
+remotes_tags_and_tracking,remote_add_review_ms,6,check-ref-format=1 config=1 ls-remote=1 rev-parse=2 symbolic-ref=1
+remotes_tags_and_tracking,remote_rename_apply_ms,15,check-ref-format=2 config=3 for-each-ref=2 remote=1 rev-parse=5 symbolic-ref=2
+remotes_tags_and_tracking,remote_rename_review_ms,8,check-ref-format=2 config=1 for-each-ref=2 rev-parse=2 symbolic-ref=1
+remotes_tags_and_tracking,tag_create_apply_ms,13,check-ref-format=1 config=2 rev-parse=7 symbolic-ref=2 tag=1
+remotes_tags_and_tracking,tag_create_review_ms,6,check-ref-format=1 rev-parse=4 symbolic-ref=1
+remotes_tags_and_tracking,tag_publish_local_peer_apply_ms,36,check-ref-format=2 config=7 for-each-ref=1 ls-remote=1 maintenance=1 pack-objects=1 push=1 receive-pack=1 rev-list=1 rev-parse=12 show-ref=2 symbolic-ref=4 unpack-objects=1 upload-pack=1
+remotes_tags_and_tracking,tag_publish_local_peer_review_ms,16,check-ref-format=1 config=4 ls-remote=1 rev-parse=6 show-ref=1 symbolic-ref=2 upload-pack=1
+remotes_tags_and_tracking,tag_remove_local_apply_ms,12,check-ref-format=1 config=2 rev-parse=5 show-ref=1 symbolic-ref=2 update-ref=1
+remotes_tags_and_tracking,tag_remove_local_review_ms,5,check-ref-format=1 rev-parse=2 show-ref=1 symbolic-ref=1
+remotes_tags_and_tracking,track_branch_ms,19,branch=1 config=2 for-each-ref=4 rev-parse=9 symbolic-ref=3
+remotes_tags_and_tracking,unset_upstream_ms,18,branch=1 config=2 for-each-ref=4 rev-parse=8 symbolic-ref=3
+restore_and_commit,commit_index_ms,16,commit=1 config=4 rev-parse=8 status=1 symbolic-ref=2
+restore_and_commit,restore_apply_ms,8,ls-files=2 rev-parse=4 symbolic-ref=2
+restore_and_commit,restore_preview_ms,8,cat-file=2 ls-files=2 ls-tree=1 rev-parse=2 symbolic-ref=1
+revert_reset_and_recover,recover_ref_ms,15,branch=1 config=2 for-each-ref=1 rev-parse=8 symbolic-ref=3
+revert_reset_and_recover,reflog_ms,1,log=1
+revert_reset_and_recover,reset_mixed_ms,22,config=4 reset=1 rev-list=2 rev-parse=9 show=1 status=2 symbolic-ref=3
+revert_reset_and_recover,reset_mixed_preview_ms,16,config=2 rev-list=2 rev-parse=7 show=1 status=2 symbolic-ref=2
+revert_reset_and_recover,revert_ms,39,config=14 diff-tree=1 merge-tree=1 rev-parse=15 revert=1 show=2 status=2 symbolic-ref=3
+revert_reset_and_recover,revert_preview_ms,22,config=8 diff-tree=1 merge-tree=1 rev-parse=9 show=1 status=1 symbolic-ref=1
+scheduled_local_fetch,scheduled_fetch_due_to_refresh_ms,22,config=4 fetch=1 for-each-ref=2 log=1 rev-list=1 rev-parse=8 stash=1 symbolic-ref=3 upload-pack=1
+selection_and_stash,stage_selected_128_ms,275,check-attr=128 config=4 rev-parse=10 status=2 symbolic-ref=3 update-index=128
+selection_and_stash,stage_selected_16_ms,51,check-attr=16 config=4 rev-parse=10 status=2 symbolic-ref=3 update-index=16
+selection_and_stash,stage_selected_1_ms,21,check-attr=1 config=4 rev-parse=10 status=2 symbolic-ref=3 update-index=1
+selection_and_stash,stash_list_files_128_ms,2,diff-tree=2
+selection_and_stash,stash_list_files_16_ms,2,diff-tree=2
+selection_and_stash,stash_list_files_1_ms,2,diff-tree=2
+selection_and_stash,stash_picker_128_ms,9,config=1 log=1 rev-parse=4 stash=1 status=1 symbolic-ref=1
+selection_and_stash,stash_picker_16_ms,9,config=1 log=1 rev-parse=4 stash=1 status=1 symbolic-ref=1
+selection_and_stash,stash_picker_1_ms,9,config=1 log=1 rev-parse=4 stash=1 status=1 symbolic-ref=1
+selection_and_stash,stash_pop_128_ms,29,check-attr=3 config=4 diff-tree=2 log=2 ls-files=2 rev-parse=8 stash=4 status=2 symbolic-ref=2
+selection_and_stash,stash_pop_16_ms,29,check-attr=3 config=4 diff-tree=2 log=2 ls-files=2 rev-parse=8 stash=4 status=2 symbolic-ref=2
+selection_and_stash,stash_pop_1_ms,29,check-attr=3 config=4 diff-tree=2 log=2 ls-files=2 rev-parse=8 stash=4 status=2 symbolic-ref=2
+selection_and_stash,stash_preview_one_of_128_ms,3,diff-tree=3
+selection_and_stash,stash_preview_one_of_16_ms,3,diff-tree=3
+selection_and_stash,stash_preview_one_of_1_ms,3,diff-tree=3
+selection_and_stash,stash_review_128_ms,8,config=1 rev-parse=4 stash=1 status=1 symbolic-ref=1
+selection_and_stash,stash_review_16_ms,8,config=1 rev-parse=4 stash=1 status=1 symbolic-ref=1
+selection_and_stash,stash_review_1_ms,8,config=1 rev-parse=4 stash=1 status=1 symbolic-ref=1
+selection_and_stash,stash_selected_128_ms,39,check-attr=2 checkout-index=1 commit-tree=2 config=6 log=1 ls-files=2 read-tree=1 rev-parse=12 stash=3 status=3 symbolic-ref=3 update-index=1 write-tree=2
+selection_and_stash,stash_selected_16_ms,39,check-attr=2 checkout-index=1 commit-tree=2 config=6 log=1 ls-files=2 read-tree=1 rev-parse=12 stash=3 status=3 symbolic-ref=3 update-index=1 write-tree=2
+selection_and_stash,stash_selected_1_ms,39,check-attr=2 checkout-index=1 commit-tree=2 config=6 log=1 ls-files=2 read-tree=1 rev-parse=12 stash=3 status=3 symbolic-ref=3 update-index=1 write-tree=2
+selection_and_stash,unstage_selected_128_ms,147,config=4 rev-parse=10 status=2 symbolic-ref=3 update-index=128
+selection_and_stash,unstage_selected_16_ms,35,config=4 rev-parse=10 status=2 symbolic-ref=3 update-index=16
+selection_and_stash,unstage_selected_1_ms,20,config=4 rev-parse=10 status=2 symbolic-ref=3 update-index=1
+simulated_request_browser,mock_next_page_ms,0,
+simulated_request_browser,mock_open_diff_ms,0,
+simulated_request_browser,mock_open_requests_ms,0,
+stash_apply_and_drop,stash_apply_ms,23,check-attr=3 config=4 diff-tree=2 log=1 ls-files=2 rev-parse=6 stash=2 status=2 symbolic-ref=1
+stash_apply_and_drop,stash_drop_ms,22,config=3 log=2 rev-parse=10 stash=3 status=1 symbolic-ref=3
+text_viewer,click_to_patch_20000_ms,24,cat-file=3 check-attr=1 config=3 diff=1 for-each-ref=2 hash-object=1 rev-parse=8 status=2 symbolic-ref=3
+text_viewer,click_to_patch_256_ms,24,cat-file=3 check-attr=1 config=3 diff=1 for-each-ref=2 hash-object=1 rev-parse=8 status=2 symbolic-ref=3
+text_viewer,click_to_patch_4096_ms,24,cat-file=3 check-attr=1 config=3 diff=1 for-each-ref=2 hash-object=1 rev-parse=8 status=2 symbolic-ref=3
+text_viewer,open_full_file_20000_ms,10,config=1 ls-files=1 rev-parse=5 status=1 symbolic-ref=2
+text_viewer,open_full_file_256_ms,10,config=1 ls-files=1 rev-parse=5 status=1 symbolic-ref=2
+text_viewer,open_full_file_4096_ms,10,config=1 ls-files=1 rev-parse=5 status=1 symbolic-ref=2
+text_viewer,working_diff_20000_ms,13,cat-file=3 check-attr=1 config=2 diff=1 hash-object=1 rev-parse=3 status=1 symbolic-ref=1
+text_viewer,working_diff_256_ms,13,cat-file=3 check-attr=1 config=2 diff=1 hash-object=1 rev-parse=3 status=1 symbolic-ref=1
+text_viewer,working_diff_4096_ms,13,cat-file=3 check-attr=1 config=2 diff=1 hash-object=1 rev-parse=3 status=1 symbolic-ref=1
+watch_and_terminal,last_save_to_visible_patch_ms,19,cat-file=3 check-attr=1 config=3 diff=1 hash-object=1 rev-parse=6 status=2 symbolic-ref=2
+watch_and_terminal,terminal_enter_to_staged_ms,7,add=1 config=1 rev-parse=3 status=1 symbolic-ref=1
+watch_and_terminal,terminal_open_to_prompt_ms,0,
