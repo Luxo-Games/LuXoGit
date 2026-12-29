@@ -4,20 +4,23 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Progress {
     pub(super) unresolved: Vec<PathBuf>,
-    pending: Vec<PathBuf>,
+    pub(super) pending: Vec<PathBuf>,
     last: Option<PathBuf>,
     cleared_filter: bool,
 }
 
 impl Progress {
-    pub(super) fn update(&mut self, status: &WorkingChanges, saved: &[PathBuf]) {
+    pub(super) fn update(
+        &mut self,
+        status: &WorkingChanges,
+        saved: &[PathBuf],
+        pending: Vec<PathBuf>,
+    ) {
         self.unresolved.clear();
-        self.pending.clear();
+        self.pending = pending;
         // A competing rename has three Git paths but a single review row.
         for file in status.reviews(saved).filter(|f| f.unstaged.is_some()) {
-            if saved.contains(&file.path) {
-                self.pending.push(file.path.clone());
-            } else if file.unmerged {
+            if file.unmerged && !saved.contains(&file.path) {
                 self.unresolved.push(file.path.clone());
             }
         }

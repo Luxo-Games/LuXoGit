@@ -12,9 +12,15 @@ on:
       - 'desktop/src/resume.rs'
       - 'desktop/src/changes/drafts.rs'
       - 'desktop/src/changes/drafts/**'
+      - 'desktop/src/changes/abort.rs'
+      - 'desktop/src/changes/conflicts.rs'
+      - 'desktop/src/resolve/bars.rs'
       - 'desktop/src/resolve/choice.rs'
       - 'desktop/src/resolve/choice/**'
+      - 'desktop/src/tests/abort_review.rs'
+      - 'desktop/src/tests/conflict_entry.rs'
       - 'desktop/src/tests/conflict_images.rs'
+      - 'core/src/resolve.rs'
       - 'core/src/resolve/choice.rs'
       - 'core/tests/file_conflicts.rs'
       - 'desktop/src/tests/restart.rs'
@@ -68,6 +74,11 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: 'cargo test --locked -p luxogit -- --test-threads=1 setup:: updates tests::restart tests::exit tests::watch terminal changes::drafts tests::conflict_images'
+      - name: Check conflict counts, refreshed resolutions and abort exports
+        run: >-
+          cargo test --locked -p luxogit -- --test-threads=1
+          tests::abort_review tests::conflict_entry::navigation_counts
+          tests::conflict_entry::external_edits tests::conflict_entry::competing_rename_reviews
       - name: Check optional Structural helper discovery and version reporting
         run: 'cargo test --locked -p luxogit-core --lib structural::'
       - name: Test large file conflict resolution with Git

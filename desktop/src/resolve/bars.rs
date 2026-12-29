@@ -33,14 +33,15 @@ impl Files {
             .get(1)
             .cloned()
             .or_else(|| status.transplant_source.clone());
-        let saved = repo.reviewed_resolutions(&status).unwrap_or_default();
+        let resolutions = repo.reviewed_resolutions(&status).unwrap_or_default();
+        let saved = &resolutions.saved;
         files.saved =
             saved.iter().any(|f| f == path) && repo.resolution_saved(path).unwrap_or(false);
-        for f in status.reviews(&saved) {
+        for f in status.reviews(saved) {
             if f.path == path {
                 continue;
             }
-            if f.unstaged.is_some() && saved.contains(&f.path) {
+            if resolutions.pending.contains(&f.path) {
                 files.pending.push(f.path.clone())
             } else if f.unmerged {
                 files.conflicts.push(f.path.clone())

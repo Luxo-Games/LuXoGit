@@ -12,8 +12,8 @@ use crate::{
 use eframe::egui::*;
 use luxogit_core::{
     ChangeSide::{self, *},
-    RebaseAction, ReplayState, Repository, StageSelection, WorkingChanges, WorkingDiff,
-    WorkingFile,
+    RebaseAction, ReplayState, Repository, ResolutionStatus, StageSelection, WorkingChanges,
+    WorkingDiff, WorkingFile,
     sync::Destination,
 };
 use std::{
@@ -34,7 +34,7 @@ pub(crate) use drafts::DraftStore;
 pub use edit::EditReview;
 
 type FileKey = (PathBuf, ChangeSide);
-pub(super) type Snapshot = (Arc<WorkingChanges>, Vec<PathBuf>, Option<ReplayState>);
+pub(super) type Snapshot = (Arc<WorkingChanges>, ResolutionStatus, Option<ReplayState>);
 
 pub enum Write {
     Edit(edit::Action),
@@ -442,7 +442,7 @@ impl Changes {
         {
             repo.reviewed_resolutions(&status)?
         } else {
-            vec![]
+            ResolutionStatus::default()
         };
         Ok((Arc::new(status), saved, replay))
     }
@@ -451,7 +451,7 @@ impl Changes {
         &mut self,
         ctx: &Context,
         repo: &Arc<Repository>,
-        (status, saved, replay): Snapshot,
+        (status, resolutions, replay): Snapshot,
     ) {
         let enter = std::mem::take(&mut self.enter_conflict);
         self.error = None;
@@ -465,8 +465,9 @@ impl Changes {
         self.paused =
             !status.operations.is_empty() || status.files.iter().any(|file| file.unmerged);
         self.snapshot = Some(status.clone());
-        self.saved = saved;
-        self.conflicts.update(&status, &self.saved);
+        self.saved = resolutions.saved;
+        self.conflicts
+            .update(&status, &self.saved, resolutions.pending);
         if enter && self.open && self.editor.is_none() {
             let paths = self.conflicts.unresolved.clone();
             self.editor = resolve::Editor::first(ctx, repo, paths);
@@ -575,7 +576,8 @@ impl Changes {
 
     pub(super) fn current(&self, status: &Snapshot) -> bool {
         self.snapshot.as_ref() == Some(&status.0)
-            && self.saved == status.1
+            && self.saved == status.1.saved
+            && self.conflicts.pending == status.1.pending
             && self.replay == status.2
     }
 

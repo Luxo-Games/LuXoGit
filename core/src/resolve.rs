@@ -29,6 +29,15 @@ pub(crate) enum Saved {
 const LIMIT: u64 = 512 * 1024;
 const RECORD: &str = "LUXOGIT_RESOLUTIONS";
 
+#[derive(Default, Eq, PartialEq)]
+pub struct ResolutionStatus {
+    /// Saved decisions that can be reopened, including staged versions with
+    /// newer edits on disk. A stale unmerged file needs fresh resolution.
+    pub saved: Vec<PathBuf>,
+    /// Only unstaged results whose current bytes match the approved version.
+    pub pending: Vec<PathBuf>,
+}
+
 #[derive(Debug)]
 pub struct Resolution {
     pub operation: &'static str,
@@ -471,25 +480,25 @@ impl Repository {
 
     /// Keep staged results available for editing, but never offer an
     /// externally modified conflict as a saved result ready to stage.
-    pub fn reviewed_resolutions(&self, status: &crate::WorkingChanges) -> Result<Vec<PathBuf>> {
-        let pending: std::collections::HashSet<_> = status
+    pub fn reviewed_resolutions(&self, status: &crate::WorkingChanges) -> Result<ResolutionStatus> {
+        let unstaged: std::collections::HashMap<_, _> = status
             .files
             .iter()
             .filter(|f| f.unstaged.is_some())
-            .map(|f| &f.path)
+            .map(|f| (&f.path, f.unmerged))
             .collect();
-        Ok(self
-            .saved_records()?
-            .into_iter()
-            .filter_map(|record| {
-                if pending.contains(&record.path)
-                    && !matches!(self.checked_resolution(&record), Ok(Some(_)))
-                {
-                    return None;
+        let mut results = ResolutionStatus::default();
+        for record in self.saved_records()? {
+            if let Some(&unmerged) = unstaged.get(&record.path) {
+                if matches!(self.checked_resolution(&record), Ok(Some(_))) {
+                    results.pending.push(record.path.clone());
+                } else if unmerged {
+                    continue;
                 }
-                Some(record.path)
-            })
-            .collect())
+            }
+            results.saved.push(record.path);
+        }
+        Ok(results)
     }
 
     pub fn resolution_saved(&self, path: &Path) -> Result<bool> {

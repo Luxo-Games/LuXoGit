@@ -68,10 +68,29 @@ fn refreshing_a_review_never_retargets_its_abort() {
     ui.click("Keep resolving");
     ui.click("Abort merge…");
     ui.wait("Resolution · partial");
+    ui.click("Keep resolving");
+    ui.frame(vec![]);
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(s, _)| s.contains("saved awaiting staging"))
+    );
     assert_eq!(
         fs::read_to_string(ui._dir.path().join("toolbar.toml")).unwrap(),
         "Newer edits\n"
     );
+    // Saving a fresh decision after staging makes it a pending result again.
+    let repo = &ui.app.tabs[0].repo;
+    let conflict = repo.resolution(Path::new("toolbar.toml")).unwrap();
+    repo.save_resolution(&conflict, "Reviewed again\n").unwrap();
+    ui.key(Key::F5, Modifiers::NONE);
+    ui.wait("0 unresolved · 1 saved awaiting staging");
+    let index = git(ui._dir.path())
+        .args(["show", ":toolbar.toml"])
+        .output()
+        .unwrap();
+    assert!(index.status.success());
+    assert_eq!(index.stdout, b"Print\nShare\n");
 }
 
 fn export_to(ui: &mut BranchUi, path: &Path) {
