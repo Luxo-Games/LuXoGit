@@ -723,22 +723,18 @@ fn patch_export_checks_the_exact_byte_limit_again_before_creating_a_file() {
     );
 }
 
-#[test]
-fn interactive_todo_preserves_each_revision_and_rejects_oversized_or_merged_ranges() {
+fn import_steps(p: &Path, root: &str, count: usize) {
     use std::{io::Write, process::Stdio};
 
-    let tmp = tempfile::tempdir().unwrap();
-    let p = tmp.path().join("repo");
-    let root = init(&p).head.unwrap();
     let mut import = Command::new("git")
         .arg("-C")
-        .arg(&p)
+        .arg(p)
         .args(["fast-import", "--quiet"])
         .stdin(Stdio::piped())
         .spawn()
         .unwrap();
     let mut input = import.stdin.take().unwrap();
-    for n in 1..=4096 {
+    for n in 1..=count {
         let subject = format!("Step {n}");
         writeln!(
             input,
@@ -752,6 +748,14 @@ fn interactive_todo_preserves_each_revision_and_rejects_oversized_or_merged_rang
     }
     drop(input);
     assert!(import.wait().unwrap().success());
+}
+
+#[test]
+fn interactive_todo_preserves_each_revision_and_rejects_oversized_or_merged_ranges() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let root = init(&p).head.unwrap();
+    import_steps(&p, &root, 4096);
     let repo = Repository::open(&p).unwrap();
     for count in [1, 255, 256] {
         let base = format!("HEAD~{count}");
@@ -1075,6 +1079,106 @@ fn flow_preview_and_bisect_return_to_the_selected_branch() {
 }
 
 #[test]
+fn cherry_pick_sequence_reviews_256_nonadjacent_picks_and_rejects_257() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let root = init(&p).head.unwrap();
+    import_steps(&p, &root, 257);
+    let history = git(&p, &["log", "--format=%H", "--max-count=257"]);
+    let ids = history.lines().collect::<Vec<_>>();
+    assert_eq!(ids.len(), 257);
+    let repo = Repository::open(&p).unwrap();
+    let mut picks = vec![];
+    let mut expected = format!("Cherry-pick onto main at {} in this order\n", ids[0]);
+    // A coprime stride gives 257 distinct IDs in a deliberately mixed order.
+    for n in 0..256 {
+        let i = (17 * n + 1) % 257;
+        picks.push(ids[i].to_owned());
+        expected.push_str(&format!("{} Step {}\n", ids[i], 257 - i));
+    }
+    let index = fs::read(p.join(".git/index")).unwrap();
+    let plan = Action::Sequence(Sequence::CherryPick(picks.clone()))
+        .review(&repo)
+        .unwrap();
+    assert_eq!(plan.summary(), expected);
+    drop(plan);
+    picks.push(ids[(17 * 256 + 1) % 257].to_owned());
+    let err = Action::Sequence(Sequence::CherryPick(picks))
+        .review(&repo)
+        .err()
+        .unwrap();
+    assert!(err.to_string().contains("2–256 commits"), "{err}");
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), ids[0]);
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "hello\n");
+    assert_eq!(git(&p, &["status", "--short"]), "");
+}
+
+#[test]
+fn cherry_pick_sequence_peels_aliases_and_rejects_ranges_missing_objects_and_duplicates() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let root = init(&p).head.unwrap();
+    git(&p, &["switch", "-c", "topic"]);
+    let other = change(&p, "other", "other");
+    let a = change(&p, "a", "first  subject · café");
+    git(
+        &p,
+        &["tag", "--no-sign", "-a", "highlight", "-m", "Tag message"],
+    );
+    let tag = git(&p, &["rev-parse", "highlight"]);
+    git(
+        &p,
+        &["commit", "--allow-empty", "--allow-empty-message", "-m", ""],
+    );
+    let empty = git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["switch", "main"]);
+    let repo = Repository::open(&p).unwrap();
+    let review = |ids| Action::Sequence(Sequence::CherryPick(ids)).review(&repo);
+    let plan = review(vec![tag.clone(), root.to_ascii_uppercase(), "topic".into()]).unwrap();
+    assert_eq!(
+        plan.summary(),
+        format!(
+            "Cherry-pick onto main at {root} in this order\n{a} first  subject · café\n{root} hello\n{empty}\n"
+        )
+    );
+    for alias in [
+        tag,
+        "topic~".into(),
+        a[..12].to_owned(),
+        a.to_ascii_uppercase(),
+    ] {
+        let err = review(vec![a.clone(), alias]).err().unwrap();
+        assert!(err.to_string().contains("Duplicate commit"), "{err}");
+    }
+    for invalid in [
+        "0".repeat(root.len()),
+        "missing".into(),
+        git(&p, &["rev-parse", "topic:a"]),
+        git(&p, &["rev-parse", "topic^{tree}"]),
+        "main..topic".into(),
+        "--all".into(),
+        "topic\nmain".into(),
+    ] {
+        assert!(
+            review(vec![root.clone(), invalid.clone()]).is_err(),
+            "{invalid}"
+        );
+    }
+    // The replacement is still a valid distinct commit, but not the reviewed one.
+    git(&p, &["branch", "-f", "topic", &other]);
+    let before = fs::read(p.join(".git/index")).unwrap();
+    let error = plan.apply(&repo).unwrap_err();
+    assert!(
+        error.to_string().contains("reviewed inputs changed"),
+        "{error}"
+    );
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), root);
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), before);
+    assert_eq!(git(&p, &["status", "--short"]), "");
+}
+
+#[test]
 fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_destination() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -1113,6 +1217,24 @@ fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_desti
     );
     assert_eq!(git(&p, &["status", "--short"]), "");
     git(&p, &["switch", "main"]);
+    let changed = review();
+    fs::write(p.join("readme"), "staged\n").unwrap();
+    git(&p, &["add", "readme"]);
+    fs::write(p.join("readme"), "later edit\n").unwrap();
+    let index = fs::read(p.join(".git/index")).unwrap();
+    assert!(changed.apply(&repo).is_err());
+    assert_eq!(
+        git(&p, &["rev-parse", "HEAD"]),
+        repo.head.as_deref().unwrap()
+    );
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    assert_eq!(
+        fs::read_to_string(p.join("readme")).unwrap(),
+        "later edit\n"
+    );
+    assert!(!p.join("a").exists() && !p.join("b").exists());
+    fs::write(p.join("readme"), "hello\n").unwrap();
+    git(&p, &["add", "readme"]);
     review().apply(&repo).unwrap();
     assert_eq!(
         git(&p, &["log", "--reverse", "--format=%s"]),
