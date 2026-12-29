@@ -253,9 +253,13 @@ fn changed_destinations_and_unexpected_files_block_saving_and_staging() {
     assert_eq!(fs::read(&other).unwrap(), original);
     assert!(!root.join(path).exists());
     assert_eq!(index(), before);
+    fs::write(root.join("other.txt"), "ordinary edit").unwrap();
     repo.stage_group(&repo.working_changes().unwrap(), Unstaged)
         .unwrap();
     assert!(git(root, &["ls-files", "-u"]).is_empty());
+    assert_eq!(git(root, &["ls-files"]), b"manual.txt\nother.txt\n");
+    assert_eq!(git(root, &["show", ":manual.txt"]), original);
+    assert_eq!(git(root, &["show", ":other.txt"]), b"ordinary edit");
     repo.commit_staged(&repo.working_changes().unwrap(), "Merge topic", "")
         .unwrap();
     assert!(git(root, &["status", "--porcelain"]).is_empty());

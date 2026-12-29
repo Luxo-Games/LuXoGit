@@ -5,38 +5,6 @@ use super::*;
 use crate::stash::{Review, check_stash_flags, guard};
 use std::collections::BTreeSet;
 
-fn names<'a>(files: impl Iterator<Item = &'a WorkingFile>) -> Vec<u8> {
-    let mut names = Vec::new();
-    for file in files {
-        names.extend_from_slice(file.path.as_os_str().as_encoded_bytes());
-        names.push(0);
-    }
-    names
-}
-
-fn entries<'a>(
-    cmd: &mut Command,
-    files: impl Iterator<Item = (&'a WorkingFile, Option<&'a Entry>)>,
-    head: &str,
-) -> Result<()> {
-    let mut data = Vec::new();
-    for (file, entry) in files {
-        if let Some(entry) = entry {
-            write!(data, "{} {}\t", entry.mode, entry.id)?;
-        } else {
-            write!(data, "0 {}\t", "0".repeat(head.len()))?;
-        }
-        data.extend_from_slice(file.path.as_os_str().as_encoded_bytes());
-        data.push(0);
-    }
-    if !data.is_empty() {
-        run(cmd
-            .args(["update-index", "-z", "--index-info"])
-            .stdin(input(&data)?))?;
-    }
-    Ok(())
-}
-
 fn oid(cmd: &mut Command) -> Result<String> {
     let id = String::from_utf8(run(cmd)?).map_err(Error::other)?;
     let id = id.trim();
@@ -139,11 +107,7 @@ impl Review {
         };
         let staged = || files.iter().copied().filter(|f| f.staged.is_some());
         run(scratch().args(["read-tree", head]))?;
-        entries(
-            &mut scratch(),
-            staged().map(|f| (f, f.index.as_ref())),
-            head,
-        )?;
+        entries(&mut scratch(), staged().map(|f| (f, f.index.as_ref())))?;
         let saved_index = commit(&snapshot(&[])?, &[head], &format!("index on {branch}"))?;
         let work = names(
             files
@@ -170,7 +134,6 @@ impl Review {
         entries(
             &mut index.command(root),
             staged().map(|f| (f, f.head.as_ref())),
-            head,
         )?;
         self.verify(repo)?;
         run(index
