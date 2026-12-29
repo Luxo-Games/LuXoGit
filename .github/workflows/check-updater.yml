@@ -69,7 +69,7 @@ jobs:
           TMP: ${{ runner.temp }}
         run: 'cargo test --locked -p luxogit -- --test-threads=1 setup:: updates tests::restart tests::exit tests::watch terminal changes::drafts tests::conflict_images'
       - name: Check optional Structural helper discovery and version reporting
-        run: cargo test --locked -p luxogit-core --lib structural::
+        run: 'cargo test --locked -p luxogit-core --lib structural::'
       - name: Test large file conflict resolution with Git
         run: cargo test --locked -p luxogit-core --test file_conflicts
       - name: Test draft protection with an isolated Linux keyring
