@@ -819,8 +819,10 @@ impl Client for App {
                         );
                         let reserve = if blocked {
                             if can_stash { 277. } else { 201. }
-                        } else {
+                        } else if luxogit_core::dependency::diagnosed(error) {
                             246.
+                        } else {
+                            91.
                         };
                         let width = (ui.available_width() - reserve).max(100.0);
                         ui.vertical(|ui| {
@@ -855,7 +857,7 @@ impl Client for App {
                                 });
                             });
                         } else {
-                            setup::button(ui);
+                            setup::for_error(ui, error);
                             dismiss = ui.button("Dismiss").clicked();
                         }
                     });

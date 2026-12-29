@@ -408,7 +408,7 @@ impl Add {
             sheet::step(ui, 2, 2, |ui| self.method_fields(ui));
             if !self.error.is_empty() {
                 ui.colored_label(AMBER, &self.error);
-                crate::setup::button(ui);
+                crate::setup::for_error(ui, &self.error);
             }
             let add_only = existing.is_none() && username_only(ui, host.is_some() && valid(&login));
             (host, login, add_only)
@@ -626,6 +626,15 @@ struct Picture {
     root: PathBuf,
     remote: String,
     job: Option<crate::Job<(String, Vec<u8>)>>,
+}
+
+#[cfg(test)]
+impl Picker {
+    pub(crate) fn failed_sign_in(&mut self, message: &'static str) {
+        self.add.as_mut().unwrap().signing_in = Some(crate::Job::start(None, move || {
+            Err(std::io::Error::other(message))
+        }));
+    }
 }
 
 fn badge(ui: &mut Ui, user: &str, index: usize) {

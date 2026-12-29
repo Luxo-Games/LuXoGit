@@ -41,14 +41,129 @@ fn first_launch_checks_once_and_continues_without_installing_or_registering() {
 fn checking_dependencies_preserves_the_error_and_open_tab() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();
-    ui.app.error = Some("Git could not open the checkout".into());
+    for message in [
+        "Git could not open the checkout",
+        "Push rejected. Fetch and compare the tips.",
+        "This folder already exists.",
+        "Access denied (403).",
+        "Git timed out.",
+        "Invalid input at /tmp/git-credential-manager/difft.exe",
+        "Sign-in was cancelled or failed. Check Git Credential Manager and the provider settings.",
+    ] {
+        ui.app.error = Some(message.into());
+        ui.wait(message);
+        assert!(
+            !ui.labels
+                .iter()
+                .any(|(s, _)| s == "Check dependencies" || s == "Check again")
+        );
+    }
+    use luxogit_core::dependency;
+    for message in [
+        dependency::GIT,
+        dependency::OLD_GIT,
+        dependency::CURL,
+        dependency::MANAGER_PATH,
+        dependency::MANAGER,
+    ] {
+        ui.app.error = Some(message.into());
+        ui.wait(message);
+        ui.wait("Check dependencies");
+        assert!(!ui.labels.iter().any(|(s, _)| s == "Check again"));
+    }
     press(&mut ui, "Check dependencies");
     ui.wait("Git and desktop");
     press(&mut ui, "Done");
-    ui.wait("Git could not open the checkout");
+    ui.wait(dependency::MANAGER);
     assert_eq!(ui.app.tabs[0].repo.root, root);
     press(&mut ui, "Dismiss");
     ui.click_icon("Plus");
     press(&mut ui, "Check dependencies");
     ui.wait("Check again");
+}
+
+fn no_shortcut(ui: &BranchUi) {
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(s, _)| s == "Check dependencies" || s == "Check again")
+    );
+    assert!(ui.app.operation.is_none());
+}
+
+#[test]
+fn rejected_publication_keeps_fetch_and_compare_without_a_setup_scan() {
+    let mut ui = BranchUi::new();
+    let path = ui.app.tabs[0].repo.root.clone();
+    assert!(
+        git(&path)
+            .args([
+                "remote",
+                "add",
+                "studio",
+                "https://git.example/studio/Notes.git"
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.app.tabs[0] = Session::open(path).unwrap();
+    let tab = &mut ui.app.tabs[0];
+    let route = luxogit_core::sync::Routes::read(&tab.repo)
+        .unwrap()
+        .destination(&tab.repo, "studio", "main", None)
+        .unwrap();
+    tab.sync
+        .push_failed(&route, "Push rejected. Fetch and compare the tips.".into());
+    ui.wait("Fetch and compare");
+    no_shortcut(&ui);
+    ui.key(Key::Escape, Modifiers::NONE);
+    ui.frame(vec![]);
+    let tab = &mut ui.app.tabs[0];
+    tab.sync
+        .push_failed(&route, luxogit_core::dependency::CURL.into());
+    ui.wait("Check dependencies");
+    ui.wait("Fetch and compare");
+}
+
+#[test]
+fn setup_preserves_repository_tool_drafts_and_does_not_repeat_the_action() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(1280., 960.);
+    ui.app.tools.open(&ui.app.tabs[0]);
+    ui.app.tools.complete(Err("Invalid remote name".into()));
+    ui.wait("Invalid remote name");
+    no_shortcut(&ui);
+    let name = ui.wait("Remote name");
+    ui.click_at(name + vec2(12., 24.));
+    ui.frame(vec![Event::Text("keep-my-remote".into())]);
+    ui.wait("keep-my-remote");
+    ui.app
+        .tools
+        .complete(Err(luxogit_core::dependency::GIT.into()));
+    press(&mut ui, "Check dependencies");
+    ui.wait("Git and desktop");
+    press(&mut ui, "Done");
+    ui.wait("keep-my-remote");
+    ui.wait(luxogit_core::dependency::GIT);
+    assert!(ui.app.operation.is_none() && !ui.app.tools.running());
+}
+
+#[test]
+fn clone_collision_keeps_open_existing_without_a_setup_scan() {
+    let mut ui = BranchUi::new();
+    ui.size = vec2(1280., 960.);
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("already-here")).unwrap();
+    ui.app.settings.view.clone_parent = Some(dir.path().into());
+    ui.app.start_clone();
+    press(&mut ui, "git@host:group/project.git");
+    ui.frame(vec![Event::Text(
+        "https://git.example/group/already-here.git".into(),
+    )]);
+    ui.wait("already-here");
+    press(&mut ui, "Clone & open");
+    ui.wait("Open existing…");
+    no_shortcut(&ui);
+    assert!(!ui.app.clone.transferring());
 }

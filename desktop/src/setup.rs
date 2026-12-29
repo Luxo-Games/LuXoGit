@@ -20,6 +20,12 @@ pub(super) fn button(ui: &mut Ui) {
     }
 }
 
+pub(super) fn for_error(ui: &mut Ui, message: &str) {
+    if luxogit_core::dependency::diagnosed(message) {
+        button(ui);
+    }
+}
+
 enum Completed {
     Shortcut,
     Installer(String),

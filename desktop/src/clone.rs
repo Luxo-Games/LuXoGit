@@ -202,7 +202,7 @@ impl Draft {
         );
         if let Some(error) = &self.error {
             ui.colored_label(AMBER, error);
-            crate::setup::button(ui);
+            crate::setup::for_error(ui, error);
         }
         match sheet::footer(ui, "Clone & open", submit.is_some(), true) {
             sheet::Reply::Accept => submit,

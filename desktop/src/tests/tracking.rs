@@ -1,6 +1,82 @@
 use super::{BranchUi, git};
 use crate::Session;
-use eframe::egui::Event;
+use eframe::egui::{Event, Key, Modifiers};
+
+#[test]
+fn checkout_picker_searches_known_remote_branches_and_reviews_before_writing() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let run = |args: &[&str]| {
+        let out = git(&root).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        out.stdout
+    };
+    for remote in ["origin", "mirror"] {
+        run(&["remote", "add", remote, "."]);
+        run(&[
+            "update-ref",
+            &format!("refs/remotes/{remote}/qa-fix"),
+            "feature/share",
+        ]);
+    }
+    for n in 0..9 {
+        run(&[
+            "update-ref",
+            &format!("refs/remotes/origin/earlier-{n}"),
+            "HEAD",
+        ]);
+    }
+    run(&["tag", "tag-only"]);
+    let snapshot = || {
+        (
+            run(&["symbolic-ref", "HEAD"]),
+            run(&["show-ref"]),
+            std::fs::read(root.join(".git/index")).unwrap(),
+            std::fs::read(root.join("toolbar.toml")).unwrap(),
+        )
+    };
+    let search = |ui: &mut BranchUi, query: &str| {
+        ui.click_icon("Branches");
+        ui.wait("Filter branches…");
+        ui.frame(vec![Event::Text(query.into())]);
+        ui.wait("Create branch here…");
+    };
+    for existing in [false, true] {
+        if existing {
+            run(&["branch", "--track", "qa-fix", "origin/qa-fix"]);
+            for n in 0..7 {
+                run(&["branch", &format!("local-{n}")]);
+            }
+        }
+        ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+        let before = snapshot();
+        search(&mut ui, "qa-fix");
+        ui.wait("origin/qa-fix");
+        ui.wait("mirror/qa-fix");
+        assert!(ui.app.tabs[0].find.scope.is_none());
+        ui.key(Key::Escape, Modifiers::NONE);
+        search(&mut ui, "origin/qa-fix");
+        ui.wait("origin/qa-fix");
+        ui.key(Key::Enter, Modifiers::NONE);
+        ui.wait("Track origin/qa-fix");
+        ui.wait(if existing {
+            "Checkout qa-fix"
+        } else {
+            "Create and switch"
+        });
+        ui.click("Cancel");
+        ui.frame(vec![]);
+        assert!(ui.app.operation.is_none());
+        assert_eq!(snapshot(), before);
+    }
+    search(&mut ui, "tag-only");
+    ui.wait("No matching branches. Search covers locally known refs.");
+    ui.wait("Branch actions…");
+}
 
 #[test]
 fn remote_double_click_can_create_then_offer_an_existing_tracking_branch() {
