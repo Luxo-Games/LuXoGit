@@ -285,3 +285,49 @@ fn graph_cherry_pick_sequence_uses_search_keyboard_reordering_and_explicit_revie
     assert!(root.join("Beta").exists() && root.join("Gamma").exists());
     assert!(!root.join("Alpha").exists());
 }
+
+#[test]
+fn graph_cherry_pick_sequence_survives_checkout_and_requires_its_original_destination() {
+    let mut ui = BranchUi::new();
+    output(&ui, &["config", "core.autocrlf", "false"]);
+    ui.size.y = 980.;
+    let main = ui.commit_id("Print");
+    let share = ui.commit_id("Share");
+    let start = ui.commit_id("Start");
+    for subject in ["Share", "Start"] {
+        let row = ui.wait(subject);
+        ui.context(row);
+        ui.click("Add to cherry-pick sequence");
+        ui.wait("Review sequence");
+        ui.click("Close");
+    }
+    let warning = "The destination branch or its tip changed. Return to the original checkout or clear this sequence and start again.";
+    for branch in ["feature/share", "main"] {
+        ui.frame(vec![]);
+        let point = ui.pill(branch);
+        ui.context(point);
+        ui.click(&format!("Checkout {branch}"));
+        ui.wait_for_operation();
+        ui.wait_for_branch(branch);
+        assert_eq!(ui.app.tabs[0].branches.picks.len(), 2);
+        let row = ui.wait("Start");
+        ui.context(row);
+        ui.click("Edit cherry-pick sequence (2)");
+        ui.wait(&format!("Destination · main · {}", &main[..8]));
+        ui.wait(&format!("1. {}", &share[..8]));
+        ui.wait(&format!("2. {}", &start[..8]));
+        if branch == "main" {
+            assert!(!ui.labels.iter().any(|(s, _)| s == warning));
+            ui.click("Review sequence");
+            ui.wait("Start cherry-picks");
+        } else {
+            ui.wait(warning);
+            ui.click("Review sequence");
+            assert!(!ui.app.tools.running());
+            ui.wait(warning);
+        }
+        ui.click("Close");
+    }
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), main);
+    assert_eq!(output(&ui, &["status", "--short"]), "");
+}

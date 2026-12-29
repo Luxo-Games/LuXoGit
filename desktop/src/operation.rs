@@ -461,6 +461,7 @@ impl Completed {
                 fresh.branches.after = Some(crate::navigation::After::compare(before, &head));
             }
             fresh.find.trail = std::mem::take(&mut tab.find.trail);
+            fresh.branches.picks = std::mem::take(&mut tab.branches.picks);
             fresh.changes.restore(&mut tab.changes);
             fresh.changes.open = false;
             fresh.workspace.prefs = tab.workspace.prefs.clone();
