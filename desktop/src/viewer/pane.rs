@@ -1,6 +1,7 @@
 //! The title, status and line numbers stay fixed when the code scrolls.
 use super::*;
 use crate::{icons, workspace::pane};
+use luxogit_core::file::WorkingPath;
 
 const PAPER: Color32 = Color32::from_rgb(22, 25, 32);
 const GUTTER: Color32 = Color32::from_rgb(23, 28, 36);
@@ -205,7 +206,7 @@ impl Viewer {
                         || (ui.is_enabled()
                             && !self.confirm
                             && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::S)));
-                } else {
+                } else if doc.working_path() != WorkingPath::Unavailable {
                     let label = if doc.exists() {
                         "Edit working copy"
                     } else {
@@ -438,6 +439,8 @@ impl Viewer {
             ("Saved to disk", GREEN)
         } else if doc.editable() {
             ("Working copy", TEAL)
+        } else if doc.working_path() == WorkingPath::Unavailable {
+            ("Read only · Path unavailable", AMBER)
         } else {
             ("Read only", TEAL)
         };
