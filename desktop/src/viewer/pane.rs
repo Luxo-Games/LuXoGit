@@ -186,6 +186,7 @@ impl Viewer {
                         .clicked()
                     {
                         let source = doc.clone();
+                        self.disk = None;
                         let repo = self.repo.clone();
                         self.load = Some(Job::spawn(ui.ctx(), move || source.edit(&repo)));
                     }

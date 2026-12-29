@@ -210,6 +210,7 @@ impl Viewer {
         state.cursor.set_char_range(Some(start));
         state.store(ctx, id);
         self.draft = fresh.text().into();
+        self.disk = None;
         self.document = Some(fresh);
         self.warning = None;
         self.close_after_save = false;

@@ -323,6 +323,7 @@ impl BranchUi {
             setup: Default::default(),
             opening: None,
             operation: None,
+            watch: None,
             tools: Default::default(),
             error: None,
             settings,
@@ -1399,5 +1400,6 @@ mod timeline;
 mod tracking;
 mod updates;
 mod viewer;
+mod watch;
 mod workflows;
 mod worktrees;
