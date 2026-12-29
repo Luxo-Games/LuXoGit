@@ -528,12 +528,8 @@ fn path_line<'a>(
             } else {
                 changes.picked = Default::default();
             }
-            if open {
-                if let Some(viewer) = &mut session.viewer {
-                    viewer.full_file();
-                } else {
-                    changes.open_viewer = true;
-                }
+            if open && session.viewer.is_none() {
+                changes.open_viewer = Some(crate::viewer::Mode::Diff);
             }
         }
     }
