@@ -8,8 +8,13 @@ use luxogit_core::{
 };
 use std::{io, path::PathBuf, sync::Arc};
 
+pub enum Scope {
+    All(bool),
+    Selected(Vec<PathBuf>),
+}
+
 pub enum Command {
-    Save(Arc<Review>, String, bool),
+    Save(Arc<Review>, String, Scope),
     Restore(Arc<Review>, usize, Action),
 }
 
@@ -26,7 +31,12 @@ impl Command {
 
     pub fn perform(&mut self, repo: &Repository) -> io::Result<()> {
         match self {
-            Self::Save(review, message, include) => review.save(repo, message, *include),
+            Self::Save(review, message, Scope::All(include)) => {
+                review.save(repo, message, *include)
+            }
+            Self::Save(review, message, Scope::Selected(paths)) => {
+                review.save_selected(repo, message, paths)
+            }
             Self::Restore(review, i, action) => review.restore(repo, *i, *action),
         }
     }
@@ -37,9 +47,8 @@ impl Command {
         }
         match result {
             Err(error) => {
-                if let Self::Save(_, message, include) = self {
+                if let Self::Save(_, message, _) = self {
                     session.stash.message = message;
-                    session.stash.include = include;
                 }
                 session.warning = Some(error.to_string());
             }
@@ -63,7 +72,7 @@ pub struct StashView {
     pinned: Option<String>,
     picker: bool,
     message: String,
-    include: bool,
+    choices: Option<Vec<bool>>,
     selected: usize,
     paths: Option<Read<Vec<PathBuf>>>,
     confirm: bool,
@@ -78,12 +87,18 @@ impl StashView {
         self.pinned = None;
         self.listing = None;
         self.picker = picker;
+        self.choices = None;
         self.selected = 0;
         self.paths = None;
         self.confirm = false;
         let repo = repo.clone();
         self.review = Some(Read::Loading(Job::spawn(ctx, move || {
-            repo.stash_review().map(Arc::new)
+            if picker {
+                repo.stash_picker()
+            } else {
+                repo.stash_review()
+            }
+            .map(Arc::new)
         })));
     }
 
@@ -260,17 +275,33 @@ impl StashView {
         let files = &review.changes.files;
         ui.colored_label(MUTED, "Message");
         sheet::input(ui, &mut self.message, "Optional stash message");
-        let untracked = files
-            .iter()
-            .filter(|f| f.unstaged == Some('?') && f.staged.is_none())
-            .count();
-        if untracked > 0 {
-            ui.checkbox(
-                &mut self.include,
-                format!("Include untracked files ({untracked})"),
-            );
-        }
-        let count = files.len() - if self.include { 0 } else { untracked };
+        let tracked = |i: usize| files[i].unstaged != Some('?') || files[i].staged.is_some();
+        let choices = self
+            .choices
+            .get_or_insert_with(|| (0..files.len()).map(tracked).collect());
+        ui.horizontal_wrapped(|ui| {
+            for (group, label) in [(true, "Tracked"), (false, "Include untracked files")] {
+                let indices = || (0..files.len()).filter(|&i| tracked(i) == group);
+                let total = indices().count();
+                if total == 0 {
+                    continue;
+                }
+                let n = indices().filter(|&i| choices[i]).count();
+                let mut all = n == total;
+                if ui
+                    .add(
+                        Checkbox::new(&mut all, format!("{label} ({total})"))
+                            .indeterminate(n != 0 && n < total),
+                    )
+                    .changed()
+                {
+                    for i in indices() {
+                        choices[i] = all;
+                    }
+                }
+            }
+        });
+        let count = choices.iter().filter(|&&b| b).count();
         ui.add_space(4.);
         sheet::heading(
             ui,
@@ -279,22 +310,41 @@ impl StashView {
         ScrollArea::vertical()
             .id_salt("save")
             .max_height(202.)
-            .show_rows(ui, 22., files.len(), |ui, range| {
-                for file in &files[range] {
-                    let included =
-                        self.include || file.unstaged != Some('?') || file.staged.is_some();
-                    let (badge, color) = if included {
+            .show_rows(ui, 26., files.len(), |ui, range| {
+                for i in range {
+                    let (badge, color) = if choices[i] {
                         ("Stash", TEAL)
                     } else {
                         ("Keep", MUTED)
                     };
                     ui.horizontal(|ui| {
-                        ui.set_height(22.);
-                        ui.add_sized(
-                            vec2(41., 22.),
-                            Label::new(RichText::new(badge).font(bold(12.)).color(color)),
+                        let name = files[i].path.display().to_string();
+                        let hit = ui.add_sized(
+                            vec2(66., 26.),
+                            Checkbox::new(
+                                &mut choices[i],
+                                RichText::new(badge).font(bold(12.)).color(color),
+                            ),
                         );
-                        path(ui, &file.path);
+                        hit.widget_info(|| {
+                            WidgetInfo::selected(
+                                WidgetType::Checkbox,
+                                hit.enabled(),
+                                choices[i],
+                                &name,
+                            )
+                        });
+                        if ui
+                            .add(
+                                Label::new(RichText::new(&name).monospace().size(12.).color(TEXT))
+                                    .sense(Sense::click())
+                                    .truncate(),
+                            )
+                            .on_hover_text(name)
+                            .clicked()
+                        {
+                            choices[i] = !choices[i];
+                        }
                     });
                 }
             });
@@ -304,7 +354,21 @@ impl StashView {
         );
         match sheet::footer(ui, "Stash changes", allowed && count > 0, true) {
             sheet::Reply::Accept => {
-                return Some(Command::Save(review, self.message.clone(), self.include));
+                let scope = if choices.iter().all(|&b| b) {
+                    Scope::All((0..files.len()).any(|i| !tracked(i)))
+                } else if (0..files.len()).all(|i| choices[i] == tracked(i)) {
+                    Scope::All(false)
+                } else {
+                    Scope::Selected(
+                        files
+                            .iter()
+                            .zip(choices)
+                            .filter(|(_, chosen)| **chosen)
+                            .map(|(f, _)| f.path.clone())
+                            .collect(),
+                    )
+                };
+                return Some(Command::Save(review, self.message.clone(), scope));
             }
             sheet::Reply::Cancel => ui.close(),
             sheet::Reply::Wait => (),

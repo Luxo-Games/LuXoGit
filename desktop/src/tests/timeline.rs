@@ -314,3 +314,40 @@ fn distant_head_and_dated_stash_keep_real_commit_pages_intact() {
         assert_eq!(rows.commit(rows.visual(i)), i);
     }
 }
+
+#[test]
+fn stash_review_can_keep_a_tracked_file_and_choose_one_untracked_path() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_owned();
+    run(&root, &["config", "user.name", "Folio Tester"]);
+    run(&root, &["config", "user.email", "test@example.org"]);
+    for name in ["toolbar.toml", "draft[1].txt", "leave.txt"] {
+        std::fs::write(root.join(name), name).unwrap();
+    }
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    for confirm in [false, true] {
+        ui.click("Stash");
+        ui.wait("Set aside 1 · Leave 2 on disk");
+        ui.click("toolbar.toml");
+        ui.wait("Set aside 0 · Leave 3 on disk");
+        ui.click("draft[1].txt");
+        ui.wait("Set aside 1 · Leave 2 on disk");
+        if confirm {
+            ui.click("Stash changes");
+            ui.wait_for_operation();
+        } else {
+            ui.click("Cancel");
+            assert!(ui.app.tabs[0].repo.stashes().unwrap().is_empty());
+            assert!(root.join("draft[1].txt").exists());
+        }
+    }
+    let repo = &ui.app.tabs[0].repo;
+    assert_eq!(
+        repo.stashes().unwrap()[0].files(repo).unwrap(),
+        [Path::new("draft[1].txt")]
+    );
+    assert!(!root.join("draft[1].txt").exists());
+    for name in ["toolbar.toml", "leave.txt"] {
+        assert_eq!(std::fs::read_to_string(root.join(name)).unwrap(), name);
+    }
+}

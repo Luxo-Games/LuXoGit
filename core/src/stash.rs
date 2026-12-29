@@ -8,7 +8,7 @@ use crate::{
     review::git_path,
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{Error, Result, Seek, Write},
     path::{Path, PathBuf},
@@ -25,6 +25,7 @@ pub struct Review {
     pub changes: WorkingChanges,
     pub entries: Vec<Entry>,
     pub retained: Option<String>,
+    pub(crate) versions: BTreeMap<PathBuf, Option<[u8; 32]>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,6 +93,24 @@ impl Repository {
     }
 
     pub fn stash_review(&self) -> Result<Review> {
+        let mut review = self.stash_picker()?;
+        // A same-size edit with its timestamp restored must still invalidate
+        // a selective save. Missing keys cannot be safely removed individually.
+        review.versions = review
+            .changes
+            .files
+            .iter()
+            .filter_map(|file| {
+                crate::changes::disk_version(&self.root, &file.path)
+                    .ok()
+                    .map(|version| (file.path.clone(), version))
+            })
+            .collect();
+        Ok(review)
+    }
+
+    /// Browsing saved stashes never needs to hash dirty working files.
+    pub fn stash_picker(&self) -> Result<Review> {
         let changes = self.working_changes()?;
         let entries = self.stashes()?;
         let file = marker(&self.root)?;
@@ -107,6 +126,7 @@ impl Repository {
             changes,
             entries,
             retained,
+            versions: BTreeMap::new(),
         })
     }
 }
@@ -159,7 +179,11 @@ impl Entry {
     }
 }
 
-fn guard(repo: &Repository, files: &[PathBuf], entry: Option<&Entry>) -> Result<WriteGuard> {
+pub(crate) fn guard(
+    repo: &Repository,
+    files: &[PathBuf],
+    entry: Option<&Entry>,
+) -> Result<WriteGuard> {
     let root = &repo.root;
     let head = repo
         .head
@@ -257,7 +281,7 @@ impl Review {
         None
     }
 
-    fn verify(&self, repo: &Repository) -> Result<()> {
+    pub(crate) fn verify(&self, repo: &Repository) -> Result<()> {
         if self != &repo.stash_review()? {
             return Err(stale());
         }
@@ -317,7 +341,7 @@ impl Review {
             // Stash numbers are volatile. A newer push may have shifted this
             // object down the list. Never guess between duplicate entries.
             repo.check_head()?;
-            let current = repo.stash_review()?;
+            let current = repo.stash_picker()?;
             let mut matching = current
                 .entries
                 .iter()

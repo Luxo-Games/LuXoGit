@@ -16,10 +16,12 @@ use std::{
 };
 
 mod partial;
+mod stash_paths;
 mod tip;
 mod work;
 pub use partial::{StageSelection, WorkingDiff, WorkingLine};
 pub use tip::{Amendment, ResetMode, TipEdit, TipReview};
+pub(crate) use work::disk_version;
 pub use work::{DiscardReview, IgnoreReview};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
