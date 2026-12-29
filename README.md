@@ -211,7 +211,9 @@ Open **More → Repository tools…** in the current tab. The review shows the w
 | **Integrations** | Save a named custom action with an absolute executable and one argument per line. Use `{file}`, `{ref}` and `{commit}` for the displayed selection. Arguments are stored in the local profile, so leave credentials out. Review the expanded command before running it. |
 | **Integrations** | Select a verified HTTPS account to open a GitHub pull request or GitLab merge request between published branches in one project. Enter its number to load the diff and submit a comment. **Branch protection** reads existing rules. With appropriate permission you can change administrator enforcement on GitHub or force-push restrictions on GitLab. |
 
-**More → Terminal** opens a line-oriented shell for the active worktree. Each tab keeps its own shell while hidden. **End session** or closing the tab stops it. Use **F5** after external Git changes. Full-screen terminal programs and interactive credential prompts require a separate terminal.
+**More → Terminal** opens a shell in the active worktree. Type after `>` and press **Enter** to run a command. Click beside the prompt to resume typing. Use **Up** and **Down** to recall and edit earlier commands. Moving past the newest command restores your unfinished line.
+
+Select text and press **Ctrl+C** to copy it. With the prompt focused and nothing selected, **Ctrl+C** interrupts the foreground command and keeps the shell in its current folder. **Hide** keeps the shell and command history in that tab. **End session** or closing the tab clears both. LuXoGit refreshes local changes automatically. Press **F5** to refresh immediately. Full-screen terminal programs and interactive credential prompts require a separate terminal.
 
 See the [desktop roadmap and verification notes](LuXoGit%20Design/Product/Desktop%20feature%20roadmap.md) for scope and remaining checks.
 

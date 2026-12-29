@@ -3,6 +3,9 @@
 mod form;
 mod terminal;
 
+#[cfg(windows)]
+pub(crate) use terminal::windows::{INTERRUPT, interrupt_console};
+
 use crate::{
     App, Job, Session,
     accounts::{Accounts, sheet},

@@ -1675,6 +1675,7 @@ dependencies = [
  "luxogit-core",
  "resvg",
  "rfd",
+ "rustix 1.1.7",
  "semver",
  "serde",
  "serde_json",

@@ -1,25 +1,89 @@
 //! One local line-oriented shell per open worktree. No shell is started
 //! until the user opens its panel. Keep output in memory only.
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(windows)]
+pub(super) mod windows;
 use super::*;
+#[cfg(target_os = "linux")]
+use linux::Console;
 use std::{
     io::{Read, Write},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, SyncSender},
 };
+#[cfg(windows)]
+use windows::Console;
+
+// Preserve the plain line shell on other platforms.
+#[cfg(not(any(windows, target_os = "linux")))]
+struct Console;
+#[cfg(not(any(windows, target_os = "linux")))]
+impl Console {
+    fn spawn(cmd: &mut Command) -> io::Result<(Child, Self)> {
+        Ok((cmd.spawn()?, Self))
+    }
+
+    fn interrupt(&self, _: &Child) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Terminal {
     open: bool,
+    focus_prompt: bool,
     input: String,
     output: String,
-    child: Option<Child>,
+    history: History,
+    child: Option<(Child, Console)>,
     receiver: Option<Receiver<String>>,
     writer: Option<SyncSender<String>>,
 }
 
+#[derive(Default)]
+struct History {
+    lines: Vec<String>,
+    browsing: Option<(usize, String)>,
+}
+
+impl History {
+    fn recall(&mut self, input: &mut String, older: bool) {
+        if self.lines.is_empty() {
+            return;
+        }
+        if older {
+            let (index, _) = self
+                .browsing
+                .get_or_insert_with(|| (self.lines.len(), input.clone()));
+            *index = index.saturating_sub(1);
+            input.clone_from(&self.lines[*index]);
+        } else if let Some((index, draft)) = &mut self.browsing {
+            *index += 1;
+            if let Some(line) = self.lines.get(*index) {
+                input.clone_from(line);
+            } else {
+                *input = std::mem::take(draft);
+                self.browsing = None;
+            }
+        }
+    }
+
+    fn record(&mut self, line: String) {
+        self.browsing = None;
+        if !line.trim().is_empty() {
+            if self.lines.len() == 500 {
+                self.lines.remove(0);
+            }
+            self.lines.push(line);
+        }
+    }
+}
+
 impl Drop for Terminal {
     fn drop(&mut self) {
-        if let Some(mut shell) = self.child.take() {
+        if let Some((mut shell, console)) = self.child.take() {
+            drop(console);
             let _ = shell.kill();
             let _ = shell.wait();
         }
@@ -28,22 +92,15 @@ impl Drop for Terminal {
 
 impl Terminal {
     fn start(&mut self, ctx: &Context, root: &Path) -> io::Result<()> {
-        #[cfg(windows)]
-        let mut shell = {
-            use std::os::windows::process::CommandExt;
-            let mut cmd = Command::new("cmd.exe");
-            cmd.args(["/d", "/q", "/K", "chcp 65001 >nul"])
-                .creation_flags(0x08000000);
-            cmd
-        };
-        #[cfg(not(windows))]
-        let mut shell = Command::new("/bin/sh");
-        let mut child = shell
+        let mut shell = Command::new(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" });
+        shell
             .current_dir(root)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+            .stderr(Stdio::piped());
+        let (mut child, console) = Console::spawn(&mut shell)?;
+        text_edit::TextEditState::default().store(ctx, Id::new("terminal command").with(root));
+        self.focus_prompt = true;
         let (send, recv) = mpsc::sync_channel(128);
         let (writer, lines) = mpsc::sync_channel::<String>(8);
         let mut stdin = child.stdin.take().unwrap();
@@ -79,7 +136,7 @@ impl Terminal {
         spawn(Box::new(child.stdout.take().unwrap()));
         spawn(Box::new(child.stderr.take().unwrap()));
         self.receiver = Some(recv);
-        self.child = Some(child);
+        self.child = Some((child, console));
         Ok(())
     }
 
@@ -102,7 +159,7 @@ impl Terminal {
                 );
             }
         }
-        if let Some(child) = &mut self.child
+        if let Some((child, _)) = &mut self.child
             && let Ok(Some(exit)) = child.try_wait()
         {
             self.output.push_str(&format!("\n{exit}\n"));
@@ -117,49 +174,108 @@ impl Terminal {
             if ui.button("End session").clicked() {
                 *self = Default::default();
             }
-            ui.add(Label::new(format!("{}    ·    F5 to refresh Git", root.display())).truncate());
+            ui.add(
+                Label::new(format!(
+                    "{}    ·    Git refreshes automatically    ·    F5 to refresh now",
+                    root.display()
+                ))
+                .truncate(),
+            );
         });
         if !self.open {
             return;
         }
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            self.command_row(ui);
-            ui.vertical(|ui| {
-                ScrollArea::both()
-                    .stick_to_bottom(true)
-                    .auto_shrink([false, false])
-                    .min_scrolled_height(0.)
-                    .show(ui, |ui| {
-                        ui.add(
-                            Label::new(RichText::new(&self.output).monospace().size(12.))
-                                .extend()
-                                .selectable(true),
-                        );
-                    });
+        ScrollArea::vertical()
+            .stick_to_bottom(true)
+            .auto_shrink([false, false])
+            .min_scrolled_height(0.)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.;
+                let transcript = self.output.trim_matches(['\r', '\n']);
+                if !transcript.is_empty() {
+                    let output = ui.add(
+                        Label::new(RichText::new(transcript).monospace())
+                            .wrap()
+                            .selectable(true),
+                    );
+                    if output.dragged() || output.clicked() {
+                        ui.memory_mut(|m| {
+                            m.surrender_focus(Id::new("terminal command").with(root))
+                        });
+                    }
+                }
+                ui.horizontal(|ui| self.command_row(ui, root));
             });
-        });
     }
 
-    fn command_row(&mut self, ui: &mut Ui) {
-        if let Some(writer) = &self.writer {
-            let edit = ui.add(
-                TextEdit::singleline(&mut self.input)
-                    .font(TextStyle::Monospace)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Run a shell command · Enter"),
-            );
-            if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                if writer.try_send(self.input.clone()).is_ok() {
-                    self.output.push_str(&format!("> {}\n", self.input));
-                    self.input.clear();
-                } else {
-                    self.output
-                        .push_str("Shell input is busy. Your command is still in the input box.\n");
-                }
-                edit.request_focus();
+    fn command_row(&mut self, ui: &mut Ui, root: &Path) {
+        let Some(writer) = &self.writer else {
+            if ui.button("Restart shell").clicked() {
+                self.output.clear();
+                self.history = History::default();
             }
-        } else if ui.button("Restart shell").clicked() {
-            self.output.clear();
+            return;
+        };
+        let id = Id::new("terminal command").with(root);
+        ui.spacing_mut().item_spacing.x = 0.;
+        let prompt = ui.add(
+            Label::new(RichText::new(">").monospace().color(TEAL))
+                .selectable(false)
+                .sense(Sense::click()),
+        );
+        if ui.is_enabled() && ui.memory(|m| m.has_focus(id)) {
+            for key in [Key::ArrowUp, Key::ArrowDown] {
+                if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
+                    self.history.recall(&mut self.input, key == Key::ArrowUp);
+                    // A recalled command starts with the caret at the end.
+                    text_edit::TextEditState::default().store(ui.ctx(), id);
+                }
+            }
+        }
+        let edit = TextEdit::singleline(&mut self.input)
+            .id(id)
+            .font(TextStyle::Monospace)
+            .frame(false)
+            .return_key(None)
+            .desired_width(f32::INFINITY)
+            .show(ui);
+        // Request after registration. Otherwise the click that opened the
+        // panel counts as clicking outside the new editor and clears focus.
+        if ui.is_enabled() && (self.focus_prompt || prompt.clicked()) {
+            edit.response.request_focus();
+            edit.response.scroll_to_me(Some(Align::BOTTOM));
+            self.focus_prompt = false;
+        }
+        if !ui.is_enabled() || !edit.response.has_focus() {
+            return;
+        }
+        if ui.input(|i| i.events.contains(&Event::Copy))
+            && edit.cursor_range.is_some_and(|range| range.is_empty())
+            && !ui
+                .ctx()
+                .plugin::<text_selection::LabelSelectionState>()
+                .lock()
+                .has_selection()
+            && let Some((child, console)) = &self.child
+            && let Err(error) = console.interrupt(child)
+        {
+            self.output
+                .push_str(&format!("Could not interrupt command. {error}\n"));
+        }
+        if ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter)) {
+            if writer.try_send(self.input.clone()).is_ok() {
+                if !self.output.is_empty() && !self.output.ends_with('\n') {
+                    self.output.push('\n');
+                }
+                self.output.push_str(&format!("> {}\n", self.input));
+                self.history.record(std::mem::take(&mut self.input));
+                text_edit::TextEditState::default().store(ui.ctx(), id);
+            } else {
+                self.output
+                    .push_str("Shell input is busy. Your command is still in the input box.\n");
+            }
+            edit.response.scroll_to_me(Some(Align::BOTTOM));
+            ui.ctx().request_repaint();
         }
     }
 }
@@ -177,6 +293,7 @@ impl Workbench {
     pub fn toggle_terminal(&mut self, s: &Session) {
         let terminal = self.terminals.entry(s.repo.root.clone()).or_default();
         terminal.open = !terminal.open;
+        terminal.focus_prompt = terminal.open;
     }
     pub fn terminal(&mut self, ctx: &Context, session: &Session, disabled: bool) {
         if let Some(term) = self.terminals.get_mut(&session.repo.root)
@@ -199,6 +316,175 @@ impl Workbench {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    const LONG_COMMAND: &str = r#"powershell.exe -NoProfile -NonInteractive -Command "Write-Output running; Start-Sleep 40""#;
+    #[cfg(target_os = "linux")]
+    const LONG_COMMAND: &str = "sh -c 'echo running; sleep 40'";
+
+    fn wait_for(term: &Terminal, needle: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let mut output = String::new();
+        while !output.contains(needle) {
+            output.push_str(
+                &term
+                    .receiver
+                    .as_ref()
+                    .unwrap()
+                    .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                    .unwrap_or_else(|_| panic!("missing {needle} in {output:?}")),
+            );
+        }
+        output
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn copy_selection_then_interrupt_from_focused_prompt() {
+        let ctx = Context::default();
+        let root = tempfile::tempdir().unwrap();
+        let mut term = Terminal::default();
+        term.open = true;
+        term.start(&ctx, root.path()).unwrap();
+        term.writer
+            .as_ref()
+            .unwrap()
+            .send(LONG_COMMAND.into())
+            .unwrap();
+        wait_for(&term, "running");
+        term.output = "read only output\n".into();
+
+        let frame = |term: &mut Terminal, events: Vec<Event>| {
+            ctx.run(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default().show(ctx, |ui| term.show(ui, root.path()));
+                },
+            )
+        };
+        let pointer = |pos, pressed| {
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]
+        };
+        frame(&mut term, vec![]);
+        let output = frame(&mut term, vec![]);
+        let caret = output.platform_output.ime.unwrap().cursor_rect;
+        let text = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text().starts_with("read only output") => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        let start = text.pos + vec2(1., 5.);
+        let end = text.pos + vec2(text.galley.size().x - 1., 5.);
+        frame(&mut term, pointer(start, true));
+        frame(&mut term, vec![Event::PointerMoved(end)]);
+        frame(&mut term, pointer(end, false));
+        let copied = frame(&mut term, vec![Event::Copy]);
+        assert!(copied.platform_output.commands.iter().any(|command| {
+            matches!(command, OutputCommand::CopyText(text) if text == "read only output")
+        }));
+        frame(&mut term, vec![Event::Text("ignored".into())]);
+        assert!(term.output.starts_with("read only output") && term.input.is_empty());
+        term.writer
+            .as_ref()
+            .unwrap()
+            .send("echo resumed".into())
+            .unwrap();
+        assert_still_running(&term, "resumed");
+
+        frame(&mut term, pointer(caret.center(), true));
+        frame(&mut term, pointer(caret.center(), false));
+        frame(&mut term, vec![Event::Text("draft".into())]);
+        assert_eq!(term.input, "draft");
+        frame(&mut term, vec![Event::Copy]);
+        wait_for(&term, "resumed");
+        assert_eq!(term.input, "draft");
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    fn assert_still_running(term: &Terminal, needle: &str) {
+        let deadline = Instant::now() + Duration::from_millis(350);
+        while let Ok(line) = term
+            .receiver
+            .as_ref()
+            .unwrap()
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            assert!(!line.contains(needle));
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn interrupt_keeps_shell_state_and_leaves_other_tab_running() {
+        let ctx = Context::default();
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("in-subfolder");
+        std::fs::create_dir(&folder).unwrap();
+        assert!(
+            crate::tests::git(root.path())
+                .args(["init", "-q"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        std::fs::write(folder.join("active.txt"), "test").unwrap();
+        let mut a = Terminal::default();
+        let mut b = Terminal::default();
+        let send =
+            |term: &Terminal, line: &str| term.writer.as_ref().unwrap().send(line.into()).unwrap();
+        let interrupt = |term: &Terminal| {
+            let (child, console) = term.child.as_ref().unwrap();
+            console.interrupt(child).unwrap();
+        };
+        for term in [&mut a, &mut b] {
+            term.start(&ctx, root.path()).unwrap();
+            send(term, "cd in-subfolder");
+            send(
+                term,
+                if cfg!(windows) {
+                    "set LX_TOKEN=retained"
+                } else {
+                    "LX_TOKEN=retained"
+                },
+            );
+            send(term, LONG_COMMAND);
+            wait_for(term, "running");
+        }
+        interrupt(&a);
+        send(&a, "git status --short --untracked-files=all");
+        send(
+            &a,
+            if cfg!(windows) {
+                "echo %LX_TOKEN%"
+            } else {
+                "echo $LX_TOKEN"
+            },
+        );
+        let output = wait_for(&a, "retained");
+        assert_eq!(output.matches("?? active.txt").count(), 1, "{output:?}");
+        interrupt(&a);
+        send(&a, "echo idle-ok");
+        wait_for(&a, "idle-ok");
+        send(&b, "echo stopped");
+        assert_still_running(&b, "stopped");
+        interrupt(&b);
+        wait_for(&b, "stopped");
+    }
+
     #[test]
     fn line_shells_keep_separate_working_folders() {
         let ctx = Context::default();
@@ -224,17 +510,7 @@ mod tests {
                     "pwd".into()
                 })
                 .unwrap();
-            let mut output = String::new();
-            while !output.contains(expected) {
-                output.push_str(
-                    &term
-                        .receiver
-                        .as_ref()
-                        .unwrap()
-                        .recv_timeout(Duration::from_secs(8))
-                        .unwrap(),
-                );
-            }
+            let output = wait_for(term, expected);
             assert!(!output.contains(other));
         }
     }

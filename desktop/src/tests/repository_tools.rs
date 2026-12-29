@@ -17,6 +17,94 @@ fn enter(ui: &mut BranchUi, label: &str, value: &str) {
 }
 
 #[test]
+fn terminal_inline_prompt_keeps_focus_and_recalls_edits_by_session() {
+    let mut ui = BranchUi::new();
+    let open = |ui: &mut BranchUi| {
+        ui.click_icon("More");
+        press(ui, "Terminal");
+        ui.wait(">");
+        let id = Id::new("terminal command").with(&ui.app.tabs[ui.app.active].repo.root);
+        assert!(
+            ui.ctx.memory(|m| m.has_focus(id)),
+            "Expected {id:?}, found {:?}",
+            ui.ctx.memory(|m| m.focused())
+        );
+        id
+    };
+    let id = open(&mut ui);
+    ui.frame(vec![Event::Text("git statux".into())]);
+    ui.key(Key::Backspace, Modifiers::NONE);
+    ui.frame(vec![Event::Text("s".into())]);
+    let input = ui.wait("git status");
+    let prompt = ui.wait(">");
+    assert!(input.x > prompt.x && (input.y - prompt.y).abs() < 2.);
+    for next in ["git branch", "partial"] {
+        ui.key(Key::Enter, Modifiers::NONE);
+        assert!(ui.ctx.memory(|m| m.has_focus(id)));
+        ui.frame(vec![Event::Text(next.into())]);
+        ui.wait(next);
+    }
+    for (key, line) in [
+        (Key::ArrowUp, "git branch"),
+        (Key::ArrowUp, "git status"),
+        (Key::ArrowDown, "git branch"),
+        (Key::ArrowDown, "partial"),
+        (Key::ArrowUp, "git branch"),
+    ] {
+        ui.key(key, Modifiers::NONE);
+        ui.wait(line);
+    }
+    ui.frame(vec![Event::Text(" --show-current".into())]);
+    ui.wait("git branch --show-current");
+    ui.key(Key::Enter, Modifiers::NONE);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        ui.frame(vec![]);
+        if let Some((transcript, _)) = ui
+            .labels
+            .iter()
+            .find(|(text, _)| text.starts_with("> git status") && text.ends_with("main"))
+        {
+            for command in ["git status", "git branch", "git branch --show-current"] {
+                assert_eq!(
+                    transcript
+                        .lines()
+                        .filter(|line| *line == format!("> {command}"))
+                        .count(),
+                    1
+                );
+            }
+            break;
+        }
+        assert!(Instant::now() < deadline, "{:?}", ui.labels);
+    }
+    ui.click("Hide");
+    open(&mut ui);
+    ui.key(Key::ArrowUp, Modifiers::NONE);
+    ui.wait("git branch --show-current");
+
+    let other = tempfile::tempdir().unwrap();
+    fixture(other.path());
+    ui.app
+        .tabs
+        .push(Session::open(other.path().into()).unwrap());
+    ui.app.active = 1;
+    ui.frame(vec![]);
+    let other_id = open(&mut ui);
+    assert_ne!(other_id, id);
+    ui.key(Key::ArrowUp, Modifiers::NONE);
+    ui.frame(vec![Event::Text("other".into())]);
+    ui.wait("other");
+    ui.app.active = 0;
+    ui.wait("git branch --show-current");
+    ui.click("End session");
+    open(&mut ui);
+    ui.key(Key::ArrowUp, Modifiers::NONE);
+    ui.frame(vec![Event::Text("fresh".into())]);
+    ui.wait("fresh");
+}
+
+#[test]
 fn terminal_keeps_dragged_height_across_repaints_and_reopening() {
     let mut ui = BranchUi::new();
     let id = Id::new("terminal").with(&ui.app.tabs[0].repo.root);
