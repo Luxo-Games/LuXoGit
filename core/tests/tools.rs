@@ -324,6 +324,61 @@ fn lfs_review_preserves_attributes_until_confirmation_and_detects_a_missing_obje
 }
 
 #[test]
+fn submodule_review_matches_one_raw_gitlink_with_or_without_path_quoting() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    let id = init(&root).head.unwrap();
+    let names = ["lib-ü", "vendor/space here", "vendor/日本語 [1]"];
+    let mut modules = String::new();
+    for (i, path) in names.iter().enumerate() {
+        modules.push_str(&format!(
+            "[submodule \"lib{i}\"]\npath = {path}\nurl = https://example.invalid/lib{i}.git\n"
+        ));
+        git(
+            &root,
+            &[
+                "update-index",
+                "--add",
+                "--cacheinfo",
+                &format!("160000,{id},{path}"),
+            ],
+        );
+    }
+    fs::write(root.join(".gitmodules"), &modules).unwrap();
+    git(&root, &["add", ".gitmodules"]);
+    git(&root, &["commit", "-m", "Record gitlinks"]);
+    let repo = Repository::open(&root).unwrap();
+    let review =
+        |path: &str| Action::External(tools::External::Submodule(path.into())).review(&repo);
+    for value in ["true", "false"] {
+        git(&root, &["config", "core.quotePath", value]);
+        let config = fs::read(root.join(".git/config")).unwrap();
+        for (i, path) in names.iter().enumerate() {
+            let plan = review(path).unwrap();
+            assert!(plan.summary().contains(&format!("160000 {id} 0\t{path}")));
+            assert!(
+                plan.summary()
+                    .contains(&format!("https://example.invalid/lib{i}.git"))
+            );
+        }
+        for path in [
+            "readme",
+            "vendor",
+            "../lib-ü",
+            "/outside",
+            "vendor/../lib-ü",
+        ] {
+            assert!(review(path).is_err(), "{path}");
+        }
+        assert_eq!(fs::read(root.join(".git/config")).unwrap(), config);
+    }
+    modules
+        .push_str("[submodule \"other\"]\npath = lib-ü\nurl = https://example.invalid/other.git\n");
+    fs::write(root.join(".gitmodules"), modules).unwrap();
+    assert!(review("lib-ü").is_err());
+}
+
+#[test]
 fn submodule_update_reviews_the_gitlink_and_refuses_new_local_edits() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("repo");
