@@ -8,6 +8,7 @@ use crate::{
 use std::{
     io::{Error, Result},
     path::{Path, PathBuf},
+    process::Command,
 };
 
 mod rebase;
@@ -386,6 +387,29 @@ fn blockers(root: &Path, dest: &Ref) -> Result<Vec<String>> {
     }
     reasons.extend(worktree_blockers(root)?);
     Ok(reasons)
+}
+
+/// Status can silently omit working edits. Check each flagged path in the
+/// caller's index, returning whether any flags remain to protect.
+pub(crate) fn check_hidden_entries(
+    cmd: &mut Command,
+    check: impl Fn(PathBuf, &str) -> Result<()>,
+) -> Result<bool> {
+    let mut found = false;
+    for record in run(cmd.args(["ls-files", "-v", "-z"]))?.split(|&b| b == 0) {
+        let flag = match record.first() {
+            Some(b'h') => "assume-unchanged",
+            Some(b'S') => "skip-worktree",
+            Some(b's') => "assume-unchanged and skip-worktree",
+            _ => continue,
+        };
+        let [_, b' ', name @ ..] = record else {
+            return Err(Error::other("Invalid index flag record."));
+        };
+        check(path(name)?, flag)?;
+        found = true;
+    }
+    Ok(found)
 }
 
 pub(crate) fn worktree_blockers(root: &Path) -> Result<Vec<String>> {

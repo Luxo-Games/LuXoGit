@@ -9,7 +9,7 @@ use crate::{
     checkout::WriteGuard,
     git::{git, lookup, run},
     hosting::Connection,
-    review::{active_operations, git_path},
+    review::{active_operations, check_hidden_entries, git_path},
     sync::{Remote, Routes},
 };
 use std::{
@@ -306,6 +306,13 @@ fn removal(repo: &Repository, path: &Path) -> Result<String> {
             path.display()
         )));
     }
+    check_hidden_entries(&mut git(&child.root), |name, flag| {
+        Err(Error::other(format!(
+            "Cannot remove {}. Git can hide edits to {} ({flag}). Review this path and its index flags in Git first.",
+            child.root.display(),
+            name.display()
+        )))
+    })?;
     Ok(format!(
         "Remove the clean linked checkout and its folder\n{}\n{} at {}\nThe branch stays in the repository.",
         child.root.display(),

@@ -557,6 +557,54 @@ fn lease_stays_pinned_even_after_a_fetch() {
 }
 
 #[test]
+fn linked_worktree_removal_rechecks_hidden_edits_in_the_target_index() {
+    for (flags, tag) in [
+        (&["--assume-unchanged"][..], "h"),
+        (&["--skip-worktree"][..], "S"),
+        (&["--skip-worktree", "--assume-unchanged"][..], "s"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = init(&tmp.path().join("repo"));
+        let other = tmp.path().join("linked");
+        git(
+            &repo.root,
+            &["worktree", "add", "-b", "topic", other.to_str().unwrap()],
+        );
+        let name = "user notes.txt";
+        let tip = change(&other, name, "original");
+        let remove = Action::RemoveWorktree(other.clone());
+        let plan = remove.clone().review(&repo).unwrap();
+        for flag in flags {
+            git(&other, &["update-index", flag, "--", name]);
+        }
+        fs::write(other.join(name), "private edit").unwrap();
+        assert!(git(&other, &["status", "--short"]).is_empty());
+        let registered = tools::worktrees(&repo).unwrap();
+        let check = |error: std::io::Error| {
+            let reason = error.to_string();
+            assert!(reason.contains(name), "{reason}");
+            for flag in flags {
+                assert!(reason.contains(&flag[2..]), "{reason}");
+            }
+            assert_eq!(tools::worktrees(&repo).unwrap(), registered);
+            assert_eq!(git(&repo.root, &["rev-parse", "refs/heads/topic"]), tip);
+            assert_eq!(fs::read(other.join(name)).unwrap(), b"private edit");
+            assert_eq!(
+                git(&other, &["ls-files", "-v", "--", name]),
+                format!("{tag} {name}")
+            );
+        };
+        check(
+            remove
+                .review(&repo)
+                .err()
+                .expect("hidden edit passed review"),
+        );
+        check(plan.apply(&repo).unwrap_err());
+    }
+}
+
+#[test]
 fn linked_worktree_refuses_dirty_removal_and_patch_rechecks_bytes() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -598,8 +646,17 @@ fn linked_worktree_refuses_dirty_removal_and_patch_rechecks_bytes() {
     assert!(import.review(&target).is_err());
     assert!(deletion.apply(&repo).is_err());
     git(&other, &["restore", "readme"]);
+    git(&other, &["bisect", "start"]);
+    assert!(remove.clone().review(&repo).is_err());
+    git(&other, &["bisect", "reset"]);
+    // A flag in the requesting checkout does not affect a clean target.
+    git(&p, &["update-index", "--assume-unchanged", "--", "readme"]);
     apply(&repo, remove);
     assert!(!other.exists());
+    assert_eq!(
+        git(&p, &["rev-parse", "refs/heads/topic"]),
+        target.head.unwrap()
+    );
 }
 
 #[test]
