@@ -3,22 +3,41 @@ use crate::{App, exit::State, profile::Profile};
 use eframe::egui::{CentralPanel, Context, ViewportCommand};
 use semver::Version;
 use std::{
-    fs,
     io::{self, Error},
-    path::Path,
     time::Duration,
 };
 
-// Alpha.8 hashes the target version with the *incumbent's* settings schema.
-// Reproduce that view only for its read-only trial, keeping explicit choices.
-fn restart_profile(view: &Profile, legacy_graph: Option<&Path>) -> io::Result<serde_json::Value> {
+// The trial must reproduce the incumbent's profile without changing settings.
+fn restart_profile(
+    view: &Profile,
+    saved: Option<&[u8]>,
+    legacy: bool,
+) -> io::Result<serde_json::Value> {
     let mut profile = serde_json::to_value(view)?;
-    if let Some(path) = legacy_graph {
-        let saved: serde_json::Value = match fs::read(path) {
-            Ok(data) => serde_json::from_slice(&data)?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => serde_json::Value::Null,
-            Err(e) => return Err(e),
-        };
+    let saved: serde_json::Value = saved
+        .map(serde_json::from_slice)
+        .transpose()?
+        .unwrap_or_default();
+    // Alpha.9 and alpha.10 both use profile v2. Only alpha.10 writes this
+    // flag, including when false. Keep explicit values in the fingerprint.
+    if let Some(workspaces) = profile
+        .get_mut("workspaces")
+        .and_then(|v| v.as_object_mut())
+    {
+        for (root, prefs) in workspaces {
+            if prefs["explicit_line_actions"] == false
+                && saved["workspaces"]
+                    .get(root)
+                    .is_some_and(|p| p.get("explicit_line_actions").is_none())
+            {
+                prefs
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("explicit_line_actions");
+            }
+        }
+    }
+    if legacy {
         profile.as_object_mut().unwrap().remove("share_stash_lines");
         for field in ["fetch_immediately", "pull_immediately", "push_immediately"] {
             if saved.get(field).is_none() {
@@ -35,17 +54,19 @@ impl App {
     pub(crate) fn restart_fingerprint(&self, version: &Version) -> io::Result<String> {
         let tabs: Vec<_> = self.tabs.iter().map(|t| &t.repo.root).collect();
         let recent: Vec<_> = self.closed.iter().rev().take(5).map(|t| t.root()).collect();
-        let legacy_graph = self
+        let legacy = self
             .updates
             .runtime
             .as_ref()
             .and_then(|r| r.probe.as_ref())
-            .filter(|probe| probe.legacy_profile)
-            .and(self.updates.file.as_ref())
-            .map(|file| file.with_file_name("graph.json"));
+            .is_some_and(|probe| probe.legacy_profile);
         let state = serde_json::to_value((
             version,
-            restart_profile(&self.settings.view, legacy_graph.as_deref())?,
+            restart_profile(
+                &self.settings.view,
+                self.settings.saved_profile_bytes()?,
+                legacy,
+            )?,
             &self.updates.prefs,
             tabs,
             self.active,
@@ -174,12 +195,41 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    #[test]
+    fn restart_preserves_old_workspace_schema_and_explicit_choices() {
+        let data = br#"{"workspaces":{"older":{"sidebar":false},"newer":{"explicit_line_actions":false},"enabled":{"explicit_line_actions":true}}}"#;
+        let mut view = Profile::decode(data).unwrap();
+        let mut expected = serde_json::to_value(&view).unwrap();
+        expected["workspaces"]["older"]
+            .as_object_mut()
+            .unwrap()
+            .remove("explicit_line_actions");
+        assert_eq!(restart_profile(&view, Some(data), false).unwrap(), expected);
+        assert_eq!(
+            expected["workspaces"]["newer"]["explicit_line_actions"],
+            false
+        );
+        assert_eq!(
+            expected["workspaces"]["enabled"]["explicit_line_actions"],
+            true
+        );
+        let legacy = restart_profile(&view, Some(data), true).unwrap();
+        assert_eq!(legacy["workspaces"], expected["workspaces"]);
+        view.workspaces
+            .get_mut(std::path::Path::new("older"))
+            .unwrap()
+            .explicit_line_actions = true;
+        assert_ne!(restart_profile(&view, Some(data), false).unwrap(), expected);
+    }
 
     #[test]
     fn alpha8_trial_uses_old_defaults_only_for_missing_preferences() {
         let dir = tempfile::tempdir().unwrap();
         let graph = dir.path().join("graph.json");
-        let legacy = |view: &Profile| restart_profile(view, Some(&graph)).unwrap();
+        let legacy =
+            |view: &Profile| restart_profile(view, fs::read(&graph).ok().as_deref(), true).unwrap();
         let defaults = legacy(&Profile::default());
         assert!(defaults.get("share_stash_lines").is_none());
         for key in ["fetch_immediately", "pull_immediately", "push_immediately"] {
@@ -194,7 +244,7 @@ mod tests {
         assert_eq!(old["pull_immediately"], false);
         assert_eq!(old["push_immediately"], false);
         assert!(old.get("share_stash_lines").is_none());
-        let current = restart_profile(&view, None).unwrap();
+        let current = restart_profile(&view, Some(data.as_bytes()), false).unwrap();
         assert_eq!(current, serde_json::to_value(&view).unwrap());
         assert_eq!(current["pull_immediately"], true);
         assert_eq!(current["share_stash_lines"], true);

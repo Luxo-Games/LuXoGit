@@ -29,6 +29,8 @@ pub(super) fn for_error(ui: &mut Ui, message: &str) {
 enum Completed {
     Shortcut,
     Installer(String),
+    #[cfg(any(windows, target_os = "linux"))]
+    Difftastic(PathBuf),
 }
 
 #[derive(Default)]
@@ -44,6 +46,11 @@ pub(super) struct Setup {
 }
 
 impl Setup {
+    #[cfg(test)]
+    pub(crate) fn set_difftastic_result(&mut self, result: std::io::Result<PathBuf>) {
+        self.report.as_mut().unwrap().difftastic = result;
+    }
+
     pub fn new(marker: Option<PathBuf>) -> Self {
         let first =
             cfg!(any(windows, target_os = "linux")) && marker.as_ref().is_none_or(|f| !f.is_file());
@@ -74,6 +81,12 @@ impl Setup {
             match result {
                 Ok(Completed::Shortcut) => self.added = true,
                 Ok(Completed::Installer(message)) => self.message = Some(Ok(message)),
+                #[cfg(any(windows, target_os = "linux"))]
+                Ok(Completed::Difftastic(path)) => {
+                    if let Some(report) = &mut self.report {
+                        report.difftastic = Ok(path);
+                    }
+                }
                 Err(e) => self.message = Some(Err(e.to_string())),
             }
         }
@@ -154,6 +167,20 @@ impl Setup {
                 }
                 Err(error) => {
                     ui.colored_label(AMBER, error.to_string());
+                    #[cfg(any(windows, target_os = "linux"))]
+                    if cfg!(target_arch = "x86_64") && error.kind() == std::io::ErrorKind::NotFound
+                    {
+                        sheet::note(
+                            ui,
+                            "Download from GitHub, verify SHA-256 and install for this user.",
+                        );
+                        if ui.button("Install Difftastic").clicked() {
+                            self.message = None;
+                            self.action = Some(Job::spawn(ui.ctx(), || {
+                                system::install_difftastic().map(Completed::Difftastic)
+                            }));
+                        }
+                    }
                     #[cfg(windows)]
                     sheet::note(
                         ui,
@@ -164,7 +191,7 @@ impl Setup {
                     #[cfg(target_os = "linux")]
                     sheet::note(
                         ui,
-                        "Install the Linux difft executable in a folder on PATH and enable execute permission.",
+                        "For a manual installation, put the Linux difft executable on PATH and enable execute permission.",
                     );
                     sheet::note(
                         ui,

@@ -4,6 +4,7 @@
 set -eu
 mode=
 accounts=no
+difftastic=no
 for arg do
     case "$arg" in
         --check|--install|--shortcut)
@@ -13,7 +14,9 @@ for arg do
             fi
             mode=$arg ;;
         --accounts) accounts=yes ;;
+        --difftastic) difftastic=yes ;;
         *) echo "Usage: ./setup.sh [--check | --install] [--accounts]"
+           echo "       ./setup.sh --install --difftastic"
            echo "       ./setup.sh --shortcut"
            echo "Use --shortcut to add this copy to application search for your account."
            echo "Add --accounts for optional Settings > Accounts sign-in."
@@ -21,6 +24,10 @@ for arg do
            exit 2 ;;
     esac
 done
+if [ "$difftastic" = yes ] && { [ "$mode" != --install ] || [ "$accounts" = yes ]; }; then
+    echo "Install Difftastic separately with ./setup.sh --install --difftastic."
+    exit 2
+fi
 if [ "$mode" = --shortcut ] && [ "$accounts" = yes ]; then
     echo "Run --shortcut separately from account checks."
     exit 2
@@ -39,15 +46,21 @@ if [ ! -x ./luxogit ] || [ ! -f ./luxogit ]; then
     exit 1
 fi
 
+case "${XDG_DATA_HOME:-}" in
+    /*) data=$XDG_DATA_HOME ;;
+    *) case "${HOME:-}" in
+           /*) data=$HOME/.local/share ;;
+           *) data= ;;
+       esac ;;
+esac
+if [ "$mode" = --shortcut ] || [ "$difftastic" = yes ]; then
+    if [ -z "$data" ]; then
+        echo "Set HOME or XDG_DATA_HOME to an absolute path."
+        exit 1
+    fi
+fi
+
 if [ "$mode" = --shortcut ]; then
-    case "${XDG_DATA_HOME:-}" in
-        /*) data=$XDG_DATA_HOME ;;
-        *) data=$HOME/.local/share ;;
-    esac
-    case "$data" in
-        /*) ;;
-        *) echo "Set HOME or XDG_DATA_HOME to an absolute path."; exit 1 ;;
-    esac
     case "$PWD" in
         *[[:cntrl:]]*|*=*) echo "Move LuXoGit to a path without control characters or = first."; exit 1 ;;
     esac
@@ -97,6 +110,67 @@ EOF
     exit 0
 fi
 
+# These are private to the user and shared by all versions of LuXoGit.
+tools=$data/LuXoGit/tools
+gcm_version=3.0.2
+gcm=$tools/gcm/$gcm_version
+difft_version=0.72.0
+
+download() {
+    curl --disable --fail --silent --show-error --proto '=https' --proto-redir '=https' \
+        --location --max-redirs 5 --connect-timeout 10 --max-time 180 --max-filesize "$4" \
+        --output "$3" --url "$1"
+    actual=$(sha256sum < "$3")
+    if [ "${actual%% *}" != "$2" ]; then
+        echo "Download checksum mismatch. Nothing was installed." >&2
+        exit 1
+    fi
+}
+
+# Verify before extraction. Publish only a complete folder on the same filesystem.
+install_tool() (
+    umask 077
+    unset TAR_OPTIONS
+    dest=$1
+    if [ -e "$dest" ] || [ -L "$dest" ]; then
+        echo "An installation already exists at $dest. Check it before retrying." >&2
+        exit 1
+    fi
+    mkdir -p -- "${dest%/*}"
+    stage=$(mktemp -d "${dest%/*}/.install.XXXXXXXX")
+    trap 'rm -rf -- "$stage"' EXIT
+    mkdir "$stage/bin"
+    if [ "$dest" = "$gcm" ]; then
+        download "https://github.com/git-ecosystem/git-credential-manager/releases/download/v$gcm_version/gcm-linux-x64-$gcm_version.tar.gz" \
+            b8e59e22a830006ca4d93e34513effbb2d9fc0c45d9ccf40395eaab7c4c1b97e "$stage/archive" 33554432
+        download "https://raw.githubusercontent.com/git-ecosystem/git-credential-manager/v$gcm_version/LICENSE" \
+            b47f1a8a744ecdc7a3da35804f88552805d33f51a726b87a2105acdfae406b07 "$stage/bin/LICENSE" 65536
+        tar -xzf "$stage/archive" -C "$stage/bin" ./git-credential-manager ./libSkiaSharp.so \
+            ./libHarfBuzzSharp.so ./libmsalruntime.so ./NOTICE
+        chmod 700 "$stage/bin/git-credential-manager"
+    else
+        download "https://github.com/Wilfred/difftastic/releases/download/$difft_version/difft-$difft_version-x86_64-unknown-linux-gnu.tar.gz" \
+            33ea1f003081e9f2422299a434e6040c89085bd9f102b08f3fe30393720d5d4a "$stage/archive" 12582912
+        tar -xzf "$stage/archive" -C "$stage/bin" difft
+        chmod 700 "$stage/bin/difft"
+    fi
+    mv -Tn -- "$stage/bin" "$dest"
+    if [ -d "$stage/bin" ]; then
+        echo "Another installation already exists at $dest." >&2
+        exit 1
+    fi
+    echo "Installed in $dest"
+)
+
+if [ "$difftastic" = yes ]; then
+    if [ "${LUXOGIT_DIFFT+x}" ]; then
+        echo "Check LUXOGIT_DIFFT or unset it before installing Difftastic." >&2
+        exit 1
+    fi
+    install_tool "$tools/difftastic/$difft_version"
+    exit 0
+fi
+
 if command -v pacman >/dev/null; then
     manager=pacman
 elif command -v apt-get >/dev/null; then
@@ -131,6 +205,7 @@ library() {
 check() {
     packages=
     missing=no
+    offer_gcm=no
     if ! git --no-lazy-fetch --version 2>/dev/null; then
         need 'Git 2.45+ on PATH' git git git
         if [ "$manager" = apt-get ]; then
@@ -181,15 +256,21 @@ check() {
         return
     fi
     echo "Checking optional account sign-in"
-    if [ -e ./libexec/gcm ]; then
-        if [ ! -x ./libexec/gcm/git-credential-manager ] ||
-           [ ! -f ./libexec/gcm/libSkiaSharp.so ] || [ ! -f ./libexec/gcm/libHarfBuzzSharp.so ] ||
-           [ ! -f ./libexec/gcm/libmsalruntime.so ]; then
-            echo "Extract the entire archive including libexec for Git Credential Manager."
+    if [ -n "$data" ] && { [ -e "$gcm" ] || [ -L "$gcm" ]; }; then
+        if [ ! -x "$gcm/git-credential-manager" ] || [ ! -f "$gcm/git-credential-manager" ] ||
+           [ ! -f "$gcm/libSkiaSharp.so" ] || [ ! -f "$gcm/libHarfBuzzSharp.so" ] ||
+           [ ! -f "$gcm/libmsalruntime.so" ]; then
+            echo "Incomplete Git Credential Manager. Move $gcm aside and check again."
             missing=yes
         fi
-    elif ! command -v git-credential-manager >/dev/null; then
-        echo "For sign-in, extract the complete Linux archive or install Git Credential Manager."
+    elif ! command -v git-credential-manager >/dev/null &&
+         ! (dir=$(git --exec-path 2>/dev/null) && [ -n "$dir" ] && [ -x "$dir/git-credential-manager" ]); then
+        if [ -n "$data" ]; then
+            echo "Proposed command: Download Git Credential Manager $gcm_version from GitHub for this user (32 MB, SHA-256 verified)"
+            offer_gcm=yes
+        else
+            echo "Install Git Credential Manager or set HOME or XDG_DATA_HOME to an absolute path."
+        fi
         missing=yes
     fi
     curl --disable --version 2>/dev/null | grep -qw https || need 'curl with HTTPS' curl curl curl
@@ -254,6 +335,19 @@ if [ -n "$packages" ]; then
     read -r answer || exit 1
     case "$answer" in
         y|Y|yes|YES) sudo "$@" ;;
+        *) echo "Cancelled."; exit 1 ;;
+    esac
+    check
+fi
+if [ "$offer_gcm" = yes ]; then
+    if [ "$mode" != --install ]; then
+        echo "Run ./setup.sh --install --accounts to review the download."
+        exit 1
+    fi
+    printf 'Download and install Git Credential Manager in %s? [y/N] ' "$gcm"
+    read -r answer || exit 1
+    case "$answer" in
+        y|Y|yes|YES) install_tool "$gcm" ;;
         *) echo "Cancelled."; exit 1 ;;
     esac
     check

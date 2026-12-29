@@ -93,6 +93,15 @@ impl Settings {
         self.storage.warning.as_deref()
     }
 
+    /// The exact schema this window loaded or last saved, before filling defaults.
+    pub(crate) fn saved_profile_bytes(&self) -> io::Result<Option<&[u8]>> {
+        match &self.storage.source {
+            Source::Bytes(data) => Ok(Some(data)),
+            Source::Missing => Ok(None),
+            Source::Unavailable => Err(Error::other("Could not verify the saved profile.")),
+        }
+    }
+
     pub fn persist(&mut self, ctx: &Context) {
         #[cfg(any(test, feature = "g4"))]
         if self.transient {
