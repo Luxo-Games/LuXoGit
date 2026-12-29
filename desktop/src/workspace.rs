@@ -140,6 +140,7 @@ pub struct Preferences {
     pub collapse_folders: bool,
     pub file_order: FileOrder,
     pub structural: bool,
+    pub explicit_line_actions: bool,
 }
 
 impl Preferences {
@@ -151,6 +152,7 @@ impl Preferences {
             collapse_folders: self.collapse_folders,
             file_order: self.file_order,
             structural: self.structural,
+            explicit_line_actions: self.explicit_line_actions,
             ..Self::default()
         };
     }
@@ -171,6 +173,7 @@ impl Default for Preferences {
             collapse_folders: false,
             file_order: FileOrder::default(),
             structural: false,
+            explicit_line_actions: false,
         }
     }
 }
@@ -271,6 +274,12 @@ pub fn menu(ui: &mut Ui, session: &mut Session) {
         &mut session.workspace.prefs.collapse_folders,
     )
     .on_hover_text("Applies to Tree view in Working Changes, commit details and comparisons for this worktree.");
+    crate::accounts::sheet::toggle(
+        ui,
+        "Use buttons for line staging",
+        &mut session.workspace.prefs.explicit_line_actions,
+    )
+    .on_hover_text("In Working Changes, click or drag text to select it. Only the adjacent button stages or unstages a line. Turn off to click anywhere on a changed row.");
 }
 
 pub enum Side {
@@ -563,6 +572,7 @@ mod tests {
         assert!(!old.collapse_folders);
         assert_eq!(old.file_order, FileOrder::default());
         assert!(!old.structural);
+        assert!(!old.explicit_line_actions);
         let mut files = [
             (Path::new("web/config"), 'A'),
             (Path::new("lib/config"), 'A'),
@@ -616,6 +626,7 @@ mod tests {
             tree: false,
             collapse_folders: true,
             structural: true,
+            explicit_line_actions: true,
             file_order: FileOrder {
                 column: Column::Status,
                 descending: true,
