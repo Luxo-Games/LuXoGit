@@ -79,6 +79,7 @@ impl Action {
                 // Preserve any pending draft separately. The next ordinary
                 // commit will restore it, just as when finishing a merge.
                 changes.paused_message = std::mem::take(&mut changes.message);
+                changes.recovery.flush_soon();
                 changes.message = CommitMessage {
                     summary,
                     description,

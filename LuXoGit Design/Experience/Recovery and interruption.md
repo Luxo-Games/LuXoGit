@@ -25,7 +25,7 @@ The word **Cancel** is useful while the preview is open. It becomes misleading o
 
 **Another editor wrote the file.** Keep both versions accessible. Show the difference between the last loaded file and disk, plus the current draft. Offer **Export draft** and **Reload from disk** with a discard warning. Never overwrite the newer copy automatically.
 
-**LuXoGit closed.** On normal close prompt for each unsaved draft. On restart derive active operations from Git. Reopen a known merge using its current index and files. If the file contains saved resolutions, open those bytes without rebuilding the file from the original three versions. Unsaved, memory-only edits can be lost after a crash. Treat ambiguous external operations as inspection-only.
+**LuXoGit closed.** On normal close prompt for each unsaved draft. Save typed commit messages separately for each worktree after a short pause. Offer **Keep drafts and quit** once file edits are safe. On restart show the original branch and commit and ask before restoring or replacing text. Derive active operations from Git. Reopen a known merge using its current index and files. If the file contains saved resolutions, open those bytes without rebuilding the file from the original three versions. Unsaved file edits can be lost after a crash. Treat ambiguous external operations as inspection-only.
 
 **A command failed or timed out.** Read the repository again before offering another action. A conflict is a resumable state. A lock, denied permission or rejected commit needs a different explanation. Show the failed step, current branch and diagnostic details. Preserve the message and staged result when a commit hook rejects the commit. Never remove lock files automatically.
 
