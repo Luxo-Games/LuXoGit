@@ -2,18 +2,47 @@
 //! cross a restart. In particular, never restore a push or operation intent.
 use super::*;
 use crate::{App, accounts::sheet, resume::Closed};
-use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::Write as _,
     time::{Duration, Instant},
 };
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::Protection;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows::Protection;
+#[cfg(not(any(windows, target_os = "linux")))]
+enum Protection {}
+#[cfg(not(any(windows, target_os = "linux")))]
+impl Protection {
+    fn open(_: &Path, _: bool) -> io::Result<Self> {
+        Err(io::Error::other(
+            "This platform has no draft protection provider.",
+        ))
+    }
+
+    fn seal(&self, _: &[u8], _: &[u8]) -> io::Result<Vec<u8>> {
+        match *self {}
+    }
+
+    fn unseal(&self, _: &[u8], _: &[u8]) -> io::Result<Vec<u8>> {
+        match *self {}
+    }
+}
+mod storage;
+use storage::DraftFile;
+pub(crate) use storage::DraftStore;
 
 const QUIET: Duration = Duration::from_millis(350);
 
 #[derive(Default)]
 pub(super) struct Recovery {
-    file: Option<PathBuf>,
+    file: Option<DraftFile>,
+    checked: bool,
     stored: Vec<CommitMessage>,
     pending: Vec<CommitMessage>,
     due: Option<Instant>,
@@ -30,13 +59,6 @@ fn context(repo: &Repository) -> String {
     format!("{branch} · {head}")
 }
 
-fn read(path: &Path) -> io::Result<Vec<CommitMessage>> {
-    match fs::read(path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
-        bytes => Ok(serde_json::from_slice(&bytes?)?),
-    }
-}
-
 impl Recovery {
     pub(super) fn edited(&mut self, ctx: &Context) {
         self.due = Some(Instant::now() + QUIET);
@@ -47,19 +69,17 @@ impl Recovery {
         self.due = Some(Instant::now());
     }
 
-    fn attach(&mut self, dir: &Path, root: &Path) -> io::Result<()> {
-        let key = Sha256::digest(root.as_os_str().as_encoded_bytes());
-        let path = dir.join(format!("{key:x}.json"));
-        self.stored = read(&path)?;
+    fn attach(&mut self, file: DraftFile) -> io::Result<()> {
+        self.stored = file.read()?;
         self.pending.clone_from(&self.stored);
-        self.file = Some(path);
+        self.file = Some(file);
         Ok(())
     }
 
     fn discard_live(&mut self) -> io::Result<()> {
-        if let Some(path) = &self.file
+        if let Some(file) = &self.file
             && self.pending != self.stored
-            && read(path)? == self.stored
+            && file.read()? == self.stored
         {
             self.save(&[])?;
         }
@@ -69,8 +89,10 @@ impl Recovery {
     // Serialize the compare and replace across windows. Never overwrite a
     // newer message saved by another instance using the same profile.
     fn save(&mut self, active: &[&CommitMessage]) -> io::Result<()> {
-        let Some(path) = self.file.as_deref() else {
-            return Err(io::Error::other("Local recovery storage is unavailable."));
+        let Some(file) = &self.file else {
+            return Err(io::Error::other(
+                "Encrypted storage is unavailable. Retry or copy your draft before closing.",
+            ));
         };
         let mut next = self.pending.clone();
         for message in active {
@@ -83,33 +105,23 @@ impl Recovery {
         }
         self.due = None;
         if next == self.stored {
-            if !next.is_empty() && read(path)? != self.stored {
+            if !next.is_empty() && file.read()? != self.stored {
                 return Err(io::Error::other(
                     "Saved drafts changed in another window. Copy your text before closing.",
                 ));
             }
             return Ok(());
         }
-        let dir = path.parent().unwrap();
-        fs::create_dir_all(dir)?;
-        let lock = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(dir.join("write.lock"))?;
-        fs2::FileExt::try_lock_exclusive(&lock)?;
-        if read(path)? != self.stored {
+        let _lock = file.lock()?;
+        if file.read()? != self.stored {
             return Err(io::Error::other(
                 "Another window changed the saved messages. Copy your text before closing.",
             ));
         }
         if next.is_empty() {
-            fs::remove_file(path)?;
+            fs::remove_file(&file.path)?;
         } else {
-            let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-            tmp.write_all(&serde_json::to_vec(&next)?)?;
-            tmp.as_file().sync_all()?;
-            tmp.persist(path)?;
+            file.write(&next)?;
         }
         self.stored = next;
         Ok(())
@@ -121,23 +133,31 @@ impl Changes {
         self.recovery.reviewing
     }
 
-    fn track_draft(&mut self, ctx: &Context, repo: &Repository, dir: &Path) {
+    fn record_context(&mut self, repo: &Repository) -> bool {
+        let mut active = false;
+        for message in [&mut self.message, &mut self.paused_message] {
+            if message.edited && message.summary.is_empty() && message.description.is_empty() {
+                message.context.clear();
+            } else if message.edited {
+                active = true;
+                if message.context.is_empty() {
+                    message.context = context(repo);
+                }
+            }
+        }
+        active
+    }
+
+    fn track_draft(&mut self, ctx: &Context, repo: &Repository, dir: &Path, key: &Arc<Protection>) {
         let recovery = &mut self.recovery;
         if recovery.error.is_some() {
             return;
         }
         if recovery.file.is_none()
-            && let Err(error) = recovery.attach(dir, &repo.root)
+            && let Err(error) = recovery.attach(DraftFile::new(dir, &repo.root, key.clone()))
         {
             recovery.error = Some(error.to_string());
             return;
-        }
-        for message in [&mut self.message, &mut self.paused_message] {
-            if message.edited && message.summary.is_empty() && message.description.is_empty() {
-                message.context.clear();
-            } else if message.edited && message.context.is_empty() {
-                message.context = context(repo);
-            }
         }
         if let Some(due) = recovery.due {
             if let Some(delay) = due.checked_duration_since(Instant::now()) {
@@ -265,8 +285,16 @@ impl App {
         let Some(dir) = self.resume.draft_dir() else {
             return;
         };
+        let mut needed = false;
+        let mut opened = false;
         for tab in self.draft_sessions() {
-            tab.changes.track_draft(ctx, &tab.repo, &dir);
+            needed |= tab.changes.record_context(&tab.repo);
+            opened |= !std::mem::replace(&mut tab.changes.recovery.checked, true);
+        }
+        if let Some(key) = self.resume.drafts.poll(ctx, &dir, needed, opened) {
+            for tab in self.draft_sessions() {
+                tab.changes.track_draft(ctx, &tab.repo, &dir, &key);
+            }
         }
     }
 
@@ -278,8 +306,8 @@ impl App {
             let changes = &mut tab.changes;
             if changes.message.draft().is_none()
                 && changes.paused_message.draft().is_none()
-                && changes.recovery.due.is_none()
-                && changes.recovery.error.is_none()
+                && (changes.recovery.file.is_none()
+                    || (changes.recovery.due.is_none() && changes.recovery.error.is_none()))
             {
                 continue;
             }
@@ -309,14 +337,16 @@ mod tests {
             edited: true,
             ..Default::default()
         };
-        first.attach(dir.path(), Path::new("one")).unwrap();
+        let key = Arc::new(Protection::open(dir.path(), false).unwrap());
+        let file = || DraftFile::new(dir.path(), Path::new("one"), key.clone());
+        first.attach(file()).unwrap();
         first.save(&[&message("Original")]).unwrap();
-        second.attach(dir.path(), Path::new("one")).unwrap();
+        second.attach(file()).unwrap();
         second.pending.clear();
         second.save(&[&message("Newer")]).unwrap();
         assert!(first.save(&[&message("Stale")]).is_err());
         first.discard_live().unwrap();
-        let stored = read(first.file.as_ref().unwrap()).unwrap();
+        let stored = file().read().unwrap();
         assert_eq!(stored.len(), 1);
         assert_eq!(stored[0].summary, "Newer");
     }
