@@ -5,13 +5,13 @@ use crate::{
     changes::{Changes, Snapshot},
 };
 use eframe::egui::Context;
-use luxogit_core::Repository;
+use luxogit_core::{Repository, sync::Routes};
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
-    io,
+    fs, io,
     path::Path,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 const SETTLE: Duration = Duration::from_millis(350);
@@ -21,6 +21,7 @@ const RETRY: Duration = Duration::from_secs(15);
 enum Change {
     Status,
     CheckRefs,
+    CatchUp,
     Reload,
     Reinstall,
 }
@@ -38,6 +39,7 @@ fn classify(path: &Path, git: &Path, common: &Path) -> Option<Change> {
     let first = relative.iter().next()?.to_str()?;
     match first {
         "config" | "config.worktree" | "shallow" => Some(Change::Reload),
+        "logs" if relative == Path::new("logs/refs/stash") => Some(Change::Reload),
         "refs" | "HEAD" | "packed-refs" | "reftable" => {
             if relative == Path::new("refs/stash") {
                 Some(Change::Reload)
@@ -47,7 +49,7 @@ fn classify(path: &Path, git: &Path, common: &Path) -> Option<Change> {
         }
         "index" | "info" | "MERGE_HEAD" | "MERGE_MSG" | "CHERRY_PICK_HEAD" | "REVERT_HEAD"
         | "SQUASH_MSG" | "sequencer" | "rebase-merge" | "rebase-apply" => Some(Change::Status),
-        // Object writes, logs, temporary indexes and sibling worktree state
+        // Object writes, other logs, temporary indexes and sibling worktree state
         // do not indicate a change to this checkout.
         _ => None,
     }
@@ -139,13 +141,46 @@ fn listen(repo: &Repository, ctx: Context, pending: Pending) -> io::Result<Recom
     Ok(watcher)
 }
 
+/// Dropping an older stash changes the reflog but leaves refs/stash alone.
+/// Check the backing files without reading the full log on every activation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct StashVersion {
+    log: Option<(u64, SystemTime)>,
+    tip: Option<(u64, SystemTime)>,
+    tables: Option<(u64, SystemTime)>,
+}
+
+impl StashVersion {
+    pub(super) fn read(repo: &Repository) -> io::Result<Self> {
+        let mut common = repo.root.join(".git");
+        if !common.is_dir() || common.join("commondir").try_exists()? {
+            common = repo.common_directory()?;
+        }
+        let stamp = |name: &str| match fs::metadata(common.join(name)) {
+            Ok(meta) => Ok(Some((meta.len(), meta.modified()?))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        };
+        Ok(Self {
+            log: stamp("logs/refs/stash")?,
+            tip: stamp("refs/stash")?,
+            tables: stamp("reftable/tables.list")?,
+        })
+    }
+}
+
 struct Update {
     session: Option<Session>,
+    routes: Option<io::Result<Routes>>,
     status: Snapshot,
 }
 
 impl Update {
-    fn read(previous: Arc<Repository>, change: Change) -> io::Result<Self> {
+    fn read(
+        previous: Arc<Repository>,
+        stash_version: Option<StashVersion>,
+        change: Change,
+    ) -> io::Result<Self> {
         let mut session = None;
         if change >= Change::CheckRefs {
             let next = Repository::open(&previous.root)?;
@@ -156,6 +191,8 @@ impl Update {
                 || next.branch != previous.branch
                 || next.head != previous.head
                 || next.refs != previous.refs
+                || stash_version.is_none()
+                || StashVersion::read(&next).ok() != stash_version
             {
                 session = Some(Session::from_repo(next)?);
             }
@@ -163,6 +200,9 @@ impl Update {
         let repo = session.as_ref().map_or(&previous, |tab| &tab.repo);
         Ok(Self {
             status: Changes::read(repo)?,
+            // A config include or global override may live outside every watched root.
+            // New sessions already read effective routes in their own background job.
+            routes: (change == Change::CatchUp && session.is_none()).then(|| Routes::read(repo)),
             session,
         })
     }
@@ -173,6 +213,8 @@ impl Update {
             let old = std::mem::replace(tab, fresh);
             // Releasing an old Git history reader can block on its child.
             std::thread::spawn(move || drop(old));
+        } else if let Some(routes) = self.routes {
+            tab.sync.catch_up(routes);
         }
         if !tab.changes.current(&self.status) {
             let had_changes = tab.has_changes_row();
@@ -200,6 +242,11 @@ pub(super) struct Watch {
 }
 
 impl Watch {
+    #[cfg(test)]
+    pub(super) fn caught_up(&self) -> bool {
+        self.watcher.is_some() && self.read.is_none() && self.pending.0.lock().unwrap().is_none()
+    }
+
     fn new(ctx: &Context, repo: &Arc<Repository>) -> Self {
         let pending = Pending::default();
         let signal = pending.clone();
@@ -226,7 +273,7 @@ impl Watch {
         if let Some(result) = self.installing.as_ref().and_then(Job::poll) {
             self.installing = None;
             self.watcher = result.ok();
-            self.pending.signal(ctx, Change::CheckRefs);
+            self.pending.signal(ctx, Change::CatchUp);
             if self.watcher.is_none() {
                 self.retry = Some(Instant::now());
             }
@@ -297,9 +344,10 @@ impl Watch {
             viewer.check_disk(ctx);
         }
         let previous = tab.repo.clone();
+        let stash_version = tab.stash_version;
         self.read = Some((
             change,
-            Job::spawn(ctx, move || Update::read(previous, change)),
+            Job::spawn(ctx, move || Update::read(previous, stash_version, change)),
         ));
     }
 }

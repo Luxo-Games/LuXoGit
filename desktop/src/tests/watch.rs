@@ -22,6 +22,204 @@ fn until(ui: &mut BranchUi, ready: impl Fn(&Session) -> bool) {
     }
 }
 
+fn add_other_tab(ui: &mut BranchUi) -> tempfile::TempDir {
+    let other = tempfile::tempdir().unwrap();
+    external(other.path(), &["init", "-q", "-b", "other"]);
+    ui.app
+        .tabs
+        .push(Session::open(other.path().to_owned()).unwrap());
+    other
+}
+
+fn activate(ui: &mut BranchUi, index: usize) {
+    let name = ui.app.tabs[index]
+        .repo
+        .root
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    ui.click(&name);
+    ui.frame(vec![]);
+    assert_eq!(ui.app.active, index);
+}
+
+fn caught_up(ui: &mut BranchUi) {
+    let start = Instant::now();
+    loop {
+        ui.frame(vec![]);
+        let watch = ui.app.watch.as_ref().unwrap();
+        let tab = &ui.app.tabs[ui.app.active];
+        if watch.caught_up() && !tab.sync.loading_routes() && !tab.changes.reading() {
+            assert!(watch.error.is_none(), "{:?}", watch.error);
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(25), "{:?}", ui.labels);
+        std::thread::sleep(Duration::from_millis(12));
+    }
+}
+
+fn graph_stashes(tab: &Session) -> Vec<(usize, String)> {
+    let rows = tab.graph_rows();
+    (0..rows.visual(tab.entries.len()))
+        .filter_map(|row| rows.stash(row))
+        .map(|stash| (stash.index, stash.entry.commit.id.clone()))
+        .collect()
+}
+
+#[test]
+fn returning_to_a_tab_updates_stash_rows_and_sidebar_after_a_non_top_drop() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let _other = add_other_tab(&mut ui);
+    ui.app.tabs[0].select(&ui.ctx, 1, false);
+    let selected = ui.app.tabs[0].entries[1].commit.id.clone();
+    ui.app.tabs[0].changes.open = true;
+    ui.click("Stashes");
+    ui.wait("      No saved stashes");
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Keep draft".into())]);
+
+    activate(&mut ui, 1);
+    for name in ["Older", "Newest"] {
+        fs::write(root.join("toolbar.toml"), name).unwrap();
+        external(&root, &["stash", "push", "-q", "-m", name]);
+    }
+    activate(&mut ui, 0);
+    ui.click("Keep draft");
+    ui.key(Key::End, Modifiers::NONE);
+    let focus = ui.ctx.memory(|m| m.focused()).unwrap();
+    caught_up(&mut ui);
+    let fresh = || graph_stashes(&Session::open(root.clone()).unwrap());
+    let before = fresh();
+    assert_eq!(before.len(), 2);
+    assert_eq!(graph_stashes(&ui.app.tabs[0]), before);
+    ui.wait("Older");
+    ui.wait("Newest");
+    assert!(ui.ctx.memory(|m| m.has_focus(focus)));
+    ui.frame(vec![Event::Text(" here".into())]);
+    ui.wait("Keep draft here");
+
+    activate(&mut ui, 1);
+    external(&root, &["stash", "drop", "-q", "stash@{1}"]);
+    activate(&mut ui, 0);
+    caught_up(&mut ui);
+    assert_eq!(graph_stashes(&ui.app.tabs[0]), fresh());
+    assert_eq!(graph_stashes(&ui.app.tabs[0]), before[..1]);
+    ui.wait("Newest");
+    assert!(!ui.labels.iter().any(|(label, _)| label == "Older"));
+
+    activate(&mut ui, 1);
+    external(&root, &["stash", "drop", "-q", "stash@{0}"]);
+    activate(&mut ui, 0);
+    caught_up(&mut ui);
+    ui.wait("      No saved stashes");
+    let tab = &ui.app.tabs[0];
+    assert!(graph_stashes(tab).is_empty());
+    assert_eq!(tab.entries[tab.selected.unwrap()].commit.id, selected);
+    assert_eq!(
+        tab.changes.message_draft().as_deref(),
+        Some("Keep draft here")
+    );
+}
+
+#[test]
+fn returning_to_a_tab_refreshes_local_routes_without_fetching_or_rebuilding_history() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let _other = add_other_tab(&mut ui);
+    let original = ui.app.tabs[0].repo.clone();
+    caught_up(&mut ui);
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let a = format!("https://{}/a.git", server.local_addr().unwrap());
+    let b = a.replace("/a.git", "/b.git");
+    for (command, expected) in [
+        (vec!["remote", "add", "origin", &a], Some(a.as_str())),
+        (vec!["remote", "set-url", "origin", &b], Some(b.as_str())),
+        // A conflicting push URL must also invalidate the last good route.
+        (vec!["config", "remote.origin.pushurl", &a], None),
+        (
+            vec!["config", "--unset", "remote.origin.pushurl"],
+            Some(b.as_str()),
+        ),
+        (vec!["remote", "remove", "origin"], None),
+    ] {
+        activate(&mut ui, 1);
+        external(&root, &command);
+        activate(&mut ui, 0);
+        caught_up(&mut ui);
+        let tab = &ui.app.tabs[0];
+        assert_eq!(tab.sync.remote_endpoint("origin"), expected);
+        assert_eq!(
+            tab.sync.routes(),
+            luxogit_core::sync::Routes::read(&tab.repo).ok().as_ref()
+        );
+        assert!(std::sync::Arc::ptr_eq(&original, &tab.repo));
+    }
+    assert_eq!(
+        server.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+}
+
+#[test]
+fn linked_registration_catches_shared_stashes_and_per_worktree_included_routes() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let other = tempfile::tempdir().unwrap();
+    let linked = other.path().join("linked");
+    external(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "linked",
+            linked.to_str().unwrap(),
+        ],
+    );
+    external(&root, &["config", "extensions.worktreeConfig", "true"]);
+    ui.app.tabs.push(Session::open(linked.clone()).unwrap());
+
+    // The linked snapshot already exists, but its first watch hasn't started.
+    fs::write(root.join("toolbar.toml"), "shared").unwrap();
+    external(&root, &["stash", "push", "-q", "-m", "Shared"]);
+    activate(&mut ui, 1);
+    caught_up(&mut ui);
+    assert_eq!(graph_stashes(&ui.app.tabs[1]).len(), 1);
+    assert_eq!(ui.app.tabs[1].sync.remote_endpoint("origin"), None);
+    let original = ui.app.tabs[1].repo.clone();
+    let include = other.path().join("remotes.inc");
+    for path in ["a", "b"] {
+        activate(&mut ui, 0);
+        caught_up(&mut ui);
+        assert_eq!(ui.app.tabs[0].sync.remote_endpoint("origin"), None);
+        let url = format!("https://example.invalid/{path}.git");
+        fs::write(
+            &include,
+            format!("[remote \"origin\"]\n\turl = {url}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"),
+        ).unwrap();
+        if path == "a" {
+            external(
+                &linked,
+                &[
+                    "config",
+                    "--worktree",
+                    "include.path",
+                    &include.to_str().unwrap().replace('\\', "/"),
+                ],
+            );
+        }
+        activate(&mut ui, 1);
+        caught_up(&mut ui);
+        let tab = &ui.app.tabs[1];
+        assert_eq!(tab.sync.remote_endpoint("origin"), Some(url.as_str()));
+        assert!(std::sync::Arc::ptr_eq(&original, &tab.repo));
+    }
+}
+
 #[test]
 fn terminal_stage_and_commit_refresh_the_graph_without_losing_prompt_focus() {
     let mut ui = BranchUi::new();
@@ -149,6 +347,9 @@ fn unavailable_root_warns_and_recovers_without_a_new_head_event() {
     let renamed = parent.path().join("away");
     fs::create_dir(&root).unwrap();
     external(&root, &["init", "-q", "-b", "main"]);
+    fs::write(root.join("tracked"), "base").unwrap();
+    external(&root, &["add", "tracked"]);
+    external(&root, &["commit", "-qm", "Base"]);
     ui.app.tabs[0] = Session::open(root.clone()).unwrap();
     until(&mut ui, |tab| tab.changes.counts() == Some((0, 0)));
     fs::write(root.join("one"), "1").unwrap();
@@ -161,9 +362,17 @@ fn unavailable_root_warns_and_recovers_without_a_new_head_event() {
         std::thread::sleep(Duration::from_millis(12));
     }
     assert_eq!(ui.app.tabs[0].changes.counts(), Some((1, 0)));
+    fs::write(renamed.join("tracked"), "offline").unwrap();
+    external(&renamed, &["stash", "push", "-q", "-m", "Offline"]);
+    let remote = "https://example.invalid/offline.git";
+    external(&renamed, &["remote", "add", "origin", remote]);
     fs::write(renamed.join("two"), "2").unwrap();
     fs::rename(&renamed, &root).unwrap();
-    until(&mut ui, |tab| tab.changes.counts() == Some((2, 0)));
+    until(&mut ui, |tab| {
+        tab.changes.counts() == Some((2, 0))
+            && graph_stashes(tab).len() == 1
+            && tab.sync.remote_endpoint("origin") == Some(remote)
+    });
     assert!(ui.app.watch.as_ref().unwrap().error.is_none());
 }
 
