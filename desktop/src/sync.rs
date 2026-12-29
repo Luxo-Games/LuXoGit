@@ -484,7 +484,7 @@ impl SyncView {
             }
             let upstream = self.routes.as_ref().and_then(|r| r.upstream.as_ref());
             let mut pull = upstream.map_or_else(
-                || "Push a branch to set its upstream first.".into(),
+                || "Set a remote upstream for this branch before pulling.".into(),
                 |(r, b)| format!("Fetch {r}/{b} and review integration"),
             );
             if let Some((ahead, behind)) = self.counts {
@@ -939,7 +939,12 @@ impl SyncView {
                     "Create this branch if absent. If it already exists, fetch and review first."
                 },
             );
-            if routes.upstream.is_none() {
+            if let Some(label) = routes.tracking_label() {
+                sheet::note(
+                    ui,
+                    &format!("This push keeps the current upstream ({label})."),
+                );
+            } else {
                 sheet::note(ui, "After the first successful push, track this branch.");
             }
             if purpose == Purpose::Commit {
@@ -1510,6 +1515,18 @@ mod tests {
     fn push_review_exposes_the_route_and_requires_a_known_hosts_account_before_queuing() {
         let dir = tempfile::tempdir().unwrap();
         crate::tests::fixture(dir.path());
+        for args in [
+            ["branch", "--set-upstream-to=side", "main"],
+            ["config", "branch.main.pushRemote", "origin"],
+        ] {
+            assert!(
+                crate::tests::git(dir.path())
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
         let url = "https://git.team.example/engineering/Compass.git";
         assert!(
             std::process::Command::new("git")
@@ -1557,7 +1574,12 @@ mod tests {
         tab.sync.set_account(Some("alex".into()), true, None);
         frame(&mut tab, vec![]);
         let labels = frame(&mut tab, vec![]);
-        for expected in ["Expected @alex", "main → origin/main", "Push"] {
+        for expected in [
+            "Expected @alex",
+            "main → origin/main",
+            "This push keeps the current upstream (local branch side).",
+            "Push",
+        ] {
             assert!(labels.iter().any(|s| s == expected), "{labels:?}");
         }
         frame(
