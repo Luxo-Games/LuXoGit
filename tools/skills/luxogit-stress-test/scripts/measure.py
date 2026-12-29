@@ -35,6 +35,16 @@ def output(*cmd, **kwargs):
     return subprocess.check_output(cmd, text=True, encoding="utf-8", **WINDOW, **kwargs).strip()
 
 
+def scale_probe(source):
+    probe = (HERE / "scale.rs").read_text(encoding="utf-8")
+    if "pub fn rebase_page(" in (source / "core/src/review/rebase.rs").read_text(encoding="utf-8"):
+        return probe
+    print("Earlier client. Measuring one-shot rebase previews for growing limits.", flush=True)
+    start = probe.index("let mut preview = luxogit_core::RebasePreview::default();")
+    end = probe.index("    for limit in [32, 64, 96]", start)
+    return probe[:start] + "let page = |limit| repo.rebase_preview(&source, &target, limit);\n" + probe[end:]
+
+
 def build(mode, results, source=ROOT, *, baseline=False, actions=None):
     workspace = source
     args = ["--workspace"]
@@ -67,7 +77,7 @@ def build(mode, results, source=ROOT, *, baseline=False, actions=None):
     if mode == "scale":
         tests = workspace / "desktop/src/tests"
         probe = tests / "scale_benchmark.rs"
-        shutil.copyfile(HERE / "scale.rs", probe)
+        probe.write_text(scale_probe(source), encoding="utf-8")
         probe.with_suffix("").mkdir()
         for module in ("operations.rs", "integrations.rs"):
             shutil.copyfile(HERE / module, probe.with_suffix("") / module)

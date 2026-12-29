@@ -68,7 +68,7 @@ pub(super) fn button(ui: &mut Ui, pair: &Pair, mode: Mode, data: &Read<Content>)
                         Read::Ready(Ok(Content::Transplant(_, plan))) => {
                             checks(ui, &plan.forecast, &plan.blockers);
                         }
-                        Read::Ready(Ok(Content::Rebase(plan))) => {
+                        Read::Ready(Ok(Content::Rebase(plan, _))) => {
                             let count = rebase::conflicts(plan).len();
                             if let luxogit_core::RebaseKind::CompareOnly(reason) = plan.kind {
                                 warning(ui, reason);

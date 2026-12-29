@@ -845,6 +845,49 @@ fn drag_to_preview_rebase_and_inspect_the_original_commit() {
 }
 
 #[test]
+fn rebase_show_more_checks_the_next_page_and_recheck_restarts_at_32() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let mut import = git(&root)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = import.stdin.take().unwrap();
+    for i in 1..=33 {
+        let subject = format!("Pick {i}");
+        writeln!(input, "commit refs/heads/topic\ncommitter Test <test@example.org> 1700000000 +0000\ndata {}\n{subject}", subject.len()).unwrap();
+        if i == 1 {
+            writeln!(input, "from refs/heads/main~1").unwrap();
+        }
+        let file = if i == 33 {
+            "toolbar.toml".into()
+        } else {
+            format!("file-{i}")
+        };
+        writeln!(input, "M 100644 inline {file}\ndata 3\nabc\n").unwrap();
+    }
+    drop(input);
+    assert!(import.wait().unwrap().success());
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.size = vec2(1280.0, 2500.0);
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    ui.drag(ui.pill("topic"), ui.pill("main"));
+    ui.click("Rebase topic onto main…");
+    ui.wait("Checked 32 of 33 candidates");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "Pick 33"));
+    ui.click("Show more commits");
+    ui.wait("Predicted conflict at step 33");
+    ui.wait("Pick 33");
+    ui.wait("toolbar.toml");
+    ui.click("Recheck");
+    ui.wait("Checked 32 of 33 candidates");
+    ui.click("Close");
+    assert!(ui.app.tabs[0].branches.review.is_none());
+}
+
+#[test]
 fn keyboard_rebase_rechecks_moved_tips_in_a_narrow_window() {
     let mut ui = BranchUi::new();
     ui.size = vec2(760.0, 480.0);
