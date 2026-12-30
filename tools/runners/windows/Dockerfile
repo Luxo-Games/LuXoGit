@@ -15,12 +15,10 @@ RUN Expand-Archive C:\install\MinGit.zip -DestinationPath C:\git; `
     if ($LASTEXITCODE) { throw 'Rust installation failed' }
 
 COPY runner.zip C:/install/
-RUN Expand-Archive C:\install\runner.zip -DestinationPath C:\actions; `
-    icacls.exe C:\actions /grant 'ContainerUser:(OI)(CI)M' /T /Q; `
-    if ($LASTEXITCODE) { throw 'Runner permissions failed' }
-
-COPY launch.cmd C:/
+# Extract as the runner so its work and configuration directories are writable.
 USER ContainerUser
-WORKDIR C:/actions
+RUN Expand-Archive C:\install\runner.zip -DestinationPath C:\Users\ContainerUser\actions
+WORKDIR C:/Users/ContainerUser/actions
+COPY launch.cmd C:/
 RUN cmd.exe /d /c C:\launch.cmd check; if ($LASTEXITCODE) { throw 'Windows toolchain check failed' }
 ENTRYPOINT ["cmd.exe", "/d", "/c", "C:\\launch.cmd"]
