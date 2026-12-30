@@ -1,10 +1,12 @@
 name: Check Rust workspace
 
 on:
+  workflow_dispatch:
   push:
     branches: ['**']
     paths: &inputs
       - '.github/workflows/check-workspace.yml'
+      - 'tools/runners/**'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'core/**'
@@ -26,7 +28,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2025, ubuntu-24.04]
+        # Keep pull requests on GitHub's disposable VMs. The local Docker
+        # engines run private branch pushes and manual checks only.
+        os: >-
+          ${{ fromJSON(github.event.repository.private &&
+              (github.event_name == 'workflow_dispatch' ||
+               (github.event_name == 'push' && vars.LUXOGIT_DOCKER_RUNNERS != 'off')) &&
+              '["luxogit-docker-windows","luxogit-docker-linux"]' ||
+              '["windows-2025","ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     env:
@@ -39,7 +48,7 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Install Linux desktop dependencies
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && runner.environment == 'github-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential pkg-config \
