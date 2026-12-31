@@ -44,6 +44,9 @@ jobs:
       - name: Check Apple silicon host and toolchain
         run: |
           echo "STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+          # Git canonicalizes /var to /private/var. Use the same physical
+          # directory in tempfile paths and Git output for the native suite.
+          echo "TMPDIR=$(cd "$RUNNER_TEMP" && pwd -P)" >> "$GITHUB_ENV"
           sw_vers
           test "$(uname -m)" = arm64
           xcodebuild -version

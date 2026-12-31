@@ -406,6 +406,14 @@ fn dragging_reorders_tabs_and_overflow_keeps_the_add_menu_visible() {
             .rect
             .center()
     };
+    // fast-import leaves these worktrees dirty. Each asynchronous status
+    // badge changes the tab width, so measure only once all badges are known.
+    let loading = Instant::now();
+    while ui.app.tabs.iter().any(|tab| tab.changes.counts().is_none()) {
+        assert!(loading.elapsed() < Duration::from_secs(15));
+        ui.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(8));
+    }
     ui.frame(vec![]);
     let start = tab(&ui, 0);
     let end = tab(&ui, 2);

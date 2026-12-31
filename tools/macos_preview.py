@@ -45,8 +45,17 @@ def name(tag):
     return f"LuXoGit-{tag}-macos-arm64.dmg"
 
 
-def info(tag, revision):
+def info(tag, revision, candidate=False):
     require(re.fullmatch("[0-9a-f]{40}", revision), "Expected a full revision")
+    # Keep the marketing version numeric and distinguish successive alpha builds.
+    # A rerun of one workflow has the same run number but a higher attempt.
+    build_number = version(tag)
+    if candidate:
+        run_number = os.environ.get("GITHUB_RUN_NUMBER", "")
+        attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+        require(all(re.fullmatch("[1-9][0-9]*", part) for part in (run_number, attempt)),
+                "Missing candidate run number or attempt")
+        build_number = f"{run_number}.{attempt}.0"
     return {
         "CFBundleExecutable": "luxogit",
         "CFBundleName": "LuXoGit",
@@ -55,7 +64,7 @@ def info(tag, revision):
         "CFBundlePackageType": "APPL",
         "CFBundleInfoDictionaryVersion": "6.0",
         "CFBundleShortVersionString": version(tag),
-        "CFBundleVersion": version(tag),
+        "CFBundleVersion": build_number,
         "CFBundleIconFile": "LuXoGit.icns",
         "LSMinimumSystemVersion": MIN_OS,
         "NSHighResolutionCapable": True,
@@ -78,8 +87,12 @@ def build(tag, revision):
     script, = [e for e in events if e["reason"] == "build-script-executed"
                and e["package_id"] == binary["package_id"]]
     values = dict(script["env"])
-    require(values.get("LUXOGIT_VERSION") == tag[1:] and values.get("LUXOGIT_BUILD") == revision,
-            "The release executable does not match the candidate")
+    require(values.get("LUXOGIT_VERSION") == tag[1:]
+            and values.get("LUXOGIT_BUILD") == revision
+            and values.get("LUXOGIT_DEFAULT_CHANNEL") == "preview"
+            and values.get("LUXOGIT_FEED", "") == env.get("LUXOGIT_UPDATE_BASE", "")
+            and values.get("LUXOGIT_VERIFY_KEY", "") == env.get("LUXOGIT_UPDATE_KEY", ""),
+            "The executable differs from the intended build or public update configuration")
     return Path(binary["executable"]), Path(script["out_dir"]) / "LuXoGit.iconset"
 
 
@@ -247,7 +260,7 @@ def selection(directory, tag, approval, digest):
 def package(tag, candidate, smoke):
     require(platform.system() == "Darwin" and platform.machine() == "arm64", "Use an Apple silicon Mac")
     revision = output("git", "rev-parse", "HEAD")
-    expected = info(tag, revision)
+    expected = info(tag, revision, candidate)
     if candidate:
         require(smoke and os.environ.get("LUXOGIT_UPDATE_BASE") and os.environ.get("LUXOGIT_UPDATE_KEY"),
                 "Candidates require a smoke test and public feed settings")

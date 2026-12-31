@@ -29,6 +29,41 @@ class MacPreview(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 mac.name(bad)
 
+    def test_candidate_bundle_numbers_distinguish_rebuilds(self):
+        for run, attempt, expected in [("42", "1", "42.1.0"), ("42", "2", "42.2.0"),
+                                       ("43", "1", "43.1.0")]:
+            with patch.dict(os.environ, GITHUB_RUN_NUMBER=run, GITHUB_RUN_ATTEMPT=attempt):
+                info = mac.info(TAG, REV, candidate=True)
+                self.assertEqual(info["CFBundleVersion"], expected)
+                self.assertEqual(info["CFBundleShortVersionString"], "0.1.0")
+                self.assertEqual(info["CFBundleIdentifier"], mac.BUNDLE_ID)
+        with patch.dict(os.environ, GITHUB_RUN_NUMBER="42", GITHUB_RUN_ATTEMPT=""):
+            with self.assertRaises(ValueError):
+                mac.info(TAG, REV, candidate=True)
+
+    def test_build_uses_matching_cargo_outputs_and_embedded_feed(self):
+        values = {"LUXOGIT_VERSION": TAG[1:], "LUXOGIT_BUILD": REV,
+                  "LUXOGIT_DEFAULT_CHANNEL": "preview", "LUXOGIT_FEED": "https://example.org/",
+                  "LUXOGIT_VERIFY_KEY": "test-key"}
+        binary = {"reason": "compiler-artifact", "package_id": "desktop",
+                  "target": {"name": "luxogit"}, "executable": "bin/luxogit"}
+
+        def events(env):
+            script = {"reason": "build-script-executed", "package_id": "desktop",
+                      "env": list(env.items()), "out_dir": "current"}
+            return "\n".join(map(json.dumps, [dict(script, package_id="other"), script, binary]))
+
+        with patch.dict(os.environ, LUXOGIT_UPDATE_BASE="https://example.org/",
+                        LUXOGIT_UPDATE_KEY="test-key"):
+            with patch.object(mac, "output", return_value=events(values)):
+                self.assertEqual(mac.build(TAG, REV),
+                                 (Path("bin/luxogit"), Path("current/LuXoGit.iconset")))
+            for key in values:
+                with self.subTest(key=key), patch.object(
+                        mac, "output", return_value=events({**values, key: "stale"})):
+                    with self.assertRaises(ValueError):
+                        mac.build(TAG, REV)
+
     def test_final_bytes_must_match_independent_approval_and_revision(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
                 os.environ, LUXOGIT_UPDATE_BASE="https://example.org/", LUXOGIT_UPDATE_KEY="test"):

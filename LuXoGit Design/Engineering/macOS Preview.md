@@ -21,6 +21,7 @@ On an Apple silicon Mac with a graphical login, Xcode tools, Git 2.45+ supportin
 
 ```sh
 export MACOSX_DEPLOYMENT_TARGET=15.0
+export TMPDIR="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
 sw_vers
 uname -m
 xcodebuild -version
@@ -36,7 +37,7 @@ python3 -I tools/macos_preview.py build v0.1.0-local.1 --smoke
 
 The [packager](../../tools/macos_preview.py) takes the full revision from HEAD, builds with `cargo build --release --locked -p luxogit --target aarch64-apple-darwin` and takes the executable and cup icon set from the same Cargo build. It checks the numeric bundle versions, full Preview version, revision, architecture, minimum OS and linked libraries. The final app has one executable. The packager signs the bundle with `codesign --sign -`, verifies it, creates the image, mounts it read-only and copies the app and sample out before ejecting. It checks launch by reading the isolated session, verifies the Folio conflict and both merge parents, and verifies that changing the copied icon breaks the signature.
 
-The local result stays under `target/macos-local/` with the feed disabled. Use a separate test account for interactive work. The Rust suite uses a test key instead of the login Keychain. An isolated command-line launch cannot verify Finder, native dialogs, Gatekeeper or Keychain prompts.
+The local result stays under `target/macos-local/` with the feed disabled. Candidates use the workflow run number and attempt for the numeric [bundle build version](https://developer.apple.com/documentation/bundleresources/information-property-list/cfbundleversion), so two builds of the same prerelease can be distinguished. Use a separate test account for interactive work. The Rust suite uses a test key instead of the login Keychain. An isolated command-line launch cannot verify Finder, native dialogs, Gatekeeper or Keychain prompts.
 
 ## Make a private candidate
 
