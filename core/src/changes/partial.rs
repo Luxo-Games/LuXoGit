@@ -30,7 +30,7 @@ pub struct WorkingDiff {
     // Keep the working image only in disk, so the existing discard
     // checks revalidate exactly what the preview displayed.
     images: Option<[Option<Vec<u8>>; 2]>,
-    before: String,
+    pub(super) before: String,
     pub(super) after: String,
 }
 
