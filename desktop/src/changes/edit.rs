@@ -7,10 +7,11 @@ use crate::{
     review::ReviewView,
 };
 use luxogit_core::{
-    Amendment, DiscardReview, IgnoreReview, ResetMode, Revision, TipEdit, TipReview,
+    Amendment, DiscardReview, IgnoreReview, ParentStage, ResetMode, Revision, TipEdit, TipReview,
 };
 
 pub enum Action {
+    StageParent(Arc<ParentStage>),
     DiscardFiles(Arc<DiscardReview>),
     Discard(Arc<WorkingDiff>, Option<StageSelection>),
     Delete(Arc<WorkingDiff>),
@@ -23,6 +24,7 @@ pub enum Action {
 impl Action {
     pub(super) fn label(&self) -> &'static str {
         match self {
+            Self::StageParent(_) => "Staging parent paths…",
             Self::DiscardFiles(_) => "Discarding unstaged changes…",
             Self::Discard(..) => "Restoring from the index…",
             Self::Delete(_) => "Deleting untracked file…",
@@ -36,6 +38,7 @@ impl Action {
 
     pub(super) fn perform(&self, repo: &Repository) -> io::Result<()> {
         match self {
+            Self::StageParent(review) => repo.stage_parent(review),
             Self::DiscardFiles(review) => repo.discard_files(review),
             Self::Discard(view, selection) => repo.discard(view, *selection),
             Self::Delete(view) => repo.delete_untracked(view),
@@ -49,6 +52,11 @@ impl Action {
     pub(super) fn apply(self, session: &mut Session) {
         let changes = &mut session.changes;
         let note = match self {
+            Self::StageParent(review) => format!(
+                "Paths staged ({}) · Nested repositories excluded ({})",
+                review.remaining(),
+                review.excluded().len()
+            ),
             Self::DiscardFiles(review) => {
                 let noun = |n| if n == 1 { "file" } else { "files" };
                 match (review.restore().len(), review.delete().len()) {
@@ -107,6 +115,7 @@ impl Action {
 }
 
 enum Form {
+    StageParent(Arc<ParentStage>),
     DiscardFiles(Read<Arc<DiscardReview>>),
     Discard(Arc<WorkingDiff>, Option<StageSelection>),
     Ignore {
@@ -195,6 +204,28 @@ impl EditReview {
 
     fn show(&mut self, ui: &mut Ui, repo: &Arc<Repository>) -> Option<Outcome> {
         match &mut self.form {
+            Form::StageParent(review) => {
+                ui.heading(format!(
+                    "Nested repositories excluded ({})",
+                    review.excluded().len()
+                ));
+                if let Some(folder) = review.folder() {
+                    ui.label(format!("Folder · {}", folder.display()));
+                }
+                ui.label("These changes will stay unstaged. The nested repositories and their entries in the parent index will stay intact.");
+                for (path, hint) in review.excluded() {
+                    ui.monospace(path.display().to_string());
+                    ui.label(*hint);
+                    ui.add_space(6.);
+                }
+                if review.remaining() == 0 {
+                    ui.strong("No other paths to stage.");
+                    return None;
+                }
+                let label = format!("Stage remaining paths ({})", review.remaining());
+                confirm(ui, &label, true)
+                    .then(|| Outcome::Apply(Action::StageParent(review.clone())))
+            }
             Form::DiscardFiles(review) => {
                 let ready = review.show(ui)?;
                 let restore = ready.restore().len();
@@ -524,6 +555,25 @@ impl TipForm {
 }
 
 impl Branches {
+    pub(super) fn stage_group(
+        &mut self,
+        status: &Arc<WorkingChanges>,
+        side: ChangeSide,
+        folder: Option<PathBuf>,
+    ) {
+        if side == Unstaged
+            && let Some(review) = ParentStage::review(status, folder.as_deref())
+        {
+            self.edit = Some(EditReview::new(Form::StageParent(Arc::new(review))));
+            return;
+        }
+        let write = match folder {
+            Some(path) => Write::Folder(status.clone(), (path, side)),
+            None => Write::Group(status.clone(), side),
+        };
+        self.request = Some(Request::Changes(Box::new(write)));
+    }
+
     pub fn review_revert(&mut self, ctx: &Context, repo: &Arc<Repository>, id: &str) {
         if let Some(branch) = repo
             .refs

@@ -32,6 +32,50 @@ fn assert_idle(ui: &BranchUi) {
 }
 
 #[test]
+fn stage_all_reviews_nested_repositories_and_leaves_their_changes_alone() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_owned();
+    let child = "PCB/libraries/MX_V2";
+    output(&ui, &["init", "-q", child]);
+    output(
+        &ui,
+        &["-C", child, "commit", "-qm", "Initial", "--allow-empty"],
+    );
+    output(&ui, &["add", child]);
+    output(&ui, &["commit", "-qm", "Track library"]);
+    let before = output(&ui, &["write-tree"]);
+    std::fs::write(root.join(child).join("footprint"), "local").unwrap();
+    std::fs::write(root.join("PCB/board.kicad_pcb"), "layout").unwrap();
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.click("2 files · 0 staged");
+    ui.click("Stage all");
+    ui.wait("Nested repositories excluded (1)");
+    ui.wait(child);
+    ui.wait("Stage remaining paths (1)");
+    ui.click("Cancel");
+    assert_idle(&ui);
+    assert_eq!(output(&ui, &["write-tree"]), before);
+    ui.click("Stage folder");
+    ui.wait(child);
+    ui.click("Stage remaining paths (1)");
+    ui.wait_for_operation();
+    ui.wait("Staged   1");
+    ui.wait("Unstaged   1");
+    assert_eq!(
+        output(&ui, &["diff", "--cached", "--name-only"]),
+        "PCB/board.kicad_pcb"
+    );
+    ui.click("Stage all");
+    ui.wait("No other paths to stage.");
+    ui.wait(child);
+    assert_idle(&ui);
+    assert_eq!(
+        output(&ui, &["-C", child, "status", "--short"]),
+        "?? footprint"
+    );
+}
+
+#[test]
 fn explicit_line_buttons_leave_clicks_and_drag_selection_read_only_in_both_patches() {
     let mut ui = BranchUi::new();
     ui.size.y = 1000.;
