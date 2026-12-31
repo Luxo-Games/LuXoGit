@@ -1,4 +1,4 @@
-"""Offline release tests. The signer is real. Only AWS CLI and public HTTP are simulated."""
+"""Offline release tests with real signatures and simulated R2 and HTTPS requests."""
 
 import base64
 import json
@@ -13,6 +13,8 @@ from unittest.mock import patch
 import publish_r2 as publisher
 
 RUN = subprocess.run
+PUT_BASE = "https://updates.example.org/preview/"
+PUT_TOKEN = "test-put-token"
 
 
 class PublishTests(unittest.TestCase):
@@ -42,6 +44,8 @@ class PublishTests(unittest.TestCase):
         self.feed_conflict = False
         self.dmg_upload_denied = False
         self.dmg_status = "200"
+        self.etag = '"old"'
+        self.put_status = None
         self.enterContext(patch.dict(os.environ, {
             "R2_ACCOUNT_ID": "a" * 32, "R2_BUCKET": "luxo-downloads",
             "AWS_ACCESS_KEY_ID": "example-access", "AWS_SECRET_ACCESS_KEY": "example-secret",
@@ -116,16 +120,132 @@ class PublishTests(unittest.TestCase):
         return subprocess.CompletedProcess(args, 0, '"old"' + "\n", "")
 
     def curl(self, args, env, **kwargs):
+        def option(flag):
+            return args[args.index(flag) + 1]
+
         self.assertEqual(args[:2], ["curl", "--disable"])
+        self.assertEqual(option("--proto"), "=https")
+        self.assertIn("--globoff", args)
         self.assertNotIn("--location", args)
+        self.assertNotIn(PUT_TOKEN, " ".join(args))
         self.assertEqual(set(env), {"PATH"})
-        name = args[-1].removeprefix("https://downloads.luxo.games/luxogit/")
+        base = os.environ["LUXOGIT_UPDATE_BASE"]
+        name = option("--url").removeprefix(base)
+        self.assertIn(name, self.files + ["preview.json"])
+        if "--upload-file" in args:
+            self.assertEqual(base, PUT_BASE)
+            self.assertNotIn("--retry", args)
+            self.assertEqual(option("--header"), "@-")
+            headers = kwargs["input"].splitlines()
+            self.assertIn("Authorization: Bearer " + PUT_TOKEN, headers)
+            self.writes.append(name)
+            if name == "preview.json":
+                self.assertEqual(self.downloads[-len(self.files):], self.files)
+                self.assertIn("Cache-Control: no-store", headers)
+                self.assertIn("Content-Type: application/json", headers)
+            else:
+                self.assertIn("Cache-Control: public, max-age=31536000, immutable", headers)
+                if name == self.mac:
+                    self.assertIn("Content-Type: application/x-apple-diskimage", headers)
+            if name == "preview.json" and name in self.objects:
+                self.assertIn("If-Match: " + self.etag, headers)
+                if self.feed_conflict:
+                    return "412"
+            else:
+                self.assertIn("If-None-Match: *", headers)
+                if name in self.objects:
+                    return "412"
+            if self.put_status:
+                return self.put_status
+            self.objects[name] = Path(option("--upload-file")).read_bytes()
+            return "201"
+        self.assertIsNone(kwargs.get("input"))
+        if "--etag-save" in args:
+            self.assertEqual(base, PUT_BASE)
+            self.assertEqual(name, "preview.json")
+            if self.read_error:
+                return self.read_error
+            if name not in self.objects:
+                return "404"
+            Path(option("--etag-save")).write_text(self.etag + "\n", encoding="ascii")
+            Path(option("--output")).write_bytes(self.objects[name])
+            return "200"
+        self.assertNotIn("--header", args)
         self.downloads.append(name)
-        Path(args[args.index("--output") + 1]).write_bytes(self.objects[name])
+        Path(option("--output")).write_bytes(self.objects[name])
         return self.dmg_status if name == self.mac else "200"
 
     def publish(self, *, mac=False):
         publisher.publish(publisher.R2(), self.directory, self.tag, macos_arm64=mac)
+
+    def put(self, *, mac=False):
+        with patch.dict(os.environ, {"LUXOGIT_UPDATE_BASE": PUT_BASE, "UPLOAD_TOKEN": PUT_TOKEN}):
+            publisher.publish(publisher.HttpsPut(), self.directory, self.tag, macos_arm64=mac)
+
+    def test_https_put_requires_a_credential_free_https_base_and_one_token(self):
+        for base in ["http://updates.example.org/", "https://user@updates.example.org/",
+                     PUT_BASE + "no-trailing-slash", PUT_BASE + "?query/", PUT_BASE + "#fragment/",
+                     "https:///empty/", "https://updates.example.org/\n/"]:
+            with patch.dict(os.environ, LUXOGIT_UPDATE_BASE=base, UPLOAD_TOKEN=PUT_TOKEN):
+                with self.assertRaises(ValueError):
+                    publisher.HttpsPut()
+        for token in ["", "token\r\nX-Header: value"]:
+            with patch.dict(os.environ, LUXOGIT_UPDATE_BASE=PUT_BASE, UPLOAD_TOKEN=token):
+                with self.assertRaises(ValueError):
+                    publisher.HttpsPut()
+
+    def test_https_put_first_release_then_promote_mac_and_retry(self):
+        self.put()
+        self.assertEqual(self.objects["preview.json"], self.feed)
+        self.prepare("v0.1.0-alpha.11")
+        self.add_mac()
+        for _ in range(2):
+            self.put(mac=True)
+            self.assertEqual(self.objects["preview.json"], self.feed)
+            self.assertEqual(self.writes, self.downloads)
+        self.assertEqual(len(self.objects), 6)
+
+    def test_https_prior_feed_requires_success_and_a_strong_etag(self):
+        self.previous()
+        for status in ["302", "403", "500"]:
+            self.read_error = status
+            with self.assertRaisesRegex(RuntimeError, status):
+                self.put()
+        self.read_error = None
+        for etag in ["", 'W/"weak"', "unquoted", '"changed"\nX-Header: value']:
+            self.etag = etag
+            with self.assertRaisesRegex(ValueError, "strong ETag"):
+                self.put()
+        self.assertEqual(self.writes, [])
+
+    def test_https_put_rejects_redirects_and_conflicting_archives_or_feed(self):
+        previous = self.previous()
+        self.add_mac()
+        self.put_status = "307"
+        with self.assertRaisesRegex(RuntimeError, "307"):
+            self.put(mac=True)
+        self.put_status = None
+        self.objects[self.mac] = b"unexpected"
+        with self.assertRaisesRegex(RuntimeError, "Public download differs"):
+            self.put(mac=True)
+        self.assertEqual(self.objects[self.mac], b"unexpected")
+        self.assertNotIn("preview.json", self.writes)
+        self.objects[self.mac] = (self.directory / self.mac).read_bytes()
+        self.feed_conflict = True
+        with self.assertRaisesRegex(RuntimeError, "412"):
+            self.put(mac=True)
+        self.assertEqual(self.objects["preview.json"], previous)
+
+    def test_https_put_refuses_older_versions_and_missing_mac_support(self):
+        self.previous("0.2.0")
+        with self.assertRaisesRegex(ValueError, "newer"):
+            self.put()
+        self.add_mac()
+        self.previous()
+        self.sign()
+        with self.assertRaisesRegex(ValueError, "drop"):
+            self.put()
+        self.assertEqual(self.writes, [])
 
     def test_public_allowlist_and_retry(self):
         (self.directory / self.mac).write_bytes(b"not approved")
