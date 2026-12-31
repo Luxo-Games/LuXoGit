@@ -74,6 +74,8 @@ class MacPreview(unittest.TestCase):
             record = mac.receipt(image, TAG, REV)
             manifest.write_text(json.dumps(record))
             approved = record["sha256"]
+            sidecar = folder / (image.name + ".sha256")
+            sidecar.write_bytes(f"{approved}  {image.name}\n".encode())
             mac.verify(folder, TAG, REV, approved)
             for tag, rev, digest in [(TAG, "b" * 40, approved), ("v1.2.3", REV, approved),
                                      (TAG, REV, "0" * 64)]:
@@ -88,6 +90,32 @@ class MacPreview(unittest.TestCase):
             image.unlink()
             with self.assertRaises(ValueError):
                 mac.verify(folder, TAG, REV, approved)
+
+    def test_rehearsal_evidence_binds_platform_bundle_and_tester_checksum(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+                os.environ, LUXOGIT_UPDATE_BASE="https://example.org/", LUXOGIT_UPDATE_KEY="test"):
+            folder = Path(tmp)
+            image = folder / mac.name(TAG)
+            image.write_bytes(b"fixture")
+            record = mac.receipt(image, TAG, REV)
+            digest = record["sha256"]
+            manifest = folder / "candidate.json"
+            manifest.write_text(json.dumps(record))
+            sidecar = folder / (image.name + ".sha256")
+            for content in [None, f"{digest}  different.dmg\n", f"{'0' * 64}  {image.name}\n"]:
+                if content:
+                    sidecar.write_bytes(content.encode())
+                with self.assertRaisesRegex(ValueError, "checksum"):
+                    mac.verify(folder, TAG, REV, digest)
+            sidecar.write_bytes(f"{digest}  {image.name}\n".encode())
+            for key in ["target", "bundle", "minimum_os", "filename"]:
+                manifest.write_text(json.dumps({**record, key: "different"}))
+                with self.subTest(key=key), self.assertRaisesRegex(ValueError, "settings"):
+                    mac.verify(folder, TAG, REV, digest)
+            manifest.write_text(json.dumps(record))
+            (folder / "extra.dmg").write_bytes(b"extra")
+            with self.assertRaisesRegex(ValueError, "exactly one"):
+                mac.verify(folder, TAG, REV, digest)
 
     def test_distribution_never_silently_adds_or_drops_a_mac(self):
         with tempfile.TemporaryDirectory() as tmp:
