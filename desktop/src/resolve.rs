@@ -322,7 +322,15 @@ impl Document {
         }
         let comparison = Comparison::new(&input.current, &input.incoming)?;
         let mut draft = comparison.draft(text)?;
-        draft.crlf = crlf;
+        let from_markers = input.base.is_some() && input.disk_text() != input.draft;
+        if from_markers && draft.text.is_empty() {
+            // Git can normalize the staged blob and insert a newline before
+            // the closing marker. Only the blob tells us how the file ends.
+            draft.crlf = input.disk_text().contains("\r\n");
+            draft.final_newline = input.incoming.ends_with('\n');
+        } else {
+            draft.crlf = crlf;
+        }
         let toolbar = input
             .base
             .as_deref()
@@ -334,9 +342,11 @@ impl Document {
         // file may already contain the user's resolution, and add/add has
         // explicit choice controls. Keep the hint through edits as other
         // conflicts in the same file may still have the defaults.
-        let default_choices = (input.base.is_some() && input.disk_text() != input.draft).then(|| {
+        let default_choices = from_markers.then(|| {
             let [current, incoming] = bars::captions(input.operation);
-            format!("The draft starts with {current} in each conflict. Review {incoming} before saving.")
+            format!(
+                "The draft starts with {current} in each conflict. Review {incoming} before saving."
+            )
         });
         Ok(Self {
             input: Arc::new(input),
@@ -852,15 +862,15 @@ mod tests {
 
     #[test]
     fn replacing_the_only_line_preserves_the_final_newline_choice() {
-        for suffix in ["", "\n"] {
+        for (suffix, incoming_suffix) in [("", ""), ("\n", "\n"), ("", "\n"), ("\n", "")] {
             let left = format!("ours{suffix}");
-            let right = format!("theirs{suffix}");
+            let right = format!("theirs{incoming_suffix}");
             let compare = Comparison::new(&left, &right).unwrap();
             let mut draft = compare.draft(left).unwrap();
             draft.toggle(&compare, 0);
             assert!(draft.text.is_empty());
             draft.toggle(&compare, 1);
-            assert_eq!(draft.text, right);
+            assert_eq!(draft.text, format!("theirs{suffix}"));
             let before = draft.clone();
             draft.text = "custom".to_string();
             draft.edited(&before);
