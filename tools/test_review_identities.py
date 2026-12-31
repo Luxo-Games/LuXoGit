@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import review_identities as audit
 
@@ -33,7 +34,7 @@ class IdentityReview(unittest.TestCase):
             git("checkout", "main")
             out = io.StringIO()
             approved = {("Fixture", f"{s}@example.invalid") for s in ("a", "c", "tag")}
-            with contextlib.redirect_stdout(out):
+            with contextlib.redirect_stdout(out), patch.dict(os.environ, GIT_DIR="unrelated-checkout"):
                 self.assertEqual(audit.review(repo, approved), 1)
                 self.assertEqual(audit.review(repo, approved | {("Fixture", "pr@example.invalid")}), 0)
             self.assertIn("taggers: 1 records", out.getvalue())

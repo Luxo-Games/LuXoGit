@@ -2,14 +2,21 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 
 
 def git(repo, *args):
+    # Keep an explicit environment, including empty Git config values on Windows.
+    # A caller's checkout or object database must never redirect this audit.
+    env = os.environ.copy()
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_NAMESPACE",
+                "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_SHALLOW_FILE"):
+        env.pop(key, None)
     return subprocess.check_output(
-        ["git", "--no-replace-objects", "-C", repo, *args], stderr=subprocess.DEVNULL
+        ["git", "--no-replace-objects", "-C", repo, *args], stderr=subprocess.DEVNULL, env=env
     )
 
 
