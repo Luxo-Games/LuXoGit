@@ -126,13 +126,13 @@ impl Repository {
         count: usize,
     ) -> Result<Vec<(String, String)>> {
         self.verify_pair(tip, other)?;
-        let rows = self.comparison_rows(tip.id(), other.id(), offset, count)?;
+        let rows = Self::comparison_rows(git(&self.root), tip.id(), other.id(), offset, count)?;
         self.verify_pair(tip, other)?;
         Ok(rows)
     }
 
-    fn comparison_rows(
-        &self,
+    pub(crate) fn comparison_rows(
+        mut command: Command,
         tip: &str,
         other: &str,
         offset: usize,
@@ -141,7 +141,7 @@ impl Repository {
         if count == 0 {
             return Ok(vec![]);
         }
-        let bytes = run(git(&self.root).args([
+        let bytes = run(command.args([
             "log",
             "--topo-order",
             "--no-color",
@@ -205,7 +205,7 @@ impl Repository {
                 .next()
                 .and_then(|n| n.parse().ok())
                 .ok_or_else(|| Error::other("Missing commit count."))?;
-            let commits = self.comparison_rows(tip, other, 0, limit.min(count))?;
+            let commits = Self::comparison_rows(git(&self.root), tip, other, 0, limit.min(count))?;
             Ok(Side { count, commits })
         };
         let incoming = side(a, b)?;

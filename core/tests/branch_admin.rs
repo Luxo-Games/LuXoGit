@@ -89,6 +89,92 @@ fn merge(path: &Path) {
 }
 
 #[test]
+fn grafts_cannot_offer_or_delete_a_divergent_branch_in_either_picker() {
+    let (_dir, path, _) = setup();
+    git(&path, &["branch", "merged"]);
+    git(&path, &["branch", "also-merged"]);
+    git(&path, &["commit", "--allow-empty", "-m", "main work"]);
+    let repo = Repository::open(&path).unwrap();
+    let main = branch(&repo, "main");
+    let share = branch(&repo, "feature/share");
+    let base = branch(&repo, "merged");
+    let selection = selected(&repo, &["alias", "also-merged"]);
+    let check_review = || {
+        let outside = repo.review_deletion(share, main).unwrap().outside;
+        assert_eq!(outside.count, 1);
+        assert_eq!(outside.commits, [(share.tip.clone(), "share".into())]);
+        assert_eq!(repo.review_deletion(base, main).unwrap().outside.count, 0);
+        let rows = repo.cleanup_candidates(main).unwrap();
+        for r in &selection {
+            let row = rows.iter().find(|row| row.branch == *r).unwrap();
+            assert_eq!(row.blocked.is_some(), r.short() == "alias");
+        }
+    };
+    check_review();
+    // Install a false extra parent between review and confirmation.
+    fs::write(
+        path.join(".git/info/grafts"),
+        format!("{} {} {}\n", main.tip, base.tip, share.tip),
+    )
+    .unwrap();
+    assert_eq!(
+        git(&path, &["rev-list", "--count", "main..feature/share"]),
+        "0"
+    );
+    check_review();
+    assert!(repo.delete_branch(share, main).is_err());
+    repo.delete_branch(base, main).unwrap();
+    assert_deleted(
+        &selection,
+        &repo.delete_branches(&selection, main),
+        &["also-merged"],
+    );
+    let fresh = Repository::open(&path).unwrap();
+    assert_eq!(branch(&fresh, "feature/share").tip, share.tip);
+    assert_eq!(branch(&fresh, "alias").tip, share.tip);
+    assert!(
+        fresh
+            .refs
+            .iter()
+            .all(|r| !matches!(r.short(), "merged" | "also-merged"))
+    );
+}
+
+#[test]
+fn a_graft_after_review_cannot_bypass_the_separate_upstream_check() {
+    let (_dir, path, _) = setup();
+    git(&path, &["branch", "upstream"]);
+    git(
+        &path,
+        &["branch", "--set-upstream-to=upstream", "feature/share"],
+    );
+    git(&path, &["branch", "--set-upstream-to=upstream", "alias"]);
+    merge(&path);
+    let repo = Repository::open(&path).unwrap();
+    let main = branch(&repo, "main");
+    let share = branch(&repo, "feature/share");
+    let upstream = branch(&repo, "upstream");
+    assert_eq!(repo.review_deletion(share, main).unwrap().outside.count, 0);
+    let alias = selected(&repo, &["alias"]);
+    assert!(
+        repo.cleanup_candidates(main)
+            .unwrap()
+            .iter()
+            .any(|r| r.branch == alias[0] && r.blocked.is_none())
+    );
+    fs::write(
+        path.join(".git/info/grafts"),
+        format!("{} {}\n{}\n", upstream.tip, share.tip, share.tip),
+    )
+    .unwrap();
+    assert!(repo.delete_branch(share, main).is_err());
+    assert_deleted(&alias, &repo.delete_branches(&alias, main), &[]);
+    let fresh = Repository::open(&path).unwrap();
+    assert_eq!(branch(&fresh, "feature/share").tip, share.tip);
+    assert_eq!(branch(&fresh, "alias").tip, share.tip);
+}
+
+#[test]
 fn b2_delete_only_the_reviewed_local_name_and_keep_index_files_and_server() {
     let (_dir, path, remote) = setup();
     merge(&path);
