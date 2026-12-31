@@ -38,6 +38,11 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
+      - name: Require a private repository and main for a retained candidate
+        if: inputs.release_tag != '' && (github.event.repository.private != true || github.ref != 'refs/heads/main')
+        run: |
+          echo "Retained Mac candidates require private storage. Leave release_tag blank for a check."
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -72,8 +77,15 @@ jobs:
             test "$GITHUB_REF" = refs/heads/main
             python3 -I tools/macos_preview.py build "$TAG" --smoke --candidate
           fi
-      - name: Retain the tested candidate privately
+      - name: Recheck current visibility before storing any candidate
         if: inputs.release_tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A rerun may have an event payload from before a visibility change.
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)" = private
+      - name: Retain unapproved test image for private review
+        if: github.event_name == 'workflow_dispatch' && github.event.repository.private == true && github.ref == 'refs/heads/main' && inputs.release_tag != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: macos-candidate
@@ -81,12 +93,6 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
-      - name: Record the approval reference
-        if: inputs.release_tag != ''
-        run: |
-          hash=$(shasum -a 256 target/macos-candidate/*.dmg | cut -d ' ' -f 1)
-          printf 'Review %s before approving `%s:%s` for LUXOGIT_MACOS_PREVIEW.\n' \
-            "$GITHUB_SHA" "$GITHUB_RUN_ID" "$hash" >> "$GITHUB_STEP_SUMMARY"
       - name: Record check time
         if: always() && env.STARTED_AT != ''
         run: |
