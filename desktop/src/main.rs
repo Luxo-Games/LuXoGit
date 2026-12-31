@@ -717,10 +717,9 @@ impl App {
             }
             return;
         }
-        session.navigate_rows(ctx, focus);
-        if ctx.wants_keyboard_input() && focus != Some(session.row_id(current)) {
+        let Some(current) = session.navigate_rows(ctx, focus) else {
             return;
-        }
+        };
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowRight)) {
             session.select(ctx, current, true);
             session.inspector.as_mut().unwrap().enter();
