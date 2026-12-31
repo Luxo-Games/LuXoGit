@@ -1,4 +1,4 @@
-"""Publish exactly one signed LuXoGit Preview release using the runner's AWS CLI v2."""
+"""Publish a signed LuXoGit Preview release to Cloudflare R2 or a conditional HTTPS PUT host."""
 
 import argparse
 import base64
@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from urllib.parse import urlsplit
 
 
 BUCKET = "luxo-downloads"
@@ -68,7 +69,13 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def cache_control(name):
+    return "no-store" if name == FEED else "public, max-age=31536000, immutable"
+
+
 class R2:
+    public_base = PUBLIC_BASE
+
     def __init__(self):
         account = os.environ.get("R2_ACCOUNT_ID", "")
         if not re.fullmatch("[0-9a-f]{32}", account):
@@ -100,26 +107,72 @@ class R2:
     def upload(self, path, mime, etag=None):
         metadata = path.name == FEED
         guard = ("--if-match", etag) if etag else ("--if-none-match", "*")
-        cache = "no-store" if metadata else "public, max-age=31536000, immutable"
         # A retry may find an archive from a partial run. Verify its public bytes
         # below before advancing the feed. A feed conflict always fails the run.
         self.request("put-object", path.name, "--body", str(path),
-                     "--content-type", mime, "--cache-control", cache, *guard,
+                     "--content-type", mime, "--cache-control", cache_control(path.name), *guard,
                      allow=None if metadata else "PreconditionFailed")
 
 
-def check_public(path, destination, expected):
-    # Match the updater's anonymous HTTPS request. Never pass S3 credentials to curl.
-    status = subprocess.check_output(
-        ["curl", "--disable", "--silent", "--show-error", "--fail", "--proto", "=https",
-         "--connect-timeout", "10", "--max-time", "180", "--retry", "2",
-         "--max-filesize", str(expected["bytes"]), "--output", str(destination),
-         "--write-out", "%{http_code}", "--url", PUBLIC_BASE + path.name],
-        env={"PATH": os.environ["PATH"]}, text=True, timeout=300,
+def curl(url, destination, *args, headers=None):
+    # Ignore curlrc and inherited credentials. Only PUT supplies headers on stdin.
+    limit = "300" if headers else "180"
+    return subprocess.check_output(
+        ["curl", "--disable", "--silent", "--show-error", "--globoff", "--proto", "=https",
+         "--connect-timeout", "10", "--max-time", limit, *args,
+         "--output", str(destination), "--write-out", "%{http_code}", "--url", url],
+        input=headers, env={"PATH": os.environ["PATH"]}, text=True, timeout=330 if headers else 300,
     )
+
+
+class HttpsPut:
+    def __init__(self):
+        base = os.environ.get("LUXOGIT_UPDATE_BASE", "")
+        url = urlsplit(base)
+        if (url.scheme != "https" or not url.hostname or url.username is not None
+                or url.query or url.fragment or url.port == 0
+                or not base.endswith("/") or url.geturl() != base
+                or "\\" in base or not re.fullmatch(r"[!-~]+", base)):
+            raise ValueError("Expected an HTTPS directory in LUXOGIT_UPDATE_BASE")
+        self.public_base = base
+        self.token = os.environ.get("UPLOAD_TOKEN", "")
+        if not re.fullmatch(r"[!-~]+", self.token):
+            raise ValueError("Missing or invalid UPLOAD_TOKEN")
+
+    def current(self, path):
+        etag = path.with_suffix(".etag")
+        status = curl(self.public_base + FEED, path, "--max-filesize", "65536",
+                      "--header", "Cache-Control: no-cache", "--etag-save", str(etag))
+        if status == "404":
+            return None
+        if status != "200":
+            raise RuntimeError(f"Reading {FEED} failed (HTTP {status})")
+        value = etag.read_text(encoding="ascii").rstrip("\r\n") if etag.is_file() else ""
+        if not re.fullmatch(r'"[!#-~]*"', value):
+            raise ValueError(f"Expected a strong ETag for {FEED}")
+        return value
+
+    def upload(self, path, mime, etag=None):
+        metadata = path.name == FEED
+        guard = f"If-Match: {etag}" if etag else "If-None-Match: *"
+        headers = (f"Authorization: Bearer {self.token}\n{guard}\n"
+                   f"Content-Type: {mime}\nCache-Control: {cache_control(path.name)}\n")
+        status = curl(self.public_base + path.name, os.devnull, "--header", "@-",
+                      "--upload-file", str(path), headers=headers)
+        # A previous attempt may already have uploaded these exact archive bytes.
+        # Only the anonymous readback below can establish that. Never retry a feed write.
+        if status == "412" and not metadata:
+            return
+        if status not in ("200", "201", "204"):
+            raise RuntimeError(f"PUT of {path.name} failed (HTTP {status})")
+
+
+def check_public(url, destination, expected):
+    status = curl(url, destination, "--fail", "--retry", "2",
+                  "--max-filesize", str(expected["bytes"]))
     if (status != "200" or destination.stat().st_size != expected["bytes"]
             or digest(destination) != expected["sha256"]):
-        raise RuntimeError(f"Public download differs from {path.name}")
+        raise RuntimeError(f"Public download differs from {destination.name}")
 
 
 def publish(bucket, directory, tag, *, macos_arm64=False):
@@ -164,10 +217,10 @@ def publish_verified(bucket, directory, tag, feed, macos_arm64):
                 raise ValueError("Existing version has different archives. Use a new tag.")
         for path, mime, expected in files:
             bucket.upload(path, mime)
-            check_public(path, Path(temp) / path.name, expected)
+            check_public(bucket.public_base + path.name, Path(temp) / path.name, expected)
         expected = {"bytes": feed.stat().st_size, "sha256": digest(feed)}
         bucket.upload(feed, "application/json", etag)
-        check_public(feed, Path(temp) / FEED, expected)
+        check_public(bucket.public_base + FEED, Path(temp) / FEED, expected)
 
 
 if __name__ == "__main__":
@@ -176,6 +229,9 @@ if __name__ == "__main__":
     parser.add_argument("tag")
     parser.add_argument("--macos-arm64", action="store_true",
                         help="Require and publish the Apple silicon Preview DMG")
+    parser.add_argument("--https-put", action="store_true",
+                        help="Use a conditional HTTPS PUT host and UPLOAD_TOKEN instead of R2")
     args = parser.parse_args()
-    publish(R2(), args.directory, args.tag, macos_arm64=args.macos_arm64)
-    print(f"Verified all public downloads and {PUBLIC_BASE}{FEED} for {args.tag}")
+    bucket = HttpsPut() if args.https_put else R2()
+    publish(bucket, args.directory, args.tag, macos_arm64=args.macos_arm64)
+    print(f"Verified all public downloads and {bucket.public_base}{FEED} for {args.tag}")
