@@ -489,6 +489,10 @@ impl Changes {
         self.snapshot.clone()
     }
 
+    pub(super) fn watched_file(&self) -> Option<&FileKey> {
+        self.selection.as_ref()
+    }
+
     pub(super) fn read(
         repo: &Repository,
         previous: Option<&WorkingChanges>,

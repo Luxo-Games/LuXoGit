@@ -5,7 +5,7 @@ use crate::{
     changes::{Changes, Snapshot},
 };
 use eframe::egui::Context;
-use luxogit_core::{Repository, WorkingChanges, sync::Routes};
+use luxogit_core::{ChangeSide, Repository, WorkingChanges, sync::Routes};
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     fs,
@@ -16,6 +16,7 @@ use std::{
 };
 
 const SETTLE: Duration = Duration::from_millis(350);
+const MAX_WAIT: Duration = Duration::from_secs(1);
 const RETRY: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -66,16 +67,35 @@ fn classify(path: &Path, git: &Path, common: &Path, kind: EventKind) -> Option<C
 
 #[derive(Clone, Default)]
 struct Pending {
-    events: Arc<Mutex<Option<(Instant, Change)>>>,
+    events: Arc<Mutex<Option<Burst>>>,
     context: Arc<OnceLock<Context>>,
+}
+
+struct Burst {
+    deadline: Instant,
+    ready: Instant,
+    change: Change,
 }
 
 impl Pending {
     fn signal(&self, change: Change) {
+        self.signal_at(change, Instant::now());
+    }
+
+    fn signal_at(&self, change: Change, now: Instant) {
         let first = {
             let mut slot = self.events.lock().unwrap();
-            let combined = slot.map_or(change, |(_, old)| old.max(change));
-            slot.replace((Instant::now(), combined)).is_none()
+            let first = slot.is_none();
+            let burst = slot.get_or_insert(Burst {
+                deadline: now + MAX_WAIT,
+                ready: now + SETTLE,
+                change,
+            });
+            // Debounce ordinary bursts, but don't wait for continuous writes
+            // (including ignored files) to stop before refreshing the graph.
+            burst.ready = (now + SETTLE).min(burst.deadline);
+            burst.change = burst.change.max(change);
+            first
         };
         // Startup can register before the renderer has a Context. The first
         // poll always drains events buffered before it attaches.
@@ -84,16 +104,16 @@ impl Pending {
         }
     }
 
-    fn take(&self, ctx: &Context) -> Option<Change> {
+    fn take(&self, ctx: &Context, now: Instant) -> Option<Change> {
         let mut slot = self.events.lock().unwrap();
-        let (since, change) = (*slot)?;
-        if let Some(wait) = SETTLE.checked_sub(since.elapsed()) {
+        let burst = slot.as_ref()?;
+        if burst.ready > now {
+            let wait = burst.ready - now;
             drop(slot);
             ctx.request_repaint_after(wait);
             return None;
         }
-        *slot = None;
-        Some(change)
+        slot.take().map(|burst| burst.change)
     }
 }
 
@@ -216,6 +236,8 @@ impl StashVersion {
 }
 
 struct Update {
+    review: Option<Arc<WorkingChanges>>,
+    file: Option<(PathBuf, ChangeSide)>,
     session: Option<Session>,
     routes: Option<io::Result<Routes>>,
     status: Snapshot,
@@ -225,7 +247,8 @@ impl Update {
     fn read(
         previous: Arc<Repository>,
         stash_version: Option<StashVersion>,
-        review: Option<&WorkingChanges>,
+        review: Option<Arc<WorkingChanges>>,
+        file: Option<(PathBuf, ChangeSide)>,
         change: Change,
     ) -> io::Result<Self> {
         let mut session = None;
@@ -246,12 +269,23 @@ impl Update {
         }
         let repo = session.as_ref().map_or(&previous, |tab| &tab.repo);
         Ok(Self {
-            status: Changes::read(repo, review)?,
+            status: Changes::read(repo, review.as_deref())?,
+            review,
+            file,
             // A config include or global override may live outside every watched root.
             // New sessions already read effective routes in their own background job.
             routes: (change == Change::CatchUp && session.is_none()).then(|| Routes::read(repo)),
             session,
         })
+    }
+
+    fn still_current(&self, changes: &Changes) -> bool {
+        self.file.as_ref() == changes.watched_file()
+            && match (&self.review, changes.review()) {
+                (Some(before), Some(now)) => Arc::ptr_eq(before, &now),
+                (None, None) => true,
+                _ => false,
+            }
     }
 
     fn install(self, ctx: &Context, tab: &mut Session) {
@@ -497,9 +531,13 @@ impl Watch {
             }
             let Some(result) = job.poll() else { return };
             let (change, _) = self.read.take().unwrap();
-            // An older read must never retarget the current diff while
-            // another burst is settling. Include its scope in the next read.
-            if self.pending.events.lock().unwrap().is_some() {
+            // A second burst gets its own read. It must not starve the
+            // completed one, or let it retarget a newer review/selection.
+            let retry = match &result {
+                Ok(update) => !update.still_current(&tab.changes),
+                Err(_) => self.pending.events.lock().unwrap().is_some(),
+            };
+            if retry {
                 self.pending.signal(change);
             } else {
                 match result {
@@ -525,7 +563,7 @@ impl Watch {
                 }
             }
         }
-        let Some(change) = self.pending.take(ctx) else {
+        let Some(change) = self.pending.take(ctx, Instant::now()) else {
             return;
         };
         if change == Change::Reinstall {
@@ -542,6 +580,7 @@ impl Watch {
         let previous = tab.repo.clone();
         let stash_version = tab.stash_version;
         let review = tab.changes.review();
+        let file = tab.changes.watched_file().cloned();
         #[cfg(test)]
         {
             self.scans += 1;
@@ -549,7 +588,7 @@ impl Watch {
         self.read = Some((
             change,
             Job::spawn(ctx, move || {
-                Update::read(previous, stash_version, review.as_deref(), change)
+                Update::read(previous, stash_version, review, file, change)
             }),
         ));
     }
@@ -603,13 +642,136 @@ mod tests {
 
     fn finish_catch_up(watch: &mut Watch, ctx: &Context, tab: &mut Session) {
         // Advance the debounce and deliver the real Git result deterministically.
-        watch.pending.events.lock().unwrap().as_mut().unwrap().0 -= SETTLE;
+        watch.pending.events.lock().unwrap().as_mut().unwrap().ready -= SETTLE;
         watch.poll(ctx, tab);
         let (change, job) = watch.read.as_mut().unwrap();
         assert!(*change == Change::CatchUp);
         let (update, send) = job.hold_result();
         assert!(send.send(Ok(update)).is_ok());
         watch.poll(ctx, tab);
+    }
+
+    #[test]
+    fn ordinary_bursts_wait_until_quiet_and_keep_the_strongest_event() {
+        let pending = Pending::default();
+        let ctx = Context::default();
+        let start = Instant::now();
+        pending.signal_at(Change::Status, start);
+        pending.signal_at(Change::CheckRefs, start + Duration::from_millis(100));
+        let last = start + Duration::from_millis(200);
+        pending.signal_at(Change::Status, last);
+        assert!(pending.take(&ctx, start + SETTLE).is_none());
+        assert!(pending.take(&ctx, last + SETTLE) == Some(Change::CheckRefs));
+        assert!(pending.take(&ctx, start + MAX_WAIT).is_none());
+    }
+
+    #[test]
+    fn worktree_noise_during_git_reads_does_not_hide_external_commits() {
+        let dir = checkout();
+        let root = dir.path();
+        let ctx = Context::default();
+        let mut tab = Session::open(root.to_owned()).unwrap();
+        // Control events independently of platform watcher timing.
+        let mut watch = Watch::start(&ctx, &tab.repo, Pending::default(), None, None);
+        assert!(
+            crate::tests::git(root)
+                .args(["commit", "-q", "--allow-empty", "-m", "External commit"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        let start = Instant::now() - MAX_WAIT;
+        watch.pending.signal_at(Change::CheckRefs, start);
+        for i in 1..=10 {
+            watch
+                .pending
+                .signal_at(Change::Status, start + Duration::from_millis(i * 100));
+        }
+        watch.poll(&ctx, &mut tab);
+        let (update, send) = watch.read.as_mut().unwrap().1.hold_result();
+        // More than a full deadline passes with this Git result held back.
+        // Keep only one follow-up, including the later, stronger reload.
+        let traffic = Instant::now() - 2 * MAX_WAIT;
+        for i in 0..=20 {
+            let change = if i == 5 {
+                Change::Reload
+            } else {
+                Change::Status
+            };
+            watch
+                .pending
+                .signal_at(change, traffic + Duration::from_millis(i * 100));
+            watch.poll(&ctx, &mut tab);
+        }
+        assert_eq!(watch.scans, 1);
+        assert!(send.send(Ok(update)).is_ok());
+        watch.pending.signal(Change::Status);
+        watch.poll(&ctx, &mut tab);
+        assert_eq!(tab.entries.len(), 1);
+        assert_eq!(tab.entries[0].commit.subject, "External commit");
+        assert_eq!(watch.scans, 2);
+        let (change, job) = watch.read.as_mut().unwrap();
+        assert!(*change == Change::Reload);
+        let (update, send) = job.hold_result();
+        assert!(send.send(Ok(update)).is_ok());
+        watch.poll(&ctx, &mut tab);
+        assert!(watch.read.is_none() && watch.pending.events.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn held_index_result_cannot_switch_a_newer_unstaged_diff_to_staged() {
+        for select_later in [true, false] {
+            let dir = checkout();
+            let root = dir.path();
+            let ctx = Context::default();
+            let mut tab = Session::open(root.to_owned()).unwrap();
+            fs::write(root.join("one"), "first").unwrap();
+            let refresh = |tab: &mut Session| {
+                let status = Changes::read(&tab.repo, None).unwrap();
+                tab.changes.update(&ctx, &tab.repo, status);
+            };
+            let key = (PathBuf::from("one"), ChangeSide::Unstaged);
+            let open = |tab: &mut Session| {
+                tab.changes.open = true;
+                tab.changes
+                    .open_file(&ctx, &tab.repo, key.clone(), crate::viewer::Mode::Diff);
+            };
+            refresh(&mut tab);
+            if !select_later {
+                open(&mut tab);
+            }
+            let mut watch = Watch::start(&ctx, &tab.repo, Pending::default(), None, None);
+            assert!(
+                crate::tests::git(root)
+                    .args(["add", "one"])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            watch
+                .pending
+                .signal_at(Change::Status, Instant::now() - SETTLE);
+            watch.poll(&ctx, &mut tab);
+            let (update, send) = watch.read.as_mut().unwrap().1.hold_result();
+            assert!(
+                crate::tests::git(root)
+                    .args(["rm", "-q", "--cached", "one"])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            if select_later {
+                open(&mut tab); // New selection, same review.
+            } else {
+                refresh(&mut tab); // Same selection, fresh but byte-identical review.
+            }
+            watch.pending.signal(Change::CheckRefs);
+            assert!(send.send(Ok(update)).is_ok());
+            watch.poll(&ctx, &mut tab);
+            assert_eq!(tab.changes.counts(), Some((1, 0)));
+            assert_eq!(tab.changes.watched_file(), Some(&key));
+            assert!(watch.pending.take(&ctx, Instant::now() + MAX_WAIT) == Some(Change::CheckRefs));
+        }
     }
 
     #[test]
