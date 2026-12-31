@@ -1,5 +1,5 @@
-//! Stable Rust cannot yet pass a job list to Command::spawn. Start inspector
-//! Git processes inside their private kill-on-close job in CreateProcessW.
+//! Stable Rust cannot yet pass a job list to Command::spawn. Start cancellable
+//! Git reads inside their private kill-on-close job in CreateProcessW.
 //! Even abrupt shutdown between process creation and return cannot strand Git.
 use std::{
     env,
@@ -105,7 +105,7 @@ fn environment(cmd: &Command) -> Vec<u16> {
     block
 }
 
-pub(super) fn spawn(cmd: &Command, input: Option<PipeReader>, errors: bool) -> Result<Running> {
+pub(super) fn spawn(cmd: &mut Command, input: Option<PipeReader>, errors: bool) -> Result<Running> {
     launch(cmd, input, errors, PROCESS_CREATION_FLAGS(0))
 }
 
@@ -116,7 +116,7 @@ fn launch(
     flags: PROCESS_CREATION_FLAGS,
 ) -> Result<Running> {
     if cmd.get_program() != "git" || cmd.get_current_dir().is_some() {
-        return Err(Error::other("Expected an inspector Git command."));
+        return Err(Error::other("Expected a Git read command."));
     }
     // Pass an explicit application name. Never search the checkout for Git.
     let path = env::var_os("PATH").unwrap_or_default();

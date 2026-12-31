@@ -1,10 +1,11 @@
-//! Only immutable inspector commands are interruptible. The worker that
-//! starts Git also owns termination and reaping, never the UI thread.
+//! Interruptible inspector and history reads. Worker threads own process
+//! termination and reaping so the UI never waits on Git.
 use crate::git::diagnostic;
 use std::{
-    io::{Error, ErrorKind, Read, Result},
+    io::{BufRead, BufReader, Error, ErrorKind, PipeWriter, Read, Result, pipe},
     process::Command,
     sync::atomic::{AtomicBool, Ordering},
+    sync::mpsc,
     thread,
     time::Duration,
 };
@@ -55,6 +56,56 @@ pub(crate) fn active(cancel: &AtomicBool) -> Result<()> {
 
 pub(crate) fn run(cmd: &mut Command, cancel: &AtomicBool) -> Result<Vec<u8>> {
     output(cmd, None, cancel)
+}
+
+/// Stream an immutable Git command. Some means EOF, so wait for Git's
+/// result before publishing the last page. None stops the walk early.
+pub(crate) fn stream<T>(
+    mut cmd: Command,
+    cancel: &AtomicBool,
+    read: impl FnOnce(PipeWriter, &mut dyn BufRead) -> Result<Option<T>>,
+) -> Result<Option<T>> {
+    active(cancel)?;
+    let (input, writer) = pipe()?;
+    let mut running =
+        spawn(&mut cmd, Some(input), true).map_err(crate::dependency::launch_error)?;
+    drop(cmd); // Command can retain a copy of the input pipe.
+    let stdout = running.child.stdout.take().unwrap();
+    let mut stderr = running.child.stderr.take().unwrap();
+    thread::scope(|scope| {
+        let errors = scope.spawn(move || {
+            let mut data = Vec::new();
+            stderr.read_to_end(&mut data).map(|_| data)
+        });
+        // Either writing the tips or reading the first record can block.
+        // Dropping Running terminates Git and releases both pipes, including
+        // the launcher and its child on Windows.
+        let (keep_alive, stop) = mpsc::channel::<()>();
+        let waiter = scope.spawn(move || -> Result<_> {
+            loop {
+                active(cancel)?;
+                if let Some(status) = running.child.try_wait()? {
+                    return Ok(Some(status));
+                }
+                if !matches!(
+                    stop.recv_timeout(Duration::from_millis(5)),
+                    Err(mpsc::RecvTimeoutError::Timeout)
+                ) {
+                    return Ok(None);
+                }
+            }
+        });
+        let result = read(writer, &mut BufReader::new(stdout));
+        if !matches!(result, Ok(Some(_))) {
+            drop(keep_alive);
+        }
+        let status = waiter.join().unwrap()?;
+        active(cancel)?;
+        if status.is_some_and(|s| !s.success()) {
+            return Err(diagnostic(&errors.join().unwrap()?));
+        }
+        result
+    })
 }
 
 pub(super) fn preview(cmd: &mut Command, kind: &str, cancel: &AtomicBool) -> Result<String> {

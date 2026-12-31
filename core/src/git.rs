@@ -3,7 +3,7 @@ use std::{
     io::{BufRead, BufReader, Error, Read, Result, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdout, Command, Stdio},
-    sync::Arc,
+    sync::{Arc, atomic::AtomicBool},
     thread::{self, JoinHandle},
 };
 
@@ -228,7 +228,31 @@ impl Repository {
         stashes: &[crate::stash::Entry],
     ) -> Result<History> {
         let tips = self.graph_tips(scope, stashes)?;
-        self.filtered_history(tips, &Default::default())
+        if tips.0.is_empty() {
+            return Ok(History { stream: None, tips });
+        }
+        let mut child = self
+            .history_command(&Default::default())?
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut stderr = child.stderr.take().unwrap();
+        let errors = thread::spawn(move || {
+            let mut buf = vec![];
+            stderr.read_to_end(&mut buf).map(|_| buf)
+        });
+        let reader = BufReader::new(child.stdout.take().unwrap());
+        let mut stream = Stream {
+            child,
+            reader,
+            errors: Some(errors),
+        };
+        stream.child.stdin.take().unwrap().write_all(&tips.0)?;
+        Ok(History {
+            stream: Some(stream),
+            tips,
+        })
     }
 
     fn graph_tips(
@@ -261,18 +285,11 @@ impl Repository {
         Ok(GraphTips(tips.into()))
     }
 
-    fn filtered_history(
-        &self,
-        tips: GraphTips,
-        filter: &crate::explore::Filters,
-    ) -> Result<History> {
+    fn history_command(&self, filter: &crate::explore::Filters) -> Result<Command> {
         let mut command = git(&self.root);
         command.arg("log");
         filter.configure(&mut command)?;
-        if tips.0.is_empty() {
-            return Ok(History { stream: None, tips });
-        }
-        let mut child = command
+        command
             .args([
                 "--topo-order",
                 "--stdin",
@@ -285,27 +302,8 @@ impl Repository {
                 "--format=%H%x00%P%x00%an%x00%aI%x00%cn%x00%cI%x00%s",
                 "--",
             ])
-            .args(&filter.path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        let mut stderr = child.stderr.take().unwrap();
-        let errors = thread::spawn(move || {
-            let mut buf = vec![];
-            stderr.read_to_end(&mut buf).map(|_| buf)
-        });
-        let reader = BufReader::new(child.stdout.take().unwrap());
-        let mut stream = Stream {
-            child,
-            reader,
-            errors: Some(errors),
-        };
-        stream.child.stdin.take().unwrap().write_all(&tips.0)?;
-        Ok(History {
-            stream: Some(stream),
-            tips,
-        })
+            .args(&filter.path);
+        Ok(command)
     }
 }
 
@@ -343,8 +341,28 @@ impl Repository {
         graph: GraphTips,
         text: &str,
         filter: &crate::explore::Filters,
+        emit: impl FnMut(Vec<Commit>) -> bool,
+    ) -> Result<()> {
+        self.search_graph_cancellable(graph, text, filter, &AtomicBool::new(false), emit)
+    }
+
+    /// Cancel even if a filtered Git walk hasn't produced a single record.
+    pub fn search_graph_cancellable(
+        &self,
+        graph: GraphTips,
+        text: &str,
+        filter: &crate::explore::Filters,
+        cancel: &AtomicBool,
         mut emit: impl FnMut(Vec<Commit>) -> bool,
     ) -> Result<()> {
+        use crate::inspect::read;
+
+        read::active(cancel)?;
+        let command = self.history_command(filter)?;
+        if graph.0.is_empty() {
+            emit(Vec::new());
+            return Ok(());
+        }
         let query = text.trim().to_lowercase();
         let tips: HashSet<_> = self
             .refs
@@ -352,20 +370,31 @@ impl Repository {
             .filter(|r| r.short().to_lowercase().contains(&query))
             .map(|r| r.tip.as_str())
             .collect();
-        let mut history = self.filtered_history(graph, filter)?;
-        loop {
-            let mut page = history.next_page(512)?;
-            let last = page.len() < 512;
-            page.retain(|row| {
-                row.id.contains(&query)
-                    || tips.contains(row.id.as_str())
-                    || row.subject.to_lowercase().contains(&query)
-                    || row.author.to_lowercase().contains(&query)
-            });
-            if !emit(page) || last {
-                return Ok(());
+        let last = read::stream(command, cancel, |mut input, reader| {
+            input.write_all(&graph.0)?;
+            drop(input);
+            loop {
+                let mut page = History::read_page(reader, 512)?;
+                read::active(cancel)?;
+                let last = page.len() < 512;
+                page.retain(|row| {
+                    row.id.contains(&query)
+                        || tips.contains(row.id.as_str())
+                        || row.subject.to_lowercase().contains(&query)
+                        || row.author.to_lowercase().contains(&query)
+                });
+                if last {
+                    return Ok(Some(page));
+                }
+                if !emit(page) {
+                    return Ok(None);
+                }
             }
+        })?;
+        if let Some(page) = last {
+            emit(page);
         }
+        Ok(())
     }
 }
 
@@ -397,22 +426,29 @@ impl History {
     }
 
     pub fn next_page(&mut self, limit: usize) -> Result<Vec<Commit>> {
-        let mut commits = vec![];
         let Some(stream) = self.stream.as_mut() else {
-            return Ok(commits);
+            return Ok(Vec::new());
         };
+        let commits = Self::read_page(&mut stream.reader, limit)?;
+        if commits.len() < limit {
+            let mut stream = self.stream.take().unwrap();
+            let status = stream.child.wait()?;
+            if !status.success() {
+                return Err(diagnostic(&stream.errors.take().unwrap().join().unwrap()?));
+            }
+        }
+        Ok(commits)
+    }
+
+    fn read_page(reader: &mut (impl BufRead + ?Sized), limit: usize) -> Result<Vec<Commit>> {
+        let mut commits = vec![];
         let mut buf = Vec::new();
         for _ in 0..limit {
             let mut fields = [const { String::new() }; 7];
             for (i, field) in fields.iter_mut().enumerate() {
                 buf.clear();
-                let n = stream.reader.read_until(0, &mut buf)?;
+                let n = reader.read_until(0, &mut buf)?;
                 if n == 0 && i == 0 {
-                    let mut stream = self.stream.take().unwrap();
-                    let status = stream.child.wait()?;
-                    if !status.success() {
-                        return Err(diagnostic(&stream.errors.take().unwrap().join().unwrap()?));
-                    }
                     return Ok(commits);
                 }
                 if buf.pop() != Some(0) {
@@ -452,5 +488,80 @@ impl History {
             });
         }
         Ok(commits)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::ErrorKind,
+        sync::{atomic::Ordering, mpsc},
+        time::Duration,
+    };
+
+    #[test]
+    fn cancellation_reaps_a_filtered_log_stalled_before_its_first_page() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        assert!(
+            git(root)
+                .args(["init", "-q", "-b", "main"])
+                .status()?
+                .success()
+        );
+        let repo = Repository::open(root)?;
+        let command = repo.history_command(&crate::explore::Filters {
+            patch: "no matches".into(),
+            ..Default::default()
+        })?;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let (ready, input) = mpsc::channel();
+        let (send, done) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let result = crate::inspect::read::stream(command, &flag, |writer, stdout| {
+                // Git log --stdin cannot start the walk until we release the
+                // input pipe. Exercise the same blocked page read as Find.
+                ready.send(writer).unwrap();
+                History::read_page(stdout, 512).map(Some)
+            });
+            send.send(result).unwrap();
+        });
+        let timeout = Duration::from_secs(8);
+        let mut writer = input.recv_timeout(timeout).unwrap();
+        assert!(matches!(
+            done.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        cancel.store(true, Ordering::Relaxed);
+        let result = done.recv_timeout(timeout);
+        let stopped = writer.write_all(b"HEAD\n").is_err();
+        drop(writer);
+        worker.join().unwrap();
+        assert_eq!(result.unwrap().unwrap_err().kind(), ErrorKind::Interrupted);
+        assert!(stopped, "a Git process still owns the input pipe");
+        Ok(())
+    }
+
+    #[test]
+    fn active_search_reports_git_errors_before_emitting_the_final_page() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        assert!(
+            git(root)
+                .args(["init", "-q", "-b", "main"])
+                .status()?
+                .success()
+        );
+        let repo = Repository::open(root)?;
+        let tips = GraphTips(Arc::from(&b"refs/heads/absent\n"[..]));
+        let error = repo
+            .search_graph(tips, "", &Default::default(), |_| {
+                panic!("published the last page of a failed search")
+            })
+            .unwrap_err();
+        assert!(error.to_string().contains("absent"), "{error}");
+        Ok(())
     }
 }

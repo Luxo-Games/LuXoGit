@@ -1,12 +1,12 @@
-//! Search and graph scope are per-worktree. Search uses its own pinned log
-//! reader, and dropping the dialog cancels it at the next page boundary.
+//! Search and graph scope are per-worktree. Each tab keeps one active
+//! pinned log reader and at most one replacement waiting for it to exit.
 mod filters;
 mod reflog;
-use crate::{Job, Session, theme::*};
+use crate::{Job, Session, session::Latest, theme::*};
 use eframe::egui::*;
 use luxogit_core::{Commit, RefKind, Repository};
 use std::{
-    sync::{Arc, mpsc},
+    sync::{Arc, atomic::AtomicBool, mpsc},
     time::{Duration, Instant},
 };
 
@@ -34,15 +34,15 @@ struct Search {
 impl Search {
     fn start(
         ctx: &Context,
-        repo: Arc<Repository>,
-        tips: luxogit_core::GraphTips,
-        query: String,
-        filters: luxogit_core::explore::Filters,
+        worker: &Latest,
+        read: impl FnOnce(&AtomicBool, &mut dyn FnMut(Vec<Commit>) -> bool) -> std::io::Result<()>
+        + Send
+        + 'static,
     ) -> Self {
         let (sender, pages) = mpsc::channel();
         let wake = ctx.clone();
-        let done = Job::spawn(ctx, move || {
-            repo.search_graph(tips, &query, &filters, |page| {
+        let done = worker.submit(ctx, move |cancel| {
+            read(cancel, &mut |page| {
                 let update = !page.is_empty();
                 let sent = sender.send(page.iter().map(Hit::commit).collect()).is_ok();
                 if update && sent {
@@ -127,12 +127,15 @@ impl Dialog {
                     return;
                 }
             };
+            let repo = session.repo.clone();
+            let tips = session.entries.tips.clone();
+            let query = self.query.clone();
             self.search = Some(Search::start(
                 ctx,
-                session.repo.clone(),
-                session.entries.tips.clone(),
-                self.query.clone(),
-                filters,
+                &session.find.worker,
+                move |cancel, emit| {
+                    repo.search_graph_cancellable(tips, &query, &filters, cancel, emit)
+                },
             ));
         }
     }
@@ -486,6 +489,7 @@ pub struct Find {
     pub scope: Option<String>,
     pub trail: std::collections::VecDeque<crate::session::Location>,
     pub back_requested: bool,
+    worker: Latest,
     dialog: Option<Dialog>,
     last: LastSearch,
     browser: Option<Box<crate::inspector::Browser>>,
@@ -536,6 +540,7 @@ impl Find {
 
     pub(crate) fn restore(&mut self, previous: &mut Self) {
         previous.close();
+        self.worker = std::mem::take(&mut previous.worker);
         self.trail = std::mem::take(&mut previous.trail);
         self.last = std::mem::take(&mut previous.last);
     }
@@ -673,6 +678,81 @@ pub fn dialogs(ctx: &Context, session: &mut Session) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
+
+    fn wait_idle(worker: &Latest) {
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !worker.idle() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn replacing_or_closing_a_search_cancels_the_reader_and_only_runs_the_latest_query() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let ctx = Context::default();
+        let mut tab = Session::open(dir.path().into()).unwrap();
+        let timeout = Duration::from_secs(8);
+        for close in [false, true] {
+            // Hold the first reader even after cancellation. None of the
+            // replacements may start until it has released its child.
+            let (started, starts) = mpsc::channel();
+            let first = started.clone();
+            let (release, wait) = mpsc::channel();
+            let (done, cancelled) = mpsc::channel();
+            let stale = tab.entries[1].commit.clone();
+            let search = Search::start(&ctx, &tab.find.worker, move |cancel, emit| {
+                first.send(()).unwrap();
+                wait.recv_timeout(timeout).unwrap();
+                done.send(cancel.load(Ordering::Relaxed)).unwrap();
+                emit(vec![stale]);
+                Err(std::io::Error::other("obsolete query"))
+            });
+            starts.recv_timeout(timeout).unwrap();
+            let mut dialog = Dialog {
+                query: "Revision 259".into(),
+                search: Some(search),
+                ..Default::default()
+            };
+            if close {
+                tab.find.dialog = Some(std::mem::take(&mut dialog));
+                tab.find.close();
+            } else {
+                for _ in 0..16 {
+                    let started = started.clone();
+                    dialog.search = Some(Search::start(&ctx, &tab.find.worker, move |_, _| {
+                        started.send(()).unwrap();
+                        Ok(())
+                    }));
+                }
+                dialog.update(&ctx, &tab);
+            }
+            release.send(()).unwrap();
+            assert!(cancelled.recv_timeout(timeout).unwrap());
+            wait_idle(&tab.find.worker);
+            assert!(starts.try_recv().is_err());
+            if close {
+                assert_eq!(tab.find.last.query, "Revision 259");
+            } else {
+                dialog.poll(&ctx, &tab);
+                assert!(dialog.error.is_none());
+                assert_eq!(dialog.hits.len(), 1);
+                assert_eq!(dialog.hits[0].id, tab.entries[0].commit.id);
+            }
+        }
+        let mut dialog = Dialog {
+            search: Some(Search::start(&ctx, &tab.find.worker, |_, _| {
+                Err(std::io::Error::other("active query"))
+            })),
+            ..Default::default()
+        };
+        wait_idle(&tab.find.worker);
+        dialog.poll(&ctx, &tab);
+        assert_eq!(dialog.error.as_deref(), Some("active query"));
+    }
+
     fn wait(tab: &mut Session, ctx: &Context) {
         let deadline = Instant::now() + Duration::from_secs(8);
         while tab.loading() || tab.seeking() {
