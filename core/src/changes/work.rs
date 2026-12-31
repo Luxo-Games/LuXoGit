@@ -140,8 +140,16 @@ impl Repository {
         seen: &WorkingChanges,
         paths: &[PathBuf],
     ) -> Result<DiscardReview> {
-        let changes = self.working_changes()?;
-        if changes != *seen {
+        // Compare the entire Git status and file metadata without opening
+        // unrelated working files. The selection gets a fresh byte check below.
+        let changes = self.read_changes(Fingerprints::Skip, &RenameCache::default())?;
+        let mut expected = seen.clone();
+        for file in &mut expected.files {
+            if file.content != Content::None {
+                file.content = Content::Deferred;
+            }
+        }
+        if changes != expected {
             return Err(stale());
         }
         if paths.is_empty()
@@ -158,7 +166,7 @@ impl Repository {
             .collect::<std::collections::BTreeSet<_>>();
         let mut restore = BTreeMap::new();
         let mut delete = BTreeMap::new();
-        for file in &changes.files {
+        for file in &seen.files {
             let path = &file.path;
             if !paths.contains(path.as_os_str()) {
                 continue;
@@ -173,6 +181,8 @@ impl Repository {
             if version.is_none() != (file.work_mode == "000000") {
                 return Err(stale());
             }
+            file.content
+                .check(version.map_or(Content::None, Content::File))?;
             if file.unstaged == Some('?') {
                 delete.insert(path.clone(), version);
             } else {
@@ -193,7 +203,9 @@ impl Repository {
 
     pub fn discard_files(&self, review: &DiscardReview) -> Result<()> {
         let index = Index::new(&self.root, self.changes_guard(&[])?)?;
-        self.check_changes(&review.changes)?;
+        if self.read_changes(Fingerprints::Skip, &index.renames)? != review.changes {
+            return Err(stale());
+        }
         // Check the entire selection before the first destructive action.
         let names = review.restore_names();
         check_path_filters(&self.root, &names, None)?;
@@ -461,6 +473,43 @@ impl IgnoreReview {
 #[cfg(test)]
 thread_local! {
     static HASH_READS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[test]
+fn discard_review_hashes_only_the_selected_files_once() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    run(git(root).args(["init", "-b", "main"]))?;
+    fs::write(root.join("small"), b"small")?;
+    fs::File::create(root.join("large"))?.set_len(64 * 1024 * 1024)?;
+    let repo = Repository::open(root)?;
+    let seen = repo.working_changes()?;
+    // Count LuXoGit reads after the original Changes snapshot, separately
+    // from Git's own work to refresh status.
+    HASH_READS.take();
+    let reads = |paths: &[PathBuf]| -> Result<Vec<std::ffi::OsString>> {
+        repo.review_discard(&seen, paths)?;
+        Ok(HASH_READS
+            .take()
+            .into_iter()
+            .map(|p| p.file_name().unwrap().to_owned())
+            .collect())
+    };
+    let small = reads(&["small".into()])?;
+    let large = reads(&["large".into()])?;
+    let both = reads(&["small".into(), "large".into()])?;
+    assert_eq!(
+        [small, large, both],
+        [vec!["small"], vec!["large"], vec!["large", "small"]]
+    );
+    // A changed status is already stale. Do not hash the resized file.
+    fs::File::options()
+        .write(true)
+        .open(root.join("large"))?
+        .set_len(64 * 1024 * 1024 + 1)?;
+    assert!(repo.review_discard(&seen, &["small".into()]).is_err());
+    assert!(HASH_READS.take().is_empty());
+    Ok(())
 }
 
 #[test]

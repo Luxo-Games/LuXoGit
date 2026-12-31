@@ -1243,6 +1243,47 @@ fn discard_files_rechecks_all_contents_and_the_index_before_writing() {
 }
 
 #[test]
+fn discard_files_rechecks_equal_size_edits_before_review_and_after_hook_approval() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original");
+    let tracked = p.join("toolbar");
+    let scratch = p.join("scratch");
+    fs::write(&tracked, "first").unwrap();
+    fs::write(&scratch, "spare").unwrap();
+    let paths = ["toolbar".into(), "scratch".into()];
+    let rewrite = |file: &Path, text: &str| -> std::io::Result<()> {
+        let time = file.metadata()?.modified()?;
+        fs::write(file, text)?;
+        fs::File::options()
+            .write(true)
+            .open(file)?
+            .set_modified(time)?;
+        assert_eq!(file.metadata()?.modified()?, time);
+        Ok(())
+    };
+
+    let seen = repo.working_changes().unwrap();
+    rewrite(&scratch, "later").unwrap();
+    assert!(repo.review_discard(&seen, &paths).is_err());
+    let review = repo
+        .review_discard(&repo.working_changes().unwrap(), &paths)
+        .unwrap();
+    hook(p, "post-index-change", "exit 0");
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |request| {
+            assert_eq!(request.name, "post-index-change");
+            rewrite(&tracked, "other")
+        },
+        || repo.discard_files(&review),
+    );
+    assert!(result.is_err());
+    assert_eq!(fs::read(p.join("toolbar")).unwrap(), b"other");
+    assert_eq!(fs::read(&scratch).unwrap(), b"later");
+    assert_eq!(git(p, &["show", ":toolbar"]), "original");
+}
+
+#[test]
 fn discard_files_rechecks_filters_before_restoring_or_deleting() {
     let dir = fixture();
     let p = dir.path();
