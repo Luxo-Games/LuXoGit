@@ -1226,10 +1226,12 @@ Package khronos_api 3.1.0
   [b492dbd1ca613ab9] api/xml/gl.xml
   [fab46f72d6ddaa1a] api/xml/glx.xml
   [7bd3f2ec552435c7] api/xml/wgl.xml
+  [bd2073fc0fcb2ae9] api_angle/scripts/egl.xml
   [4557025e191cde41] api_angle/scripts/egl_angle_ext.xml
   [b492dbd1ca613ab9] api_angle/scripts/gl.xml
   [59ab70a478bd9fb0] api_angle/scripts/gl_angle_ext.xml
   [7bd3f2ec552435c7] api_angle/scripts/wgl.xml
+  [bd2073fc0fcb2ae9] api_egl/api/egl.xml
   [283ea6cc2997a1a7] https://github.com/rust-windowing/gl-rs/blob/f150967b1c44ae888e6676f93f639ebc82771bdc/LICENSE
 
 Package kqueue 1.2.1
@@ -14832,6 +14834,28 @@ The `cfg_aliases!` macro uses a lot of the code from [`tectonic_cfg_support::tar
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
 ---
+
+Notice [bd2073fc0fcb2ae9]
+Copyright (c) 2013-2017 The Khronos Group Inc.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and/or associated documentation files (the
+    "Materials"), to deal in the Materials without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Materials, and to
+    permit persons to whom the Materials are furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be included
+    in all copies or substantial portions of the Materials.
+
+    THE MATERIALS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+    EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+    IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+    TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+    MATERIALS OR THE USE OR OTHER DEALINGS IN THE MATERIALS.
 
 Notice [bdd232b598adc517]
 Copyright 2021 Isaac Freund

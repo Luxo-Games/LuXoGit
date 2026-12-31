@@ -100,8 +100,11 @@ def originals(package, files, upstream):
             yield name, files[name].decode("utf-8-sig")
         # Generated Linux protocol and OpenGL bindings can carry their own notices.
         if name.endswith(".xml"):
-            for block in re.findall(rb"<(?:copyright|comment)>(.*?)</(?:copyright|comment)>",
-                                    files[name], re.S):
+            # EGL uses XML comments instead of the elements used by GL and Wayland.
+            blocks = re.findall(rb"<(?:copyright|comment)>(.*?)</(?:copyright|comment)>",
+                                files[name], re.S)
+            blocks.extend(re.findall(rb"<!--(.*?)-->", files[name], re.S))
+            for block in blocks:
                 if b"copyright" in block.lower():
                     yield name, block.decode()
     source = json.loads(files.get(".cargo_vcs_info.json", b"{}")).get("git", {}).get("sha1")
