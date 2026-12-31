@@ -1190,6 +1190,80 @@ fn shallow_force_push_never_reviews_an_incomplete_displaced_set() {
 }
 
 #[test]
+fn large_force_push_review_bounds_the_display_for_long_subjects() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let source = init(&p).head.unwrap();
+    import_subjects(&p, &source, 8192, |n| {
+        format!("{n:04} {}", "x".repeat(1019))
+    });
+    git(&p, &["switch", "-c", "replacement", &source]);
+    git(&p, &["remote", "add", "origin", p.to_str().unwrap()]);
+    let repo = Repository::open(&p).unwrap();
+    let publish = Action::Publish {
+        access: access(&p),
+        target: Target::ForceBranch("main".into()),
+    };
+    let mut plan = publish.clone().review(&repo).unwrap();
+    let size = plan.summary().len();
+    let rows = plan.summary().lines().count();
+    eprintln!("8,192 displaced commits, 1,024-byte subjects: {size} bytes, {rows} rows");
+    assert!(size < 20 * 1024 && rows < 80);
+    assert!(plan.summary().contains("8192"));
+    assert!(plan.summary().contains("8192 xxx"));
+    assert!(!plan.summary().contains("0001 xxx"));
+    let page = plan.displaced_page().unwrap();
+    assert_eq!((page.index, page.pages, page.total), (0, 128, 8192));
+    let first = plan.summary().to_owned();
+    let server = git(&p, &["rev-parse", "main"]);
+    // A local graft that hides the server's parents must affect neither
+    // the total in a fresh review nor the range in an existing one.
+    fs::create_dir_all(p.join(".git/info")).unwrap();
+    fs::write(p.join(".git/info/grafts"), format!("{server}\n")).unwrap();
+    assert_eq!(publish.review(&repo).unwrap().summary(), first);
+    git(&p, &["update-ref", "refs/heads/main", &source]);
+    // Neither end of the range follows a branch when paging, even after
+    // both branches have moved. The final confirmation must still fail.
+    change(&p, "local", "new local tip");
+    plan.show_displaced_page(127).unwrap();
+    assert!(plan.summary().contains(&server) && plan.summary().contains(&source));
+    assert!(plan.summary().contains("8129–8192 of 8192"));
+    assert!(plan.summary().contains("0001 xxx"));
+    assert!(!plan.summary().contains("0065 xxx"));
+    assert!(plan.show_displaced_page(128).is_err());
+    plan.show_displaced_page(0).unwrap();
+    assert_eq!(plan.summary(), first);
+    assert!(plan.apply(&repo).is_err());
+    assert_eq!(git(&p, &["rev-parse", "main"]), source);
+}
+
+#[test]
+fn force_push_uses_the_reviewed_lease_from_the_last_partial_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let source = init(&p).head.unwrap();
+    import_steps(&p, &source, 65);
+    let server = tmp.path().join("server");
+    git(tmp.path(), &["init", "--bare", "-b", "main", "server"]);
+    git(&p, &["remote", "add", "origin", server.to_str().unwrap()]);
+    git(&p, &["push", "origin", "main"]);
+    git(&p, &["switch", "-c", "replacement", &source]);
+    let repo = Repository::open(&p).unwrap();
+    let mut plan = Action::Publish {
+        access: access(&server),
+        target: Target::ForceBranch("main".into()),
+    }
+    .review(&repo)
+    .unwrap();
+    assert!(plan.summary().contains("1–64 of 65"));
+    plan.show_displaced_page(1).unwrap();
+    assert!(plan.summary().contains("65–65 of 65"));
+    assert!(plan.summary().ends_with(" Step 1"));
+    plan.apply(&repo).unwrap();
+    assert_eq!(git(&server, &["rev-parse", "main"]), source);
+}
+
+#[test]
 fn lease_stays_pinned_even_after_a_fetch() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -1393,6 +1467,10 @@ fn patch_export_checks_the_exact_byte_limit_again_before_creating_a_file() {
 }
 
 fn import_steps(p: &Path, root: &str, count: usize) {
+    import_subjects(p, root, count, |n| format!("Step {n}"));
+}
+
+fn import_subjects(p: &Path, root: &str, count: usize, subject: impl Fn(usize) -> String) {
     use std::{io::Write, process::Stdio};
 
     let mut import = Command::new("git")
@@ -1404,7 +1482,7 @@ fn import_steps(p: &Path, root: &str, count: usize) {
         .unwrap();
     let mut input = import.stdin.take().unwrap();
     for n in 1..=count {
-        let subject = format!("Step {n}");
+        let subject = subject(n);
         writeln!(
             input,
             "commit refs/heads/main\ncommitter Example <test@example.org> 1600000000 +0000\ndata {}\n{subject}",

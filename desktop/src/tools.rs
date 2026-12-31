@@ -430,6 +430,33 @@ impl App {
                         .font(bold(16.))
                         .color(AMBER),
                 );
+                let mut requested = None;
+                let mut page_index = None;
+                if let Preview::Plan(plan) = preview
+                    && let Some(page) = plan.displaced_page()
+                    && page.pages > 1
+                {
+                    page_index = Some(page.index);
+                    ui.colored_label(
+                        AMBER,
+                        format!("Confirming displaces all {} commits.", page.total),
+                    );
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add_enabled(page.index > 0, Button::new("Previous page"))
+                            .clicked()
+                        {
+                            requested = Some(page.index - 1);
+                        }
+                        ui.label(format!("Page {} of {}", page.index + 1, page.pages));
+                        if ui
+                            .add_enabled(page.index + 1 < page.pages, Button::new("Next page"))
+                            .clicked()
+                        {
+                            requested = Some(page.index + 1);
+                        }
+                    });
+                }
                 if form.page == Requests && form.part == 0 {
                     // This is a short submission summary. Keep every field
                     // visible and wrap long project and branch names.
@@ -438,8 +465,22 @@ impl App {
                         .show(ui, |ui| {
                             ui.add(Label::new(preview.summary()).wrap().selectable(true));
                         });
+                } else if let Some(index) = page_index {
+                    ui.push_id(("displaced", index), |ui| {
+                        output(ui, preview.summary(), area.y - 340.);
+                    });
                 } else {
                     output(ui, preview.summary(), area.y - 260.);
+                }
+                if let Some(index) = requested
+                    && let Some(Preview::Plan(mut plan)) = form.preview.take()
+                {
+                    // Keep the entire review pinned while Git reads the next page.
+                    form.job = Some(Job::spawn(ctx, move || {
+                        plan.show_displaced_page(index)?;
+                        Ok(Loaded::Preview(Preview::Plan(plan)))
+                    }));
+                    return;
                 }
                 ui.separator();
                 ui.horizontal(|ui| {

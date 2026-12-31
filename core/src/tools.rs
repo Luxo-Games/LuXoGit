@@ -23,6 +23,7 @@ pub use crate::hosting::reviews::{OpenRequest, PublishedRequests, REQUESTS_PER_P
 pub use extensions::{External, Hosted, MergeResult, lfs_files, submodules};
 pub(crate) use sequence::MARKER as SEQUENCE_MARKER;
 pub use sequence::{Flow, Sequence, todo};
+pub use transfer::DisplacedPage;
 
 #[derive(Clone, Debug)]
 pub enum Action {
@@ -88,6 +89,8 @@ pub struct Plan {
     head: Option<String>,
     branch: Option<String>,
     state: State,
+    // Display data is independent of the snapshot checked before writing.
+    displaced: Option<DisplacedPage>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -96,6 +99,7 @@ struct State {
     payload: Vec<u8>,
     changes: Option<WorkingChanges>,
     routes: Option<Routes>,
+    displaced_count: usize,
 }
 
 fn invalid(reason: &str) -> Error {
@@ -568,13 +572,18 @@ impl Action {
     pub fn review(self, repo: &Repository) -> Result<Plan> {
         self.check_checkout(repo)?;
         let state = self.snapshot(repo)?;
-        Ok(Plan {
+        let mut plan = Plan {
             action: self,
             root: repo.root.clone(),
             head: repo.head.clone(),
             branch: repo.branch.clone(),
             state,
-        })
+            displaced: None,
+        };
+        if plan.state.displaced_count > 0 {
+            plan.show_displaced_page(0)?;
+        }
+        Ok(plan)
     }
 
     fn snapshot(&self, repo: &Repository) -> Result<State> {
@@ -713,7 +722,9 @@ impl Action {
 
 impl Plan {
     pub fn summary(&self) -> &str {
-        &self.state.summary
+        self.displaced
+            .as_ref()
+            .map_or(&self.state.summary, |page| &page.summary)
     }
 
     fn recheck(&self, repo: &Repository) -> Result<()> {

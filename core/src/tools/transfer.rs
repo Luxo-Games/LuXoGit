@@ -1,6 +1,117 @@
 use super::*;
 use crate::{branch_admin::RemoteAccess, sync::Transfer};
 
+const PAGE_SIZE: usize = 64;
+
+pub struct DisplacedPage {
+    /// Zero-based index of the page in the reviewed range.
+    pub index: usize,
+    pub pages: usize,
+    pub total: usize,
+    pub(super) summary: String,
+}
+
+fn tips(state: &State) -> Result<(&str, &str)> {
+    std::str::from_utf8(&state.payload)
+        .map_err(Error::other)?
+        .split_once('\n')
+        .ok_or_else(stale)
+}
+
+fn complete_history(root: &Path) -> Result<()> {
+    // Git can stop at a shallow boundary and still report a successful walk.
+    if read(root, &["rev-parse", "--is-shallow-repository"])? != "false" {
+        return Err(invalid(
+            "Force push needs complete history to list displaced commits. Run git fetch --unshallow and review again.",
+        ));
+    }
+    Ok(())
+}
+
+// Count and page the same immutable graph. git() already disables replacement
+// refs, but a legacy graft can also hide or substitute parents between reads.
+fn displaced_history(root: &Path) -> Command {
+    let mut cmd = git(root);
+    cmd.env(
+        "GIT_GRAFT_FILE",
+        if cfg!(windows) { "NUL" } else { "/dev/null" },
+    );
+    cmd
+}
+
+impl Plan {
+    pub fn displaced_page(&self) -> Option<&DisplacedPage> {
+        self.displaced.as_ref()
+    }
+
+    /// Page locally over the two reviewed objects, never over moving ref names.
+    /// Publication rechecks both tips, routes and count independently of this page.
+    pub fn show_displaced_page(&mut self, index: usize) -> Result<()> {
+        let total = self.state.displaced_count;
+        let pages = total.div_ceil(PAGE_SIZE);
+        if index >= pages {
+            return Err(invalid("Choose an existing page of displaced commits."));
+        }
+        if self.displaced.is_some() {
+            complete_history(&self.root)?;
+        }
+        let (source, expected) = tips(&self.state)?;
+        let skip = index * PAGE_SIZE;
+        let rows = (total - skip).min(PAGE_SIZE);
+        // Bound both row count and subject width in Git. Keep a separate byte
+        // ceiling for multibyte text and zero-width combining characters.
+        let bytes = run_bounded(
+            displaced_history(&self.root).args([
+                "log",
+                "--no-show-signature",
+                "--no-notes",
+                "--no-decorate",
+                "--no-patch",
+                "--no-color",
+                "-z",
+                "--format=%H %<(160,trunc)%s",
+                &format!("--skip={skip}"),
+                &format!("--max-count={rows}"),
+                &format!("{source}..{expected}"),
+                "--",
+            ]),
+            128 * 1024,
+            "This page exceeds the preview limit. Review the displaced commits in Git.",
+        )?;
+        let mut summary = format!(
+            "{}\n\nDisplaced commits {}–{} of {total} (long subjects shortened)",
+            self.state.summary,
+            skip + 1,
+            skip + rows
+        );
+        let text = String::from_utf8_lossy(&bytes);
+        let mut records = text.split_terminator('\0');
+        for _ in 0..rows {
+            let (id, subject) = records
+                .next()
+                .and_then(|row| row.split_once(' '))
+                .ok_or_else(stale)?;
+            if !oid(id) {
+                return Err(stale());
+            }
+            summary.push('\n');
+            summary.push_str(id);
+            summary.push(' ');
+            summary.push_str(&subject.trim_end().replace(char::is_control, " "));
+        }
+        if records.next().is_some() {
+            return Err(stale());
+        }
+        self.displaced = Some(DisplacedPage {
+            index,
+            pages,
+            total,
+            summary,
+        });
+        Ok(())
+    }
+}
+
 fn names(repo: &Repository, target: &Target) -> Result<(String, String)> {
     let root = &repo.root;
     Ok(match target {
@@ -92,30 +203,21 @@ pub(super) fn review(
             if expected.is_empty() {
                 return Err(invalid("Use normal Push to create a branch."));
             }
-            // Both sides of the subtraction must be complete. Git can stop
-            // at a shallow boundary and still report a successful walk.
-            if read(&repo.root, &["rev-parse", "--is-shallow-repository"])? != "false" {
-                return Err(invalid(
-                    "Force push needs complete history to list displaced commits. Run git fetch --unshallow and review again.",
-                ));
-            }
-            let displaced = read(
-                &repo.root,
-                &[
-                    "log",
-                    "--no-show-signature",
-                    "--no-notes",
-                    "--format=%H %s",
-                    &format!("{source}..{expected}"),
-                    "--",
-                ],
-            )
-            .map_err(|_| invalid("Fetch this remote before reviewing displaced commits."))?;
-            if displaced.is_empty() {
+            complete_history(&repo.root)?;
+            state.displaced_count = text(displaced_history(&repo.root).args([
+                "rev-list",
+                "--count",
+                &format!("{source}..{expected}"),
+                "--",
+            ]))
+            .map_err(|_| invalid("Fetch this remote before reviewing displaced commits."))?
+            .parse()
+            .map_err(|_| stale())?;
+            if state.displaced_count == 0 {
                 return Err(invalid("No commits would be displaced. Use normal Push."));
             }
             format!(
-                "Replace server tip {expected}\nWith {} at {source}\n\nDisplaced commits\n{displaced}",
+                "Replace server tip {expected}\nWith {} at {source}",
                 repo.branch.as_deref().ok_or_else(stale)?
             )
         }
@@ -141,10 +243,7 @@ pub(super) fn publish(
     plan.recheck(repo)?;
     let state = &plan.state;
     let (name, current) = names(repo, target)?;
-    let (id, expect) = std::str::from_utf8(&state.payload)
-        .map_err(Error::other)?
-        .split_once('\n')
-        .ok_or_else(stale)?;
+    let (id, expect) = tips(state)?;
     if current != id {
         return Err(stale());
     }
