@@ -46,6 +46,74 @@ fn delayed_f5(ui: &mut BranchUi) -> (Session, std::sync::mpsc::Sender<std::io::R
 }
 
 #[test]
+fn repeated_f5_waits_for_one_follow_up_on_the_original_tab() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let second = add_tab(&mut ui, dir.path(), "other");
+    let (fresh, release) = delayed_f5(&mut ui);
+    for _ in 0..5 {
+        ui.key(Key::F5, Modifiers::NONE);
+    }
+    ui.click("Folio");
+    assert_eq!(ui.app.active, 1);
+    let focus = ui.ctx.memory(|m| m.focused()).unwrap();
+    ui.key(Key::F5, Modifiers::NONE);
+    assert!(
+        release.send(Ok(fresh)).is_ok(),
+        "F5 discarded the running read"
+    );
+    ui.frame(vec![]);
+    let (latest, release) = ui.app.opening.as_mut().unwrap().job.hold_result();
+    let refreshed = latest.repo.clone();
+    assert_eq!(refreshed.root, ui.app.tabs[0].repo.root);
+    release.send(Ok(latest)).unwrap();
+    ui.frame(vec![]);
+    assert!(ui.app.opening.is_none());
+    assert!(std::sync::Arc::ptr_eq(&ui.app.tabs[0].repo, &refreshed));
+    assert_eq!(ui.app.tabs[ui.app.active].repo.root, second);
+    assert!(ui.ctx.memory(|m| m.has_focus(focus)));
+}
+
+#[test]
+fn repeated_f5_does_not_replace_an_unrelated_open() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    for cancel in [true, false] {
+        ui.app.open(&ui.ctx, dir.path().to_owned());
+        let (new_tab, release) = ui.app.opening.as_mut().unwrap().job.hold_result();
+        let target = new_tab.repo.root.clone();
+        for _ in 0..3 {
+            ui.key(Key::F5, Modifiers::NONE);
+        }
+        if cancel {
+            ui.click("Cancel");
+            assert!(release.send(Ok(new_tab)).is_err());
+            ui.frame(vec![]);
+            assert!(ui.app.opening.is_none());
+            assert_eq!(ui.app.tabs.len(), 1);
+        } else {
+            assert!(release.send(Ok(new_tab)).is_ok(), "F5 discarded Open");
+            opened(&mut ui, &target);
+            assert_eq!(ui.app.tabs.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn cancelling_f5_discards_the_queued_refresh_too() {
+    let mut ui = BranchUi::new();
+    let original = ui.app.tabs[0].repo.clone();
+    let (fresh, release) = delayed_f5(&mut ui);
+    ui.key(Key::F5, Modifiers::NONE);
+    ui.click("Cancel");
+    assert!(release.send(Ok(fresh)).is_err());
+    ui.frame(vec![]);
+    assert!(ui.app.opening.is_none());
+    assert!(std::sync::Arc::ptr_eq(&ui.app.tabs[0].repo, &original));
+}
+
+#[test]
 fn delayed_refresh_updates_the_requesting_tab_without_stealing_focus() {
     let mut ui = BranchUi::new();
     let dir = tempfile::tempdir().unwrap();
@@ -108,6 +176,9 @@ fn delayed_refresh_cannot_reopen_a_closed_tab_or_reach_a_reopened_session() {
     };
     for (reopen_first, late_error) in [(false, false), (true, false), (true, true)] {
         let (fresh, release) = delayed_f5(&mut ui);
+        if reopen_first {
+            ui.key(Key::F5, Modifiers::NONE);
+        }
         let id = Id::new("worktree tab").with(&first);
         let pos = ui.ctx.read_response(id).unwrap().rect.center();
         for pressed in [true, false] {
