@@ -72,7 +72,15 @@ fn fixture_with_modes(
     git(root, &["switch", "main"]);
     fs::write(root.join("toolbar"), "Open\nSave\nPrint\n").unwrap();
     git(root, &["commit", "-am", "Print"]);
-    let repo = Repository::open(root).unwrap();
+    pair(dir, "feature/share", "main")
+}
+
+fn pair(
+    dir: tempfile::TempDir,
+    source: &str,
+    target: &str,
+) -> (tempfile::TempDir, Repository, Revision, Revision) {
+    let repo = Repository::open(dir.path()).unwrap();
     let get = |name| {
         Revision::Named(
             repo.refs
@@ -82,8 +90,98 @@ fn fixture_with_modes(
                 .clone(),
         )
     };
-    let (a, b) = (get("feature/share"), get("main"));
+    let (a, b) = (get(source), get(target));
     (dir, repo, a, b)
+}
+
+fn client(rules: &str, mode: &str) -> String {
+    format!("rules = {rules}\nport = 80\nretries = 2\ntimeout = 5\nmode = {mode}\n")
+}
+
+fn back_merge(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    init(root);
+    fs::write(root.join("local.rules"), "rules\n").unwrap();
+    fs::write(root.join("client"), client("local.rules", "default")).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "Local rules"]);
+    git(root, &["switch", "-c", "feature"]);
+    fs::write(root.join("client"), client("local.rules", "feature")).unwrap();
+    fs::write(root.join("new-consumer"), "rules = local.rules\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "Add another consumer"]);
+    git(root, &["switch", "main"]);
+    fs::create_dir(root.join("server")).unwrap();
+    git(root, &["mv", "local.rules", "server/rules"]);
+    let mode = if conflict { "production" } else { "default" };
+    fs::write(root.join("client"), client("/api/rules", mode)).unwrap();
+    git(root, &["commit", "-am", "Serve rules from the API"]);
+    git(root, &["switch", "feature"]);
+    pair(dir, "main", "feature")
+}
+
+#[test]
+fn clean_back_merge_matches_git_even_when_a_new_consumer_references_a_removed_file() {
+    let (dir, repo, source, target) = back_merge(false);
+    let p = dir.path();
+    git(p, &["switch", "-c", "native"]);
+    git(p, &["merge", "--no-edit", "main"]);
+    let tree = git(p, &["rev-parse", "HEAD^{tree}"]);
+    git(p, &["switch", "feature"]);
+
+    repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD^{tree}"]), tree);
+    assert_eq!(
+        git(p, &["show", "-s", "--format=%P"]),
+        format!("{} {}", target.id(), source.id())
+    );
+    assert_eq!(
+        fs::read_to_string(p.join("client")).unwrap(),
+        client("/api/rules", "feature")
+    );
+    assert_eq!(git(p, &["show", "HEAD:server/rules"]), "rules");
+    assert!(!p.join("local.rules").exists());
+    assert_eq!(
+        git(p, &["show", "HEAD:new-consumer"]),
+        "rules = local.rules"
+    );
+}
+
+#[test]
+fn back_merge_keeps_the_clean_reference_update_through_conflict_resolution() {
+    let (dir, repo, source, target) = back_merge(true);
+    let p = dir.path();
+    repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+    let path = Path::new("client");
+    let stages = git(p, &["ls-files", "-u"]);
+    assert_eq!(stages.lines().count(), 3);
+    let conflict = repo.resolution(path).unwrap();
+    assert_eq!(conflict.current, client("local.rules", "feature"));
+    assert_eq!(conflict.incoming, client("/api/rules", "production"));
+    assert_eq!(conflict.draft, client("/api/rules", "feature"));
+    let edited = conflict.draft.replace("feature", "production\ntrace = on");
+    repo.save_resolution(&conflict, &edited).unwrap();
+    assert_eq!(fs::read_to_string(p.join(path)).unwrap(), edited);
+    assert_eq!(git(p, &["ls-files", "-u"]), stages);
+    assert_eq!(repo.resolution(path).unwrap().draft, edited);
+    let blob = git(p, &["hash-object", "--no-filters", "client"]);
+
+    repo.stage_file(
+        &repo.working_changes().unwrap(),
+        path,
+        luxogit_core::ChangeSide::Unstaged,
+    )
+    .unwrap();
+    assert_eq!(git(p, &["rev-parse", ":client"]), blob);
+    repo.commit_staged(&repo.working_changes().unwrap(), "Back-merge main", "")
+        .unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD:client"]), blob);
+    assert_eq!(
+        git(p, &["show", "-s", "--format=%P"]),
+        format!("{} {}", target.id(), source.id())
+    );
+    assert!(git(p, &["status", "--porcelain"]).is_empty());
 }
 
 #[test]

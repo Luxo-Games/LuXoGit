@@ -323,6 +323,15 @@ pub(super) fn header(ui: &Ui, r: Rect, path: &Path, doc: &mut Document, base: &m
     .on_hover_text(format!("{path}\n{status}"));
 }
 
+pub(super) fn captions(operation: &str) -> [&'static str; 2] {
+    match operation {
+        "Cherry-pick" => ["Destination", "Cherry-pick"],
+        "Rebase" => ["Rebased so far", "Replaying"],
+        "Stash" => ["Current files", "Stashed changes"],
+        _ => ["Current", "Incoming"],
+    }
+}
+
 pub(super) fn sides(ui: &Ui, r: Rect, doc: &Document) {
     let p = ui.painter();
     p.rect_filled(r, 0, TOOLBAR);
@@ -330,12 +339,7 @@ pub(super) fn sides(ui: &Ui, r: Rect, doc: &Document) {
     let (a, b) = r.split_left_right_at_x(r.center().x);
     p.vline(a.right(), r.y_range(), (1., BORDER));
     let input = &doc.input;
-    let captions = match input.operation {
-        "Cherry-pick" => ["Destination", "Cherry-pick"],
-        "Rebase" => ["Rebased so far", "Replaying"],
-        "Stash" => ["Current files", "Stashed changes"],
-        _ => ["Current", "Incoming"],
-    };
+    let captions = captions(input.operation);
     for (i, (rect, color, name, empty)) in [
         (a, CURRENT, &input.current_name, input.current.is_empty()),
         (b, INCOMING, &input.incoming_name, input.incoming.is_empty()),
