@@ -46,14 +46,14 @@ pub(super) struct Setup {
 }
 
 impl Setup {
-    #[cfg(test)]
+    #[cfg(all(test, target_arch = "x86_64", any(windows, target_os = "linux")))]
     pub(crate) fn set_difftastic_result(&mut self, result: std::io::Result<PathBuf>) {
         self.report.as_mut().unwrap().difftastic = result;
     }
 
     pub fn new(marker: Option<PathBuf>) -> Self {
-        let first =
-            cfg!(any(windows, target_os = "linux")) && marker.as_ref().is_none_or(|f| !f.is_file());
+        let first = cfg!(any(windows, target_os = "linux", target_os = "macos"))
+            && marker.as_ref().is_none_or(|f| !f.is_file());
         Self {
             first,
             marker,
@@ -149,6 +149,15 @@ impl Setup {
                         "https://git-scm.com/install/linux",
                     );
                 }
+                #[cfg(target_os = "macos")]
+                if !report.core {
+                    ui.hyperlink_to("Git installation guide", "https://git-scm.com/install/mac");
+                } else {
+                    ui.hyperlink_to(
+                        "Git Credential Manager for macOS",
+                        "https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/install.md#macos",
+                    );
+                }
             }
         });
         sheet::panel(ui, |ui| {
@@ -192,6 +201,11 @@ impl Setup {
                     sheet::note(
                         ui,
                         "For a manual installation, put the Linux difft executable on PATH and enable execute permission.",
+                    );
+                    #[cfg(target_os = "macos")]
+                    sheet::note(
+                        ui,
+                        "Install the macOS difft executable in /opt/homebrew/bin or /usr/local/bin and enable execute permission.",
                     );
                     sheet::note(
                         ui,
@@ -264,7 +278,7 @@ impl Setup {
                 } else {
                     "Check dependencies"
                 },
-                if self.first {
+                if self.first && !cfg!(target_os = "macos") {
                     "Choose what to install or continue without making changes."
                 } else {
                     "Check this computer without changing your repositories or accounts."
@@ -272,9 +286,11 @@ impl Setup {
             );
             sheet::body(ui, "setup options", |ui| {
                 ui.add_enabled_ui(self.action.is_none(), |ui| self.requirements(ui));
-                ui.add_enabled_ui(self.action.is_none() && self.checking.is_none(), |ui| {
-                    self.search(ui, updates)
-                });
+                if !cfg!(target_os = "macos") {
+                    ui.add_enabled_ui(self.action.is_none() && self.checking.is_none(), |ui| {
+                        self.search(ui, updates)
+                    });
+                }
                 if self.action.is_some() {
                     ui.horizontal(|ui| {
                         ui.spinner();
