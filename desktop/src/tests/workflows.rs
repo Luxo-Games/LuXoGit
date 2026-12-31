@@ -61,10 +61,10 @@ fn rebase_requires_separate_checkout_and_confirmed_abort() {
     ui.drag(ui.pill("feature/share"), ui.pill("main"));
     ui.click("Rebase feature/share onto main…");
     ui.click("Checkout feature/share");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout feature/share");
     assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&before));
     ui.click("Start rebase");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Start rebase");
     ui.wait("Save result");
     ui.click("Back to Changes");
     ui.wait("Resolve");
@@ -73,7 +73,7 @@ fn rebase_requires_separate_checkout_and_confirmed_abort() {
     assert!(ui.app.tabs[0].repo.branch.is_none());
     ui.click("Abort rebase…");
     ui.click("Restore original branch");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Restore original branch");
     ui.wait("Rebase aborted");
     assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&before));
     assert_eq!(
@@ -113,7 +113,7 @@ fn changes_lead_the_timeline_and_files_drag_in_both_directions() {
         ui.pointer(from, true);
         ui.frame(vec![Event::PointerMoved(to)]);
         ui.pointer(to, false);
-        ui.wait_for_operation();
+        ui.wait_for_operation(action);
         ui.wait(status);
     }
     ui.click_icon("List");
@@ -126,10 +126,10 @@ fn changes_lead_the_timeline_and_files_drag_in_both_directions() {
     assert!(ui.app.operation.is_none());
     ui.wait("Unstaged   1");
     ui.click("Stage all");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Stage all");
     ui.wait("Staged   1");
     ui.click("Unstage all");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Unstage all");
     ui.wait("Unstaged   1");
     for width in [1280.0, 760.0] {
         ui.size.x = width;
@@ -206,7 +206,7 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     ui.drag(ui.pill("feature/share"), ui.pill("main"));
     ui.click("Merge feature/share into main");
     ui.click("Start merge");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Start merge");
     ui.wait("Save result");
     let defaults = "Conflicts start with Current. Review Incoming before saving. Git’s clean changes are included.";
     ui.wait(defaults);
@@ -272,7 +272,7 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     ui.frame(vec![Event::Text(note.into())]);
     ui.wait(note);
     ui.click("Stage");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Stage");
     ui.wait("Staged   3");
     ui.wait(note);
     assert!(run(&["ls-files", "-u"]).is_empty());
@@ -282,7 +282,7 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
         "1\t1\tconfig/toolbar.toml\n1\t0\tsrc/share.rs\n1\t0\tsrc/targets.rs"
     );
     ui.click("Finish merge");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Finish merge");
     assert_eq!(
         run(&["show", "-s", "--format=%P", "HEAD"]),
         format!("{print} {share}")

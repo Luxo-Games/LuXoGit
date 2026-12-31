@@ -120,7 +120,7 @@ fn b2_delete_restores_selection_and_refreshes_linked_worktree() {
     ui.wait("Merged into main");
     ui.frame(vec![]);
     ui.click("Delete local branch");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Delete local branch");
     ui.wait("Deleted local branch done");
     ui.click("Copy commit ID");
     assert_eq!(ui.copied.as_ref(), Some(&base));
@@ -147,7 +147,7 @@ fn b8_bulk_review_excludes_ineligible_refs_and_reports_late_changes() {
     ui.click(&format!("ready   {}", &base[..8]));
     execute(&ui, &["branch", "-f", "moving", "main"]);
     ui.click("Delete 2 selected local branches");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Delete 2 selected local branches");
     ui.wait("Deleted ready");
     ui.wait("Skipped feature/share · Unmerged or unavailable");
     assert!(
@@ -192,28 +192,28 @@ fn checkout_hook_prompt_remembers_only_the_reviewed_file() {
     switch(&mut ui, "feature/share");
     ui.wait("Allow once");
     ui.click("Cancel");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Cancel checkout hook");
     ui.wait_for_branch("main");
     assert!(!root.join(".git/hook-log").exists());
     switch(&mut ui, "feature/share");
     ui.wait("Allow once");
     ui.click("Allow once");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Allow checkout hook once");
     ui.wait_for_branch("feature/share");
     assert!(ui.app.settings.view.git_hooks.is_empty());
     switch(&mut ui, "main");
     ui.wait("Always allow for this repository");
     ui.click("Always allow for this repository");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Always allow checkout hook");
     ui.wait_for_branch("main");
     switch(&mut ui, "feature/share");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout with approved hook");
     ui.wait_for_branch("feature/share");
     std::fs::write(&hook, "#!/bin/sh\necho changed >> .git/hook-log\n").unwrap();
     switch(&mut ui, "main");
     ui.wait("Allow once");
     ui.click("Cancel");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Cancel changed checkout hook");
     assert_eq!(
         std::fs::read_to_string(root.join(".git/hook-log"))
             .unwrap()
@@ -310,13 +310,13 @@ fn hook_review_clone_remembers_only_the_unchanged_final_hook() {
         );
     };
     checkout(&mut ui, "unchanged");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout with unchanged hook");
     ui.wait_for_branch("unchanged");
     std::fs::write(&hook, "#!/bin/sh\necho changed >> .git/hook-log\n").unwrap();
     checkout(&mut ui, "changed");
     ui.wait("Allow once");
     ui.click("Cancel");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Cancel changed checkout hook");
     ui.wait_for_branch("unchanged");
     assert_eq!(
         std::fs::read_to_string(repo.root.join(".git/hook-log"))
@@ -365,7 +365,7 @@ fn hook_branch_approval_is_independent_of_index_policy() {
     create(&mut ui, "approved");
     ui.wait("Allow reference-transaction?");
     ui.click("Always allow for this repository");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Allow branch hook");
     assert!(
         ui.app.tabs[0]
             .repo
@@ -386,7 +386,7 @@ fn hook_branch_approval_is_independent_of_index_policy() {
         .unwrap()
         .insert("reference-transaction".into(), crate::hooks::Policy::Block);
     create(&mut ui, "blocked");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Create branch with blocked hook");
     assert!(
         !ui.app.tabs[0]
             .repo

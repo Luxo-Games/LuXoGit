@@ -504,7 +504,7 @@ fn stash_review_can_keep_a_tracked_file_and_choose_one_untracked_path() {
         ui.wait("Set aside 1 · Leave 2 on disk");
         if confirm {
             ui.click("Stash changes");
-            ui.wait_for_operation();
+            ui.wait_for_operation("Stash changes");
         } else {
             ui.click("Cancel");
             assert!(ui.app.tabs[0].repo.stashes().unwrap().is_empty());

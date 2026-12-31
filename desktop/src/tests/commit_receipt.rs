@@ -41,7 +41,7 @@ fn committing_with_an_older_selection_selects_the_created_commit_at_the_top() {
     ui.click("Summary");
     ui.frame(vec![Event::Text("Commit the staged file".into())]);
     ui.key(Key::Enter, Modifiers::COMMAND);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Ctrl+Enter to commit");
     ui.wait("Commit the staged file");
     let tab = &ui.app.tabs[0];
     assert_eq!(tab.top, 0.);
@@ -73,7 +73,7 @@ fn committed_message_and_post_hook_warning_survive_a_failed_reload_without_resub
     }
     submit_with_broken_history(&mut ui, &file);
     ui.click("Allow once");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Allow commit hook once");
     let id = output(&ui, &["rev-parse", "HEAD"]);
     assert_ne!(before, id);
     let tab = &ui.app.tabs[0];
@@ -130,7 +130,7 @@ fn refused_commit_with_a_failed_reload_keeps_the_saved_message() {
     let before = output(&ui, &["rev-parse", "HEAD"]);
     output(&ui, &["config", "commit.gpgsign", "true"]);
     submit_with_broken_history(&mut ui, &file);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Submit commit with signing enabled");
     let draft = "Add file\n\nFirst line\nSecond line";
     assert_eq!(
         ui.app.tabs[0].changes.message_draft().as_deref(),
@@ -247,7 +247,7 @@ fn failed_graph_read_retains_both_commit_and_push_outcomes() {
         assert!(ui.app.tabs[0].sync.is_commit_push());
         output(&ui, &["config", "log.date", "unknown"]);
         ui.click("Commit & Push\nmain → origin/trunk\nLocal Git");
-        ui.wait_for_operation();
+        ui.wait_for_operation("Commit & Push");
         let id = output(&ui, &["rev-parse", "HEAD"]);
         let tab = &ui.app.tabs[0];
         let receipt = tab.branches.receipt.as_deref().unwrap();

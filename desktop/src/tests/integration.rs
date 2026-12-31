@@ -9,7 +9,7 @@ fn output(ui: &BranchUi, args: &[&str]) -> String {
 #[test]
 fn explicit_merge_fast_forwards_without_opening_a_preview() {
     let mut ui = BranchUi::forward_with_preference(true, false);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Fast-forward via Merge");
     assert!(ui.app.tabs[0].branches.review.is_none());
     assert_eq!(output(&ui, &["rev-parse", "HEAD"]), ui.commit_id("Share"));
     assert_eq!(output(&ui, &["rev-list", "--count", "HEAD"]), "2");
@@ -71,7 +71,7 @@ fn explicit_merge_creates_both_parents_only_after_a_clean_forecast() {
     ui.drag(ui.pill("docs/export"), ui.pill("main"));
     assert_eq!(output(&ui, &["rev-parse", "HEAD"]), target);
     ui.click("Merge docs/export into main");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Merge docs/export into main");
     ui.wait("Merged docs/export into main");
     assert!(ui.app.tabs[0].branches.review.is_none());
     assert_eq!(
@@ -91,7 +91,7 @@ fn blocked_merge_does_not_run_on_recheck() {
     std::fs::write(&path, "Print draft\n").unwrap();
     ui.drag(ui.pill("feature/share"), ui.pill("main"));
     ui.click("Merge feature/share into main");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Merge feature/share into main");
     ui.wait("Unstaged changes");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "Print draft\n");
     std::fs::write(&path, "Print\n").unwrap();
@@ -146,7 +146,7 @@ fn shared_tip_item(name: &str) -> (BranchUi, Pos2) {
 fn shared_tip_click_checks_out_the_named_branch_in_one_step() {
     let (mut ui, pos) = shared_tip_item("alias");
     ui.click_at(pos);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout branch at shared tip");
     ui.wait_for_branch("alias");
     assert_eq!(output(&ui, &["branch", "--show-current"]), "alias");
 }
@@ -159,7 +159,7 @@ fn shared_tip_right_click_opens_actions_without_switching() {
     assert!(ui.app.operation.is_none());
     assert_eq!(output(&ui, &["branch", "--show-current"]), "main");
     ui.click("Checkout alias");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout alias");
     ui.wait_for_branch("alias");
 }
 
@@ -278,7 +278,7 @@ fn graph_cherry_pick_sequence_uses_search_keyboard_reordering_and_explicit_revie
     ui.click("Edit cherry-pick sequence (2)");
     ui.click("Review sequence");
     ui.click("Start cherry-picks");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Start cherry-picks");
     ui.click("Close");
     assert_eq!(output(&ui, &["log", "-2", "--format=%s"]), "Beta\nGamma");
     assert_eq!(ui.app.tabs[0].branches.picks.len(), 0);
@@ -307,7 +307,7 @@ fn graph_cherry_pick_sequence_survives_checkout_and_requires_its_original_destin
         let point = ui.pill(branch);
         ui.context(point);
         ui.click(&format!("Checkout {branch}"));
-        ui.wait_for_operation();
+        ui.wait_for_operation("Checkout branch from graph");
         ui.wait_for_branch(branch);
         assert_eq!(ui.app.tabs[0].branches.picks.len(), 2);
         let row = ui.wait("Start");

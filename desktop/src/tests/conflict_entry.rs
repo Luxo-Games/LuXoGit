@@ -49,7 +49,7 @@ fn staged_sequence_results_reopen_from_a_row_or_an_unchanged_path() {
         ui.app.tabs[0].changes.open = true;
         ui.wait("0 unresolved · 1 saved awaiting staging");
         ui.click("Stage");
-        ui.wait_for_operation();
+        ui.wait_for_operation("Stage");
         ui.wait("Unstaged   0");
         let (changes, reviewed, replay) = crate::changes::Changes::read(&repo, None).unwrap();
         assert_eq!(
@@ -87,7 +87,7 @@ fn staged_sequence_results_reopen_from_a_row_or_an_unchanged_path() {
             "Revised\n"
         );
         ui.click("Stage");
-        ui.wait_for_operation();
+        ui.wait_for_operation("Stage");
         ui.wait("Unstaged   0");
         assert_eq!(run(&["show", ":toolbar.toml"]), "Revised");
         assert!(!root.join("tail.txt").exists());
@@ -575,7 +575,7 @@ fn competing_rename_reviews_one_group_cancels_then_stages_the_chosen_path() {
             .is_empty()
     );
     ui.click("Finish merge");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Finish merge");
     assert!(!root.join(".git/MERGE_HEAD").exists());
     assert_eq!(
         git(&root)
@@ -603,7 +603,7 @@ fn competing_rename_can_keep_the_current_path_and_finish_the_merge() {
     ui.click("Stage");
     ui.wait("Unstaged   0");
     ui.click("Finish merge");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Finish merge");
     assert_eq!(
         git(&root)
             .args(["show", "HEAD:guide.txt"])

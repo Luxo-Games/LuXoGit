@@ -230,7 +230,7 @@ fn keep_review_commit_and_discard_drafts_in_separate_worktrees() {
         );
         ui.click("First summary");
         ui.key(Key::Enter, Modifiers::COMMAND);
-        ui.wait_for_operation();
+        ui.wait_for_operation("Ctrl+Enter to commit");
         assert!(
             String::from_utf8_lossy(
                 &git(&root)
@@ -327,7 +327,7 @@ fn live_branch_switch_sets_aside_both_messages_and_never_submits_on_review() {
     assert_eq!(before, state());
     ui.click("On share");
     ui.key(Key::Enter, Modifiers::COMMAND);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Ctrl+Enter to commit");
     assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
     assert!(run(&["log", "-1", "--format=%B"]).starts_with(b"On share\n\nA different draft"));
     ui.click("Review saved draft");
@@ -344,7 +344,7 @@ fn in_app_checkout_and_detaching_at_the_same_commit_start_empty() {
     let source = ui.pill("feature/share");
     ui.click_at(source);
     ui.click_at(source);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout branch from graph");
     ui.wait_for_branch("feature/share");
     ui.click("Review draft");
     ui.click("Use here");
@@ -394,7 +394,7 @@ fn committing_on_detached_head_does_not_set_aside_the_submitted_message() {
     ui.app.tabs[0] = Session::open(root.clone()).unwrap();
     message(&mut ui, "Detached commit", "Only once");
     ui.key(Key::Enter, Modifiers::COMMAND);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Ctrl+Enter on detached HEAD");
     assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
     assert_ne!(run(&["rev-parse", "HEAD"]), original);
     assert!(run(&["log", "-1", "--format=%B"]).starts_with(b"Detached commit\n\nOnly once"));
@@ -412,7 +412,13 @@ fn refresh_changes(ui: &mut BranchUi) {
     tab.changes.refresh(&ui.ctx, &tab.repo);
 }
 
-fn displace_draft(ui: &mut BranchUi, file: &Path, merge: bool) -> String {
+#[track_caller]
+fn displace_draft(
+    ui: &mut BranchUi,
+    file: &Path,
+    merge: bool,
+    undo_action: &'static str,
+) -> String {
     let root = ui.app.tabs[0].repo.root.clone();
     let print = ui.commit_id("Print");
     let start = ui.commit_id("Start");
@@ -430,7 +436,7 @@ fn displace_draft(ui: &mut BranchUi, file: &Path, merge: bool) -> String {
     let original = output(ui, &["rev-parse", "HEAD"]);
     restart(ui, file, Some(&root));
     message(ui, "Original draft", "First line\nSecond line");
-    undo_last(ui, &print);
+    undo_last(ui, &print, undo_action);
     ui.wait("Checkpoint");
     assert_eq!(
         ui.app.tabs[0].changes.paused_draft().as_deref(),
@@ -449,7 +455,7 @@ fn displace_draft(ui: &mut BranchUi, file: &Path, merge: bool) -> String {
         assert!(ui.app.tabs[0].changes.message_draft().is_none());
     } else {
         assert!(output(ui, &["status", "--porcelain"]).is_empty());
-        undo_last(ui, &start);
+        undo_last(ui, &start, "Undo last commit a second time");
         ui.wait("1 file staged");
         assert_eq!(output(ui, &["show", ":toolbar.toml"]), "Print");
         assert_eq!(
@@ -469,7 +475,16 @@ fn undo_then_undo_or_conflict_preserves_the_original_draft_once_across_restart()
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("session.json");
         let mut ui = BranchUi::new();
-        let context = displace_draft(&mut ui, &file, merge);
+        let context = displace_draft(
+            &mut ui,
+            &file,
+            merge,
+            if merge {
+                "Undo last commit before conflict"
+            } else {
+                "Undo last commit before second undo"
+            },
+        );
         let index = output(&ui, &["ls-files", "--stage"]);
         let working = fs::read(ui._dir.path().join("toolbar.toml")).unwrap();
         for saved in [false, true] {
@@ -524,7 +539,16 @@ fn finish_or_abort_after_undo_restores_only_the_checkpoint_for_a_later_commit() 
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("session.json");
         let mut ui = BranchUi::new();
-        displace_draft(&mut ui, &file, true);
+        displace_draft(
+            &mut ui,
+            &file,
+            true,
+            if abort {
+                "Undo last commit before Abort merge"
+            } else {
+                "Undo last commit before Finish merge"
+            },
+        );
         ui.click("Description (optional)");
         ui.frame(vec![Event::Text("Merge details".into())]);
         ui.wait("Merge details");
@@ -533,7 +557,7 @@ fn finish_or_abort_after_undo_restores_only_the_checkpoint_for_a_later_commit() 
         if abort {
             ui.click("Abort merge…");
             ui.click("Abort merge");
-            ui.wait_for_operation();
+            ui.wait_for_operation("Abort merge");
             assert_eq!(output(&ui, &["rev-parse", "HEAD"]), print);
         } else {
             let repo = &ui.app.tabs[0].repo;
@@ -549,7 +573,7 @@ fn finish_or_abort_after_undo_restores_only_the_checkpoint_for_a_later_commit() 
             refresh_changes(&mut ui);
             ui.wait("1 file staged");
             ui.click("Finish merge");
-            ui.wait_for_operation();
+            ui.wait_for_operation("Finish merge");
             assert_eq!(
                 output(&ui, &["log", "-1", "--format=%P"]),
                 format!("{print} {share}")
@@ -568,7 +592,11 @@ fn finish_or_abort_after_undo_restores_only_the_checkpoint_for_a_later_commit() 
         ui.wait("1 file staged");
         ui.click("Checkpoint");
         ui.key(Key::Enter, Modifiers::COMMAND);
-        ui.wait_for_operation();
+        ui.wait_for_operation(if abort {
+            "Ctrl+Enter after Abort merge"
+        } else {
+            "Ctrl+Enter after Finish merge"
+        });
         assert_eq!(output(&ui, &["log", "-1", "--format=%B"]), "Checkpoint");
         assert_eq!(output(&ui, &["show", "HEAD:extra"]), "Local patch");
         assert_eq!(output(&ui, &["status", "--porcelain"]), "");

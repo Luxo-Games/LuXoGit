@@ -218,7 +218,7 @@ fn cancel_after_preview_checkout_can_return_through_normal_checkout() {
     let mut ui = BranchUi::forward(false);
     let original = ui.app.tabs[0].repo.head.clone();
     ui.click("Checkout main");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout main");
     ui.wait("Fast-forward main");
     ui.click("Cancel");
     ui.wait("Checked out main");
@@ -227,7 +227,7 @@ fn cancel_after_preview_checkout_can_return_through_normal_checkout() {
         Some("refs/heads/main")
     );
     ui.click("Return to feature/share");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Return to feature/share");
     assert_eq!(
         ui.app.tabs[0].repo.branch.as_deref(),
         Some("refs/heads/feature/share")
@@ -241,7 +241,7 @@ fn successful_fast_forward_links_both_actual_revisions() {
     let before = ui.commit_id("Start");
     let after = ui.commit_id("Share");
     ui.click("Fast-forward main");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Fast-forward main");
     ui.click("Compare changes");
     ui.wait(&format!(
         "Compare Commit {} → Commit {}",
@@ -325,7 +325,7 @@ fn blocked_checkout_stash_offer_only_opens_a_review() {
     let pill = ui.pill("feature/share");
     ui.click_at(pill);
     ui.click_at(pill);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout branch with local edits");
     ui.wait("Could not check out feature/share");
     ui.click("Stash…");
     ui.wait("Stash changes");

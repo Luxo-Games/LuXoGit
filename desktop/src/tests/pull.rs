@@ -67,7 +67,7 @@ fn pull_with_options(diverged: bool, preview: bool, immediate: bool) -> (BranchU
 fn start_pull(ui: &mut BranchUi) {
     load_routes(ui);
     ui.click_icon("Pull");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Pull");
 }
 
 fn load_routes(ui: &mut BranchUi) {
@@ -104,7 +104,7 @@ fn manual_fetch_opt_in_persists_and_never_changes_scheduled_fetch() {
     let legacy: Profile = serde_json::from_str("{}").unwrap();
     assert!(legacy.fast_forward_on_fetch.is_empty());
     ui.click_icon("Fetch");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Fetch");
     ui.wait("Fetched origin · Local files unchanged");
     assert_eq!(output(&ui, &["rev-parse", "origin/trunk"]), incoming);
     for branch in ["main", "idle"] {
@@ -135,7 +135,7 @@ fn manual_fetch_opt_in_persists_and_never_changes_scheduled_fetch() {
     );
     ui.app.tools.fetch_now(root);
     ui.frame(vec![]);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Scheduled fetch");
     ui.wait("Fetched origin · Local files unchanged");
     assert_eq!(output(&ui, &["rev-parse", "origin/trunk"]), incoming);
     for branch in ["main", "idle"] {
@@ -144,7 +144,7 @@ fn manual_fetch_opt_in_persists_and_never_changes_scheduled_fetch() {
 
     load_routes(&mut ui);
     ui.click_icon("Fetch");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Fetch");
     ui.wait("Fetched origin · 2 updated");
     ui.wait("Compare changes");
     for branch in ["main", "idle"] {
@@ -170,7 +170,7 @@ fn manual_fetch_chooser_respects_both_current_branch_review_preferences() {
         ui.wait("Fetch remote branches");
         ui.wait("Fetch all branches on this remote and fast-forward eligible local branches. Checked-out branches stay in place.");
         ui.click("Fetch and fast-forward");
-        ui.wait_for_operation();
+        ui.wait_for_operation("Fetch and fast-forward");
         ui.wait("Fetched origin · 1 updated · 1 skipped");
         assert_eq!(output(&ui, &["rev-parse", "idle"]), incoming);
         assert_eq!(output(&ui, &["rev-parse", "HEAD"]), before);
@@ -320,7 +320,7 @@ fn local_pull_ignores_connected_https_push_remote_and_fast_forwards_by_default()
     assert_eq!(ui.app.tabs[0].sync.account_endpoint(), Some(url));
 
     ui.click_icon("Pull");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Pull");
     ui.wait(&format!(
         "Fast-forwarded main   {} → {}",
         &before[..8],
@@ -349,7 +349,7 @@ fn immediate_pull_only_applies_clean_fast_forwards_without_preview() {
 fn pull_fast_forward_requires_one_explicit_confirmation_and_respects_preview() {
     let (mut ui, _, incoming) = pull(false, false);
     ui.click("Fast-forward");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Fast-forward");
     assert_eq!(output(&ui, &["rev-parse", "HEAD"]), incoming);
     assert!(ui._dir.path().join("guide.md").exists());
     let (mut ui, before, _) = pull(false, true);
@@ -364,7 +364,7 @@ fn diverged_pull_explicit_clean_merge_records_both_parents() {
     let (mut ui, before, incoming) = pull(true, false);
     ui.wait("Review rebase");
     ui.click("Merge");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Merge");
     assert_eq!(
         output(&ui, &["show", "--format=%P", "-s", "HEAD"]),
         format!("{before} {incoming}")
@@ -380,7 +380,7 @@ fn diverged_pull_rebase_reviews_and_only_rewrites_local_commits() {
     ui.wait("Start rebase");
     assert_eq!(output(&ui, &["rev-parse", "HEAD"]), before);
     ui.click("Start rebase");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Start rebase");
     ui.wait("Rebase complete");
     assert_eq!(output(&ui, &["rev-parse", "HEAD~1"]), incoming);
     assert_eq!(output(&ui, &["branch", "--show-current"]), "main");
