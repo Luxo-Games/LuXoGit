@@ -8,11 +8,11 @@ The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample da
 
 LuXoGit’s source code is available under the [Mozilla Public License 2.0](LICENSE). LUXO Games reserves the LuXoGit name, logo and artwork. You may build LuXoGit and redistribute the unmodified artwork with the original project. See [artwork permissions and guidance for forks](RIGHTS.md) and [third-party notices](tools/THIRD_PARTY.md).
 
-In builds from this revision onward, open **Updates… → LuXoGit source and license** to read the license offline. Official builds include a link to the matching source revision. If you distribute a modified build, provide recipients with its corresponding source.
+Builds from this source tree include the license offline under **Updates… → LuXoGit source and license**. Official builds with this panel show the source URL for their exact revision. If you distribute a modified build, provide recipients with its corresponding source.
 
 ## Download the Preview
 
-These official downloads are for **v0.1.0-alpha.11**. This branch may describe newer features. You need Git 2.45 or newer on PATH. The [Mac Preview](#try-a-mac-preview) is on hold.
+These official downloads are for **v0.1.0-alpha.11**. They predate the license panel described above. Check the terms supplied with the version you use. This branch may describe newer features. You need Git 2.45 or newer on PATH. The [Mac Preview](#try-a-mac-preview) is on hold.
 
 | Platform | Download | SHA-256 of the archive |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ sha256sum LuXoGit-v0.1.0-alpha.11-linux-x86_64.tar.gz
 
 For in-app updates, LuXoGit verifies the Ed25519 signature on the [Preview metadata](https://downloads.luxo.games/luxogit/preview.json), then checks the downloaded archive against the size and hash in that metadata. This signature covers the update information.
 
-Already using LuXoGit? Read the [upgrade instructions](#check-for-desktop-updates), especially for Linux through alpha.10 and Windows through alpha.7. To [report a bug](CONTRIBUTING.md#report-a-bug), [report a security problem privately](CONTRIBUTING.md#security-reports) or [build from source](CONTRIBUTING.md#build-from-source), see the [contributor guide](CONTRIBUTING.md).
+Already using LuXoGit? Read the [upgrade instructions](#check-for-desktop-updates), especially for Linux through alpha.10 and Windows through alpha.7. For a suspected vulnerability, follow the [private reporting instructions](SECURITY.md). The [contributor guide](CONTRIBUTING.md) explains how to [report a bug](CONTRIBUTING.md#report-a-bug) or [build from source](CONTRIBUTING.md#build-from-source).
 
 ## First launch and dependency checks
 
@@ -159,7 +159,7 @@ LuXoGit uses [authorization code with PKCE](https://docs.gitlab.com/api/oauth2/#
 
 ## Open or clone a checkout
 
-- Choose **+ → Open repository**, press **Ctrl+O** or drop a folder. Each worktree has one tab. Drag a tab to reorder it. With a tab focused, use **Left/Right** to switch, **Shift+Left/Right** to reorder and **Delete** to close. Use **Ctrl+Tab** and **Ctrl+Shift+Tab** to cycle between tabs while editing. Save or discard file and conflict edits before closing a tab.
+- Choose **+ → Open repository**, press **Ctrl+O** (**⌘O** on Mac) or drop a folder. Each worktree has one tab. Drag a tab to reorder it. With a tab focused, use **Left/Right** to switch, **Shift+Left/Right** to reorder and **Delete** to close. Use **Ctrl+Tab** and **Ctrl+Shift+Tab** to cycle between tabs while editing. Save or discard file and conflict edits before closing a tab.
 - Choose **Create repository** on the welcome screen or under **+**. Pick an existing folder outside any checkout and name the initial branch. Existing files stay unstaged.
 - Press **Ctrl+Shift+T** to reopen the last closed tab. **+ → Recently closed** and the welcome screen let you choose a worktree. LuXoGit remembers the five most recently closed tabs across restarts.
 - A pencil marks a commit draft or unsaved editor text. A dot marks changes on disk and a diamond marks a Git operation in progress. Hover over the tab or focus it with a screen reader for the status. **Recently closed** labels worktrees with a retained **Commit draft** without showing the message.
@@ -421,7 +421,7 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked -- --test-threads=1
 ```
 
-[Check Rust workspace](.github/workflows/check-workspace.yml) runs these checks on Windows and Linux for branch pushes and pull requests that change either crate, the workspace manifests, the lockfile or shared build inputs. The test command uses one thread per test binary, as in CI. Competing Git jobs can cause desktop tests to time out on a busy machine.
+[Check Rust workspace](.github/workflows/check-workspace.yml) runs these checks on Windows and Linux for pushes that change the workspace or its build inputs. Every pull request runs the publisher tests. Only changes confined to Markdown at the root, in `docs/` or in `LuXoGit Design/` skip the Rust checks on pull requests. The test command uses one thread per test binary, as in CI. Competing Git jobs can cause desktop tests to time out on a busy machine.
 
 If a desktop test fails, keep the original log and rerun that test alone with its full name from the failure report. For example, to inspect the draft recovery test, run
 

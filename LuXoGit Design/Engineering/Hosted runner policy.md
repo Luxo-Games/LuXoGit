@@ -7,11 +7,10 @@ tags:
 
 **Keep the repository private until owners verify runner isolation.** A passing label check cannot prevent another job from starting first, prove who owns a machine or establish whether a runner group can receive work. Treat changes to workflows and the checker as review-sensitive. See [GitHub’s guidance on untrusted workflows and self-hosted runners](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners).
 
-## Read-only findings on 2026-12-31
+## Retirement on 31 December 2026
 
-- The repository listed three direct self-hosted registrations. Two were online and all three were idle. An offline entry may reconnect. Owner consent, effective organization or enterprise group access, and fork approval settings remain unconfirmed.
-- A fresh audit copy covered 49 GitHub branch heads. There were no open pull requests. The six workflows on main used hosted labels. `codex/docker-runners` and `codex/windows-runner-start` used dynamic runner selectors. Resolve those branches with their owners before allowing new runs.
-- The [hosted runner check](../../.github/workflows/check-runners.yml) adds a separate read-only workflow for branch pushes and pull requests. The inventory above predates this change.
+- After checking for active and queued jobs, the maintainers stopped the local launchers and containers and removed all three direct registrations. GitHub then reported zero repository runners. Leave the installed launchers stopped. Recheck after a normal host restart and confirm organization group access and fork approvals separately.
+- The [hosted runner check](../../.github/workflows/check-runners.yml) passed for all seven workflows on main. Of 60 branch heads reviewed before the retirement fix, only `codex/docker-runners` and `codex/windows-runner-start` used dynamic selectors. Verify that both use hosted labels before running them again.
 
 ## Before changing visibility
 

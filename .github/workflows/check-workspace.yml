@@ -3,10 +3,11 @@ name: Check Rust workspace
 on:
   push:
     branches: ['**']
-    paths: &inputs
+    paths:
       - '.github/workflows/check-workspace.yml'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'LICENSE'
       - 'core/**'
       - 'desktop/**'
       - 'LuXoGit Design/Figures/LuXoGit cup.svg'
@@ -15,14 +16,48 @@ on:
       - 'tools/setup.sh'
       - 'tools/install-difftastic.ps1'
       - 'tools/sync-icons.py'
+  # Branch protection needs a result even on documentation-only PRs.
   pull_request:
-    paths: *inputs
 
 permissions:
   contents: read
 
 jobs:
+  publisher-tests:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Compare the proposed merge to its base
+        id: scope
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$(git rev-parse HEAD^1)" = "$BASE"
+          # Include both sides of renames. Only explicitly listed prose skips Rust.
+          if git diff --quiet --no-renames "$BASE" HEAD -- . \
+            ':(exclude,top,glob)*.md' ':(exclude,top,glob)docs/**/*.md' \
+            ':(exclude,top,glob)LuXoGit Design/**/*.md'; then
+            echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+          else
+            test "$?" -eq 1
+            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Test release selection, signing and simulated publication
+        run: python3 -B -m unittest discover -s tools -p 'test_*.py' -v
+
   workspace:
+    needs: publisher-tests
+    # Pushes use the path filter above and have no PR test job.
+    if: >-
+      ${{ !cancelled() && (github.event_name == 'push' ||
+      (needs.publisher-tests.result == 'success' && needs.publisher-tests.outputs.docs_only == 'false')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -55,3 +90,20 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: cargo test --workspace --locked -- --test-threads=1
+
+  pr-review:
+    needs: [publisher-tests, workspace]
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require every applicable job to succeed
+        env:
+          PUBLISHER: ${{ needs.publisher-tests.result }}
+          DOCS_ONLY: ${{ needs.publisher-tests.outputs.docs_only }}
+          WORKSPACE: ${{ needs.workspace.result }}
+        run: |
+          case "$PUBLISHER:$DOCS_ONLY:$WORKSPACE" in
+            success:true:skipped|success:false:success) exit 0 ;;
+            *) echo "Publisher $PUBLISHER, docs only $DOCS_ONLY, workspace $WORKSPACE"; exit 1 ;;
+          esac

@@ -1,0 +1,14 @@
+# Require an independent code owner review for release and verification changes.
+/.github/CODEOWNERS         @LucaBraun @MrXonte
+/.github/workflows/         @LucaBraun @MrXonte
+/.github/runner-policy/     @LucaBraun @MrXonte
+/tools/*publish*            @LucaBraun @MrXonte
+/tools/*release*            @LucaBraun @MrXonte
+/tools/*package*            @LucaBraun @MrXonte
+/tools/*macos*              @LucaBraun @MrXonte
+/tools/update-feed.py       @LucaBraun @MrXonte
+/tools/setup.*              @LucaBraun @MrXonte
+/tools/third_party.py       @LucaBraun @MrXonte
+/desktop/build.rs           @LucaBraun @MrXonte
+/desktop/src/updates.rs     @LucaBraun @MrXonte
+/desktop/src/updates/       @LucaBraun @MrXonte

@@ -1,6 +1,10 @@
 # Repository publication decision
 
-**Hold.** The current repository is private. The owners chose to [keep the existing history](https://github.com/Luxo-Games/LuXoGit/issues/213#issuecomment-8266761092). The [source license](../LICENSE) and [artwork terms](../RIGHTS.md) are separate. These decisions do not authorize a visibility change or a new release. Use [the publication tracker](https://github.com/Luxo-Games/LuXoGit/issues/221) to coordinate the work. Record sensitive evidence separately.
+**Hold.** The repository remains private and Preview publishing is paused. The owners chose to [keep the existing history](https://github.com/Luxo-Games/LuXoGit/issues/213#issuecomment-8266761092). The [source license](../LICENSE) and [artwork terms](../RIGHTS.md) are separate. These decisions do not authorize a visibility change or a new release. Use [the publication tracker](https://github.com/Luxo-Games/LuXoGit/issues/221) to coordinate the work. Record sensitive evidence separately.
+
+## Progress since the baseline
+
+On 31 December 2026 the owner confirmed contributor permission for MPL 2.0 and publication of the accompanying material. The [history review](publication-history.md) found no additional identities requiring consent. The team retired the [direct runners](../LuXoGit%20Design/Engineering/Hosted%20runner%20policy.md), disabled [Preview publishing](../LuXoGit%20Design/Engineering/Preview%20release%20authorization.md) and reviewed the [retained outputs](retained-builds.md). The [security policy](../SECURITY.md) describes the shared mailbox and the preferred GitHub reporting route. Test receipt and reply before relying on either.
 
 ## Review snapshot
 
@@ -8,7 +12,7 @@ On 31 December 2026 the read-only review used `a3e392ff95f05e6945b51a706da57e6cf
 
 | Surface | Observed | Review still needed |
 | --- | --- | --- |
-| Git | 49 branches, 11 tags, 74 PR heads, 455 distinct commits | Compare the exact proposed refs, identities and non-Git links. Obtain consent or approve a separate history. |
+| Git | 49 branches, 11 tags, 74 PR heads, 455 distinct commits | Compare the final refs and metadata against the later approved history. |
 | Conversations | 147 issues, 74 PRs, 349 conversation comments, 8 inline review comments. Discussions disabled. | Review additions and edits, attachments, reviews and links. Unchanged totals cannot detect edits. |
 | Automation | 199 runs, 204 attempts, 17 retained artifacts, zero reported caches | Inspect every new attempt and recheck inaccessible logs, expiry, unlisted candidates and access. |
 | People and infrastructure | Three repository runner entries. Organization groups and detailed rules were unavailable to this check. | Confirm owners, stop re-registration, verify isolation after restart and establish protected releases. |

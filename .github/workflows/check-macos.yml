@@ -6,6 +6,7 @@ on:
       - '.github/workflows/check-macos.yml'
       - '.github/workflows/portable-prerelease.yml'
       - 'Cargo.*'
+      - 'LICENSE'
       - 'core/**'
       - 'desktop/**'
       - 'LuXoGit Design/Figures/LuXoGit cup.svg'
