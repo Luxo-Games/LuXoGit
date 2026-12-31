@@ -359,10 +359,18 @@ If another window changes the profile or the file fails to load, LuXoGit pauses 
 ```powershell
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-cargo test --workspace --locked
+cargo test --workspace --locked -- --test-threads=1
 ```
 
-[Check Rust workspace](.github/workflows/check-workspace.yml) runs these checks on Windows and Linux for branch pushes and pull requests that change either crate, the workspace manifests, the lockfile or shared build inputs. The desktop tests run one at a time on CI to avoid competing Git jobs.
+[Check Rust workspace](.github/workflows/check-workspace.yml) runs these checks on Windows and Linux for branch pushes and pull requests that change either crate, the workspace manifests, the lockfile or shared build inputs. The test command uses one thread per test binary, as in CI. Competing Git jobs can cause desktop tests to time out on a busy machine.
+
+If a desktop test fails, keep the original log and rerun that test alone with its full name from the failure report. For example, to inspect the draft recovery test, run
+
+```powershell
+cargo test --locked -p luxogit --bin luxogit tests::restart::finish_or_abort_after_undo_restores_only_the_checkpoint_for_a_later_commit -- --exact --test-threads=1 --nocapture
+```
+
+Check that the harness ran one test. A passing rerun can help diagnose contention, but the original failure still warrants investigation.
 
 The tests create disposable repositories, including a merge on a page boundary. They exercise desktop input against local Git fixtures and check the resulting files, index, refs and commit parents. Transfer tests use disposable local remotes. Hosted account tests use synthetic Credential Manager and provider replies. For a manual check, follow the [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) through the final merge and inspect both parents.
 
