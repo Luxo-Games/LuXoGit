@@ -289,6 +289,11 @@ impl Repository {
     fn history_command(&self, filter: &crate::explore::Filters) -> Result<Command> {
         let mut command = git(&self.root);
         command.arg("log");
+        // Find filters match the specified path even with log.follow set.
+        // The separate File history walk explicitly follows renames.
+        if filter.path.is_some() {
+            command.arg("--no-follow");
+        }
         filter.configure(&mut command)?;
         command
             .args([
