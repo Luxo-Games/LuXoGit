@@ -392,3 +392,122 @@ fn welcome_reopens_the_last_tab_with_its_commit_draft() {
     assert_eq!(ui.app.tabs.len(), 1);
     assert!(ui.app.closed.is_empty());
 }
+
+fn reopen_expanded_files(ui: &mut BranchUi, root: &Path) -> impl FnOnce() -> bool + use<> {
+    fixture(root);
+    for subject in ["New tip", "Empty tip"] {
+        assert!(
+            git(root)
+                .args(["commit", "-q", "--allow-empty", "-m", subject])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let mut tab = Session::open(root.into()).unwrap();
+    tab.load_more(&ui.ctx);
+    wait_for_page(&mut tab, &ui.ctx);
+    assert_eq!(tab.entries[257].commit.subject, "Revision 4");
+    tab.select(&ui.ctx, 257, true);
+    ui.app.tabs[0] = tab;
+    ui.wait("toolbar.toml");
+    ui.click_icon("Expand");
+    assert_eq!(ui.app.tabs[0].workspace.view, workspace::View::Files);
+    close(ui, root);
+    assert!(ui.app.tabs.is_empty());
+
+    // Hold the real page before the first frame can deliver it.
+    let mut fresh = Session::open(root.into()).unwrap();
+    ui.app.prepare_tab(&ui.ctx, &mut fresh);
+    assert!(fresh.seeking());
+    let deliver = fresh.hold_history_page();
+    ui.app.tabs.push(fresh);
+    ui.frame(vec![]);
+    deliver
+}
+
+fn inspect_first_page(ui: &mut BranchUi) {
+    let tab = &ui.app.tabs[0];
+    assert!(!tab.seeking() && tab.selected.is_none() && tab.inspector.is_none());
+    assert_eq!(tab.workspace.view, workspace::View::History);
+    ui.click("Revision 259");
+    let tab = &ui.app.tabs[0];
+    assert_eq!(tab.selected, Some(2));
+    assert_eq!(
+        tab.inspector.as_ref().unwrap().commit_id(),
+        tab.entries[2].commit.id
+    );
+}
+
+#[test]
+fn expanded_files_restore_keeps_history_interactive_after_escape_and_late_page() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let deliver = reopen_expanded_files(&mut ui, dir.path());
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(!ui.app.tabs[0].seeking());
+    assert!(deliver());
+    ui.frame(vec![]);
+    assert_eq!(ui.app.tabs[0].entries.len(), 261);
+    ui.key(Key::Escape, Modifiers::NONE);
+    inspect_first_page(&mut ui);
+}
+
+#[test]
+fn expanded_files_restore_keeps_history_interactive_if_page_read_fails() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let deliver = reopen_expanded_files(&mut ui, dir.path());
+    // Disconnect the reader before it can return the second page.
+    drop(deliver);
+    ui.wait("Reader stopped.");
+    assert_eq!(ui.app.tabs[0].entries.len(), 256);
+    inspect_first_page(&mut ui);
+}
+
+#[test]
+fn expanded_files_restore_reopens_the_inspected_merge_on_success() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let deliver = reopen_expanded_files(&mut ui, dir.path());
+    assert!(deliver());
+    ui.wait("toolbar.toml");
+    let tab = &ui.app.tabs[0];
+    assert_eq!(tab.workspace.view, workspace::View::Files);
+    assert_eq!(tab.selected, Some(257));
+    assert_eq!(
+        tab.inspector.as_ref().unwrap().commit_id(),
+        tab.entries[257].commit.id
+    );
+}
+
+#[test]
+fn cancelling_back_preserves_a_live_expanded_files_inspector() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let mut tab = Session::open(dir.path().into()).unwrap();
+    tab.load_more(&ui.ctx);
+    wait_for_page(&mut tab, &ui.ctx);
+    tab.select(&ui.ctx, 257, true);
+    tab.follow(&ui.ctx, tab.entries[255].commit.id.clone());
+    let mut fresh = Session::open(dir.path().into()).unwrap();
+    fresh.restore(&ui.ctx, &mut tab);
+    ui.app.tabs[0] = fresh;
+    ui.wait("toolbar.toml");
+    ui.click_icon("Expand");
+    let tab = &mut ui.app.tabs[0];
+    tab.back(&ui.ctx);
+    let deliver = tab.hold_history_page();
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(deliver());
+    ui.frame(vec![]);
+    let tab = &ui.app.tabs[0];
+    assert_eq!(tab.workspace.view, workspace::View::Files);
+    assert_eq!(tab.selected, Some(255));
+    assert_eq!(
+        tab.inspector.as_ref().unwrap().commit_id(),
+        tab.entries[255].commit.id
+    );
+    ui.wait("toolbar.toml");
+}
