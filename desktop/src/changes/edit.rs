@@ -15,6 +15,7 @@ pub enum Action {
     DiscardFiles(Arc<DiscardReview>),
     Discard(Arc<WorkingDiff>, Option<StageSelection>),
     Delete(Arc<WorkingDiff>),
+    DeleteAndIgnore(Arc<IgnoreReview>, PathBuf),
     Ignore(Arc<IgnoreReview>, String),
     Untrack(Arc<WorkingChanges>, PathBuf),
     Reset(Arc<TipReview>),
@@ -28,6 +29,7 @@ impl Action {
             Self::DiscardFiles(_) => "Discarding unstaged changes…",
             Self::Discard(..) => "Restoring from the index…",
             Self::Delete(_) => "Deleting untracked file…",
+            Self::DeleteAndIgnore(..) => "Deleting file and updating .gitignore…",
             Self::Ignore(..) => "Updating .gitignore…",
             Self::Untrack(..) => "Stopping tracking…",
             Self::Reset(review) if review.edit == TipEdit::Undo => "Undoing last commit…",
@@ -42,6 +44,7 @@ impl Action {
             Self::DiscardFiles(review) => repo.discard_files(review),
             Self::Discard(view, selection) => repo.discard(view, *selection),
             Self::Delete(view) => repo.delete_untracked(view),
+            Self::DeleteAndIgnore(review, path) => repo.delete_and_ignore(review, path),
             Self::Ignore(review, rule) => repo.add_ignore_rule(review, rule),
             Self::Untrack(snapshot, path) => repo.stop_tracking(snapshot, path),
             Self::Reset(review) => repo.reset_tip(review),
@@ -73,6 +76,10 @@ impl Action {
                 format!("Discarded unstaged edits in {}", view.path.display())
             }
             Self::Delete(view) => format!("Deleted untracked file {}", view.path.display()),
+            Self::DeleteAndIgnore(_, path) => format!(
+                "Deleted {} and added its rule to .gitignore",
+                path.display()
+            ),
             Self::Ignore(_, rule) => format!("Added {rule} to .gitignore"),
             Self::Untrack(_, path) => {
                 format!("Staged removal of {} · File kept on disk", path.display())
@@ -118,6 +125,11 @@ enum Form {
     StageParent(Arc<ParentStage>),
     DiscardFiles(Read<Arc<DiscardReview>>),
     Discard(Arc<WorkingDiff>, Option<StageSelection>),
+    Literal {
+        review: Read<Arc<IgnoreReview>>,
+        rule: String,
+        delete: Option<PathBuf>,
+    },
     Ignore {
         review: Read<Arc<IgnoreReview>>,
         path: Option<PathBuf>,
@@ -143,6 +155,60 @@ pub struct EditReview {
 enum Outcome {
     Apply(Action),
     Revert(String),
+}
+
+fn load_ignore(
+    ctx: &Context,
+    repo: &Arc<Repository>,
+    snapshot: Arc<WorkingChanges>,
+) -> Read<Arc<IgnoreReview>> {
+    let repo = repo.clone();
+    Read::Loading(Job::spawn(ctx, move || {
+        repo.ignore_review(&snapshot).map(Arc::new)
+    }))
+}
+
+pub(super) fn path_actions(
+    ui: &mut Ui,
+    repo: &Arc<Repository>,
+    snapshot: &Arc<WorkingChanges>,
+    file: &WorkingFile,
+) -> Option<EditReview> {
+    let path = &file.path;
+    let ctx = ui.ctx().clone();
+    let literal = |rule, delete| {
+        EditReview::new(Form::Literal {
+            review: load_ignore(&ctx, repo, snapshot.clone()),
+            rule,
+            delete,
+        })
+    };
+    let rule = IgnoreReview::literal(path, false).ok();
+    if let Some(rule) = &rule
+        && ui.button("Ignore file…").clicked()
+    {
+        return Some(literal(rule.clone(), None));
+    }
+    if let Some(parent) = path.parent()
+        && let Ok(rule) = IgnoreReview::literal(parent, true)
+        && ui.button("Ignore containing folder…").clicked()
+    {
+        return Some(literal(rule, None));
+    }
+    if file.can_stop_tracking() && ui.button("Stop tracking…").clicked() {
+        return Some(EditReview::new(Form::Untrack(
+            snapshot.clone(),
+            Some(path.clone()),
+            String::new(),
+        )));
+    }
+    if let Some(rule) = rule
+        && file.can_delete_and_ignore()
+        && ui.button("Delete and ignore…").clicked()
+    {
+        return Some(literal(rule, Some(path.clone())));
+    }
+    None
 }
 
 impl EditReview {
@@ -187,16 +253,12 @@ impl EditReview {
         snapshot: Arc<WorkingChanges>,
         path: Option<PathBuf>,
     ) -> Self {
-        let repo = repo.clone();
         let pattern = path
             .as_deref()
             .and_then(|p| IgnoreReview::literal(p, false).ok())
             .unwrap_or_default();
-        let review = Read::Loading(Job::spawn(ctx, move || {
-            repo.ignore_review(&snapshot).map(Arc::new)
-        }));
         Self::new(Form::Ignore {
-            review,
+            review: load_ignore(ctx, repo, snapshot),
             path,
             pattern,
         })
@@ -322,6 +384,34 @@ impl EditReview {
                         Action::Discard(diff.clone(), *selection)
                     })
                 })
+            }
+            Form::Literal {
+                review,
+                rule,
+                delete,
+            } => {
+                let ready = review.show(ui)?;
+                ui.heading("Add a rule to .gitignore");
+                ui.label("Rule appended to the root .gitignore");
+                ui.monospace(rule.as_str());
+                if let Some(path) = delete {
+                    ui.colored_label(CORAL, "Permanently delete this file from disk");
+                    ui.monospace(path.display().to_string());
+                    ui.checkbox(
+                        &mut self.confirmed,
+                        "Delete this untracked file permanently",
+                    );
+                    confirm(ui, "Delete and ignore", self.confirmed).then(|| {
+                        Outcome::Apply(Action::DeleteAndIgnore(ready.clone(), path.clone()))
+                    })
+                } else {
+                    if rule.ends_with('/') {
+                        ui.label("This rule covers the entire folder, including its subfolders.");
+                    }
+                    ui.label("Files stay on disk. Tracked files stay tracked until you choose Stop tracking.");
+                    confirm(ui, "Add rule", true)
+                        .then(|| Outcome::Apply(Action::Ignore(ready.clone(), rule.clone())))
+                }
             }
             Form::Ignore {
                 review,
@@ -732,10 +822,7 @@ pub(super) fn file_menu(ui: &mut Ui, session: &mut Session, rect: Rect) {
             ));
             ui.close();
         }
-        if !matches!(file.staged, Some('A' | 'D'))
-            && !matches!(file.unstaged, Some('?' | 'D'))
-            && ui.button("Stop tracking…").clicked()
-        {
+        if file.can_stop_tracking() && ui.button("Stop tracking…").clicked() {
             session.branches.edit = Some(EditReview::new(Form::Untrack(
                 status.clone(),
                 Some(path.clone()),

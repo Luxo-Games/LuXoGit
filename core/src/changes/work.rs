@@ -59,6 +59,23 @@ impl WorkingFile {
                 None => self.unstaged == Some('?'),
             }
     }
+
+    pub fn can_stop_tracking(&self) -> bool {
+        let regular = |entry: &Entry| matches!(entry.mode.as_str(), "100644" | "100755");
+        !self.unmerged
+            && self.head.as_ref().is_some_and(regular)
+            && self.index.as_ref().is_some_and(regular)
+            && matches!(self.work_mode.as_str(), "100644" | "100755")
+    }
+
+    pub fn can_delete_and_ignore(&self) -> bool {
+        self.can_discard()
+            && self.unstaged == Some('?')
+            && self.staged.is_none()
+            && self.head.is_none()
+            && matches!(self.content, Content::File(_))
+            && !self.path.as_os_str().eq_ignore_ascii_case(".gitignore")
+    }
 }
 
 // Hash the raw bytes, including line endings, without loading a patch or
@@ -338,14 +355,57 @@ impl Repository {
         }
         let _index = Index::new(&self.root, self.changes_guard(&[])?)?;
         self.check_changes(&review.changes)?;
-        let mut text = review.previous.text().to_owned();
-        if !text.is_empty() && !text.ends_with('\n') {
-            text.push('\n');
+        review.append(self, rule)
+    }
+
+    /// Delete one reviewed, untracked regular file. Derive its exact rule
+    /// here so a folder or custom pattern cannot expand the deletion scope.
+    pub fn delete_and_ignore(&self, review: &IgnoreReview, path: &Path) -> Result<()> {
+        let file = review.changes.file(path, ChangeSide::Unstaged)?;
+        if !file.can_delete_and_ignore() {
+            return Err(Error::other(
+                "Choose one untracked regular file other than .gitignore.",
+            ));
         }
-        text.push_str(rule);
-        text.push('\n');
-        review.previous.save(self, &text)?;
-        Ok(())
+        let rule = IgnoreReview::literal(path, false)?;
+        let _index = Index::new(&self.root, self.changes_guard(&[])?)?;
+        self.check_changes(&review.changes)?;
+        let verify = || {
+            let current = disk_version(&self.root, path)?.ok_or_else(stale)?;
+            file.content.check(Content::File(current))
+        };
+        verify()?;
+        // A failed rule write must leave the file intact. Once the rule is
+        // visible, status can hide the path, so check its bytes directly.
+        review.append(self, &rule)?;
+        let remove = || {
+            self.check_head()?;
+            // A deeper .gitignore can override the root rule. Ask Git for
+            // the effective ignored set using the same literal path.
+            let ignored = run(git(&self.root)
+                .args([
+                    "ls-files",
+                    "--others",
+                    "--ignored",
+                    "--exclude-standard",
+                    "-z",
+                    "--",
+                ])
+                .arg(path))?;
+            if ignored.strip_suffix(&[0]) != Some(path.as_os_str().as_encoded_bytes()) {
+                return Err(Error::other(
+                    "The file is not ignored. Check for overriding rules in a nested .gitignore.",
+                ));
+            }
+            verify()?;
+            fs::remove_file(self.root.join(path))
+        };
+        remove().map_err(|error| {
+            Error::other(format!(
+                "Added {rule} to .gitignore but could not delete {}. {error}",
+                path.display()
+            ))
+        })
     }
 }
 
@@ -356,6 +416,17 @@ pub struct IgnoreReview {
 }
 
 impl IgnoreReview {
+    fn append(&self, repo: &Repository, rule: &str) -> Result<()> {
+        let mut text = self.previous.text().to_owned();
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(rule);
+        text.push('\n');
+        self.previous.save(repo, &text)?;
+        Ok(())
+    }
+
     /// Escape gitignore metacharacters, including trailing spaces, so the
     /// default rule for a file cannot silently match a group of similar names.
     pub fn literal(path: &Path, folder: bool) -> Result<String> {

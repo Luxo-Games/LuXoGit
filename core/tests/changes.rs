@@ -157,6 +157,12 @@ fn nested_repositories_have_an_explicit_parent_stage_with_per_path_guidance() {
     assert_eq!(review.remaining(), 151);
     assert_eq!(review.excluded().len(), 4);
     for (i, path) in children.iter().enumerate() {
+        assert!(
+            !seen
+                .file_status(Path::new(path))
+                .unwrap()
+                .can_stop_tracking()
+        );
         let hint = review.excluded()[Path::new(path)];
         assert!(
             hint.contains(if i % 2 == 0 {
@@ -461,6 +467,7 @@ fn whole_file_staging_rechecks_the_literal_target_of_a_tracked_symlink() {
     let index = fs::read(p.join(".git/index")).unwrap();
     assert_eq!(replace("a/b//c"), stamp);
     let path = Path::new("link");
+    assert!(!seen.file_status(path).unwrap().can_stop_tracking());
     for action in [
         repo.stage_file(&seen, path, Unstaged),
         repo.stage_group(&seen, Unstaged),
@@ -1218,6 +1225,148 @@ fn discard_files_does_not_install_staged_edits_from_a_post_index_hook() {
     assert_eq!(git(p, &["ls-files"]), "toolbar");
     assert_eq!(fs::read(p.join("toolbar")).unwrap(), b"original");
     assert_eq!(fs::read(p.join("other")).unwrap(), b"keep unstaged");
+}
+
+#[test]
+fn delete_and_ignore_requires_an_unchanged_untracked_file_and_rule_snapshot() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original");
+    fs::create_dir(p.join("log files")).unwrap();
+    let path = Path::new("log files/[1].txt");
+    let file = p.join(path);
+    let rules = p.join(".gitignore");
+    fs::write(&rules, "# existing\r\n*.tmp").unwrap();
+    fs::write(&file, "before").unwrap();
+    fs::write(p.join("log files/1.txt"), "keep").unwrap();
+    fs::write(p.join("toolbar"), "staged").unwrap();
+    git(p, &["add", "toolbar"]);
+    fs::write(p.join("toolbar"), "working").unwrap();
+    let index = git(p, &["write-tree"]);
+    let review = || {
+        repo.ignore_review(&repo.working_changes().unwrap())
+            .unwrap()
+    };
+    let seen = review();
+    for invalid in [
+        ".gitignore",
+        "log files",
+        "toolbar",
+        "./log files/[1].txt",
+        "missing",
+    ] {
+        assert!(
+            repo.delete_and_ignore(&seen, Path::new(invalid)).is_err(),
+            "{invalid}"
+        );
+    }
+    let time = fs::metadata(&file).unwrap().modified().unwrap();
+    fs::write(&file, "edited").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(time)
+        .unwrap();
+    assert!(repo.delete_and_ignore(&seen, path).is_err());
+    assert_eq!(fs::read_to_string(&rules).unwrap(), "# existing\r\n*.tmp");
+    let seen = review();
+    let rule_time = fs::metadata(&rules).unwrap().modified().unwrap();
+    fs::write(&rules, "# external\r\n*.tmp").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&rules)
+        .unwrap()
+        .set_modified(rule_time)
+        .unwrap();
+    assert!(repo.delete_and_ignore(&seen, path).is_err());
+    assert_eq!(fs::read_to_string(&file).unwrap(), "edited");
+    assert_eq!(fs::read_to_string(&rules).unwrap(), "# external\r\n*.tmp");
+    let seen = review();
+    git(p, &["--literal-pathspecs", "add", "log files/[1].txt"]);
+    assert!(repo.delete_and_ignore(&seen, path).is_err());
+    assert!(file.exists());
+    git(
+        p,
+        &[
+            "--literal-pathspecs",
+            "rm",
+            "--cached",
+            "--",
+            "log files/[1].txt",
+        ],
+    );
+    repo.delete_and_ignore(&review(), path).unwrap();
+    assert!(!file.exists());
+    assert_eq!(
+        fs::read_to_string(&rules).unwrap(),
+        "# external\r\n*.tmp\r\n/log\\ files/\\[1\\].txt\r\n"
+    );
+    assert_eq!(git(p, &["write-tree"]), index);
+    assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "working");
+    fs::write(&file, "created again").unwrap();
+    assert_eq!(
+        git(
+            p,
+            &["ls-files", "--others", "--exclude-standard", "log files"]
+        ),
+        "log files/1.txt"
+    );
+}
+
+#[test]
+fn delete_and_ignore_keeps_a_file_when_a_nested_negation_overrides_the_rule() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "base");
+    fs::create_dir(p.join("logs")).unwrap();
+    fs::write(p.join("logs/.gitignore"), "!trace.log\n").unwrap();
+    let path = Path::new("logs/trace.log");
+    fs::write(p.join(path), "keep").unwrap();
+    let review = repo
+        .ignore_review(&repo.working_changes().unwrap())
+        .unwrap();
+    let error = repo
+        .delete_and_ignore(&review, path)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("Added /logs/trace.log") && error.contains("not ignored"),
+        "{error}"
+    );
+    assert_eq!(
+        fs::read_to_string(p.join(".gitignore")).unwrap(),
+        "/logs/trace.log\n"
+    );
+    assert_eq!(fs::read_to_string(p.join(path)).unwrap(), "keep");
+    assert_eq!(
+        git(
+            p,
+            &[
+                "ls-files",
+                "--others",
+                "--exclude-standard",
+                "--",
+                "logs/trace.log"
+            ]
+        ),
+        "logs/trace.log"
+    );
+}
+
+#[test]
+fn delete_and_ignore_refuses_a_replacement_of_a_staged_deletion() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "tracked");
+    git(p, &["rm", "--cached", "toolbar"]);
+    let seen = repo
+        .ignore_review(&repo.working_changes().unwrap())
+        .unwrap();
+    assert!(repo.delete_and_ignore(&seen, Path::new("toolbar")).is_err());
+    assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "tracked");
+    assert!(!p.join(".gitignore").exists());
+    assert_eq!(git(p, &["diff", "--cached", "--name-status"]), "D\ttoolbar");
 }
 
 #[test]
