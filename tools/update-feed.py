@@ -48,7 +48,11 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("tag")
     parser.add_argument("--channel", choices=["preview", "stable"], default="preview")
+    parser.add_argument("--macos-arm64", action="store_true",
+                        help="Require and include the Apple silicon Preview DMG")
     args = parser.parse_args()
+    if args.macos_arm64 and args.channel != "preview":
+        parser.error("The Apple silicon package is only available on Preview")
     key = os.environ.pop("LUXOGIT_UPDATE_SIGNING_KEY").encode("ascii")
     public = os.environ["LUXOGIT_UPDATE_KEY"]
     notes = os.environ["LUXOGIT_UPDATE_NOTES"].strip()
@@ -74,6 +78,8 @@ def main():
         "win64": archive(args.directory / (prefix + "win64.zip")),
         "linux_x86_64": archive(args.directory / (prefix + "linux-x86_64.tar.gz")),
     }
+    if args.macos_arm64:
+        data["macos_arm64"] = archive(args.directory / (prefix + "macos-arm64.dmg"))
     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
     envelope = {"payload": encode(payload), "signature": encode(sign(payload, key, public))}
     target = args.directory / f"{args.channel}.json"
