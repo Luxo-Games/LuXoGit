@@ -14,6 +14,7 @@ const EXTRA: [Color32; 2] = [
 ];
 const ACCENT: [Color32; 2] = [CURRENT, INCOMING];
 const HUNK_HEIGHT: f32 = 28.;
+const PADDING: f32 = 8.;
 
 enum Pick {
     Line(usize),
@@ -79,6 +80,13 @@ fn code(width: f32) -> (FontId, f32, f32) {
     (FontId::monospace(size), step, gutter)
 }
 
+pub(super) fn wanted_height(comparison: &Comparison, width: f32) -> f32 {
+    let (_, step, _) = code(width);
+    let rows = comparison.rows.len().clamp(6, 12);
+    let headers = comparison.blocks.partition_point(|hunk| hunk.row < rows);
+    rows as f32 * step + headers as f32 * HUNK_HEIGHT + 2. * PADDING
+}
+
 // egui's fixed line_height leaves extra leading below the baseline.
 // Center each native row in its slot, retaining glyph and cursor metrics.
 fn layout_code(ui: &Ui, job: text::LayoutJob, step: f32) -> Arc<Galley> {
@@ -117,7 +125,7 @@ impl Sources {
         let (font, step, gutter) = code(width);
         self.rows.clear();
         self.sides = vec![None; comparison.lines.len()];
-        let mut y = 8.;
+        let mut y = PADDING;
         let mut numbers = [0usize; 2];
         let mut blocks = comparison.blocks.iter().enumerate().peekable();
         for (row, ids) in comparison.rows.iter().enumerate() {
@@ -175,7 +183,7 @@ impl Sources {
             });
             y += height;
         }
-        self.height = y + 8.;
+        self.height = y + PADDING;
     }
 
     fn paint_hunk(
@@ -247,6 +255,7 @@ impl Sources {
     fn paint_row(ui: &Ui, r: Rect, cell: &Cell, side: usize, changed: bool, on: bool) -> bool {
         let width = r.width() * 2.;
         let (_, step, gutter) = code(width);
+        let line_center = r.top() + step * 0.5;
         let accent = ACCENT[side];
         let p = ui.painter();
         let mut clicked = false;
@@ -275,7 +284,7 @@ impl Sources {
             if hit.has_focus() {
                 p.rect_stroke(r, 0, (1., accent), StrokeKind::Inside);
             }
-            let c = r.left_center() + vec2(if width < 797. { 13. } else { 16. }, 0.);
+            let c = pos2(r.left() + if width < 797. { 13. } else { 16. }, line_center);
             let mark = Rect::from_center_size(c, Vec2::splat(16.));
             if on {
                 p.rect_filled(mark, 4, accent);
@@ -305,7 +314,7 @@ impl Sources {
             p.text(
                 pos2(
                     r.left() + gutter - if width < 797. { 7. } else { 13. },
-                    r.top() + step * 0.5,
+                    line_center,
                 ),
                 Align2::RIGHT_CENTER,
                 cell.number.to_string(),
@@ -333,6 +342,12 @@ impl Sources {
         let mut pick = None;
         let mut scroll = ScrollArea::vertical()
             .id_salt("aligned")
+            // egui's background drag includes movement *before* a press in the
+            // same frame. Wait for a real drag so clicks stay on their target.
+            .scroll_source(scroll_area::ScrollSource {
+                drag: ui.input(|i| !i.pointer.could_any_button_be_click()),
+                ..Default::default()
+            })
             .min_scrolled_height(0.)
             .auto_shrink(false);
         if let Some(row) = self.reveal.take() {
@@ -565,8 +580,13 @@ mod tests {
     fn excluded_source_lines_have_empty_boxes_on_both_sides() {
         let ctx = Context::default();
         setup(&ctx);
-        let source = Comparison::new("one\nsame\n", "two\nsame\n").unwrap();
-        let output = ctx.run(RawInput::default(), |ctx| {
+        let source =
+            Comparison::new("one\nsame\n", &format!("{}\nsame\n", "two ".repeat(100))).unwrap();
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760., 160.))),
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
             CentralPanel::default().show(ctx, |ui| {
                 Sources::default().show(
                     ui,
@@ -576,6 +596,16 @@ mod tests {
                 );
             });
         });
+        let line_number = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == "1" => {
+                    Some(t.pos.y + t.galley.rect.center().y)
+                }
+                _ => None,
+            })
+            .unwrap();
         for accent in ACCENT {
             let mark = output
                 .shapes
@@ -590,6 +620,7 @@ mod tests {
                 })
                 .expect("missing source line checkbox");
             assert_eq!(mark.fill, Color32::TRANSPARENT);
+            assert!((mark.rect.center().y - line_number).abs() <= 1.);
             assert!(
                 !output.shapes.iter().any(|s| {
                     let bounds = s.shape.visual_bounding_rect();
@@ -598,6 +629,23 @@ mod tests {
                 "excluded line has a glyph inside its box"
             );
         }
+    }
+
+    #[test]
+    fn preferred_height_includes_visible_hunk_headers() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let source =
+            Comparison::new("a\nb\nc\nd\ne\nf\ng\nh\n", "a\nx\nc\nd\ne\ny\ng\nh\n").unwrap();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                let mut panes = Sources::default();
+                for width in [1004., 760., 420.] {
+                    panes.layout(ui, &source, width);
+                    assert_eq!(wanted_height(&source, width), panes.height);
+                }
+            });
+        });
     }
 
     #[test]

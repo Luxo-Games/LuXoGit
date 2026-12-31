@@ -488,8 +488,9 @@ impl Document {
         bars::sides(ui, labels, self);
         let strip = if short { 37. } else { 45. };
         let available = (pair.height() - strip).max(0.);
+        // The split reserves one point between the source and result panes.
         let wanted =
-            (self.comparison.rows.len().clamp(6, 12) as f32 * 24. + 16.).min(available * 0.55);
+            (sources::wanted_height(&self.comparison, pair.width()) + 1.).min(available * 0.55);
         let mut size = self.result_height.unwrap_or(available - wanted + strip);
         let before = size;
         let (sources, merged) = split(

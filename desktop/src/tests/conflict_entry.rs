@@ -101,10 +101,12 @@ fn choosing_a_hunk_is_one_undoable_draft_edit_before_explicit_save() {
     let root = ui.app.tabs[0].repo.root.clone();
     let file = root.join("toolbar.toml");
     output(&ui, &["config", "core.autocrlf", "true"]);
-    for (branch, lines) in [
-        ("feature/share", "one\ntwo\nthree\nshared\nother\n"),
-        ("main", "red\nblue\nshared\nkeep\n"),
-    ] {
+    let text = |first: &str, last: &str| {
+        format!("head\n{first}\n{}{last}\n", "shared\n".repeat(16)).replace('\n', "\r\n")
+    };
+    let original = text("red\nblue", "keep");
+    let incoming = text("one\ntwo\nthree", "other");
+    for (branch, lines) in [("feature/share", &incoming), ("main", &original)] {
         output(&ui, &["switch", branch]);
         std::fs::write(&file, lines).unwrap();
         output(&ui, &["commit", "-qam", "Edit two blocks"]);
@@ -123,23 +125,39 @@ fn choosing_a_hunk_is_one_undoable_draft_edit_before_explicit_save() {
         ui.click("Copy draft");
         ui.copied.take().unwrap()
     };
-    let original = copy(&mut ui);
-    assert_eq!(original, "red\r\nblue\r\nshared\r\nkeep\r\n");
-    let left = ui.wait("Use hunk");
-    let right = ui
-        .labels
-        .iter()
-        .find(|(t, pos)| t == "Use hunk" && pos.x > left.x && pos.y == left.y)
-        .unwrap()
-        .1;
+    let buttons = |ui: &mut BranchUi| {
+        let left = ui.wait("Use hunk");
+        let right = ui
+            .labels
+            .iter()
+            .find(|(t, pos)| t == "Use hunk" && pos.x > left.x && pos.y == left.y)
+            .unwrap()
+            .1;
+        (left, right)
+    };
+    assert_eq!(copy(&mut ui), original);
+    // Move from the footer and press in the same frame on a scrollable source.
+    let (left, right) = buttons(&mut ui);
     ui.click_at(right);
-    let chosen = "one\r\ntwo\r\nthree\r\nshared\r\nkeep\r\n";
+    let chosen = text("one\ntwo\nthree", "keep");
     assert_eq!(copy(&mut ui), chosen);
+    assert_eq!(buttons(&mut ui), (left, right));
     ui.click("Undo");
     assert_eq!(copy(&mut ui), original);
-    ui.click("Use hunk"); // Choosing the same hunk must keep Redo available.
+    ui.click_at(left); // Choosing the same hunk must keep Redo available.
     assert_eq!(copy(&mut ui), original);
     ui.click("Redo");
+    assert_eq!(copy(&mut ui), chosen);
+    ui.key(Key::F7, Modifiers::NONE);
+    ui.wait("2 / 2");
+    let second = buttons(&mut ui);
+    ui.click_at(second.1);
+    assert_eq!(copy(&mut ui), incoming);
+    assert_eq!(buttons(&mut ui), second);
+    ui.click("Undo");
+    ui.key(Key::F7, Modifiers::SHIFT);
+    ui.wait("1 / 2");
+    assert_eq!(buttons(&mut ui), (left, right));
     assert_eq!(copy(&mut ui), chosen);
     assert_eq!(std::fs::read(&file).unwrap(), disk);
     assert_eq!(output(&ui, &["ls-files", "-su"]), unresolved);
