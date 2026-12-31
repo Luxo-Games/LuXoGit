@@ -14,7 +14,7 @@ Compare the two complete files side by side. **Current** is on the left and **In
 
 Open the [practice merge](../Prototype/LuXoGit.html#resolve) in a browser or choose **More → Try conflict editor…**. This example expands the toolbar into several lines so you can pick individual actions and shortcuts. It runs in memory.
 
-1. The draft starts with the current file. Click the **+** beside **Share** on the right to add it. Click the checkmark beside **Print preview** on the left to remove that line. The whole highlighted row is clickable. Enter or Space does the same on a focused line.
+1. The draft starts with the current file. Click the empty box beside **Share** on the right to add it. Click the checkmark beside **Print preview** on the left to remove that line. The whole highlighted row is clickable. Enter or Space does the same on a focused line.
 2. Change `compact = false` to `compact = true` in **Merged file**. Toggle either shortcut above. Your manual change stays in place. If you rewrite a selected line, the text becomes your own and the source checkmark clears. Picking that source again inserts its original text alongside your edit.
 3. Use **Undo** and **Redo** for both typing and line choices. **Save result** closes the editor and opens [[Commit panel|Changes]] with the saved file selected under **Unstaged**.
 4. Review the diff, choose **Stage** beside the file and check the commit message. **Finish merge** creates the simulated commit. To make another change before finishing, choose **Edit result**.

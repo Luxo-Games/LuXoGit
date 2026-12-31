@@ -207,8 +207,6 @@ impl Sources {
                 ));
             } else {
                 p.rect_stroke(mark, 4, (1., accent), StrokeKind::Inside);
-                p.hline(c.x - 4. ..=c.x + 4., c.y, (1.5, accent));
-                p.vline(c.x, c.y - 4. ..=c.y + 4., (1.5, accent));
             }
             let title = format!(
                 "{} {} line {}",
@@ -467,6 +465,37 @@ pub(super) fn result(ui: &mut Ui, r: Rect, doc: &mut Document) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn excluded_source_lines_have_empty_boxes_on_both_sides() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let source = Comparison::new("one\nsame\n", "two\nsame\n").unwrap();
+        let output = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                Sources::default().show(ui, &source, &[false, false, true]);
+            });
+        });
+        for accent in ACCENT {
+            let mark = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Rect(r) if r.stroke.color == accent => Some(r),
+                    _ => None,
+                })
+                .expect("missing source line checkbox");
+            assert_eq!(mark.fill, Color32::TRANSPARENT);
+            assert!(
+                !output.shapes.iter().any(|s| {
+                    let bounds = s.shape.visual_bounding_rect();
+                    bounds.is_positive() && mark.rect.shrink(1.).contains_rect(bounds)
+                }),
+                "excluded line has a glyph inside its box"
+            );
+        }
+    }
+
     #[test]
     fn source_navigation_groups_adjacent_changes_and_wraps_across_gaps() {
         let comparison =
