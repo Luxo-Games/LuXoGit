@@ -2,7 +2,7 @@
 //! Start both saved trees at HEAD and keep the real index locked until the
 //! stash is durable and only the selected working files have been restored.
 use super::*;
-use crate::stash::{Review, check_stash_flags, guard};
+use crate::stash::{Review, Target, check_stash_flags, guard};
 use std::collections::BTreeSet;
 
 fn oid(cmd: &mut Command) -> Result<String> {
@@ -12,6 +12,35 @@ fn oid(cmd: &mut Command) -> Result<String> {
         return Err(stale());
     }
     Ok(id.into())
+}
+
+impl WorkingFile {
+    pub fn stash_target(&self) -> Target {
+        let link = |entry: &Entry| entry.mode == "160000";
+        if self.head.as_ref().is_some_and(link)
+            && self.index.as_ref().is_some_and(link)
+            && self.work_mode == "160000"
+            && self.staged == Some('M')
+            && self.head != self.index
+        {
+            // Only the recorded index ID belongs to the parent. Never
+            // substitute the child checkout, which may have moved again.
+            return Target::StagedPointer;
+        }
+        if self.work_mode == "untracked-repository" {
+            return Target::Keep("Untracked repository");
+        }
+        if self.work_mode == "160000" || self.head.iter().chain(&self.index).any(link) {
+            return Target::Keep(match self.submodule {
+                _ if self.staged.is_some() => "Review staged repository change in Git",
+                [b'S', b'C', b'.', b'.'] => "Unstaged pointer",
+                [b'S', b'C', ..] => "Unstaged pointer and child edits",
+                [b'S', b'.', b'M', _] | [b'S', b'.', _, b'U'] => "Child edits",
+                _ => "Review repository change in Git",
+            });
+        }
+        Target::File
+    }
 }
 
 impl Review {
@@ -31,6 +60,22 @@ impl Review {
         if files.is_empty() || files.len() != paths.len() {
             return Err(Error::other("Choose distinct changed files to stash."));
         }
+        for file in &files {
+            if let Target::Keep(reason) = file.stash_target() {
+                return Err(Error::other(format!(
+                    "{} — {reason}. Leave this path on disk and review it separately.",
+                    file.path.display()
+                )));
+            }
+        }
+        // Staged pointers participate only in the two index updates. Never
+        // snapshot, check out or remove their working directory.
+        let ordinary = || {
+            files
+                .iter()
+                .copied()
+                .filter(|f| f.stash_target() == Target::File)
+        };
         let guard = guard(repo, paths, None)?;
         if guard.has_hook("post-index-change") {
             return Err(Error::other(
@@ -46,7 +91,7 @@ impl Review {
             .iter()
             .map(|f| f.path.as_path())
             .collect::<BTreeSet<_>>();
-        for file in &files {
+        for file in ordinary() {
             let regular = |mode: &str| matches!(mode, "100644" | "100755");
             let overlaps = file.path.ancestors().skip(1).any(|p| paths.contains(p))
                 || paths
@@ -109,14 +154,9 @@ impl Review {
         run(scratch().args(["read-tree", head]))?;
         entries(&mut scratch(), staged().map(|f| (f, f.index.as_ref())))?;
         let saved_index = commit(&snapshot(&[])?, &[head], &format!("index on {branch}"))?;
-        let work = names(
-            files
-                .iter()
-                .copied()
-                .filter(|f| f.unstaged.is_some_and(|s| s != '?')),
-        );
+        let work = names(ordinary().filter(|f| f.unstaged.is_some_and(|s| s != '?')));
         let tree = snapshot(&work)?;
-        let untracked = names(files.iter().copied().filter(|f| f.unstaged == Some('?')));
+        let untracked = names(ordinary().filter(|f| f.unstaged == Some('?')));
         let mut parents = vec![head, &saved_index];
         let extra;
         if !untracked.is_empty() {
@@ -145,21 +185,19 @@ impl Review {
                 return Err(stale());
             }
             repo.check_changes(&self.changes)?;
-            for file in &files {
+            for file in ordinary() {
                 if disk_version(root, &file.path)? != self.versions[&file.path] {
                     return Err(stale());
                 }
             }
-            let restore = names(files.iter().copied().filter(|f| f.head.is_some()));
+            let restore = names(ordinary().filter(|f| f.head.is_some()));
             if !restore.is_empty() {
                 run(index
                     .command(root)
                     .args(["checkout-index", "--force", "--index", "-z", "--stdin"])
                     .stdin(input(&restore)?))?;
             }
-            for file in files
-                .iter()
-                .filter(|f| f.head.is_none() && self.versions[&f.path].is_some())
+            for file in ordinary().filter(|f| f.head.is_none() && self.versions[&f.path].is_some())
             {
                 if disk_version(root, &file.path)? != self.versions[&file.path] {
                     return Err(stale());

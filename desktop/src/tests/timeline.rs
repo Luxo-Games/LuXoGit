@@ -491,6 +491,73 @@ fn stash_review_can_keep_a_tracked_file_and_choose_one_untracked_path() {
 }
 
 #[test]
+fn stash_nested_rows_keep_child_changes_on_disk_even_after_refresh() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_owned();
+    let vendor = root.join("vendor");
+    let extra = root.join("extra");
+    run(&root, &["config", "user.name", "Test"]);
+    run(&root, &["config", "user.email", "test@example.org"]);
+    for name in ["vendor", "extra"] {
+        run(&root, &["init", "-q", name]);
+        let path = root.join(name);
+        std::fs::write(path.join("child"), "original").unwrap();
+        run(&path, &["add", "child"]);
+        run(&path, &["commit", "-qm", "Initial"]);
+    }
+    run(&root, &["add", "vendor"]);
+    run(&root, &["commit", "-qm", "Record child"]);
+    std::fs::write(vendor.join("child"), "child edit").unwrap();
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.click("Stash");
+    ui.wait("Set aside 0 · Leave 2 on disk");
+    ui.wait("Child edits");
+    ui.wait("Untracked repository");
+    ui.click("vendor");
+    ui.click("extra/");
+    ui.wait("Set aside 0 · Leave 2 on disk");
+    ui.click("Stash changes");
+    assert!(ui.app.operation.is_none());
+    ui.wait("Set aside 0 · Leave 2 on disk");
+
+    std::fs::write(root.join("toolbar.toml"), "parent edit").unwrap();
+    std::fs::write(root.join("draft"), "draft").unwrap();
+    run(&vendor, &["commit", "-qam", "Advance"]);
+    ui.click("Refresh");
+    ui.wait("Unstaged pointer");
+    ui.wait("Set aside 0 · Leave 4 on disk");
+    ui.click("Tracked (1)");
+    ui.click("Include untracked files (1)");
+    ui.wait("Set aside 2 · Leave 2 on disk");
+
+    run(&root, &["add", "vendor"]);
+    ui.click("Refresh");
+    ui.wait("Staged pointer only");
+    ui.wait("Set aside 2 · Leave 2 on disk");
+    ui.click("vendor");
+    ui.wait("Set aside 3 · Leave 1 on disk");
+    run(&root, &["restore", "--staged", "vendor"]);
+    ui.click("Refresh");
+    ui.wait("Unstaged pointer");
+    ui.wait("Set aside 2 · Leave 2 on disk");
+    ui.click("Stash changes");
+    ui.wait_for_operation("Stash ordinary files beside nested repositories");
+    let repo = &ui.app.tabs[0].repo;
+    assert_eq!(
+        repo.stashes().unwrap()[0].files(repo).unwrap(),
+        [Path::new("draft"), Path::new("toolbar.toml")]
+    );
+    assert_eq!(
+        std::fs::read_to_string(vendor.join("child")).unwrap(),
+        "child edit"
+    );
+    assert_eq!(
+        std::fs::read_to_string(extra.join("child")).unwrap(),
+        "original"
+    );
+}
+
+#[test]
 fn stash_refresh_preserves_the_saved_and_kept_paths_even_if_the_count_is_unchanged() {
     check_stash_selection(true);
 }
