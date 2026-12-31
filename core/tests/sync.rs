@@ -137,6 +137,52 @@ fn manual_fetch_only_advances_live_upstreams_of_the_selected_remote() {
 }
 
 #[test]
+fn manual_fetch_uses_real_ancestry_for_inactive_branches_despite_local_grafts() {
+    let (fixture, local, _) = setup();
+    publish(&local);
+    git(&local, &["branch", "--unset-upstream", "main"]);
+    git(&local, &["branch", "--track", "behind", "origin/trunk"]);
+    git(
+        &local,
+        &["switch", "-c", "topic", "--track", "origin/trunk"],
+    );
+    let private = commit(&local, "unpublished");
+    git(&local, &["switch", "main"]);
+    git(fixture.path(), &["clone", "bare", "other"]);
+    let other = fixture.path().join("other");
+    let incoming = commit(&other, "incoming");
+    git(&other, &["push"]);
+
+    // Both branches track the same incoming tip. Only the graft makes
+    // topic look merged. The real parent of incoming is behind's tip.
+    fs::create_dir_all(local.join(".git/info")).unwrap();
+    fs::write(
+        local.join(".git/info/grafts"),
+        format!("{incoming} {private}\n"),
+    )
+    .unwrap();
+    let repo = Repository::open(&local).unwrap();
+    let summary = Routes::read(&repo)
+        .unwrap()
+        .fetch_and_fast_forward(&repo, "origin", None, None, false)
+        .unwrap();
+    assert!(summary.warning.is_none(), "{summary:?}");
+    assert_eq!(git(&local, &["rev-parse", "origin/trunk"]), incoming);
+    assert_eq!(git(&local, &["rev-parse", "behind"]), incoming);
+    assert_eq!(git(&local, &["rev-parse", "topic"]), private);
+    assert_eq!(git(&local, &["rev-parse", "HEAD"]), repo.head.unwrap());
+    assert_eq!(
+        (
+            summary.updated,
+            summary.diverged,
+            summary.in_use,
+            summary.skipped
+        ),
+        (1, 1, 0, 0)
+    );
+}
+
+#[test]
 fn manual_fetch_preserves_branches_reserved_by_bisect_or_moved_since_loading() {
     let (fixture, local, _) = setup();
     commit(&local, "middle");
