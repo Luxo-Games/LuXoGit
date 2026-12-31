@@ -95,6 +95,61 @@ fn staged_sequence_results_reopen_from_a_row_or_an_unchanged_path() {
 }
 
 #[test]
+fn choosing_a_hunk_is_one_undoable_draft_edit_before_explicit_save() {
+    use super::staging_keys::output;
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let file = root.join("toolbar.toml");
+    output(&ui, &["config", "core.autocrlf", "true"]);
+    for (branch, lines) in [
+        ("feature/share", "one\ntwo\nthree\nshared\nother\n"),
+        ("main", "red\nblue\nshared\nkeep\n"),
+    ] {
+        output(&ui, &["switch", branch]);
+        std::fs::write(&file, lines).unwrap();
+        output(&ui, &["commit", "-qam", "Edit two blocks"]);
+    }
+    let merge = git(&root)
+        .args(["merge", "feature/share"])
+        .output()
+        .unwrap();
+    assert_eq!(merge.status.code(), Some(1));
+    let unresolved = output(&ui, &["ls-files", "-su"]);
+    let disk = std::fs::read(&file).unwrap();
+    ui.size = vec2(790., 720.);
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.app.tabs[0].changes.open_conflict();
+    let copy = |ui: &mut BranchUi| {
+        ui.click("Copy draft");
+        ui.copied.take().unwrap()
+    };
+    let original = copy(&mut ui);
+    assert_eq!(original, "red\r\nblue\r\nshared\r\nkeep\r\n");
+    let left = ui.wait("Use hunk");
+    let right = ui
+        .labels
+        .iter()
+        .find(|(t, pos)| t == "Use hunk" && pos.x > left.x && pos.y == left.y)
+        .unwrap()
+        .1;
+    ui.click_at(right);
+    let chosen = "one\r\ntwo\r\nthree\r\nshared\r\nkeep\r\n";
+    assert_eq!(copy(&mut ui), chosen);
+    ui.click("Undo");
+    assert_eq!(copy(&mut ui), original);
+    ui.click("Use hunk"); // Choosing the same hunk must keep Redo available.
+    assert_eq!(copy(&mut ui), original);
+    ui.click("Redo");
+    assert_eq!(copy(&mut ui), chosen);
+    assert_eq!(std::fs::read(&file).unwrap(), disk);
+    assert_eq!(output(&ui, &["ls-files", "-su"]), unresolved);
+    ui.click("Save result");
+    ui.wait("Edit result");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), chosen);
+    assert_eq!(output(&ui, &["ls-files", "-su"]), unresolved);
+}
+
+#[test]
 fn navigation_counts_files_not_hunks_and_never_stages_or_replaces_a_live_draft() {
     let mut ui = BranchUi::new();
     ui.size.y = 1040.;

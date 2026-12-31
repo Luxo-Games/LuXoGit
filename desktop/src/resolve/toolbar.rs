@@ -182,6 +182,16 @@ mod tests {
     }
 
     #[test]
+    fn hunk_replaces_the_combined_assignment_once() {
+        let (source, toolbar) = source();
+        let mut draft = source.draft(BOTH.into()).unwrap();
+        toolbar.restore(&mut draft);
+        assert_eq!(draft.choose_hunk(&source, &source.blocks[0], 1), Some(1));
+        assert_eq!(draft.text, RIGHT.replace("false", "true"));
+        assert_eq!(draft.origins[1], Origin::Line(toolbar.right));
+    }
+
+    #[test]
     fn joins_either_or_both_choices_and_reopens_without_losing_edits() {
         let (c, t) = source();
         let mut draft = c.draft(LEFT.into()).unwrap();
