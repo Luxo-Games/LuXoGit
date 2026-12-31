@@ -435,9 +435,11 @@ On Apple silicon with macOS 15+, Xcode tools, Git 2.45+, stable Rust and Python 
 
 ### Publish a Windows and Linux pre-release
 
-Release maintainers use a fresh `vMAJOR.MINOR.PATCH` tag with an optional suffix such as `-alpha.1`. The [release workflow](.github/workflows/portable-prerelease.yml) runs the workspace tests and checks the extracted packages. The Linux job launches the desktop under Xvfb and completes the sample merge. After validation, GitHub Actions creates a GitHub **pre-release** with the Windows ZIP, Linux tarball, their `.sha256` files and release notes. Even a tag without a suffix leaves Stable unchanged.
+**Release hold.** Before tagging, follow [Preview release authorization](LuXoGit%20Design/Engineering/Preview%20release%20authorization.md). Protect main and the release tag, configure both approval environments and set `LUXOGIT_PREVIEW_APPROVAL` to the exact reviewed tag and main commit.
 
-With [R2 distribution configured](LuXoGit%20Design/Engineering/Desktop%20updates.md#publish-to-cloudflare-r2), a separate job publishes the versioned packages to `https://downloads.luxo.games/luxogit/`. It verifies each anonymous download before publishing the signed `preview.json`. This host supplies hashes in the feed. Keep the download links and hashes above together when updating the recommended Preview. A Stable update requires separate publication.
+Once authorized, release maintainers use a fresh `vMAJOR.MINOR.PATCH` tag with an optional suffix such as `-alpha.1`. The [release workflow](.github/workflows/portable-prerelease.yml) runs the workspace tests and checks the extracted packages. The Linux job launches the desktop under Xvfb and completes the sample merge. After validation and `preview-release` approval, GitHub Actions creates a GitHub **pre-release** with the Windows ZIP, Linux tarball, their `.sha256` files and release notes. Even a tag without a suffix leaves Stable unchanged.
+
+With [R2 distribution configured](LuXoGit%20Design/Engineering/Desktop%20updates.md#publish-to-cloudflare-r2), a separate job requires `updates` approval before it publishes the versioned packages to `https://downloads.luxo.games/luxogit/`. It verifies each anonymous download before publishing the signed `preview.json`. This host supplies hashes in the feed. Keep the download links and hashes above together when updating the recommended Preview. A Stable update requires separate publication.
 
 To package locally, run `cargo build --release --locked` and then `pwsh -File tools/package-portable.ps1 -Tag v0.1.0-local.1` from the workspace root with PowerShell 7.4 or newer. Look in `target/portable` for the host platform's archive and checksum. This command creates no Git tag.
 

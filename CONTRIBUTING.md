@@ -4,11 +4,11 @@ You can [report a bug](#report-a-bug), [test a local build](#build-from-source) 
 
 ## Security reports
 
-Keep suspected vulnerabilities out of public issues, pull requests and their attachments. Use the confidential reporting instructions in `SECURITY.md` at the [repository root](./). If those instructions are unavailable, ask the maintainers for a private channel without sharing technical details. Never include a live token, account secret or private checkout.
+Keep suspected vulnerabilities out of public issues, pull requests and their attachments. Follow [SECURITY.md](SECURITY.md). A monitored reporting channel is still pending. If you already have a verified private channel, ask where to send a report. Otherwise wait for the confirmed route. Never include a live token, account secret or private checkout.
 
 ## Rights and licensing
 
-Check the [repository root](./) for `RIGHTS.md`, license terms and any notices that apply to the files you plan to change. If terms are missing or unclear, ask the maintainers before submitting material or redistributing it. Identify the source and terms for any third-party code or assets you propose.
+The project license and branding terms are [pending owner review](RIGHTS.md). Check the [third-party notices](tools/THIRD_PARTY.md) separately. Ask the maintainers before submitting material or redistributing it if the terms are missing or unclear. Identify the source and terms for any third-party code or assets you propose.
 
 ## Report a bug
 
