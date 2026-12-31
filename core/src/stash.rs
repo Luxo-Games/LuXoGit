@@ -36,6 +36,20 @@ pub enum Action {
     Drop,
 }
 
+/// What a parent stash can capture from a single status row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    File,
+    StagedPointer,
+    Keep(&'static str),
+}
+
+impl Target {
+    pub fn selectable(self) -> bool {
+        !matches!(self, Self::Keep(_))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
     Staged,
@@ -114,6 +128,7 @@ impl Repository {
             .changes
             .files
             .iter()
+            .filter(|file| file.stash_target() == Target::File)
             .filter_map(|file| {
                 file.stash_version(&self.root)
                     .ok()
@@ -197,6 +212,7 @@ impl Entry {
                 .args([
                     "diff-tree",
                     "-r",
+                    "--ignore-submodules=none",
                     "--no-renames",
                     "--no-ext-diff",
                     "--no-textconv",
@@ -247,6 +263,7 @@ impl Entry {
             let raw = run(git(&repo.root).args([
                 "diff-tree",
                 "-r",
+                "--ignore-submodules=none",
                 "--no-renames",
                 "--no-ext-diff",
                 "--no-textconv",
@@ -456,11 +473,23 @@ impl Review {
             .changes
             .files
             .iter()
+            .filter(|f| f.stash_target().selectable())
             .filter(|f| include_untracked || f.unstaged != Some('?') || f.staged.is_some())
             .map(|f| f.path.clone())
             .collect::<Vec<_>>();
         if files.is_empty() {
             return Err(Error::other("Choose changes to stash."));
+        }
+        // Git's whole-tree push ignores unstaged gitlinks, can save an
+        // empty stash for an embedded repository, and treats a staged
+        // pointer differently depending on unrelated file edits.
+        if self
+            .changes
+            .files
+            .iter()
+            .any(|f| f.stash_target() != Target::File)
+        {
+            return self.save_selected(repo, message, &files);
         }
         if self
             .changes

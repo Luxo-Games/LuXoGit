@@ -4,9 +4,9 @@ use crate::{Job, Session, accounts::sheet, icons, inspector::Read, theme::*};
 use eframe::egui::*;
 use luxogit_core::{
     Repository,
-    stash::{Action, Entry, Part, Review, SavedPatch},
+    stash::{Action, Entry, Part, Review, SavedPatch, Target},
 };
-use std::{collections::HashSet, ffi::OsString, io, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, ffi::OsString, io, path::PathBuf, sync::Arc};
 
 pub enum Scope {
     All(bool),
@@ -76,7 +76,7 @@ pub struct StashView {
     picker: bool,
     message: String,
     choices: Option<Vec<bool>>,
-    pending_selection: Option<HashSet<OsString>>,
+    pending_selection: Option<HashMap<OsString, Target>>,
     selected: usize,
     paths: Option<Read<Vec<PathBuf>>>,
     patch: Option<PatchView>,
@@ -126,7 +126,7 @@ impl StashView {
                         .iter()
                         .zip(self.choices.take().unwrap_or_default())
                         .filter(|(_, chosen)| *chosen)
-                        .map(|(file, _)| file.path.as_os_str().to_owned())
+                        .map(|(file, _)| (file.path.as_os_str().to_owned(), file.stash_target()))
                         .collect(),
                 ),
                 _ => self.pending_selection.take(),
@@ -262,15 +262,15 @@ impl StashView {
             let Some(review) = self.review.as_mut().and_then(|r| r.show(ui)).cloned() else {
                 return;
             };
-            // Even a new tracked edit starts on Keep. Reconcile an empty
-            // result too, so a vanished path cannot retain an old selection.
+            // Even a new tracked edit starts on Keep. A staged pointer
+            // and an ordinary file with the same name are distinct choices.
             if let Some(paths) = self.pending_selection.take() {
                 self.choices = Some(
                     review
                         .changes
                         .files
                         .iter()
-                        .map(|file| paths.contains(file.path.as_os_str()))
+                        .map(|file| paths.get(file.path.as_os_str()) == Some(&file.stash_target()))
                         .collect(),
                 );
             }
@@ -339,12 +339,15 @@ impl StashView {
         ui.colored_label(MUTED, "Message");
         sheet::input(ui, &mut self.message, "Optional stash message");
         let tracked = |i: usize| files[i].unstaged != Some('?') || files[i].staged.is_some();
-        let choices = self
-            .choices
-            .get_or_insert_with(|| (0..files.len()).map(tracked).collect());
+        let selectable = |i: usize| files[i].stash_target().selectable();
+        let choices = self.choices.get_or_insert_with(|| {
+            (0..files.len())
+                .map(|i| selectable(i) && tracked(i))
+                .collect()
+        });
         ui.horizontal_wrapped(|ui| {
             for (group, label) in [(true, "Tracked"), (false, "Include untracked files")] {
-                let indices = || (0..files.len()).filter(|&i| tracked(i) == group);
+                let indices = || (0..files.len()).filter(|&i| selectable(i) && tracked(i) == group);
                 let total = indices().count();
                 if total == 0 {
                     continue;
@@ -382,6 +385,10 @@ impl StashView {
                     };
                     ui.horizontal(|ui| {
                         let name = files[i].path.display().to_string();
+                        let target = files[i].stash_target();
+                        if !target.selectable() {
+                            ui.disable();
+                        }
                         let hit = ui.add_sized(
                             vec2(66., 26.),
                             Checkbox::new(
@@ -397,6 +404,17 @@ impl StashView {
                                 &name,
                             )
                         });
+                        let hint = match target {
+                            Target::File => None,
+                            Target::StagedPointer => Some("Staged pointer only"),
+                            Target::Keep(reason) => Some(reason),
+                        };
+                        if let Some(hint) = hint {
+                            ui.add(
+                                Label::new(RichText::new(hint).size(12.).color(AMBER)).truncate(),
+                            )
+                            .on_hover_text(hint);
+                        }
                         if ui
                             .add(
                                 Label::new(RichText::new(&name).monospace().size(12.).color(TEXT))
@@ -405,16 +423,24 @@ impl StashView {
                             )
                             .on_hover_text(name)
                             .clicked()
+                            && target.selectable()
                         {
                             choices[i] = !choices[i];
                         }
                     });
                 }
             });
-        sheet::note(
-            ui,
-            "Includes staged and unstaged edits. Ignored files stay on disk.",
-        );
+        if files.iter().any(|file| file.stash_target() != Target::File) {
+            sheet::note(
+                ui,
+                "Child checkouts and edits stay on disk. Stash child edits inside each repository.",
+            );
+        } else {
+            sheet::note(
+                ui,
+                "Includes staged and unstaged edits. Ignored files stay on disk.",
+            );
+        }
         match sheet::footer(ui, "Stash changes", allowed && count > 0, true) {
             sheet::Reply::Accept => {
                 let scope = if choices.iter().all(|&b| b) {

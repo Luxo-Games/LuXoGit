@@ -1,4 +1,7 @@
-use luxogit_core::{Repository, stash::Action};
+use luxogit_core::{
+    Repository,
+    stash::{Action, Target},
+};
 use std::{fs, path::Path, process::Command};
 
 fn git(p: &Path, args: &[&str]) -> String {
@@ -37,6 +40,200 @@ fn start(p: &Path, content: &str) -> Repository {
     git(p, &["add", "toolbar"]);
     git(p, &["commit", "-m", "Root"]);
     Repository::open(p).unwrap()
+}
+
+fn child(p: &Path, name: &str) -> std::path::PathBuf {
+    let path = p.join(name);
+    git(p, &["init", "-b", "main", name]);
+    git(&path, &["config", "user.name", "Test"]);
+    git(&path, &["config", "user.email", "test@example.org"]);
+    git(&path, &["config", "commit.gpgSign", "false"]);
+    git(&path, &["config", "core.hooksPath", ".git/hooks"]);
+    fs::write(path.join("toolbar"), "inside").unwrap();
+    git(&path, &["add", "toolbar"]);
+    git(&path, &["commit", "-m", "Inside"]);
+    path
+}
+
+#[test]
+fn nested_untracked_repo_does_not_create_an_empty_stash() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "base");
+    let extra = child(p, "extra");
+    let review = repo.stash_review().unwrap();
+    assert!(matches!(
+        review.changes.files[0].stash_target(),
+        Target::Keep(_)
+    ));
+    assert!(review.save(&repo, "Only child", true).is_err());
+    assert!(repo.stashes().unwrap().is_empty());
+
+    fs::write(p.join("draft"), "new").unwrap();
+    let review = repo.stash_review().unwrap();
+    assert!(
+        review
+            .save_selected(&repo, "", &["draft".into(), "extra/".into()])
+            .is_err()
+    );
+    assert!(repo.stashes().unwrap().is_empty());
+    review.save(&repo, "Only ordinary untracked", true).unwrap();
+    assert_eq!(
+        repo.stashes().unwrap()[0].files(&repo).unwrap(),
+        [Path::new("draft")]
+    );
+    assert_eq!(git(p, &["show", "stash^3:draft"]), "new");
+    assert!(!p.join("draft").exists());
+    assert_eq!(fs::read_to_string(extra.join("toolbar")).unwrap(), "inside");
+}
+
+#[test]
+fn nested_dirty_and_advanced_children_stay_out_of_both_saved_trees() {
+    let dir = fixture();
+    let p = dir.path();
+    let dirty = child(p, "dirty");
+    let advanced = child(p, "advanced");
+    git(p, &["add", "dirty", "advanced"]);
+    let repo = start(p, "base");
+    fs::write(dirty.join("toolbar"), "edit").unwrap();
+    fs::write(advanced.join("toolbar"), "advanced").unwrap();
+    git(&advanced, &["commit", "-am", "Advance"]);
+    let tip = git(&advanced, &["rev-parse", "HEAD"]);
+    assert!(repo.stash_review().unwrap().save(&repo, "", false).is_err());
+    assert!(repo.stashes().unwrap().is_empty());
+    fs::write(p.join("toolbar"), "staged").unwrap();
+    git(p, &["add", "toolbar"]);
+    fs::write(p.join("toolbar"), "working").unwrap();
+    let review = repo.stash_review().unwrap();
+    assert_eq!(
+        review
+            .changes
+            .files
+            .iter()
+            .filter(|f| f.stash_target().selectable())
+            .count(),
+        1
+    );
+    review.save(&repo, "Only parent", false).unwrap();
+    assert_eq!(
+        repo.stashes().unwrap()[0].files(&repo).unwrap(),
+        [Path::new("toolbar")]
+    );
+    assert_eq!(git(p, &["show", "stash^2:toolbar"]), "staged");
+    assert_eq!(git(p, &["show", "stash:toolbar"]), "working");
+    assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "base");
+    assert_eq!(git(&advanced, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(fs::read_to_string(dirty.join("toolbar")).unwrap(), "edit");
+}
+
+#[test]
+fn nested_staged_pointer_saves_only_the_index_commit_and_can_be_applied() {
+    let dir = fixture();
+    let p = dir.path();
+    let vendor = child(p, "vendor");
+    git(p, &["add", "vendor"]);
+    let repo = start(p, "base");
+    let base = git(&vendor, &["rev-parse", "HEAD"]);
+    fs::write(vendor.join("toolbar"), "second").unwrap();
+    git(&vendor, &["commit", "-am", "Second"]);
+    git(p, &["add", "vendor"]);
+    let staged = git(&vendor, &["rev-parse", "HEAD"]);
+    fs::write(vendor.join("toolbar"), "third").unwrap();
+    git(&vendor, &["commit", "-am", "Third"]);
+    let tip = git(&vendor, &["rev-parse", "HEAD"]);
+    fs::write(vendor.join("toolbar"), "child edit").unwrap();
+    git(p, &["config", "diff.ignoreSubmodules", "all"]);
+    let review = repo.stash_review().unwrap();
+    assert_eq!(
+        review.changes.files[0].stash_target(),
+        Target::StagedPointer
+    );
+    git(p, &["add", "vendor"]);
+    assert!(review.save(&repo, "Stale", false).is_err());
+    assert!(repo.stashes().unwrap().is_empty());
+    assert_eq!(git(p, &["rev-parse", ":vendor"]), tip);
+    git(
+        p,
+        &["update-index", "--cacheinfo", "160000", &staged, "vendor"],
+    );
+    repo.stash_review()
+        .unwrap()
+        .save(&repo, "Pointer", false)
+        .unwrap();
+    assert_eq!(
+        repo.stashes().unwrap()[0].files(&repo).unwrap(),
+        [Path::new("vendor")]
+    );
+    for rev in ["stash:vendor", "stash^2:vendor"] {
+        assert_eq!(git(p, &["rev-parse", rev]), staged);
+    }
+    assert_eq!(git(p, &["rev-parse", ":vendor"]), base);
+    assert_eq!(git(&vendor, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(
+        fs::read_to_string(vendor.join("toolbar")).unwrap(),
+        "child edit"
+    );
+
+    // Restore requires a clean checkout. Return the fixture to its base first.
+    git(&vendor, &["restore", "toolbar"]);
+    git(&vendor, &["switch", "--detach", &base]);
+    repo.stash_review()
+        .unwrap()
+        .restore(&repo, 0, Action::Apply)
+        .unwrap();
+    assert_eq!(git(p, &["rev-parse", ":vendor"]), staged);
+    assert_eq!(git(&vendor, &["rev-parse", "HEAD"]), base);
+}
+
+#[test]
+fn nested_staged_addition_and_unselected_pointer_keep_their_index_entries() {
+    let dir = fixture();
+    let p = dir.path();
+    let vendor = child(p, "vendor");
+    git(p, &["add", "vendor"]);
+    let repo = start(p, "base");
+    let extra = child(p, "extra");
+    fs::write(vendor.join("toolbar"), "second").unwrap();
+    git(&vendor, &["commit", "-am", "Second"]);
+    git(p, &["add", "vendor", "extra"]);
+    let staged = git(p, &["ls-files", "-s", "vendor", "extra"]);
+    fs::write(p.join("toolbar"), "working").unwrap();
+    let review = repo.stash_review().unwrap();
+    assert!(matches!(
+        review
+            .changes
+            .file_status(Path::new("extra"))
+            .unwrap()
+            .stash_target(),
+        Target::Keep(_)
+    ));
+    review
+        .save_selected(&repo, "Parent file", &["toolbar".into()])
+        .unwrap();
+    assert_eq!(git(p, &["ls-files", "-s", "vendor", "extra"]), staged);
+    assert_eq!(
+        repo.stashes().unwrap()[0].files(&repo).unwrap(),
+        [Path::new("toolbar")]
+    );
+
+    fs::write(p.join("toolbar"), "more").unwrap();
+    repo.stash_review()
+        .unwrap()
+        .save(&repo, "Mixed", true)
+        .unwrap();
+    assert_eq!(
+        repo.stashes().unwrap()[0].files(&repo).unwrap(),
+        [Path::new("toolbar"), Path::new("vendor")]
+    );
+    assert_eq!(
+        git(p, &["rev-parse", ":extra"]),
+        git(&extra, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(
+        git(p, &["rev-parse", "stash^2:vendor"]),
+        git(&vendor, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(git(p, &["show", "stash:toolbar"]), "more");
 }
 
 #[test]
