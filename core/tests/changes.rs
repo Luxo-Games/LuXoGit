@@ -814,6 +814,62 @@ fn accepting_current_side_only_can_finish_with_an_unchanged_tree() {
 }
 
 #[test]
+fn partial_discard_of_a_deletion_restores_checkout_line_endings() {
+    for (attr, indexed, checkout) in [
+        ("", "\r\n", "\r\n"),
+        ("", "\n", "\n"),
+        ("text eol=crlf", "\n", "\r\n"),
+    ] {
+        let dir = fixture();
+        let p = dir.path();
+        let path = p.join("toolbar");
+        let repo = start(p, "original\n");
+        if !attr.is_empty() {
+            fs::write(p.join(".git/info/attributes"), format!("toolbar {attr}\n")).unwrap();
+        }
+        fs::write(&path, format!("first{indexed}second{indexed}")).unwrap();
+        git(p, &["add", "toolbar"]);
+        // Start from Git's actual checkout, including its cached worktree size
+        // when the index stores LF but the checkout uses CRLF.
+        fs::remove_file(&path).unwrap();
+        git(p, &["checkout-index", "--index", "--", "toolbar"]);
+        let expected = fs::read(&path).unwrap();
+        assert_eq!(
+            expected,
+            format!("first{checkout}second{checkout}").as_bytes()
+        );
+        fs::write(p.join("unrelated"), "keep me").unwrap();
+        fs::remove_file(&path).unwrap();
+        let view = diff(&repo, Unstaged);
+        let index = fs::read(p.join(".git/index")).unwrap();
+        let hunk = view.lines[0].selection.unwrap();
+        let line = view.lines[2].selection.unwrap();
+        repo.discard(&view, Some(line)).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("second{checkout}")
+        );
+        assert!(repo.discard(&view, Some(hunk)).is_err());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("second{checkout}")
+        );
+
+        fs::remove_file(&path).unwrap();
+        repo.discard(&diff(&repo, Unstaged), Some(hunk)).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), expected);
+        let changes = repo.working_changes().unwrap();
+        let file = changes.file_status(Path::new("toolbar")).unwrap();
+        assert_eq!(file.unstaged, None);
+        assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+        fs::remove_file(&path).unwrap();
+        repo.discard(&diff(&repo, Unstaged), None).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), expected);
+        assert_eq!(fs::read(p.join("unrelated")).unwrap(), b"keep me");
+    }
+}
+
+#[test]
 fn discard_only_reviewed_parts_preserves_index_and_separates_untracked_deletion() {
     let dir = fixture();
     let p = dir.path();

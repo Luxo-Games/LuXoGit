@@ -72,6 +72,28 @@ impl WorkingDiff {
             .file(&self.path, ChangeSide::Unstaged)
             .is_ok_and(|f| f.unstaged == Some('?'))
     }
+
+    // A deleted file has no on-disk line endings for Snapshot::save to
+    // preserve. Ask Git how it would check out the locked index entry.
+    // Keep the selected bytes verbatim unless Git expands LF to CRLF.
+    fn restore_endings(&self, root: &Path, index: &Index, selected: String) -> Result<String> {
+        let mut name = std::ffi::OsString::from(":0:");
+        name.push(&self.path);
+        let checkout = run(index
+            .command(root)
+            .args(["cat-file", "--filters"])
+            .arg(name))?;
+        if checkout == self.before.as_bytes() {
+            return Ok(selected);
+        }
+        if !self.before.contains("\r\n") && checkout == self.before.replace('\n', "\r\n").as_bytes()
+        {
+            return Ok(selected.replace('\n', "\r\n"));
+        }
+        Err(Error::other(
+            "This file uses a working-tree conversion. Discard the whole file in Git.",
+        ))
+    }
 }
 
 impl Repository {
@@ -208,15 +230,23 @@ impl Repository {
         let index = self.check_discard(view, false)?;
         if let Some(selected) = selection {
             // Rebuild backwards from the working version, keeping all other
-            // changes. Snapshot::save preserves the file's line endings.
+            // changes. Snapshot::save preserves an existing file's line endings.
             let snapshot = self.work_file(&view.path, Some(""))?;
+            if snapshot.exists() != view.disk.is_some() {
+                return Err(stale());
+            }
             let normalize = |text: &str| text.replace("\r\n", "\n");
             if snapshot.text() != normalize(&view.after) {
                 return Err(Error::other(
                     "This file uses a working-tree conversion. Discard the whole file in Git.",
                 ));
             }
-            let updated = normalize(&view.rebuild(selected, false)?);
+            let rebuilt = view.rebuild(selected, false)?;
+            let updated = if snapshot.exists() {
+                normalize(&rebuilt)
+            } else {
+                view.restore_endings(&self.root, &index, rebuilt)?
+            };
             snapshot.save(self, &updated)?;
         } else {
             let mut name = view.path.as_os_str().as_encoded_bytes().to_vec();
