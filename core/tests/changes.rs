@@ -1412,6 +1412,61 @@ fn delete_and_ignore_requires_an_unchanged_untracked_file_and_rule_snapshot() {
 }
 
 #[test]
+fn ignore_file_reports_only_overridden_literal_untracked_paths() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original");
+    fs::write(p.join("toolbar"), "staged").unwrap();
+    git(p, &["add", "toolbar"]);
+    fs::create_dir(p.join("logs [1]")).unwrap();
+    let exception = "logs [1]/trace[1].log";
+    let sibling = "logs [1]/trace1.log";
+    for path in [exception, sibling] {
+        fs::write(p.join(path), "keep").unwrap();
+    }
+    let nested = p.join("logs [1]/.gitignore");
+    let rules = "# local exception\n!trace\\[1\\].log\n";
+    fs::write(&nested, rules).unwrap();
+    let add = |path: &str, rule: &str| {
+        let review = repo
+            .ignore_review(&repo.working_changes().unwrap())
+            .unwrap();
+        repo.add_ignore_rule_for(&review, rule, Some(Path::new(path)))
+            .unwrap()
+    };
+    assert!(add(exception, "*.cache").is_none());
+    let note = add(exception, r"/logs\ \[1\]/trace\[1\].log").unwrap();
+    assert!(
+        note.contains("still visible") && note.contains(exception),
+        "{note}"
+    );
+    assert!(
+        note.contains("logs [1]/.gitignore:2") && note.contains(r"!trace\[1\].log"),
+        "{note}"
+    );
+    assert!(add(sibling, r"/logs\ \[1\]/trace1.log").is_none());
+    assert_eq!(
+        git(
+            p,
+            &[
+                "--literal-pathspecs",
+                "ls-files",
+                "--others",
+                "--exclude-standard",
+                "--",
+                "logs [1]"
+            ]
+        ),
+        "logs [1]/.gitignore\nlogs [1]/trace[1].log"
+    );
+    assert_eq!(fs::read_to_string(nested).unwrap(), rules);
+    for path in [exception, sibling] {
+        assert_eq!(fs::read(p.join(path)).unwrap(), b"keep");
+    }
+    assert_eq!(git(p, &["show", ":toolbar"]), "staged");
+}
+
+#[test]
 fn delete_and_ignore_keeps_a_file_when_a_nested_negation_overrides_the_rule() {
     let dir = fixture();
     let p = dir.path();

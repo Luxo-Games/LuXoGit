@@ -860,6 +860,50 @@ fn change_review_amend_preserves_unstaged_work_and_rechecks_after_edit() {
 }
 
 #[test]
+fn right_click_ignore_reports_the_nested_rule_that_keeps_a_file_visible() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_owned();
+    std::fs::create_dir(root.join("logs")).unwrap();
+    std::fs::write(root.join(".gitignore"), "# existing\n*.tmp\n").unwrap();
+    std::fs::write(root.join("logs/.gitignore"), "# keep traces\n!trace.log\n").unwrap();
+    output(&ui, &["add", ".gitignore", "logs/.gitignore"]);
+    output(&ui, &["commit", "-qm", "Ignore rules"]);
+    std::fs::write(root.join("logs/trace.log"), "keep").unwrap();
+    let index = output(&ui, &["write-tree"]);
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.click("1 file · 0 staged");
+    let pos = ui.wait("trace.log");
+    ui.context(pos);
+    ui.click("Ignore file…");
+    ui.wait("/logs/trace.log");
+    ui.click("Add rule");
+    ui.wait_for_operation("Ignore file with nested exception");
+    let receipt = ui.app.tabs[0].branches.receipt.clone().unwrap();
+    assert!(
+        receipt.contains("still visible")
+            && receipt.contains("logs/trace.log")
+            && receipt.contains("logs/.gitignore:2")
+            && receipt.contains("!trace.log"),
+        "{receipt}"
+    );
+    ui.wait(&receipt);
+    assert_eq!(
+        output(&ui, &["ls-files", "--others", "--exclude-standard"]),
+        "logs/trace.log"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join(".gitignore")).unwrap(),
+        "# existing\n*.tmp\n/logs/trace.log\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("logs/.gitignore")).unwrap(),
+        "# keep traces\n!trace.log\n"
+    );
+    assert_eq!(std::fs::read(root.join("logs/trace.log")).unwrap(), b"keep");
+    assert_eq!(output(&ui, &["write-tree"]), index);
+}
+
+#[test]
 fn right_click_ignore_targets_the_selected_file_or_its_containing_folder() {
     let mut ui = BranchUi::new();
     let root = ui._dir.path().to_owned();
@@ -875,6 +919,7 @@ fn right_click_ignore_targets_the_selected_file_or_its_containing_folder() {
     ui.wait(r"/logs\ \[1\]/a\[1\].log");
     ui.click("Add rule");
     ui.wait_for_operation("Ignore file");
+    ui.wait(r"Added /logs\ \[1\]/a\[1\].log to .gitignore");
     assert_eq!(
         output(
             &ui,
@@ -970,6 +1015,7 @@ fn change_review_ignore_and_untrack_are_independent() {
     ui.wait("/toolbar.toml");
     ui.click("Add rule");
     ui.wait_for_operation("Add rule");
+    ui.wait("Added /toolbar.toml to .gitignore");
     assert_eq!(output(&ui, &["ls-files", "toolbar.toml"]), "toolbar.toml");
     ui.wait("+Local");
     ui.click("File ▾");
