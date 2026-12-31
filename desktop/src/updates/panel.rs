@@ -35,7 +35,7 @@ impl Updates {
                     ui,
                     "This build has no update feed. Get a new build from your distributor.",
                 );
-                return;
+                return crate::notices::show(ui);
             }
             if let Some(message) = &self.storage_error {
                 ui.colored_label(AMBER, message);
@@ -234,6 +234,7 @@ impl Updates {
                 ui,
                 "Checks download release information only. No repository data or account details are sent.",
             );
+            crate::notices::show(ui);
         });
         close || sheet::footer(ui, "Done", true, false) == sheet::Reply::Accept
     }

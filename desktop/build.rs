@@ -1,8 +1,33 @@
 mod icon_atlas;
+mod notice_check;
 
+use flate2::{Compression, write::ZlibEncoder};
 use icon_atlas::rgba;
 use resvg::{tiny_skia, usvg};
-use std::{env, fs, path::PathBuf};
+use std::{env, fs, io::Write, path::PathBuf};
+
+fn embed_notices(out: &std::path::Path) {
+    let read = |file: &str| {
+        println!("cargo:rerun-if-changed={file}");
+        fs::read_to_string(file)
+            .unwrap_or_else(|e| panic!("Cannot read {file}: {e}"))
+            .replace("\r\n", "\n")
+    };
+    let inputs = [
+        "../Cargo.lock",
+        "../Cargo.toml",
+        "../core/Cargo.toml",
+        "Cargo.toml",
+        "THIRD_PARTY_NOTICES.txt",
+    ]
+    .map(read);
+    notice_check::verify(&inputs, &read("THIRD_PARTY_NOTICES.sha256"))
+        .unwrap_or_else(|e| panic!("{e}. Review tools/THIRD_PARTY.md and regenerate the notices."));
+
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::best());
+    encoder.write_all(inputs[4].as_bytes()).unwrap();
+    fs::write(out.join("notices.zlib"), encoder.finish().unwrap()).unwrap();
+}
 
 fn build_info() {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -75,6 +100,7 @@ fn build_info() {
 fn main() {
     build_info();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    embed_notices(&out);
     println!("cargo:rerun-if-changed=icon_atlas.rs");
     println!("cargo:rerun-if-changed=icons.svg");
     let (names, pixels) = icon_atlas::render(include_str!("icons.svg"), "desktop/icons.svg")

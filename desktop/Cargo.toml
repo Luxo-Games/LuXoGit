@@ -28,7 +28,9 @@ zeroize = "1"
 
 [build-dependencies]
 base64 = "0.22"
+flate2 = "1"
 semver = "1"
+sha2 = "0.10"
 url = "2"
 image = { version = "0.25", default-features = false, features = ["ico"] }
 resvg = { version = "0.45", default-features = false }
