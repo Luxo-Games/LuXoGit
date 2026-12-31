@@ -34,6 +34,16 @@ fn inspect_then_follow_tip(ui: &mut BranchUi, root: &Path) -> String {
     merge
 }
 
+fn refresh_during_jump(ui: &mut BranchUi) {
+    ui.key(Key::F5, Modifiers::NONE);
+    let start = Instant::now();
+    while ui.app.opening.is_some() {
+        assert!(start.elapsed() < Duration::from_secs(15));
+        ui.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn back_across_refresh_restores_the_selected_file_patch_and_commit_actions() {
     for refresh in [false, true] {
@@ -43,13 +53,7 @@ fn back_across_refresh_restores_the_selected_file_patch_and_commit_actions() {
         ui.app.tabs[0].back(&ui.ctx);
         let deliver = ui.app.tabs[0].hold_history_page();
         if refresh {
-            ui.key(Key::F5, Modifiers::NONE);
-            let start = Instant::now();
-            while ui.app.opening.is_some() {
-                assert!(start.elapsed() < Duration::from_secs(15));
-                ui.frame(vec![]);
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            refresh_during_jump(&mut ui);
         }
         assert_eq!(deliver(), !refresh);
         let tab = &mut ui.app.tabs[0];
@@ -66,6 +70,86 @@ fn back_across_refresh_restores_the_selected_file_patch_and_commit_actions() {
         ui.click_icon("Copy");
         assert_eq!(ui.copied.as_deref(), Some(merge.as_str()));
     }
+}
+
+#[test]
+fn parent_jump_across_refresh_keeps_the_destination_and_one_back_entry() {
+    for (refresh, scoped) in [(false, false), (true, false), (true, true)] {
+        let mut ui = BranchUi::new();
+        let dir = tempfile::tempdir().unwrap();
+        fixture(dir.path());
+        let mut tab = Session::open(dir.path().into()).unwrap();
+        if scoped {
+            tab.choose_scope(&ui.ctx, Some("refs/heads/main".into()));
+            wait_for_page(&mut tab, &ui.ctx);
+        }
+        assert_eq!(tab.entries.len(), 256);
+        let merge = tab.entries[255].commit.id.clone();
+        let parent = tab.entries[255].commit.parents[1].clone();
+        let scope = tab.find.scope.clone();
+        tab.select(&ui.ctx, 255, true);
+        tab.top = 240.;
+        tab.follow(&ui.ctx, parent.clone());
+        let deliver = tab.hold_history_page();
+        ui.app.tabs[0] = tab;
+        if refresh {
+            refresh_during_jump(&mut ui);
+        }
+        assert_eq!(deliver(), !refresh);
+        let tab = &mut ui.app.tabs[0];
+        wait_for_page(tab, &ui.ctx);
+        assert_eq!(tab.find.scope, scope);
+        assert_eq!(tab.selected, Some(256));
+        assert_eq!(tab.entries[256].commit.id, parent);
+        assert_eq!(tab.inspector.as_ref().unwrap().commit_id(), parent);
+        assert_eq!(tab.workspace.view, View::Details);
+        assert_eq!(tab.find.trail.len(), 1);
+        assert!(!tab.seeking());
+        ui.wait(&parent[..8]);
+        ui.click("← Back");
+        ui.wait(&merge[..8]);
+        let tab = &ui.app.tabs[0];
+        assert_eq!(tab.selected, Some(255));
+        assert_eq!(tab.inspector.as_ref().unwrap().commit_id(), merge);
+        assert_eq!(tab.find.scope, scope);
+        assert!(tab.find.trail.is_empty());
+    }
+}
+
+#[test]
+fn refreshed_jump_can_be_cancelled_and_a_pending_scope_keeps_history_mode() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let mut tab = Session::open(dir.path().into()).unwrap();
+    let parent = tab.entries[255].commit.parents[1].clone();
+    tab.select(&ui.ctx, 255, true);
+    tab.follow(&ui.ctx, parent.clone());
+    let stale = tab.hold_history_page();
+    let mut fresh = Session::open(dir.path().into()).unwrap();
+    fresh.restore(&ui.ctx, &mut tab);
+    drop(tab);
+    assert!(!stale());
+    let deliver = fresh.hold_history_page();
+    ui.app.tabs[0] = fresh;
+    ui.key(Key::Escape, Modifiers::NONE);
+    assert!(!ui.app.tabs[0].seeking());
+    assert!(deliver());
+    let tab = &mut ui.app.tabs[0];
+    wait_for_page(tab, &ui.ctx);
+    assert!(tab.inspector.is_none());
+    assert_ne!(tab.selected, Some(256));
+    tab.choose_scope(&ui.ctx, Some("refs/heads/side".into()));
+    let mut refreshed = Session::open(dir.path().into()).unwrap();
+    refreshed.restore(&ui.ctx, tab);
+    wait_for_page(&mut refreshed, &ui.ctx);
+    assert_eq!(refreshed.find.scope.as_deref(), Some("refs/heads/side"));
+    assert_eq!(
+        refreshed.entries[refreshed.selected.unwrap()].commit.id,
+        parent
+    );
+    assert_eq!(refreshed.workspace.view, View::History);
+    assert!(refreshed.inspector.is_none());
 }
 
 #[test]

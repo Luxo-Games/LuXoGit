@@ -524,16 +524,21 @@ impl Session {
         self.location()
     }
 
-    pub(super) fn location(&self) -> Option<Location> {
-        // An inactive tab may still be waiting for its saved branch or page.
-        // Another quit must retain the destination, not the first page.
+    fn pending_jump(&self) -> Option<(&Option<String>, &str, &Jump)> {
         let (scope, jump) = match &self.scope_load {
             Some(load) => (&load.branch, &load.jump),
             None => (&self.find.scope, &self.seeking),
         };
-        if let Some((id, Jump::Restore { position, .. })) = jump {
+        let (id, jump) = jump.as_ref()?;
+        Some((scope, id, jump))
+    }
+
+    pub(super) fn location(&self) -> Option<Location> {
+        // An inactive tab may still be waiting for its saved branch or page.
+        // Another quit must retain the destination, not the first page.
+        if let Some((scope, id, Jump::Restore { position, .. })) = self.pending_jump() {
             return Some(Location {
-                id: id.clone(),
+                id: id.to_owned(),
                 scope: scope.clone(),
                 position: position.clone(),
             });
@@ -578,19 +583,25 @@ impl Session {
     }
 
     pub(super) fn resume(&mut self, ctx: &Context, location: Location, refresh: bool) {
-        let scope = location.scope.filter(|name| {
-            self.repo
-                .refs
-                .iter()
-                .any(|r| r.kind == luxogit_core::RefKind::Local && r.name == *name)
-        });
-        let jump = Some((
+        self.resume_jump(
+            ctx,
+            location.scope,
             location.id,
             Jump::Restore {
                 position: location.position,
                 refresh,
             },
-        ));
+        );
+    }
+
+    fn resume_jump(&mut self, ctx: &Context, scope: Option<String>, id: String, jump: Jump) {
+        let scope = scope.filter(|name| {
+            self.repo
+                .refs
+                .iter()
+                .any(|r| r.kind == luxogit_core::RefKind::Local && r.name == *name)
+        });
+        let jump = Some((id, jump));
         self.scope_load = None;
         if scope == self.find.scope {
             self.seeking = jump;
@@ -705,6 +716,18 @@ impl Session {
         if follow && let Some(index) = self.new_tip(previous) {
             self.workspace.focus_graph |= row_focused();
             self.select(ctx, index, false);
+            return;
+        }
+        // The visible selection still describes the origin while a parent or
+        // branch jump is loading. Keep its destination and the existing trail.
+        if let Some((scope, id, Jump::Tip { inspect })) = previous.pending_jump() {
+            self.workspace.view = View::History;
+            self.resume_jump(
+                ctx,
+                scope.clone(),
+                id.to_owned(),
+                Jump::Tip { inspect: *inspect },
+            );
             return;
         }
         if let Some(location) = location {
