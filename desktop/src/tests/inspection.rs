@@ -1,6 +1,104 @@
 use super::*;
 use crate::workspace::{Dock, View};
 
+fn inspect_then_follow_tip(ui: &mut BranchUi, root: &Path) -> String {
+    fixture(root);
+    // Put the two-file merge on page two and leave an empty comparison at the tip.
+    for subject in ["New tip", "Empty tip"] {
+        assert!(
+            git(root)
+                .args(["commit", "-q", "--allow-empty", "-m", subject])
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let mut tab = Session::open(root.into()).unwrap();
+    tab.load_more(&ui.ctx);
+    wait_for_page(&mut tab, &ui.ctx);
+    assert_eq!(tab.entries[257].commit.subject, "Revision 4");
+    let merge = tab.entries[257].commit.id.clone();
+    tab.select(&ui.ctx, 257, true);
+    tab.top = 243.;
+    ui.app.tabs[0] = tab;
+    ui.click("toolbar.toml");
+    ui.wait("+toolbar entry 000");
+
+    let tab = &mut ui.app.tabs[0];
+    tab.follow(&ui.ctx, tab.entries[0].commit.id.clone());
+    // Reload just the first page so Back has to fetch the inspected merge.
+    let mut fresh = Session::open(root.into()).unwrap();
+    fresh.restore(&ui.ctx, tab);
+    *tab = fresh;
+    ui.wait("No changes in this comparison.");
+    merge
+}
+
+#[test]
+fn back_across_refresh_restores_the_selected_file_patch_and_commit_actions() {
+    for refresh in [false, true] {
+        let mut ui = BranchUi::new();
+        let dir = tempfile::tempdir().unwrap();
+        let merge = inspect_then_follow_tip(&mut ui, dir.path());
+        ui.app.tabs[0].back(&ui.ctx);
+        let deliver = ui.app.tabs[0].hold_history_page();
+        if refresh {
+            ui.key(Key::F5, Modifiers::NONE);
+            let start = Instant::now();
+            while ui.app.opening.is_some() {
+                assert!(start.elapsed() < Duration::from_secs(15));
+                ui.frame(vec![]);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert_eq!(deliver(), !refresh);
+        let tab = &mut ui.app.tabs[0];
+        wait_for_page(tab, &ui.ctx);
+        assert_eq!(tab.entries[tab.selected.unwrap()].commit.id, merge);
+        let inspector = tab.inspector.as_ref().unwrap();
+        assert_eq!(inspector.commit_id(), merge);
+        assert_eq!(
+            inspector.inspection().file.unwrap().0,
+            Path::new("config/toolbar.toml")
+        );
+        ui.wait(&merge[..8]);
+        ui.wait("+toolbar entry 000");
+        ui.click_icon("Copy");
+        assert_eq!(ui.copied.as_deref(), Some(merge.as_str()));
+    }
+}
+
+#[test]
+fn back_across_refresh_with_cancelled_or_missing_target_clears_unrelated_details() {
+    for cancel in [true, false] {
+        let mut ui = BranchUi::new();
+        let dir = tempfile::tempdir().unwrap();
+        inspect_then_follow_tip(&mut ui, dir.path());
+        let tab = &mut ui.app.tabs[0];
+        let missing = "f".repeat(40);
+        if !cancel {
+            tab.find.trail.back_mut().unwrap().id = missing.clone();
+        }
+        tab.back(&ui.ctx);
+        let old_page = tab.hold_history_page();
+        let mut fresh = Session::open(dir.path().into()).unwrap();
+        fresh.restore(&ui.ctx, tab);
+        *tab = fresh;
+        assert!(!old_page());
+        let deliver = tab.hold_history_page();
+        if cancel {
+            ui.key(Key::Escape, Modifiers::NONE);
+        }
+        assert!(deliver());
+        let tab = &mut ui.app.tabs[0];
+        wait_for_page(tab, &ui.ctx);
+        assert_eq!(tab.missing, (!cancel).then_some(missing));
+        assert!(tab.selected.is_none());
+        assert!(tab.inspector.is_none());
+        assert_eq!(tab.workspace.view, View::History);
+    }
+}
+
 #[test]
 fn drag_copies_commit_and_working_patches_without_staging() {
     let mut ui = BranchUi::new();
