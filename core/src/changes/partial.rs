@@ -269,6 +269,9 @@ impl Repository {
             .args([
                 "-c",
                 "core.autocrlf=false",
+                // Rebuilding a selection requires a prefix on every context row.
+                "-c",
+                "diff.suppressBlankEmpty=false",
                 "diff",
                 "--no-index",
                 "--no-color",

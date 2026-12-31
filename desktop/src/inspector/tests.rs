@@ -17,6 +17,20 @@ fn line_totals_exclude_headers_across_file_sections() {
 }
 
 #[test]
+fn blank_context_advances_both_gutters_and_viewer_marks() {
+    for blank in [" ", ""] {
+        let patch = PatchLines::new(&format!(
+            "@@ -1,4 +1,4 @@\n first\n{blank}\n-old\n+new\n last\n"
+        ));
+        assert_eq!(patch.numbers[1], [Some(2), Some(2)]);
+        assert_eq!(patch.numbers[2], [Some(3), None]);
+        assert_eq!(patch.numbers[3], [None, Some(3)]);
+        assert_eq!(patch.marks.removed_before, [2]);
+        assert_eq!(patch.marks.added, [2]);
+    }
+}
+
+#[test]
 fn context_numbers_follow_each_side_and_restart_with_each_hunk() {
     let patch = PatchLines::new("@@ -1,2 +1,3 @@\n a\n+b\n c\n@@ -12,2 +13 @@\n-d\n e");
     assert_eq!(
