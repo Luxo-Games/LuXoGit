@@ -69,6 +69,41 @@ fn reference_hook(repo: &Repository) {
 }
 
 #[test]
+fn worktree_removal_ignores_status_branch_but_not_ignored_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = init(&tmp.path().join("repo"));
+    let other = tmp.path().join("linked");
+    git(
+        &repo.root,
+        &["worktree", "add", "-b", "topic", other.to_str().unwrap()],
+    );
+    let remove = Action::RemoveWorktree(other.clone());
+    for detached in [false, true] {
+        if detached {
+            git(&other, &["switch", "--detach"]);
+        }
+        for value in ["false", "true"] {
+            git(&other, &["config", "status.branch", value]);
+            remove.clone().review(&repo).unwrap();
+            assert_eq!(git(&other, &["config", "status.branch"]), value);
+        }
+    }
+    let git_dir = git(&other, &["rev-parse", "--absolute-git-dir"]);
+    let marker = Path::new(&git_dir).join("MERGE_HEAD");
+    fs::write(&marker, repo.head.as_deref().unwrap()).unwrap();
+    assert!(remove.clone().review(&repo).is_err());
+    fs::remove_file(marker).unwrap();
+    fs::create_dir_all(repo.root.join(".git/info")).unwrap();
+    fs::write(repo.root.join(".git/info/exclude"), "ignored\n").unwrap();
+    fs::write(other.join("ignored"), "keep").unwrap();
+    assert!(remove.clone().review(&repo).is_err());
+    fs::remove_file(other.join("ignored")).unwrap();
+    apply(&repo, remove);
+    assert!(!other.exists());
+    assert_eq!(git(&repo.root, &["config", "status.branch"]), "true");
+}
+
+#[test]
 fn removing_a_detached_worktree_requires_a_retained_commit() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = init(&tmp.path().join("repo"));
@@ -830,6 +865,9 @@ fn submodule_update_reviews_the_gitlink_and_refuses_new_local_edits() {
     git(&child, &["switch", "--detach", &base]);
     let repo = Repository::open(&root).unwrap();
     let action = Action::External(tools::External::Submodule("lib".into()));
+    git(&child, &["config", "status.branch", "false"]);
+    action.clone().review(&repo).unwrap();
+    git(&child, &["config", "status.branch", "true"]);
     let plan = action.clone().review(&repo).unwrap();
     assert!(plan.summary().contains(&tip) && plan.summary().contains(&base));
     fs::write(child.join("readme"), "draft").unwrap();
@@ -838,6 +876,7 @@ fn submodule_update_reviews_the_gitlink_and_refuses_new_local_edits() {
     git(&child, &["restore", "readme"]);
     apply(&repo, action);
     assert_eq!(git(&child, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(git(&child, &["config", "status.branch"]), "true");
 }
 
 #[test]
@@ -1712,6 +1751,7 @@ fn bisect_decisions_follow_candidates_and_reset_to_the_original_branch() {
     let commits = history.lines().collect::<Vec<_>>();
     let decide = |step| apply(&Repository::open(&p).unwrap(), Action::Sequence(step));
     let current = || git(&p, &["rev-parse", "HEAD"]);
+    git(&p, &["config", "status.branch", "true"]);
     decide(Sequence::BisectStart {
         good,
         bad: "HEAD".into(),
@@ -1749,7 +1789,13 @@ fn bisect_decisions_follow_candidates_and_reset_to_the_original_branch() {
     let result = decide(Sequence::Good);
     assert!(result.contains(commits[6]), "{result}");
     assert_eq!(git(&p, &["rev-parse", "refs/bisect/bad"]), commits[6]);
+    git(&p, &["config", "status.branch", "false"]);
+    Action::Sequence(Sequence::Reset)
+        .review(&Repository::open(&p).unwrap())
+        .unwrap();
+    git(&p, &["config", "status.branch", "true"]);
     decide(Sequence::Reset);
+    assert_eq!(git(&p, &["config", "status.branch"]), "true");
     assert_eq!(git(&p, &["branch", "--show-current"]), "main");
     assert_eq!(current(), commits[8]);
     assert!(!p.join(".git/BISECT_LOG").exists());
