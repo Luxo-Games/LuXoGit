@@ -599,6 +599,49 @@ fn merge_resolution_appears_once_in_history_and_patch_search() {
 }
 
 #[test]
+fn find_keeps_literal_paths_across_renames_regardless_of_log_follow() {
+    let f = Fixture::new();
+    // Keep rename detection in the unrestricted patch query deterministic.
+    f.git(&["config", "diff.renames", "true"]);
+    f.write("before.txt", "only-before\ntwo\nthree\n");
+    let base = f.commit("base");
+    f.git(&["mv", "before.txt", "after.txt"]);
+    let moved = f.commit("move");
+    f.write("after.txt", "current\ntwo\nthree\n");
+    let current = f.commit("current");
+    for follow in ["false", "true"] {
+        f.git(&["config", "log.follow", follow]);
+        let repo = f.repo();
+        let find = |name: Option<&str>, patch: &str| {
+            let (hits, status) = search_ids(&repo, "", patch, name.map(Path::new));
+            status.unwrap();
+            hits
+        };
+        for patch in ["", "only-before"] {
+            assert_eq!(
+                find(Some("after.txt"), patch),
+                [current.clone(), moved.clone()]
+            );
+            assert_eq!(
+                find(Some("before.txt"), patch),
+                [moved.clone(), base.clone()]
+            );
+        }
+        assert_eq!(
+            find(None, ""),
+            [current.clone(), moved.clone(), base.clone()]
+        );
+        assert_eq!(find(None, "only-before"), [current.clone(), base.clone()]);
+        let history = repo.file_history(&current, Path::new("after.txt")).unwrap();
+        assert_eq!(
+            history.iter().map(|r| &r.id).collect::<Vec<_>>(),
+            [&current, &moved, &base]
+        );
+        assert_eq!(history[2].change.path, Path::new("before.txt"));
+    }
+}
+
+#[test]
 fn advanced_search_combines_literal_patch_path_and_commit_dates() {
     let f = Fixture::new();
     let needle = "[a].*";
