@@ -2,7 +2,7 @@ use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer, SigningKey};
 use serde_json::json;
-use std::sync::atomic::AtomicBool;
+use std::{fs, sync::atomic::AtomicBool};
 
 #[test]
 fn selected_package_must_still_match_signature_channel_size_and_hash() {
@@ -274,6 +274,144 @@ fn preferences_survive_restart_and_cached_information_is_reverified() {
 }
 
 #[test]
+fn stale_update_checks_keep_the_latest_preferences_and_channel() {
+    let ctx = Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("updates.json");
+    let now = Utc::now().timestamp();
+    let open = || Updates::open(Some(feed()), Some(path.clone()), now);
+    let mut stale = open();
+    let mut manual = open();
+    let mut current = open();
+    current.select(Channel::Stable);
+    current.set_automatic(false, now);
+    current.finish(Ok(signed("1.0.0", Channel::Stable, now)), now);
+    assert!(current.edit_reminder(now, |prefs| prefs.skipped = Some(Version::new(1, 0, 0))));
+    let before = fs::read(&path).unwrap();
+    stale.start(&ctx, now, true, |_, _| panic!("checked after opt-out"));
+    assert!(stale.pending.is_none());
+    assert_eq!(fs::read(&path).unwrap(), before);
+    manual.start(&ctx, now, false, |_, _| Err(io::Error::other("offline")));
+    assert!(manual.pending.is_some());
+    assert_eq!(manual.channel(), Channel::Stable);
+    assert!(open().prefs.disabled);
+    assert_eq!(open().prefs.skipped, current.prefs.skipped);
+
+    for success in [true, false] {
+        current.set_automatic(true, now);
+        assert!(current.edit_reminder(now, |prefs| prefs.skipped = None));
+        let mut stale = open();
+        stale.start(&ctx, now, false, |_, _| Err(io::Error::other("offline")));
+        current.set_automatic(false, now);
+        let version = current.available().unwrap().version.clone();
+        assert!(current.edit_reminder(now, |prefs| prefs.skipped = Some(version)));
+        let result = if success {
+            Ok(signed("1.1.1", Channel::Stable, now))
+        } else {
+            Err(io::Error::other("offline"))
+        };
+        stale.finish(result, now + 1);
+        assert_eq!(open().prefs.skipped, current.prefs.skipped);
+        assert!(open().prefs.disabled);
+        assert_eq!(stale.error.is_none(), success);
+        assert_eq!(open().prefs.last_success, Some(now + 1));
+    }
+}
+
+#[test]
+fn late_results_from_another_channel_leave_the_new_choice_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    for success in [true, false] {
+        let path = dir.path().join(format!("updates-{success}.json"));
+        let open = || Updates::open(Some(feed()), Some(path.clone()), DAY);
+        let mut stale = open();
+        let mut current = open();
+        stale.start(&ctx, DAY, false, |_, _| Err(io::Error::other("offline")));
+        current.select(Channel::Stable);
+        current.set_automatic(false, DAY);
+        current.finish(Ok(signed("1.0.0", Channel::Stable, DAY)), DAY);
+        assert!(current.edit_reminder(DAY, |prefs| prefs.skipped = Some(Version::new(1, 0, 0))));
+        let before = fs::read(&path).unwrap();
+        let result = if success {
+            Ok(signed("1.1.0", Channel::Preview, DAY))
+        } else {
+            Err(io::Error::other("offline"))
+        };
+        stale.finish(result, DAY + 1);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(stale.channel(), Channel::Stable);
+        assert!(stale.prefs.disabled && !stale.reminder(DAY));
+        assert!(stale.error.is_none());
+    }
+}
+
+#[test]
+fn automatic_checks_honor_another_windows_schedule_and_writer_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let path = dir.path().join("updates.json");
+    let open = || Updates::open(Some(feed()), Some(path.clone()), DAY);
+    let mut stale = open();
+    let mut current = open();
+    current.start(&ctx, DAY, true, |_, _| Err(io::Error::other("offline")));
+    assert!(current.pending.is_some());
+    stale.start(&ctx, DAY + 1, true, |_, _| panic!("already checked"));
+    assert!(stale.pending.is_none());
+    assert_eq!(stale.delay(DAY + 1), DAY - 1);
+    let lock = fs::File::options()
+        .write(true)
+        .open(path.with_extension("lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    stale.start(&ctx, 2 * DAY, true, |_, _| panic!("writer busy"));
+    assert!(stale.pending.is_none() && stale.storage_error.is_some());
+    assert_eq!(open().prefs.last_attempt, Some(DAY));
+    assert_eq!(stale.delay(2 * DAY), RETRY_AFTER);
+    drop(lock);
+    stale.start(&ctx, 2 * DAY + RETRY_AFTER, true, |_, _| {
+        Err(io::Error::other("offline"))
+    });
+    assert!(stale.pending.is_some() && stale.storage_error.is_none());
+}
+
+#[test]
+fn editing_preferences_during_a_check_cannot_adopt_another_windows_attempt() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("updates.json");
+    let ctx = Context::default();
+    let open = || Updates::open(Some(feed()), Some(path.clone()), DAY);
+    let mut stale = open();
+    let mut current = open();
+    stale.start(&ctx, DAY, false, |_, _| Err(io::Error::other("offline")));
+    current.start(&ctx, DAY + 1, false, |_, _| {
+        Err(io::Error::other("offline"))
+    });
+    stale.set_automatic(false, DAY + 2);
+    assert_eq!(stale.prefs.last_attempt, Some(DAY + 1));
+    let before = fs::read(&path).unwrap();
+    stale.finish(Ok(signed("1.1.0", Channel::Preview, DAY)), DAY + 3);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(stale.available().is_none() && stale.prefs.disabled);
+}
+
+#[test]
+fn unreadable_update_preferences_survive_a_manual_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("updates.json");
+    fs::write(&path, "broken").unwrap();
+    let mut stale = Updates::open(Some(feed()), Some(path.clone()), DAY);
+    stale.start(&Context::default(), DAY, false, |_, _| {
+        Err(io::Error::other("offline"))
+    });
+    assert!(stale.pending.is_some());
+    stale.finish(Ok(signed("1.0.0", Channel::Preview, DAY)), DAY);
+    assert!(stale.available().is_some());
+    assert!(stale.storage_error.is_some());
+    assert_eq!(fs::read(&path).unwrap(), b"broken");
+}
+
+#[test]
 fn single_background_job_manual_check_while_disabled_and_channel_change() {
     let ctx = Context::default();
     let now = Utc::now().timestamp();
@@ -281,8 +419,8 @@ fn single_background_job_manual_check_while_disabled_and_channel_change() {
     state.prefs.disabled = true;
     state.poll(&ctx);
     assert!(state.pending.is_none());
-    state.start(&ctx, now, |_, _| Err(io::Error::other("offline")));
-    state.start(&ctx, now, |_, _| panic!("overlapping check"));
+    state.start(&ctx, now, false, |_, _| Err(io::Error::other("offline")));
+    state.start(&ctx, now, false, |_, _| panic!("overlapping check"));
     let start = std::time::Instant::now();
     while state.pending.is_some() {
         assert!(start.elapsed() < Duration::from_secs(3));
@@ -290,7 +428,7 @@ fn single_background_job_manual_check_while_disabled_and_channel_change() {
         std::thread::yield_now();
     }
     assert_eq!(state.error.as_deref(), Some("offline"));
-    state.start(&ctx, now, move |_, c| Ok(signed("1.0.0", c, now)));
+    state.start(&ctx, now, false, move |_, c| Ok(signed("1.0.0", c, now)));
     state.select(Channel::Stable);
     state.poll(&ctx);
     assert!(state.pending.is_none() && state.available().is_none());
