@@ -150,6 +150,8 @@ pub(super) struct Location {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Position {
     rows_above: f32,
+    #[serde(skip)]
+    keep_top: bool,
     selected: bool,
     view: View,
     inspection: Option<Inspection>,
@@ -544,6 +546,7 @@ impl Session {
             scope: self.find.scope.clone(),
             position: Position {
                 selected: self.selected.is_some(),
+                keep_top: false,
                 rows_above: index as f32 - top,
                 view: self.workspace.view,
                 inspection: self.inspector.as_ref().map(Inspector::inspection),
@@ -608,12 +611,53 @@ impl Session {
         self.restore_after_write(ctx, previous, None);
     }
 
+    pub(crate) fn reveal_stash(&mut self) {
+        self.reveal_changes();
+        // The selected commit may still be loading on a later page. Restore
+        // that selection without scrolling away from the newly saved stash.
+        let jump = match &mut self.scope_load {
+            Some(load) => &mut load.jump,
+            None => &mut self.seeking,
+        };
+        if let Some((_, Jump::Restore { position, .. })) = jump {
+            position.keep_top = true;
+        }
+    }
+
+    fn new_tip(&self, previous: &Self) -> Option<usize> {
+        // A newly fetched branch can lead the graph, while a new local
+        // commit can sit below another branch with a later timestamp.
+        let index = if self.repo.head != previous.repo.head {
+            self.head_row?
+        } else {
+            0
+        };
+        let candidate = &self.entries.get(index)?.commit.id;
+        let known = previous
+            .entries
+            .chunks
+            .first()?
+            .iter()
+            .any(|entry| &entry.commit.id == candidate);
+        (!known).then_some(index)
+    }
+
     pub(crate) fn restore_after_write(
         &mut self,
         ctx: &Context,
         previous: &mut Self,
         created: Option<&str>,
     ) {
+        // Follow arrivals in the live history list. Keep a user's open
+        // patch, draft, branch filter or in-progress navigation anchored.
+        let follow = previous.repo.branch == self.repo.branch
+            && previous.workspace.view == View::History
+            && previous.viewer.is_none()
+            && !previous.changes.open
+            && previous.find.scope.is_none()
+            && previous.scope_load.is_none()
+            && previous.seeking.is_none()
+            && !previous.entries.is_empty();
         self.viewer = previous.viewer.take();
         self.branches.picks = std::mem::take(&mut previous.branches.picks);
         self.find.restore(&mut previous.find);
@@ -639,6 +683,30 @@ impl Session {
         self.visible_rows = previous.visible_rows;
         // The displayed patch compares immutable objects in the same checkout.
         self.inspector_reads = std::mem::take(&mut previous.inspector_reads);
+        let row_focused = || {
+            previous
+                .selected
+                .is_some_and(|index| ctx.memory(|m| m.has_focus(previous.row_id(index))))
+        };
+        if let Some(id) = created.or(pending.as_deref())
+            && self.repo.head.as_deref() == Some(id)
+            && self.repo.branch == previous.repo.branch
+        {
+            // The new commit can be below another branch or a stash. Use
+            // its actual ID even when recovering after a failed graph read.
+            self.workspace.focus_graph |= row_focused();
+            if previous.find.scope.is_some() && previous.find.scope == self.repo.branch {
+                self.choose_scope(ctx, previous.find.scope.clone());
+            } else {
+                self.seek(ctx, id.to_owned(), false);
+            }
+            return;
+        }
+        if follow && let Some(index) = self.new_tip(previous) {
+            self.workspace.focus_graph |= row_focused();
+            self.select(ctx, index, false);
+            return;
+        }
         self.inspector = previous.inspector.take();
         if self.workspace.view != View::History
             && let Some(inspector) = &mut self.inspector
@@ -648,6 +716,18 @@ impl Session {
         if let Some(location) = location {
             let live_view = self.inspector.is_some() || location.position.view == View::History;
             self.resume(ctx, location, live_view);
+        }
+        if follow
+            && self.entries.stashes.iter().any(|row| {
+                row.index == 0
+                    && !previous
+                        .entries
+                        .stashes
+                        .iter()
+                        .any(|old| old.entry.commit.id == row.entry.commit.id)
+            })
+        {
+            self.reveal_stash();
         }
     }
 
@@ -684,6 +764,10 @@ impl Session {
                     }
                     self.selected = position.selected.then_some(index);
                     self.scroll_to = None;
+                    if position.keep_top {
+                        self.top = 0.;
+                        return;
+                    }
                     self.top = (index as f32 - position.rows_above).max(0.0);
                     let first = self.top as usize;
                     if first > 0 {

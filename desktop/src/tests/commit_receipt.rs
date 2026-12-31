@@ -33,6 +33,26 @@ fn submit_with_broken_history(ui: &mut BranchUi, file: &Path) {
 }
 
 #[test]
+fn committing_with_an_older_selection_selects_the_created_commit_at_the_top() {
+    let mut ui = staged();
+    ui.app.tabs[0] = Session::open(ui._dir.path().to_owned()).unwrap();
+    ui.app.tabs[0].select(&ui.ctx, 2, false);
+    ui.click("1 file · 1 staged");
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Commit the staged file".into())]);
+    ui.key(Key::Enter, Modifiers::COMMAND);
+    ui.wait_for_operation();
+    ui.wait("Commit the staged file");
+    let tab = &ui.app.tabs[0];
+    assert_eq!(tab.top, 0.);
+    assert_eq!(tab.selected, tab.head_row);
+    assert_eq!(
+        tab.entries[tab.selected.unwrap()].commit.subject,
+        "Commit the staged file"
+    );
+}
+
+#[test]
 fn committed_message_and_post_hook_warning_survive_a_failed_reload_without_resubmission() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("session.json");
@@ -77,6 +97,8 @@ fn committed_message_and_post_hook_warning_survive_a_failed_reload_without_resub
     ui.wait("Add file");
     let tab = &ui.app.tabs[0];
     assert_eq!(tab.repo.head.as_ref(), Some(&id));
+    assert_eq!(tab.selected, tab.head_row);
+    assert_eq!(tab.top, 0.);
     assert_eq!(tab.branches.receipt.as_ref(), Some(&receipt));
     assert!(!tab.changes.has_commit_draft());
     assert_eq!(
