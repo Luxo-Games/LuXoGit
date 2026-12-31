@@ -8,6 +8,7 @@
 /tools/*macos*              @LucaBraun @MrXonte
 /tools/update-feed.py       @LucaBraun @MrXonte
 /tools/setup.*              @LucaBraun @MrXonte
+/tools/install-difftastic.ps1 @LucaBraun @MrXonte
 /tools/third_party.py       @LucaBraun @MrXonte
 /desktop/build.rs           @LucaBraun @MrXonte
 /desktop/src/updates.rs     @LucaBraun @MrXonte
