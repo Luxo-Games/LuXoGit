@@ -371,6 +371,7 @@ impl Repository {
             .filter(|r| r.short().to_lowercase().contains(&query))
             .map(|r| r.tip.as_str())
             .collect();
+        let mut incomplete = None;
         let last = read::stream(command, cancel, |mut input, reader| {
             input.write_all(&graph.0)?;
             drop(input);
@@ -384,6 +385,24 @@ impl Repository {
                         || row.subject.to_lowercase().contains(&query)
                         || row.author.to_lowercase().contains(&query)
                 });
+                // -G with --root can match unchanged text at a shallow
+                // boundary. Verify only apparent roots, before emitting any
+                // hits, and keep genuine matches elsewhere in the walk.
+                if !filter.patch.is_empty() {
+                    for i in (0..page.len()).rev() {
+                        let row = &page[i];
+                        if row.parents.is_empty()
+                            && let Some(reason) =
+                                crate::changes::root_blocker(&self.root, &row.id, |cmd| {
+                                    read::run(cmd, cancel)
+                                })?
+                        {
+                            incomplete =
+                                Some(format!("Patch search skipped {}. {reason}", &row.id[..8]));
+                            page.remove(i);
+                        }
+                    }
+                }
                 if last {
                     return Ok(Some(page));
                 }
@@ -394,6 +413,9 @@ impl Repository {
         })?;
         if let Some(page) = last {
             emit(page);
+            if let Some(reason) = incomplete {
+                return Err(Error::other(reason));
+            }
         }
         Ok(())
     }

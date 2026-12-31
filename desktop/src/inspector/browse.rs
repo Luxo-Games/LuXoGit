@@ -1,7 +1,7 @@
 //! A read-only stack over the inspector. Opening an older path or a blame
 //! patch preserves its caller's revision, filter, selection and scroll state.
 use super::*;
-use luxogit_core::explore::{Attribution, FileRevision, TreeEntry};
+use luxogit_core::explore::{Attribution, FileHistory, FileRevision, TreeEntry};
 
 #[derive(Clone)]
 struct File {
@@ -73,7 +73,7 @@ struct Page {
     file: File,
     tab: Tab,
     snapshot: Option<Read<Content>>,
-    history: Option<Read<Vec<FileRevision>>>,
+    history: Option<Read<FileHistory>>,
     blame: Option<Read<Blame>>,
     selected_line: Option<usize>,
     comparison: Option<Read<(Diff, Change)>>,
@@ -313,11 +313,14 @@ impl Page {
                 let history = self.history.get_or_insert_with(|| {
                     let (file, repo) = (file.clone(), repo.clone());
                     Read::Loading(Job::spawn(ui.ctx(), move || {
-                        repo.file_history(&file.id, &file.path)
+                        repo.file_history_with_warning(&file.id, &file.path)
                     }))
                 });
-                let rows = history.show(ui)?;
-                revisions(ui, rows)
+                let history = history.show(ui)?;
+                if let Some(reason) = &history.warning {
+                    ui.colored_label(AMBER, reason);
+                }
+                revisions(ui, &history.revisions)
             }
             Tab::Blame => {
                 let blame = self.blame.get_or_insert_with(|| {

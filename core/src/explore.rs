@@ -133,6 +133,12 @@ pub struct FileRevision {
     pub change: Change,
 }
 
+#[derive(Debug, Default)]
+pub struct FileHistory {
+    pub revisions: Vec<FileRevision>,
+    pub warning: Option<String>,
+}
+
 #[derive(Debug)]
 pub struct LogEntry {
     pub id: String,
@@ -185,11 +191,22 @@ impl Repository {
     /// Ask Git to follow the selected name backwards across renames.
     /// Carry each historical name through to snapshot and patch reads.
     pub fn file_history(&self, id: &str, file: &Path) -> Result<Vec<FileRevision>> {
+        Ok(self.file_history_with_warning(id, file)?.revisions)
+    }
+
+    /// Keep confirmed changes visible when a hidden parent prevents us
+    /// from verifying an older entry in the same file's history.
+    pub fn file_history_with_warning(&self, id: &str, file: &Path) -> Result<FileHistory> {
         object_id(id.as_bytes())?;
-        let mut result = Vec::new();
+        let mut result = FileHistory::default();
         let mut next = Some((id.to_owned(), file.to_owned()));
         while let Some((start, name)) = next {
             next = self.follow_file(&start, &name, &mut result)?;
+        }
+        if result.revisions.is_empty()
+            && let Some(reason) = result.warning.take()
+        {
+            return Err(Error::other(reason));
         }
         Ok(result)
     }
@@ -198,7 +215,7 @@ impl Repository {
         &self,
         id: &str,
         file: &Path,
-        result: &mut Vec<FileRevision>,
+        result: &mut FileHistory,
     ) -> Result<Option<(String, PathBuf)>> {
         let data = run(git(&self.root)
             .args([
@@ -215,7 +232,7 @@ impl Repository {
                 "--no-notes",
                 "--no-show-signature",
                 "--encoding=UTF-8",
-                "--format=%x00%H%x00%an%x00%cI%x00%s",
+                "--format=%x00%H%x00%P%x00%an%x00%cI%x00%s",
                 id,
                 "--",
             ])
@@ -228,6 +245,7 @@ impl Repository {
             }
             let mut next = || records.next().ok_or_else(malformed);
             let id = object_id(next()?)?;
+            let apparent_root = next()?.is_empty();
             let author = display(next()?);
             let date = display(next()?);
             let subject = display(next()?);
@@ -251,6 +269,12 @@ impl Repository {
                 }
             }
             let Some(mut change) = matching else { continue };
+            if apparent_root
+                && let Some(reason) = crate::changes::root_blocker(&self.root, &id, run)?
+            {
+                result.warning = Some(format!("File history skipped {}. {reason}", &id[..8]));
+                continue;
+            }
             // --follow can miss a rename when the old directory also
             // changed, or pair a former child with a same-content file.
             // Use the full comparison for those ambiguous transitions.
@@ -275,7 +299,7 @@ impl Repository {
             if let Some(old) = &change.from {
                 selected.clone_from(old);
             }
-            result.push(FileRevision {
+            result.revisions.push(FileRevision {
                 id,
                 author,
                 date,

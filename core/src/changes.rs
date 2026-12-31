@@ -137,6 +137,14 @@ pub(crate) fn ancestry_blocker(
     if !parents.is_empty() {
         return Ok(None);
     }
+    root_blocker(root, id, run)
+}
+
+pub(crate) fn root_blocker(
+    root: &Path,
+    id: &str,
+    run: impl FnOnce(&mut Command) -> Result<Vec<u8>>,
+) -> Result<Option<String>> {
     let raw = run(git(root).args(["cat-file", "commit", id]))?;
     let hidden = raw
         .split(|&b| b == b'\n')

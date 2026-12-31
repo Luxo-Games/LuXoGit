@@ -85,6 +85,7 @@ impl Diff {
         repo: &Repository,
         options: &[&str],
         file: Option<&Change>,
+        cancel: &AtomicBool,
     ) -> Result<Command> {
         let mut cmd = git(&repo.root);
         if file.is_some() {
@@ -101,6 +102,11 @@ impl Diff {
             "-M",
         ]);
         if self.base.is_none() {
+            if let Some(reason) =
+                crate::changes::root_blocker(&repo.root, &self.tip, |cmd| read::run(cmd, cancel))?
+            {
+                return Err(Error::other(reason));
+            }
             cmd.arg("--root");
         }
         if let Some(change) = file {
@@ -158,8 +164,9 @@ impl Diff {
     }
 
     pub fn changes(&self, repo: &Repository) -> Result<Vec<Change>> {
-        let bytes = run(&mut self.comparison(repo, &["--name-status", "-z"], None)?)?;
-        Self::parse_changes(&bytes, &AtomicBool::new(false))
+        let cancel = AtomicBool::new(false);
+        let bytes = run(&mut self.comparison(repo, &["--name-status", "-z"], None, &cancel)?)?;
+        Self::parse_changes(&bytes, &cancel)
     }
 
     pub fn changes_cancellable(
@@ -168,7 +175,7 @@ impl Diff {
         cancel: &AtomicBool,
     ) -> Result<Vec<Change>> {
         let bytes = read::run(
-            &mut self.comparison(repo, &["--name-status", "-z"], None)?,
+            &mut self.comparison(repo, &["--name-status", "-z"], None, cancel)?,
             cancel,
         )?;
         Self::parse_changes(&bytes, cancel)
@@ -210,7 +217,7 @@ impl Diff {
         cancel: &AtomicBool,
     ) -> Result<HashMap<PathBuf, Option<[usize; 2]>>> {
         let bytes = read::run(
-            &mut self.comparison(repo, &["--numstat", "-z"], None)?,
+            &mut self.comparison(repo, &["--numstat", "-z"], None, cancel)?,
             cancel,
         )?;
         let mut fields = bytes.split(|&b| b == 0);
@@ -257,7 +264,7 @@ impl Diff {
         file: &Change,
         cancel: &AtomicBool,
     ) -> Result<(String, Option<u64>)> {
-        let mut cmd = self.comparison(repo, &["--numstat", "-p"], Some(file))?;
+        let mut cmd = self.comparison(repo, &["--numstat", "-p"], Some(file), cancel)?;
         let mut data = read::preview(&mut cmd, "patch", cancel)?;
         let Some((stats, _)) = data.split_once("\n\n") else {
             return Ok((data, None));
@@ -290,8 +297,9 @@ impl Diff {
     }
 
     pub fn patch(&self, repo: &Repository, file: &Change) -> Result<String> {
-        let mut cmd = self.comparison(repo, &["-p"], Some(file))?;
-        read::preview(&mut cmd, "patch", &AtomicBool::new(false))
+        let cancel = AtomicBool::new(false);
+        let mut cmd = self.comparison(repo, &["-p"], Some(file), &cancel)?;
+        read::preview(&mut cmd, "patch", &cancel)
     }
 }
 
