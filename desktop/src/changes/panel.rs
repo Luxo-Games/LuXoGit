@@ -704,10 +704,7 @@ fn folder_line(
         ))
         .on_disabled_hover_text(blocked.unwrap_or_default());
     if action_button.clicked() {
-        session.branches.request = Some(Request::Changes(Box::new(Write::Folder(
-            status.clone(),
-            key,
-        ))));
+        session.branches.stage_group(status, side, Some(key.0));
     }
     (focused || action_button.has_focus(), toggled)
 }
@@ -806,12 +803,14 @@ fn group(
         ui.painter()
             .rect_stroke(r, 0, (if over { 2. } else { 1. }, line), StrokeKind::Inside);
         if drop.dnd_release_payload::<DragPath>().is_some() {
-            let write = if payload.folder {
-                Write::Folder(status.clone(), payload.key.clone())
+            if payload.folder {
+                session
+                    .branches
+                    .stage_group(status, payload.key.1, Some(payload.key.0.clone()));
             } else {
-                Write::File(status.clone(), payload.key.clone())
-            };
-            session.branches.request = Some(Request::Changes(Box::new(write)));
+                let write = Write::File(status.clone(), payload.key.clone());
+                session.branches.request = Some(Request::Changes(Box::new(write)));
+            }
         }
     }
     let hidden = group.matched < total;
@@ -882,10 +881,7 @@ fn group(
                 )
                 .clicked()
         {
-            session.branches.request = Some(Request::Changes(Box::new(Write::Group(
-                status.clone(),
-                side,
-            ))));
+            session.branches.stage_group(status, side, None);
         }
         if side == Unstaged {
             if (status.files.len() > 6 || !clear || session.changes.filter_open)

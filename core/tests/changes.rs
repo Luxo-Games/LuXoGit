@@ -1,6 +1,6 @@
 use luxogit_core::{
     ChangeSide::{self, Staged, Unstaged},
-    Repository, WorkingDiff,
+    ParentStage, Repository, WorkingDiff,
 };
 use std::{fs, path::Path, process::Command};
 
@@ -21,7 +21,11 @@ fn git(p: &Path, args: &[&str]) -> String {
 
 fn fixture() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    let p = dir.path();
+    init(dir.path());
+    dir
+}
+
+fn init(p: &Path) {
     git(p, &["init", "-b", "main"]);
     for (key, value) in [
         ("user.name", "Folio Tester"),
@@ -32,7 +36,6 @@ fn fixture() -> tempfile::TempDir {
     ] {
         git(p, &["config", key, value]);
     }
-    dir
 }
 
 fn start(p: &Path, content: &str) -> Repository {
@@ -106,6 +109,143 @@ fn staging_groups_preserves_work_and_refuses_a_late_addition() {
     assert_eq!(git(p, &["diff", "--cached", "--name-only"]), "");
     assert_eq!(fs::read_to_string(p.join("new file")).unwrap(), "added\n");
     assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "b\n");
+}
+
+#[test]
+fn nested_repositories_have_an_explicit_parent_stage_with_per_path_guidance() {
+    let dir = fixture();
+    let p = dir.path();
+    let children = [
+        "PCB A/.history",
+        "PCB A/libraries/MX_V2",
+        "PCB B/.history",
+        "PCB B/libraries/MX_V2",
+    ];
+    for path in children {
+        let child = p.join(path);
+        fs::create_dir_all(&child).unwrap();
+        init(&child);
+        start(&child, "library");
+        git(p, &["add", path]);
+    }
+    let repo = start(p, "original");
+    for (i, path) in children.iter().enumerate() {
+        let child = p.join(path);
+        fs::write(child.join("toolbar"), "edit").unwrap();
+        if i % 2 == 1 {
+            git(&child, &["commit", "-qam", "Move library"]);
+        }
+    }
+    let child_state = || {
+        children.map(|path| {
+            let child = p.join(path);
+            (
+                git(&child, &["rev-parse", "HEAD"]),
+                git(&child, &["write-tree"]),
+                git(&child, &["diff"]),
+            )
+        })
+    };
+    let before = child_state();
+    fs::write(p.join("PCB A/board.kicad_pcb"), "layout").unwrap();
+    fs::write(p.join("PCB B/board.kicad_pro"), "project").unwrap();
+    for i in 0..149 {
+        fs::write(p.join(format!("path-{i}")), "ordinary").unwrap();
+    }
+    let seen = repo.working_changes().unwrap().into();
+    let review = ParentStage::review(&seen, None).unwrap();
+    assert_eq!(review.remaining(), 151);
+    assert_eq!(review.excluded().len(), 4);
+    for (i, path) in children.iter().enumerate() {
+        let hint = review.excluded()[Path::new(path)];
+        assert!(
+            hint.contains(if i % 2 == 0 {
+                "Local edits"
+            } else {
+                "Different commit"
+            }),
+            "{hint}"
+        );
+    }
+    let explicit = ["path-0".into(), children[0].into()];
+    let error = repo.stage_files(&seen, Unstaged, &explicit).unwrap_err();
+    assert!(error.to_string().contains(children[0]), "{error}");
+    let only = children.map(std::path::PathBuf::from);
+    let blocked = repo
+        .stage_files(&seen, Unstaged, &only)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        children.iter().all(|path| blocked.contains(path)),
+        "{blocked}"
+    );
+    assert_eq!(git(p, &["diff", "--cached"]), "");
+    repo.stage_parent(&review).unwrap();
+    let staged = git(p, &["diff", "--cached", "--name-only"]);
+    assert_eq!(staged.lines().count(), 151);
+    assert!(staged.contains("board.kicad_pcb") && staged.contains("board.kicad_pro"));
+    let tree = git(p, &["write-tree"]);
+    let rest = ParentStage::review(&repo.working_changes().unwrap().into(), None).unwrap();
+    assert_eq!(rest.remaining(), 0);
+    assert_eq!(rest.excluded(), review.excluded());
+    assert!(repo.stage_parent(&rest).is_err());
+    assert_eq!(git(p, &["write-tree"]), tree);
+    assert_eq!(child_state(), before);
+}
+
+#[test]
+fn nested_folder_review_checks_scope_staleness_and_preserves_partial_work() {
+    let dir = fixture();
+    let p = dir.path();
+    let child = p.join("lib/vendor");
+    fs::create_dir_all(&child).unwrap();
+    init(&child);
+    start(&child, "original");
+    fs::write(child.join("toolbar"), "local edit").unwrap();
+    git(p, &["add", "lib/vendor"]);
+    let repo = start(p, "original");
+    fs::write(p.join("toolbar"), "staged").unwrap();
+    git(p, &["add", "toolbar"]);
+    fs::write(p.join("toolbar"), "working").unwrap();
+    fs::write(p.join("lib/first"), "ok").unwrap();
+    fs::write(p.join("lib/last"), "before").unwrap();
+    let review = |folder: &str| {
+        ParentStage::review(
+            &repo.working_changes().unwrap().into(),
+            Some(Path::new(folder)),
+        )
+    };
+    let tree = git(p, &["write-tree"]);
+    assert!(repo.stage_parent(&review("").unwrap()).is_err());
+    assert!(review("other").is_none());
+    let stale = review("lib").unwrap();
+    assert_eq!(stale.remaining(), 2);
+    let last = p.join("lib/last");
+    let stamp = fs::metadata(&last).unwrap().modified().unwrap();
+    fs::write(&last, "edited").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&last)
+        .unwrap()
+        .set_modified(stamp)
+        .unwrap();
+    assert!(repo.stage_parent(&stale).is_err());
+    fs::write(p.join(".gitattributes"), "lib/last filter=external\n").unwrap();
+    let error = repo.stage_parent(&review("lib").unwrap()).unwrap_err();
+    assert!(error.to_string().contains("content filter"), "{error}");
+    assert_eq!(git(p, &["write-tree"]), tree);
+    fs::remove_file(p.join(".gitattributes")).unwrap();
+    let stale = review("lib").unwrap();
+    git(&child, &["commit", "-qam", "Advance"]);
+    assert!(repo.stage_parent(&stale).is_err());
+    repo.stage_parent(&review("lib").unwrap()).unwrap();
+    assert_eq!(git(p, &["show", ":lib/last"]), "edited");
+    assert_eq!(git(p, &["show", ":toolbar"]), "staged");
+    assert_eq!(fs::read_to_string(p.join("toolbar")).unwrap(), "working");
+    assert_eq!(
+        git(p, &["diff", "--cached", "--name-only"]),
+        "lib/first\nlib/last\ntoolbar"
+    );
 }
 
 #[test]

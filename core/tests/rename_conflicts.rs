@@ -86,6 +86,30 @@ fn fixture(
 }
 
 #[test]
+fn parent_stage_counts_a_saved_rename_once_and_never_omits_a_conflict() {
+    let names = ["old/notes.txt", "ours/guide.txt", "theirs/manual.txt"];
+    let (dir, repo) = fixture(false, "false", names, false);
+    let root = dir.path();
+    git(root, &["init", "-q", "ours/library"]);
+    let parent =
+        |folder| luxogit_core::ParentStage::review(&repo.working_changes().unwrap().into(), folder);
+    let before = git(root, &["ls-files", "-su"]);
+    assert!(repo.stage_parent(&parent(None).unwrap()).is_err());
+    assert_eq!(git(root, &["ls-files", "-su"]), before);
+    let rename = repo.rename_conflict(Path::new(names[1])).unwrap();
+    repo.save_rename_conflict(&rename, Incoming, Incoming)
+        .unwrap();
+    assert!(parent(Some(Path::new("ours"))).is_none());
+    let review = parent(None).unwrap();
+    assert_eq!(review.remaining(), 1);
+    assert!(review.excluded()[Path::new("ours/library")].contains("Untracked repository"));
+    repo.stage_parent(&review).unwrap();
+    assert!(git(root, &["ls-files", "-u"]).is_empty());
+    assert!(git(root, &["ls-files", "ours/library"]).is_empty());
+    assert!(!git(root, &["ls-files", names[2]]).is_empty());
+}
+
+#[test]
 fn nested_paths_stage_together_without_resolving_another_conflict() {
     let names = ["old/notes.txt", "ours/guide.txt", "theirs/manual.txt"];
     let (dir, repo) = fixture(false, "false", names, true);
