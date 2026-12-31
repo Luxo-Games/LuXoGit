@@ -11,6 +11,7 @@ use std::{
     collections::HashMap,
     io::{Error, Result},
     path::PathBuf,
+    process::Command,
 };
 
 mod remote;
@@ -24,6 +25,16 @@ pub struct DeletionReview {
 pub struct Candidate {
     pub branch: Ref,
     pub blocked: Option<&'static str>,
+}
+
+// git() already disables replacement refs. Ignore legacy grafts as well,
+// including during Git's own upstream or HEAD check in branch -d.
+fn without_grafts(mut command: Command) -> Command {
+    command.env(
+        "GIT_GRAFT_FILE",
+        if cfg!(windows) { "NUL" } else { "/dev/null" },
+    );
+    command
 }
 
 fn changed(branch: &Ref) -> Error {
@@ -162,14 +173,34 @@ impl Repository {
             }
         };
         self.verify_local(target, false)?;
-        let review = self.review(
-            &Revision::Named(branch.clone()),
-            &Revision::Named(target.clone()),
-            false,
-            50,
+        let (source, dest) = (
+            Revision::Named(branch.clone()),
+            Revision::Named(target.clone()),
+        );
+        self.verify_pair(&source, &dest)?;
+        // Only the branch side is shown. Count and list it against the same
+        // pinned tips and parent links used for deletion.
+        let count = run(without_grafts(git(&self.root)).args([
+            "rev-list",
+            "--count",
+            &branch.tip,
+            &format!("^{}", target.tip),
+            "--",
+        ]))?;
+        let count = String::from_utf8_lossy(&count)
+            .trim()
+            .parse::<usize>()
+            .map_err(|_| Error::other("Could not verify the unmerged commit count."))?;
+        let commits = Self::comparison_rows(
+            without_grafts(git(&self.root)),
+            &branch.tip,
+            &target.tip,
+            0,
+            count.min(50),
         )?;
+        self.verify_pair(&source, &dest)?;
         Ok(DeletionReview {
-            outside: review.incoming,
+            outside: Side { count, commits },
             occupied,
         })
     }
@@ -179,7 +210,7 @@ impl Repository {
     pub fn cleanup_candidates(&self, target: &Ref) -> Result<Vec<Candidate>> {
         self.check_head()?;
         self.verify_local(target, false)?;
-        let data = run(git(&self.root).args([
+        let data = run(without_grafts(git(&self.root)).args([
             "for-each-ref",
             "--format=%(refname)%00%(objectname)%00%(if)%(worktreepath)%(then)busy%(end)%(symref)",
             "--merged",
@@ -229,7 +260,7 @@ impl Repository {
         }
         let guard = self.branch_guard(branch)?;
         self.check_local_snapshot(target)?;
-        let merged = git(&self.root)
+        let merged = without_grafts(git(&self.root))
             .args(["merge-base", "--is-ancestor", &branch.tip, &target.tip])
             .output()?;
         if !merged.status.success() {
@@ -299,9 +330,12 @@ impl Repository {
         }
         // Git enforces worktree ownership again and its own upstream/HEAD
         // merge policy. A refusal is final, even for a merged candidate.
-        run(guard
-            .command(&self.root)
-            .args(["branch", "-d", "--", branch.short()]))?;
+        run(without_grafts(guard.command(&self.root)).args([
+            "branch",
+            "-d",
+            "--",
+            branch.short(),
+        ]))?;
         Ok(())
     }
 
