@@ -1,4 +1,4 @@
-use super::{Channel, DAY, Updates, feed::PLATFORM};
+use super::{Channel, DAY, Updates, feed::Platform};
 use crate::{accounts::sheet, theme::*};
 use chrono::{DateTime, Local, Utc};
 use eframe::egui::*;
@@ -14,10 +14,18 @@ impl Updates {
         let now = Utc::now().timestamp();
         let mut close = false;
         sheet::body(ui, "application updates", |ui| {
+            let platform = self
+                .feed
+                .as_ref()
+                .map(|feed| feed.platform)
+                .or_else(Platform::current);
+            let label = platform
+                .map(|p| p.label().to_owned())
+                .unwrap_or_else(|| format!("{} {}", std::env::consts::OS, std::env::consts::ARCH));
             let build = match (option_env!("LUXOGIT_VERSION"), option_env!("LUXOGIT_BUILD")) {
-                (Some(v), Some(rev)) => format!("LuXoGit {v} · {PLATFORM} · {}", &rev[..8]),
+                (Some(v), Some(rev)) => format!("LuXoGit {v} · {label} · {}", &rev[..8]),
                 _ => format!(
-                    "LuXoGit {} · Development build · {PLATFORM}",
+                    "LuXoGit {} · Development build · {label}",
                     env!("CARGO_PKG_VERSION")
                 ),
             };
@@ -25,7 +33,7 @@ impl Updates {
             if self.feed.is_none() {
                 sheet::note(
                     ui,
-                    "This build has no update feed. Get a new portable build from your distributor.",
+                    "This build has no update feed. Get a new build from your distributor.",
                 );
                 return;
             }
@@ -57,10 +65,11 @@ impl Updates {
                     // Updates use a fixed system curl. Setup checks PATH for
                     // sign-in and cannot diagnose the updater's installation.
                 }
-                if let Some(release) = self.available().cloned() {
+                if let Some(release) = self.available().cloned()
+                    && let Some((asset, url)) =
+                        self.feed.as_ref().and_then(|feed| feed.download(&release))
+                {
                     let v = release.version.clone();
-                    let (asset, name) = release.archive(cfg!(windows));
-                    let url = format!("{}{name}", self.feed.as_ref().unwrap().base);
                     let skipped = self.prefs.skipped.as_ref() == Some(&v);
                     let snoozed = !skipped && !self.reminder(now);
                     ui.separator();
@@ -149,7 +158,11 @@ impl Updates {
                     });
                     sheet::note(
                         ui,
-                        "For a manual update, extract into a new folder. Quit LuXoGit before opening the new version.",
+                        if platform == Some(Platform::MacArm64) {
+                            "Verify the DMG’s SHA-256, quit LuXoGit and replace LuXoGit.app in Applications. This Preview is not notarized by Apple."
+                        } else {
+                            "For a manual update, extract into a new folder. Quit LuXoGit before opening the new version."
+                        },
                     );
                     ui.horizontal_wrapped(|ui| {
                         if skipped || snoozed {
@@ -187,8 +200,18 @@ impl Updates {
                             }
                         }
                     });
-                } else if self.error.is_none() && self.release.is_some() && self.pending.is_none() {
-                    ui.colored_label(TEAL, "LuXoGit is up to date on this channel.");
+                } else if self.error.is_none()
+                    && self.pending.is_none()
+                    && let (Some(release), Some(platform)) = (&self.release, platform)
+                {
+                    if release.archive(platform).is_none() {
+                        sheet::note(
+                            ui,
+                            "No Apple silicon download is available for this release.",
+                        );
+                    } else {
+                        ui.colored_label(TEAL, "LuXoGit is up to date on this channel.");
+                    }
                 }
             });
             sheet::heading(ui, "Release channel");

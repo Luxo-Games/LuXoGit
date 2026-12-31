@@ -1,5 +1,6 @@
 """Publish exactly one signed LuXoGit Preview release using the runner's AWS CLI v2."""
 
+import argparse
 import base64
 import hashlib
 import json
@@ -7,7 +8,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import tempfile
 
 
@@ -32,13 +32,35 @@ def version_key(version):
     return (int(match[1]), int(match[2]), int(match[3]), pre is None, parts)
 
 
-def release(path):
+def release(path, *, verify=False):
     # Only use metadata to check ordering and consistency, never to choose URLs or paths.
     envelope = json.loads(path.read_bytes())
-    payload = json.loads(base64.b64decode(envelope["payload"], validate=True))
+    data = base64.b64decode(envelope["payload"], validate=True)
+    if verify:
+        verify_signature(data, base64.b64decode(envelope["signature"], validate=True))
+    payload = json.loads(data)
     if payload["schema"] != 1 or payload["channel"] != "preview":
         raise ValueError("Expected a Preview feed")
     return payload
+
+
+def verify_signature(data, signature):
+    # Verify the exact bytes that clients will see with their embedded public key.
+    public = base64.b64decode(os.environ.get("LUXOGIT_UPDATE_KEY", ""), validate=True)
+    if len(public) != 32 or len(signature) != 64:
+        raise ValueError("Check LUXOGIT_UPDATE_KEY and Preview signature")
+    with tempfile.TemporaryDirectory() as temp:
+        key, message, sig = (Path(temp) / name for name in ("public.der", "payload", "signature"))
+        key.write_bytes(bytes.fromhex("302a300506032b6570032100") + public)
+        message.write_bytes(data)
+        sig.write_bytes(signature)
+        result = subprocess.run(
+            ["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-keyform", "DER",
+             "-inkey", str(key), "-in", str(message), "-sigfile", str(sig)],
+            capture_output=True, timeout=30, env={"PATH": os.environ["PATH"]},
+        )
+        if result.returncode:
+            raise ValueError("Invalid Preview signature")
 
 
 def digest(path):
@@ -86,31 +108,46 @@ class R2:
                      allow=None if metadata else "PreconditionFailed")
 
 
-def check_public(path, destination):
+def check_public(path, destination, expected):
     # Match the updater's anonymous HTTPS request. Never pass S3 credentials to curl.
     status = subprocess.check_output(
         ["curl", "--disable", "--silent", "--show-error", "--fail", "--proto", "=https",
          "--connect-timeout", "10", "--max-time", "180", "--retry", "2",
-         "--max-filesize", str(path.stat().st_size), "--output", str(destination),
+         "--max-filesize", str(expected["bytes"]), "--output", str(destination),
          "--write-out", "%{http_code}", "--url", PUBLIC_BASE + path.name],
         env={"PATH": os.environ["PATH"]}, text=True, timeout=300,
     )
-    if status != "200" or digest(destination) != digest(path):
+    if (status != "200" or destination.stat().st_size != expected["bytes"]
+            or digest(destination) != expected["sha256"]):
         raise RuntimeError(f"Public download differs from {path.name}")
 
 
-def publish(bucket, directory, tag):
-    feed = directory / FEED
-    new = release(feed)
+def publish(bucket, directory, tag, *, macos_arm64=False):
+    with tempfile.TemporaryDirectory() as temp:
+        # Upload the same feed we verified, even if the build folder changes mid-run.
+        feed = Path(temp) / FEED
+        feed.write_bytes((directory / FEED).read_bytes())
+        publish_verified(bucket, directory, tag, feed, macos_arm64)
+
+
+def publish_verified(bucket, directory, tag, feed, macos_arm64):
+    new = release(feed, verify=True)
     order = version_key(new["version"])
     if tag != "v" + new["version"]:
         raise ValueError("Release tag does not match preview.json")
+    if ("macos_arm64" in new) != macos_arm64:
+        raise ValueError("The signed Preview and --macos-arm64 must agree")
+    archives = ARCHIVES.copy()
+    if macos_arm64:
+        archives["macos_arm64"] = ("macos-arm64.dmg", "application/x-apple-diskimage")
     files = []
-    for platform, (suffix, mime) in ARCHIVES.items():
+    for platform, (suffix, mime) in archives.items():
         path = directory / f"LuXoGit-{tag}-{suffix}"
+        if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+            raise ValueError(f"Missing package {path.name}")
         if new[platform] != {"bytes": path.stat().st_size, "sha256": digest(path)}:
             raise ValueError(f"{path.name} differs from signed metadata")
-        files.append((path, mime))
+        files.append((path, mime, new[platform]))
 
     with tempfile.TemporaryDirectory() as temp:
         current = Path(temp) / "current.json"
@@ -119,17 +156,26 @@ def publish(bucket, directory, tag):
             previous = release(current)
             if not etag or order < version_key(previous["version"]):
                 raise ValueError("Refusing to overwrite a newer or unversioned Preview feed")
+            if "macos_arm64" in previous and not macos_arm64:
+                raise ValueError("Refusing to drop the Apple silicon Preview download")
             if new["version"] == previous["version"] and any(
-                new[p] != previous[p] for p in ARCHIVES
+                new[p] != previous.get(p) for p in archives
             ):
                 raise ValueError("Existing version has different archives. Use a new tag.")
-        for path, mime in files:
+        for path, mime, expected in files:
             bucket.upload(path, mime)
-            check_public(path, Path(temp) / path.name)
+            check_public(path, Path(temp) / path.name, expected)
+        expected = {"bytes": feed.stat().st_size, "sha256": digest(feed)}
         bucket.upload(feed, "application/json", etag)
-        check_public(feed, Path(temp) / FEED)
+        check_public(feed, Path(temp) / FEED, expected)
 
 
 if __name__ == "__main__":
-    publish(R2(), Path(sys.argv[1]), sys.argv[2])
-    print(f"Verified both public downloads and {PUBLIC_BASE}{FEED} for {sys.argv[2]}")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("tag")
+    parser.add_argument("--macos-arm64", action="store_true",
+                        help="Require and publish the Apple silicon Preview DMG")
+    args = parser.parse_args()
+    publish(R2(), args.directory, args.tag, macos_arm64=args.macos_arm64)
+    print(f"Verified all public downloads and {PUBLIC_BASE}{FEED} for {args.tag}")
