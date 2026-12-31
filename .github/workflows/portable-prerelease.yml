@@ -25,12 +25,34 @@ env:
     ${{ vars.LUXOGIT_MACOS_PREVIEW != '' && 'Mac Preview for Apple silicon, macOS 15+. Ad-hoc signed, not notarized. Verify the SHA-256, quit and replace the entire app manually. macOS may require approval.' || '' }}
 
 jobs:
+  authorize:
+    if: >-
+      github.event_name == 'push' && github.repository == 'Luxo-Games/LuXoGit' &&
+      github.event.repository.fork == false && github.ref_type == 'tag' &&
+      github.event.created && !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-24.04
+    steps:
+      # Use the policy from main before running any code from the candidate.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - &verify-release
+        name: Verify the selected release, protected main and current tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LUXOGIT_PREVIEW_APPROVAL: ${{ vars.LUXOGIT_PREVIEW_APPROVAL }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -I tools/release_authorization.py
+
   windows:
-    if: github.event.deleted == false
+    needs: authorize
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 50
           persist-credentials: false
 
@@ -64,11 +86,12 @@ jobs:
           retention-days: 7
 
   linux:
-    if: github.event.deleted == false
+    needs: authorize
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 50
           persist-credentials: false
 
@@ -111,7 +134,8 @@ jobs:
           retention-days: 7
 
   macos:
-    if: github.event.deleted == false && vars.LUXOGIT_MACOS_PREVIEW != ''
+    needs: authorize
+    if: vars.LUXOGIT_MACOS_PREVIEW != ''
     runs-on: ubuntu-24.04
     permissions:
       actions: read
@@ -121,6 +145,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Require a successful manual Mac run on main at the tagged revision
         id: approval
@@ -132,8 +157,9 @@ jobs:
           run_id=${BASH_REMATCH[1]}
           digest=${BASH_REMATCH[2]}
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" |
-            jq -e --arg sha "$GITHUB_SHA" '
+            jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
               .path == ".github/workflows/check-macos.yml" and .event == "workflow_dispatch"
+              and .repository.full_name == $repo and .head_repository.full_name == $repo
               and .head_branch == "main" and .head_sha == $sha and .conclusion == "success"'
           printf 'run_id=%s\ndigest=%s\n' "$run_id" "$digest" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -156,21 +182,30 @@ jobs:
           retention-days: 7
 
   publish:
-    needs: [windows, linux, macos]
+    needs: [authorize, windows, linux, macos]
     if: >-
-      ${{ !cancelled() && needs.windows.result == 'success' && needs.linux.result == 'success' &&
+      ${{ !cancelled() && needs.authorize.result == 'success' &&
+      needs.windows.result == 'success' && needs.linux.result == 'success' &&
       ((vars.LUXOGIT_MACOS_PREVIEW == '' && needs.macos.result == 'skipped') ||
-      (needs.macos.result == 'success' && needs.macos.outputs.digest != '')) }}
+      (vars.LUXOGIT_MACOS_PREVIEW != '' && needs.macos.result == 'success' && needs.macos.outputs.digest != '')) }}
     runs-on: ubuntu-latest
+    environment: preview-release
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: portable-*
           merge-multiple: true
+          path: target/publication
+      - *verify-release
 
       - name: Publish the tested archives and checksums as one pre-release
+        working-directory: target/publication
         env:
           GH_TOKEN: ${{ github.token }}
           MAC_DIGEST: ${{ needs.macos.outputs.digest }}
@@ -194,8 +229,10 @@ jobs:
           On Windows x64, check prerequisites with setup.cmd and open LuXoGit.exe. On Linux x86-64, use glibc 2.39+ and an OpenGL desktop. Run ./setup.sh and then ./luxogit. Both builds use Git 2.45+ on PATH. On first launch or in Check dependencies, you can install Difftastic and review optional sign-in tools including Git Credential Manager on Linux. These unsigned test builds change real files and Git history. Try the included SampleRepository first."
 
   distribution:
-    needs: [publish, macos]
-    if: ${{ !cancelled() && needs.publish.result == 'success' && vars.LUXOGIT_UPDATE_BASE != '' }}
+    needs: [authorize, publish, macos]
+    if: >-
+      ${{ !cancelled() && needs.authorize.result == 'success' &&
+      needs.publish.result == 'success' && vars.LUXOGIT_UPDATE_BASE != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: updates
@@ -205,6 +242,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -212,6 +250,7 @@ jobs:
           merge-multiple: true
           path: target/distribution
 
+      - *verify-release
       - name: Require the approved package set before signing
         env:
           APPROVAL: ${{ vars.LUXOGIT_MACOS_PREVIEW }}
@@ -234,6 +273,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+      - *verify-release
       - name: Publish all verified archives and the signed Preview feed to Cloudflare R2
         if: vars.LUXOGIT_R2_BUCKET != ''
         env:
