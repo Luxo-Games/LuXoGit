@@ -707,14 +707,29 @@ impl Session {
             self.select(ctx, index, false);
             return;
         }
-        self.inspector = previous.inspector.take();
-        if self.workspace.view != View::History
-            && let Some(inspector) = &mut self.inspector
-        {
-            inspector.reopen(ctx);
-        }
         if let Some(location) = location {
-            let live_view = self.inspector.is_some() || location.position.view == View::History;
+            // While Back waits for another page, the visible inspector still
+            // belongs to the origin. Restore the destination's saved file and
+            // patch even when revisiting the same commit in another scope.
+            let live_view = !previous.seeking()
+                && self.workspace.view == location.position.view
+                && match &previous.inspector {
+                    Some(inspector) => {
+                        location.position.selected && inspector.commit_id() == location.id
+                    }
+                    None => self.workspace.view == View::History,
+                };
+            if live_view {
+                self.inspector = previous.inspector.take();
+                if self.workspace.view != View::History
+                    && let Some(inspector) = &mut self.inspector
+                {
+                    inspector.reopen(ctx);
+                }
+            } else {
+                // Keep history usable while loading and after cancellation.
+                self.workspace.view = View::History;
+            }
             self.resume(ctx, location, live_view);
         }
         if follow
@@ -882,6 +897,12 @@ impl Session {
 
     pub fn loading(&self) -> bool {
         self.loading.is_some() || self.scope_load.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn hold_history_page(&mut self) -> impl FnOnce() -> bool + use<> {
+        let (page, send) = self.loading.as_mut().unwrap().hold_result();
+        move || send.send(Ok(page)).is_ok()
     }
 
     pub fn seeking(&self) -> bool {

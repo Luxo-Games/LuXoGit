@@ -115,7 +115,11 @@ impl Inspector {
 
     #[cfg(feature = "g4")]
     pub fn loaded_for(&self, id: &str) -> bool {
-        self.commit.id == id && matches!(self.view.files, Read::Ready(Ok(_)))
+        self.commit_id() == id && matches!(self.view.files, Read::Ready(Ok(_)))
+    }
+
+    pub(super) fn commit_id(&self) -> &str {
+        &self.commit.id
     }
 
     pub(super) fn inspection(&self) -> Inspection {
