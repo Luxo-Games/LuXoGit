@@ -66,6 +66,88 @@ fn publish(local: &Path) -> String {
 }
 
 #[test]
+fn manual_fetch_batches_behind_tips_only_with_complete_history() {
+    // Give this test its own Trace2 file without changing the environment
+    // of other test threads. Count commands, never elapsed time.
+    const CHILD: &str = "LUXOGIT_TEST_BATCH_FETCH";
+    if std::env::var_os(CHILD).is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "manual_fetch_batches_behind_tips_only_with_complete_history",
+            ])
+            .env(CHILD, "1")
+            .env("GIT_TRACE2_EVENT", dir.path().join("trace.jsonl"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+
+    let (fixture, source, _) = setup();
+    let older = commit(&source, "first");
+    let recent = commit(&source, "second");
+    let incoming = commit(&source, "incoming");
+    publish(&source);
+    git(
+        fixture.path(),
+        &[
+            "clone",
+            "--no-local",
+            "--no-single-branch",
+            "--depth=3",
+            "bare",
+            "shallow",
+        ],
+    );
+    let local = fixture.path().join("shallow");
+    git(&local, &["branch", "--unset-upstream", "trunk"]);
+    for (branch, id) in [("older", &older), ("recent", &recent), ("same", &recent)] {
+        git(&local, &["branch", "--track", branch, "origin/trunk"]);
+        git(&local, &["update-ref", &format!("refs/heads/{branch}"), id]);
+    }
+    let repo = Repository::open(&local).unwrap();
+    let routes = Routes::read(&repo).unwrap();
+    let fetch = || {
+        routes
+            .fetch_and_fast_forward(&repo, "origin", None, None, false)
+            .unwrap()
+    };
+    let summary = fetch();
+    assert_eq!(summary.updated, 0);
+    assert!(summary.warning.unwrap().contains("complete history"));
+    assert_eq!(git(&local, &["rev-parse", "older"]), older);
+    assert_eq!(git(&local, &["rev-parse", "recent"]), recent);
+    git(&local, &["fetch", "--unshallow"]);
+
+    let trace = std::env::var_os("GIT_TRACE2_EVENT").unwrap();
+    let offset = fs::metadata(&trace).unwrap().len() as usize;
+    let summary = fetch();
+    let events = fs::read_to_string(&trace).unwrap();
+    assert_eq!(summary.updated, 3, "{summary:?}");
+    assert!(summary.warning.is_none());
+    for branch in ["older", "recent", "same"] {
+        assert_eq!(git(&local, &["rev-parse", branch]), incoming);
+    }
+    let (mut walks, mut transactions) = (0, 0);
+    for line in events[offset..].lines() {
+        let event: serde_json::Value = serde_json::from_str(line).unwrap();
+        if event["event"] == "start" {
+            let args = event["argv"].as_array().unwrap();
+            let has = |arg: &str| args.iter().any(|a| a == arg);
+            if has("merge-base") || (has("for-each-ref") && has("--merged")) {
+                walks += 1;
+            }
+            if has("update-ref") && has("--stdin") {
+                transactions += 1;
+            }
+        }
+    }
+    assert_eq!((walks, transactions), (1, 1));
+}
+
+#[test]
 fn manual_fetch_only_advances_live_upstreams_of_the_selected_remote() {
     let (fixture, local, _) = setup();
     publish(&local);
@@ -94,6 +176,13 @@ fn manual_fetch_only_advances_live_upstreams_of_the_selected_remote() {
     // Both tracking refs point to a descendant, but neither was advertised
     // by this fetch. --no-prune deliberately keeps origin/deleted.
     git(&local, &["fetch", "origin"]);
+    git(&local, &["branch", "--track", "equal", "origin/trunk"]);
+    git(
+        &local,
+        &["switch", "-c", "ahead-of-trunk", "--track", "origin/trunk"],
+    );
+    let ahead = commit(&local, "newer");
+    git(&local, &["switch", "main"]);
     git(&local, &["remote", "add", "second", "."]);
     for (branch, upstream) in [("elsewhere", "second/trunk"), ("gone", "origin/deleted")] {
         git(
@@ -131,6 +220,8 @@ fn manual_fetch_only_advances_live_upstreams_of_the_selected_remote() {
     for branch in ["diverged", "ahead"] {
         assert_eq!(git(&local, &["rev-parse", branch]), private);
     }
+    assert_eq!(git(&local, &["rev-parse", "equal"]), incoming);
+    assert_eq!(git(&local, &["rev-parse", "ahead-of-trunk"]), ahead);
     assert!(local.join("incoming").exists());
     assert!(!fixture.path().join("linked/incoming").exists());
     assert_eq!(git(&local, &["status", "--short"]), "");
