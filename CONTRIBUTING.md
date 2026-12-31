@@ -4,11 +4,13 @@ You can [report a bug](#report-a-bug), [test a local build](#build-from-source) 
 
 ## Security reports
 
-Keep suspected vulnerabilities out of public issues, pull requests and their attachments. Follow [SECURITY.md](SECURITY.md). A monitored reporting channel is still pending. If you already have a verified private channel, ask where to send a report. Otherwise wait for the confirmed route. Never include a live token, account secret or private checkout.
+Keep suspected vulnerabilities out of public issues, pull requests, discussions and attachments. Check [SECURITY.md](SECURITY.md) for the current private reporting route and what to redact. If no verified route is available, wait for confirmation before sharing details. Never include a live token, account secret or private checkout.
 
 ## Rights and licensing
 
-The project license and branding terms are [pending owner review](RIGHTS.md). Check the [third-party notices](tools/THIRD_PARTY.md) separately. Ask the maintainers before submitting material or redistributing it if the terms are missing or unclear. Identify the source and terms for any third-party code or assets you propose.
+Submit original code under the [Mozilla Public License 2.0](LICENSE) only if you have permission to do so. Identify the source and terms of any third-party code, fonts or assets. Check the [third-party notices](tools/THIRD_PARTY.md) and agree on permission for new artwork or documentation with the maintainers before submitting it.
+
+LUXO Games reserves the LuXoGit name, logo and artwork. You can build and test LuXoGit with the existing artwork. Read [the terms for redistribution and forks](RIGHTS.md) before publishing a build.
 
 ## Report a bug
 
@@ -35,7 +37,7 @@ git --no-lazy-fetch --version
 cargo build --workspace --locked
 ```
 
-Keep the whole checkout, including the design vault and desktop icons. The build reads those assets directly. Leave release and updater variables unset. Local development needs no hosting account in the app, administrator access to the project, assignment privileges or signing keys.
+Keep the full checkout. The desktop build embeds the license and third-party notices and renders the cup and icon atlas. The [icon tests](desktop/tests/icon_atlas.rs) also read the prototype HTML in the design vault. Leave release and updater variables unset. Local development needs no hosting account in the app, administrator access to the project, assignment privileges or signing keys.
 
 ## Test a change
 
@@ -47,7 +49,7 @@ cargo test --locked -p luxogit --bin luxogit tests::workflows::folio_combines_pr
 cargo test --locked -p luxogit --test icon_atlas
 ```
 
-For manual testing, create a new empty directory outside this checkout, run `git init -b main` there and add only sample files. From the LuXoGit source root, run `cargo run --locked` and open the sample with **Ctrl+O**. Check the selected path before working because the app can restore existing tabs. Use a disposable local remote for transfer tests.
+For manual testing, create a new empty directory outside this checkout, run `git init -b main` there and add only sample files. From the LuXoGit source root, run `cargo run --locked` and open the sample with **Ctrl+O** on Windows or Linux, or **⌘O** on Mac. Check the selected path before working because the app can restore existing tabs. Use a disposable local remote for transfer tests.
 
 Run the [workspace checks](README.md#development) for code changes. Run one test thread at a time to reduce contention between Git fixtures. For documentation changes, verify the links, examples and affected steps. Record what you ran, failures and any platform you could not check.
 

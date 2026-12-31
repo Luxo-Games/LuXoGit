@@ -112,3 +112,11 @@ session. If the prompt fails on Wayland, check that XWayland is available.
 Include the build ID from CHANGELOG.txt, distribution, desktop, session
 type (X11 or Wayland), Git version, steps, expected result and actual
 result in reports. Leave out credentials and private repository details.
+
+Source and license
+------------------
+LuXoGit source code is licensed under the Mozilla Public License 2.0.
+Open Updates > LuXoGit source and license for the full text and, in an
+official build, the matching source URL. See RIGHTS.md in that revision
+for the separate LUXO Games artwork and branding terms. Third-party
+notices are available in Updates, including offline.

@@ -78,6 +78,15 @@ collects copyright blocks from Wayland and Khronos XML. The generator
 normalizes line endings and trailing whitespace and deduplicates equal
 texts. File-name matching cannot detect every attribution in source code.
 
+The catalog includes the Independent JPEG Group acknowledgment and the
+complete opening comments from `image 0.25.10/src/codecs/jpeg/transform.rs`
+and `futures-channel 0.3.34/src/mpsc/queue.rs`. When either crate changes,
+review the original source and any new notices before updating
+`SOURCE_HEADERS` in the generator. Each digest covers the raw bytes from
+`/*` through the first `*/`, including both delimiters. A missing or
+changed header stops regeneration. The desktop test checks the acknowledgment
+and both source references against the complete embedded notices.
+
 For archives missing their repository-level notices,
 [upstream.json](notice_sources/upstream.json) maps the revision from
 `.cargo_vcs_info.json` to pinned source URLs and local copies. Verify the
@@ -118,10 +127,15 @@ and a package, change the lockfile and export from a standalone binary.
    The notice data travels inside the executable without changing this
    allowlist. For #207 also check the installed app copied from the DMG
    after ejecting the image and after manual replacement.
-4. The #217 audit reported 17 archives across nine GitHub pre-releases
-   without general notices. Reconcile each historical GitHub asset and R2
-   object by tag and digest, including older bundled Linux helpers. Generate
-   notices from each historical revision and publish separately versioned
-   companion files with links from the corresponding release or download
-   page. Keep published archives, signatures, manifests and checksums
-   immutable. Issue a new signed release for any replacement binary.
+4. Review historical distribution separately. On 31 December 2026 all
+   17 archives across nine GitHub pre-releases matched their checksum
+   files. Both public download URLs for each of alpha.7, .8, .9 and .11
+   matched GitHub. The other nine URLs returned HTTP 404. This checks
+   those URLs only. Compare the complete storage inventory before sign-off.
+   The six Linux archives from alpha.5 through alpha.10 carried the pinned
+   GCM 3.0.2 files, license and notice. Check native library attributions
+   separately. None of the 17 archives included a general notice bundle.
+   Review the companion notices against each historical revision and link
+   approved copies separately from each release or download page. Keep
+   archives, signatures, manifests and checksums immutable. Issue a new
+   signed release for any replacement binary.

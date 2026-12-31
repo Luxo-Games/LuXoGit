@@ -1,8 +1,9 @@
 # Reporting a security problem
 
-**Confidential reporting setup is pending.** Do not open an issue, PR or discussion with a vulnerability or evidence. If you already have a verified private channel to the maintainers, ask them where to send a confidential report before sending any details. Otherwise wait for a confirmed channel here. For an exposed credential contact its issuer immediately.
+**Please report suspected vulnerabilities privately.** Keep details and evidence out of public issues, pull requests and discussions. If a credential is exposed, contact its issuer immediately to revoke or rotate it.
 
-If the repository's **Security** tab offers **Report a vulnerability**, use that private form after checking the repository owner and project. A security policy alone does not enable [GitHub private reporting](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/report-privately). No monitored address or response time has been confirmed for this private repository.
+1. On [Luxo-Games/LuXoGit](https://github.com/Luxo-Games/LuXoGit), open **Security → Advisories → Report a vulnerability** if available. Use the private form and include only the redacted details below.
+2. If the form is unavailable, email [office@luxo.games](mailto:office@luxo.games) with the subject **LuXoGit security report**. This mailbox is shared by the two maintainers. Start with the affected version, a brief description of the impact and a way to contact you. Wait for a reply before sending sensitive evidence.
 
 ## Versions and scope
 
@@ -14,7 +15,7 @@ Replace account and repository names, email addresses, checkout paths, private U
 
 ## Maintainer checklist before inviting reports
 
-- Assign a primary and backup triager. Confirm ownership and restricted access to an interim contact, then test receipt and reply using a harmless message. Publish the verified route here only after the test. Keep it until the replacement has been tested from a non-maintainer account.
+- The two maintainers share triage. Agree who will respond and who will cover absences. Test mailbox delivery and reply with a harmless message. When the repository becomes public, [enable private reporting and subscribe to security alerts](https://docs.github.com/en/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository). Verify a harmless report and reply from a separate account. Keep the mailbox available as a fallback.
 - Recheck GitHub private reporting, secret scanning and push protection in repository settings after any visibility or plan change. Record the date, coverage and gaps privately. Keep publication on hold while those decisions are open.
 - Keep signing keys, local token files and cloud credentials outside the repository. The ignore rules cover specific accidental paths. Tracked content, forced adds and renamed files bypass them. Check the staged diff and scan a fresh restricted copy containing the exact candidate branches, tags and PR refs.
 

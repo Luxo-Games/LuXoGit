@@ -4,7 +4,11 @@ Do not change repository visibility until an owner has cleared the retained outp
 
 ## Inventory on 31 December 2026
 
-At `a3e392f` the API reported nine GitHub pre-releases, 199 workflow runs, zero caches and 17 unexpired artifacts. Six Linux, seven Windows and one older portable artifact had January 2027 expiry dates. Three signed Preview archives had March 2027 expiry dates. The previously unlisted alpha.4 Windows candidate from run 52172198237 remained available. The [earlier audit](https://github.com/Luxo-Games/LuXoGit/issues/221) covered 201 attempts and found one attempt with no retrievable log. Counts alone do not clear any output. No removal or disclosure was approved.
+The [initial audit](https://github.com/Luxo-Games/LuXoGit/issues/221) identified a Windows alpha.4 candidate with no matching release. After checking every artifact and confirming the current release list, the maintainers removed only that artifact from [run 52172198237](https://github.com/Luxo-Games/LuXoGit/actions/runs/52172198237). The tag, run and published downloads were preserved.
+
+The other 16 artifacts retained their original digests. Their 19 archive entries matched published GitHub assets. The three Preview manifests passed signature verification and referenced matching packages. The maintainers chose to retain these outputs through normal expiry. The 13 portable build artifacts expire by 5 January 2027 and the three signed artifacts by 29 March 2027. GitHub reported zero caches. Recheck all new outputs, live access and historical logs before publication.
+
+## Before publication
 
 1. Pause new candidates. Immediately before a proposed switch, inventory **all** releases including notes and source links, artifacts and expiry dates, caches and every workflow attempt including failures and reruns. Compare actual file digests with official downloads. Inspect logs, summaries, source archives and unmatched files privately. Resolve unavailable logs and record each owner's retain, wait-for-expiry or approved removal decision privately.
 2. Keep the unapproved Mac image and receipt in a restricted repository only. Review its members before dispatch. Test access with a harmless dummy and a read-only account, including an unauthorised reader. Confirm the latter cannot download it. Resolve retained artifacts and logs **before** a switch. Disabling future uploads does not hide earlier ones.

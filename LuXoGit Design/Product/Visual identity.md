@@ -13,6 +13,8 @@ tags:
 
 ## Artwork
 
+LUXO Games reserves the LuXoGit name, logo and original artwork. See [artwork permissions](../../RIGHTS.md#artwork-and-branding) for builds, redistribution and forks.
+
 [[LuXoGit cup.svg|Open the original transparent vector]]. This is `Final Files/SVG/Final-05.svg` from `LuxoLogo.zip`, preserved byte for byte. It contains the cup, handle and leaves with the original gradients. Use the same proportions and transparent background on dark and light surfaces.
 
 In the 1200-pixel mockups the cup occupies a 47 × 45 slot, including its original margins. Leave the space around the leaves clear. Before packaging desktop icons, check the handle, rim and two leaves at 16, 24 and 32 pixels. The vector is the source for those future exports.

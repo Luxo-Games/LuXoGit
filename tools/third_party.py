@@ -24,6 +24,14 @@ NOTICE = re.compile(
     re.I,
 )
 LICENSE = re.compile(r"^(?:licen[cs]es?|unlicense|copying)\b", re.I)
+# SHA-256 covers the complete opening comment, including /* and */.
+SOURCE_HEADERS = {
+    "image": ("0.25.10", "src/codecs/jpeg/transform.rs",
+              "bef8f808cf8583849854000167ff203e47e2e6373478881a48cd7f54fbc9fc7e"),
+    "futures-channel": ("0.3.34", "src/mpsc/queue.rs",
+                        "9aa540d518486b915a8d422db43288c62ccb11758672d7e97de4b619d3237917"),
+}
+HEADER_PATHS = {path for _, path, _ in SOURCE_HEADERS.values()}
 # Copyright records from name ID 0 in the shipped TTFs. The icon font has
 # no such record. Its copyright is in the accompanying MIT notice.
 FONTS = {
@@ -64,6 +72,7 @@ def archive_files(root, checksum):
                 continue
             name = item.name.removeprefix(root.name + "/")
             if (name in {"Cargo.toml", ".cargo_vcs_info.json"}
+                    or name in HEADER_PATHS
                     or is_notice(name)
                     or name.startswith("fonts/")
                     or (name.endswith(".xml") and root.name.startswith(("wayland-", "khronos_api-")))):
@@ -99,6 +108,13 @@ def originals(package, files, upstream):
     for url, filename in upstream.get(source, []):
         yield url, (SOURCES / filename).read_text("utf-8")
     name = package["name"]
+    if name in SOURCE_HEADERS:
+        version, path, expected = SOURCE_HEADERS[name]
+        body, end, _ = files.get(path, b"").partition(b"*/")
+        header = body + end
+        if package["version"] != version or hashlib.sha256(header).hexdigest() != expected:
+            raise ValueError(f"Review the source notice in {name} {package['version']}/{path}")
+        yield path, header.decode()
     if name == "epaint_default_fonts":
         if package["version"] != "0.33.3":
             raise ValueError("Recheck default font licenses for the new version")
@@ -117,6 +133,9 @@ def catalog():
     platforms = {name: (tree(triple, "normal,no-proc-macro"), tree(triple, "normal,build"))
                  for name, triple in TARGETS.items()}
     locked = tomllib.loads((ROOT / "Cargo.lock").read_text("utf-8"))["package"]
+    missing = SOURCE_HEADERS.keys() - {p["name"] for p in locked if "source" in p}
+    if missing:
+        raise ValueError(f"Review source notices for removed packages: {sorted(missing)}")
     metadata = json.loads(cargo("metadata", "--locked", "--offline", "--format-version=1"))
     roots = {(p["name"], p["version"]): Path(p["manifest_path"]).parent
              for p in metadata["packages"] if p["source"]}
@@ -129,6 +148,8 @@ def catalog():
         "A dependency graph does not establish which code survived linking.",
         "License expressions are the upstream declarations. Shared notice texts follow",
         "the index. Find a bracketed identifier to read the corresponding full text.",
+        "",
+        "This software is based in part on the work of the Independent JPEG Group.",
         "",
         "Bundled fonts from epaint_default_fonts 0.33.3",
         *[f"  {font} — {name}" for font, (name, _) in FONTS.items()],

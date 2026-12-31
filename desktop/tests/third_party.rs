@@ -7,6 +7,26 @@ const CATALOG: &str = include_str!("../THIRD_PARTY_NOTICES.txt");
 const CHECKSUM: &str = include_str!("../THIRD_PARTY_NOTICES.sha256");
 
 #[test]
+fn catalog_includes_the_reviewed_source_headers_and_jpeg_acknowledgment() {
+    use sha2::{Digest, Sha256};
+
+    let catalog = CATALOG.replace("\r\n", "\n");
+    assert!(catalog.lines().any(|line| {
+        line == "This software is based in part on the work of the Independent JPEG Group."
+    }));
+    for (id, path) in [
+        ("bef8f808cf858384", "src/codecs/jpeg/transform.rs"),
+        ("9aa540d518486b91", "src/mpsc/queue.rs"),
+    ] {
+        assert!(catalog.contains(&format!("[{id}] {path}\n")));
+        let (_, notice) = catalog.split_once(&format!("\nNotice [{id}]\n")).unwrap();
+        let (body, _) = notice.split_once("*/\n").unwrap();
+        let digest = Sha256::digest(format!("{body}*/"));
+        assert!(format!("{digest:x}").starts_with(id), "{path}");
+    }
+}
+
+#[test]
 fn release_check_rejects_missing_notices_and_stale_lockfile() {
     let mut inputs = [
         include_str!("../../Cargo.lock"),

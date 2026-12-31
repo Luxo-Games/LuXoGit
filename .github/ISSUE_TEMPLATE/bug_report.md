@@ -3,7 +3,7 @@ name: Bug report
 about: Describe a reproducible problem in LuXoGit
 ---
 
-<!-- Do not file a vulnerability here. Follow SECURITY.md and wait for a verified private channel.
+<!-- For a suspected vulnerability, stop here and follow SECURITY.md for private reporting.
 Do not post secrets, private repository data, raw logs or session files. -->
 
 ## What happened

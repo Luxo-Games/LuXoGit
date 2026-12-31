@@ -1,5 +1,5 @@
-<!-- For a suspected vulnerability, follow SECURITY.md privately first.
-See CONTRIBUTING.md for testing, redaction and rights guidance. -->
+<!-- Keep suspected vulnerabilities out of public pull requests. Follow SECURITY.md for private reporting.
+See CONTRIBUTING.md for testing, redaction and licensing, including permissions for artwork. -->
 
 ## What changes
 
