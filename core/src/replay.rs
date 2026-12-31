@@ -33,6 +33,8 @@ pub struct ReplayState {
     pub patch: String,
     pub current: usize,
     pub total: usize,
+    /// Git stopped a pick with --empty=stop instead of reporting conflicts.
+    pub empty_stop: bool,
     head: String,
     target: String,
     todo: String,
@@ -157,10 +159,7 @@ impl Repository {
             return Ok(None);
         }
         self.check_head()?;
-        if self.branch.is_some()
-            || !dir.symlink_metadata()?.is_dir()
-            || operation_markers(&git_dir)? != [GitOperation::Rebase]
-        {
+        if self.branch.is_some() || !dir.symlink_metadata()?.is_dir() {
             return Err(stale());
         }
         let marker = read(&dir, MARKER)?;
@@ -170,6 +169,19 @@ impl Repository {
         let target = fields.next().ok_or_else(stale)?.to_owned();
         let onto = fields.next().ok_or_else(stale)?.to_owned();
         let patch = read(&dir, "stopped-sha")?;
+        // A nonempty commit can become empty against an upstream squash.
+        // In that case Git also pins the stopped pick in CHERRY_PICK_HEAD.
+        // Never treat a separate cherry-pick or a conflicted index as this stop.
+        let empty_stop = match operation_markers(&git_dir)?.as_slice() {
+            [GitOperation::Rebase] => false,
+            [GitOperation::Rebase, GitOperation::CherryPick]
+                if read(&git_dir, "CHERRY_PICK_HEAD")? == patch
+                    && run(git(root).args(["ls-files", "-u", "-z"]))?.is_empty() =>
+            {
+                true
+            }
+            _ => return Err(stale()),
+        };
         let current = read(&dir, "msgnum")?
             .parse::<usize>()
             .map_err(|_| stale())?;
@@ -248,6 +260,7 @@ impl Repository {
             patch,
             current,
             total,
+            empty_stop,
             head,
             target,
             todo,
@@ -401,9 +414,16 @@ impl Repository {
             }
         }
         verify()?;
-        self.check_changes(&changes)?;
         if action != RebaseAction::Abort {
             check_remaining_additions(root, &state.todo)?;
+        }
+        // Hook approval can take time. Skip and Abort discard tracked work,
+        // so do not reuse fingerprints from before approval, even with the
+        // same modification time and length.
+        if self.working_changes()? != changes {
+            return Err(Error::other(
+                "Changes were edited. Review them before resuming the rebase.",
+            ));
         }
         observe(
             root,
@@ -440,10 +460,27 @@ fn observe(
                 let mut file = fs::File::create_new(dir.join(MARKER))?;
                 writeln!(file, "{branch}\n{original}\n{target}\n{onto}")?;
             }
-            if Repository::open(root)?.replay_state()?.is_some()
-                && !run(git(root).args(["ls-files", "-u", "-z"]))?.is_empty()
-            {
-                return Ok(());
+            if let Some(state) = Repository::open(root)?.replay_state()? {
+                let paused = if state.empty_stop {
+                    // A failed commit or hook with staged changes is still an error.
+                    lookup(
+                        root,
+                        &[
+                            "diff-index",
+                            "--cached",
+                            "--quiet",
+                            "--ignore-submodules=none",
+                            "HEAD",
+                            "--",
+                        ],
+                    )?
+                    .is_some()
+                } else {
+                    !run(git(root).args(["ls-files", "-u", "-z"]))?.is_empty()
+                };
+                if paused {
+                    return Ok(());
+                }
             }
         }
         return Err(diagnostic(&out.stderr));

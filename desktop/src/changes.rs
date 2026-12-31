@@ -534,6 +534,12 @@ impl Changes {
     ) {
         let enter = std::mem::take(&mut self.enter_conflict);
         self.error = None;
+        // A confirmation to discard work belongs to the reviewed snapshot.
+        if self.confirm_replay.is_some()
+            && (self.snapshot.as_ref() != Some(&status) || self.replay != replay)
+        {
+            self.confirm_replay = None;
+        }
         self.replay = replay;
         self.sync_message(&status);
         self.staged_count = status
@@ -849,7 +855,17 @@ fn replay_controls(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
             state.total,
         ),
     );
-    ui.label(format!("Replaying {}", &state.patch[..8]));
+    if state.empty_stop && !status.files.iter().any(|f| f.staged.is_some()) {
+        ui.colored_label(
+            AMBER,
+            format!(
+                "{} became empty. Review before skipping.",
+                &state.patch[..8]
+            ),
+        );
+    } else {
+        ui.label(format!("Replaying {}", &state.patch[..8]));
+    }
     let ready = status
         .files
         .iter()
