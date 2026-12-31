@@ -48,6 +48,13 @@ pub struct Viewer {
 impl Viewer {
     fn new(repo: &Arc<Repository>, path: PathBuf, source: String, load: Job<Snapshot>) -> Self {
         Self {
+            load: Some(load),
+            ..Self::empty(repo, path, source)
+        }
+    }
+
+    fn empty(repo: &Arc<Repository>, path: PathBuf, source: String) -> Self {
+        Self {
             repo: repo.clone(),
             path,
             source,
@@ -59,7 +66,7 @@ impl Viewer {
             warning: None,
             recovery: Default::default(),
             restore: Default::default(),
-            load: Some(load),
+            load: None,
             disk: None,
             save: None,
             close_after_save: false,
@@ -68,6 +75,23 @@ impl Viewer {
             focus: false,
             changed: vec![],
         }
+    }
+
+    pub(super) fn suspend(&mut self) {
+        if self.dirty() || self.saving() {
+            return;
+        }
+        // Keep the selected viewer mode. On reopen, follow_selection
+        // asks the new session for the file once its list has loaded.
+        *self = Self {
+            side: self.side,
+            mode: self.mode,
+            ..Self::empty(
+                &self.repo,
+                std::mem::take(&mut self.path),
+                std::mem::take(&mut self.source),
+            )
+        };
     }
 
     pub fn changes(
@@ -329,6 +353,13 @@ pub fn follow_selection(ctx: &Context, session: &mut Session) {
     if active.is_some_and(Viewer::busy) {
         return;
     }
+    // A resumed commit can be on a later page. Keep its empty viewer
+    // until the new inspector can load the bookmarked file.
+    if session.seeking()
+        && active.is_some_and(|v| v.side.is_none() && v.document.is_none() && v.load.is_none())
+    {
+        return;
+    }
     let mode = active.map(|v| v.mode).unwrap_or_default();
     let changes = active.filter(|v| v.side.is_some());
     if session.changes.editor.is_some() || session.branches.review.is_some() {
@@ -492,6 +523,48 @@ mod tests {
         assert_eq!(tab.viewer.as_ref().unwrap().draft, "fn\ntrue\n");
         frame(&ctx, &mut tab, Some((Key::Z, Modifiers::COMMAND)));
         assert_eq!(tab.viewer.as_ref().unwrap().draft, text);
+    }
+
+    #[test]
+    fn closing_releases_clean_text_and_reopens_the_file_from_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let path = PathBuf::from("notes.txt");
+        fs::write(dir.path().join(&path), "Before\n".repeat(8192)).unwrap();
+        let ctx = Context::default();
+        crate::theme::setup(&ctx);
+        let mut tab = Session::open(dir.path().into()).unwrap();
+        let update = |tab: &mut Session| {
+            let status = crate::changes::Changes::read(&tab.repo, None).unwrap();
+            tab.changes.update(&ctx, &tab.repo, status);
+            follow_selection(&ctx, tab);
+            wait(&ctx, tab);
+        };
+        tab.changes.open = true;
+        tab.changes.open_file(
+            &ctx,
+            &tab.repo,
+            (path.clone(), ChangeSide::Unstaged),
+            Mode::FullFile,
+        );
+        update(&mut tab);
+        assert_eq!(tab.viewer.as_ref().unwrap().draft.len(), 7 * 8192);
+        tab.suspend();
+        if let Some(view) = &tab.viewer {
+            assert!(view.document.is_none() && view.load.is_none());
+            assert_eq!(view.draft.capacity(), 0);
+        }
+
+        fs::write(dir.path().join(&path), "After\n").unwrap();
+        let mut fresh = Session::open(dir.path().into()).unwrap();
+        fresh.restore(&ctx, &mut tab);
+        update(&mut fresh);
+        let view = fresh.viewer.as_mut().unwrap();
+        assert!(view.mode == Mode::FullFile);
+        assert_eq!(view.draft, "After\n");
+        view.draft.push_str("Unsaved\n");
+        fresh.suspend();
+        assert_eq!(fresh.viewer.as_ref().unwrap().draft, "After\nUnsaved\n");
     }
 
     #[test]

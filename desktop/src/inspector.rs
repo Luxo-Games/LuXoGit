@@ -167,8 +167,8 @@ impl Inspector {
         }
     }
 
-    // Hidden and recently closed tabs retain selection and scroll state.
-    // Keep completed results, but abandon outstanding work until reopened.
+    // Hidden inspectors keep completed results, but abandon outstanding
+    // work. Closing the tab instead saves inspection() and drops the view.
     pub(super) fn pause(&mut self) {
         if let Read::Loading(job) = &self.view.files {
             job.cancel_read();

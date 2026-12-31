@@ -266,6 +266,85 @@ fn cycling_wraps_and_reopen_restores_in_reverse_close_order() {
 }
 
 #[test]
+fn closing_releases_snapshots_and_bounds_recent_tabs_without_evicting_drafts() {
+    let mut ui = BranchUi::new();
+    let draft = ui.app.tabs[0].repo.root.clone();
+    ui.app.tabs[0].changes.open = true;
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Still needed".into())]);
+    ui.wait("Still needed");
+    close(&mut ui, &draft);
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut roots = vec![];
+    for i in 0..7 {
+        let root = dir.path().join(i.to_string());
+        std::fs::create_dir(&root).unwrap();
+        fixture(&root);
+        let mut tab = Session::open(root).unwrap();
+        roots.push(tab.repo.root.clone());
+        tab.select(&ui.ctx, 3, false);
+        let status = changes::Changes::read(&tab.repo, None).unwrap();
+        let weak = std::sync::Arc::downgrade(&status.0);
+        tab.changes.update(&ui.ctx, &tab.repo, status);
+        ui.app.tabs.push(tab);
+        ui.app.remove_tab(0);
+        assert!(weak.upgrade().is_none(), "retained snapshot for tab {i}");
+    }
+    let recent: Vec<_> = ui.app.closed.iter().map(|tab| tab.root()).collect();
+    assert_eq!(recent[0], draft);
+    assert_eq!(recent[1..], roots[2..]);
+    assert!(ui.close_cancelled());
+    ui.wait("Commit message · Still needed");
+    ui.click("Reopen");
+    opened(&mut ui, &draft);
+    ui.wait("Still needed");
+    ui.key(Key::T, Modifiers::CTRL | Modifiers::SHIFT);
+    opened(&mut ui, roots.last().unwrap());
+    assert_eq!(ui.app.tabs[ui.app.active].selected, Some(3));
+}
+
+#[test]
+fn closing_releases_history_but_restores_a_viewer_on_a_later_page() {
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let mut tab = Session::open(dir.path().into()).unwrap();
+    tab.select(&ui.ctx, 255, true);
+    let id = tab.entries[255].commit.id.clone();
+    ui.app.tabs[0] = tab;
+    let pos = ui.wait("other.toml");
+    ui.click_at(pos);
+    ui.click_at(pos);
+    ui.click("Full file");
+    ui.wait("abc");
+    ui.app.remove_tab(0);
+    let resume::Closed::Live(closed) = &ui.app.closed[0] else {
+        panic!("Expected a live tab");
+    };
+    assert!(closed.entries.is_empty() && closed.inspector.is_none());
+    assert!(
+        git(dir.path())
+            .args(["commit", "-q", "--allow-empty", "-m", "New tip"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut fresh = Session::open(dir.path().into()).unwrap();
+    ui.app.prepare_tab(&ui.ctx, &mut fresh);
+    assert!(fresh.seeking());
+    crate::viewer::follow_selection(&ui.ctx, &mut fresh);
+    ui.app.tabs.push(fresh);
+    ui.wait("abc");
+    let tab = &ui.app.tabs[0];
+    assert_eq!(tab.entries[tab.selected.unwrap()].commit.id, id);
+    assert_eq!(
+        tab.viewer.as_ref().unwrap().path(),
+        Path::new("config/other.toml")
+    );
+}
+
+#[test]
 fn welcome_reopens_the_last_tab_with_its_commit_draft() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();

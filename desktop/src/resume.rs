@@ -49,6 +49,8 @@ impl Tab {
     }
 }
 
+pub(super) const RECENT: usize = 5;
+
 // Closed tabs from this run can also have unsaved drafts. Only the lightweight
 // snapshot crosses a restart, without opening Git processes for closed tabs.
 pub(super) enum Closed {
@@ -57,6 +59,19 @@ pub(super) enum Closed {
 }
 
 impl Closed {
+    pub(super) fn must_keep(&self) -> bool {
+        match self {
+            Self::Saved(tab) => tab.retained_message,
+            Self::Live(tab) => {
+                tab.changes.has_commit_draft()
+                    || tab.changes.pending_draft_write()
+                    || tab.changes.editor.is_some()
+                    || tab.changes.exporting()
+                    || tab.viewer.as_ref().is_some_and(|v| v.dirty() || v.saving())
+            }
+        }
+    }
+
     pub fn has_commit_draft(&self) -> bool {
         match self {
             Self::Live(session) => session.changes.has_commit_draft(),
@@ -308,7 +323,7 @@ impl App {
             .closed
             .iter()
             .rev()
-            .take(5)
+            .take(RECENT)
             .rev()
             .map(Closed::capture)
             .collect();

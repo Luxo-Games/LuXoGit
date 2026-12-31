@@ -832,7 +832,7 @@ impl App {
                 let plus = plus
                     .on_hover_cursor(CursorIcon::PointingHand)
                     .on_hover_text("Open, clone or reopen a repository");
-                let recent=self.closed.len().min(5);
+                let recent=self.closed.len().min(resume::RECENT);
                 let width=if recent>0 {320.}else{224.};
                 menu(&plus).width(width).show(|ui| {
                     ui.set_min_width(width-10.);
@@ -942,6 +942,11 @@ impl App {
         self.tools.closed(&closed.repo.root);
         closed.suspend();
         self.closed.push(resume::Closed::Live(Box::new(closed)));
+        let mut newer = self.closed.len();
+        self.closed.retain(|tab| {
+            newer -= 1;
+            newer < resume::RECENT || tab.must_keep()
+        });
         if self.active > i || self.active == self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
