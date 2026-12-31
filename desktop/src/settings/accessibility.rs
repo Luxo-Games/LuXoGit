@@ -96,7 +96,8 @@ impl Settings {
                 sheet::body(ui, "display", |ui| {
                     sheet::panel(ui, |ui| {
                         sheet::toggle(ui, "High contrast", &mut self.view.high_contrast);
-                        sheet::shortcut(ui, "Ctrl+Shift+H", "Switch contrast at any time.");
+                        let shortcut = key_hint(ctx, Modifiers::COMMAND | Modifiers::SHIFT, Key::H);
+                        sheet::shortcut(ui, &shortcut, "Switch contrast at any time.");
                     });
                     ui.add_space(5.);
                     sheet::step_heading(ui, "Interface zoom");
@@ -123,9 +124,15 @@ impl Settings {
                             ),
                         );
                     }
+                    let zoom_key = |key| key_hint(ctx, Modifiers::COMMAND, key);
                     sheet::note(
                         ui,
-                        "Ctrl+Plus or Ctrl+Minus adjusts zoom. Ctrl+0 restores 100%.",
+                        &format!(
+                            "{} or {} adjusts zoom. {} restores 100%.",
+                            zoom_key(Key::Plus),
+                            zoom_key(Key::Minus),
+                            zoom_key(Key::Num0),
+                        ),
                     );
                 });
                 footer(ui, true, None)

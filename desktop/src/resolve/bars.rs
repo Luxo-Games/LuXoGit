@@ -421,12 +421,15 @@ pub(super) fn actions(ui: &mut Ui, r: Rect, doc: &mut Document, selected: usize)
         ("Undo", &mut undo, !doc.undo.is_empty()),
     ] {
         let button = edge(right, if tight { 46. } else { 74. }, 29.);
+        let shortcut = match title {
+            "Redo" if ui.ctx().os().is_mac() => {
+                key_hint(ui.ctx(), Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+            }
+            "Redo" => key_hint(ui.ctx(), Modifiers::COMMAND, Key::Y),
+            _ => key_hint(ui.ctx(), Modifiers::COMMAND, Key::Z),
+        };
         *action |= control(ui, button, title, enabled, false)
-            .on_hover_text(if title == "Redo" {
-                "Redo · Ctrl+Y"
-            } else {
-                "Undo · Ctrl+Z"
-            })
+            .on_hover_text(format!("{title} · {shortcut}"))
             .clicked();
         right.max.x = button.left() - 6.;
     }

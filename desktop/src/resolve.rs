@@ -839,6 +839,16 @@ mod tests {
         for (modifiers, key, expected) in [
             (Modifiers::CTRL, Key::Z, (true, false)),
             (Modifiers::COMMAND, Key::Z, (true, false)),
+            (
+                Modifiers::COMMAND | Modifiers::MAC_CMD,
+                Key::Z,
+                (true, false),
+            ),
+            (
+                Modifiers::COMMAND | Modifiers::MAC_CMD | Modifiers::SHIFT,
+                Key::Z,
+                (false, true),
+            ),
             (Modifiers::CTRL | Modifiers::SHIFT, Key::Z, (false, true)),
             (Modifiers::CTRL, Key::Y, (false, true)),
         ] {

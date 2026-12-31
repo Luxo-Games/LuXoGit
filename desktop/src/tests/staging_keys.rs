@@ -345,6 +345,7 @@ fn space_moves_only_the_focused_file_and_ignores_repeats_after_refresh() {
 #[test]
 fn filtering_never_limits_commit_scope_or_drops_the_draft() {
     let mut ui = BranchUi::new();
+    ui.ctx.set_os(os::OperatingSystem::Mac);
     ui.size.y = 960.;
     let dir = ui._dir.path().to_owned();
     for i in 0..7 {
@@ -390,8 +391,12 @@ fn filtering_never_limits_commit_scope_or_drops_the_draft() {
     output(&ui, &["add", "item1"]);
     ui.wait("Commit includes 2 staged · 2 hidden");
     ui.click("Both files");
-    ui.key(Key::Enter, Modifiers::COMMAND);
-    ui.wait_for_operation("Ctrl+Enter to commit");
+    let command = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    ui.key(Key::Enter, command | Modifiers::SHIFT);
+    assert_idle(&ui);
+    ui.click("Both files");
+    ui.key(Key::Enter, command);
+    ui.wait_for_operation("Command+Enter to commit");
     assert_eq!(
         output(
             &ui,
@@ -442,9 +447,12 @@ fn ctrl_enter_in_commit_push_mode_never_submits_the_message() {
         ui.wait(text);
         ui.wait("1 file staged");
         assert!(ui.app.tabs[0].sync.is_commit_push());
-        ui.key(Key::Enter, Modifiers::CTRL | Modifiers::COMMAND);
-        assert_idle(&ui);
-        assert!(ui.app.tabs[0].sync.is_commit_push());
+        for modifier in [Modifiers::CTRL, Modifiers::MAC_CMD] {
+            ui.click(text);
+            ui.key(Key::Enter, modifier | Modifiers::COMMAND);
+            assert_idle(&ui);
+            assert!(ui.app.tabs[0].sync.is_commit_push());
+        }
     }
     assert_eq!(output(&ui, &["rev-parse", "HEAD"]), head);
     assert_eq!(output(&ui, &["rev-parse", "refs/heads/trunk"]), head);
@@ -508,7 +516,11 @@ fn scrolled_tree_range_skips_a_folded_middle_folder_and_reviews_only_expanded_fi
     let index = output(&ui, &["write-tree"]);
     let first = ui.wait("path-00.txt");
     assert!(!ui.labels.iter().any(|(s, _)| s == "dir2"));
-    pick(&mut ui, "path-00.txt", Modifiers::CTRL);
+    pick(
+        &mut ui,
+        "path-00.txt",
+        Modifiers::MAC_CMD | Modifiers::COMMAND,
+    );
     scroll_paths(&mut ui, first, -(26. + 24. * 32.));
     let middle = ui.wait("path-24.txt");
     assert!((middle.y - first.y).abs() < 1.);
