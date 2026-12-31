@@ -9,6 +9,8 @@ on:
       - tools/update-feed.py
       - tools/publish_r2.py
       - tools/test_publish_r2.py
+      - tools/release_authorization.py
+      - tools/test_release_authorization.py
       - tools/macos_preview.py
       - tools/test_macos_preview.py
 

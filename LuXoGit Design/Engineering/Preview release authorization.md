@@ -1,0 +1,36 @@
+---
+tags:
+  - luxogit
+  - engineering
+---
+# Preview release authorization
+
+**Release hold.** Keep `LUXOGIT_PREVIEW_APPROVAL` unset and do not create or rerun release tags until the repository owners have confirmed the controls below. The [Preview workflow](../../.github/workflows/portable-prerelease.yml) rejects an unprotected main branch or tag. Merging this change does not configure GitHub, designate maintainers or approve a release.
+
+## What was verified
+
+On 2026-12-31 the private repository reported two administrators, one read-only collaborator and `protected: false` for `main`. The branch protection and ruleset endpoints returned HTTP 403. The effective tag restrictions and bypass permissions remain unverified. The `updates` environment reported a deployment branch/tag policy only. The default workflow token had read permissions and could not approve pull requests.
+
+The current plan limits which controls can be inspected or enabled. If the hold cannot be enforced through GitHub yet, have the owners agree to freeze releases, disable the release workflow and cancel pending runs. Keep the freeze through any visibility change. [GitHub describes how visibility changes affect rulesets](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility#changing-from-private-to-public). Recheck effective branch, tag and environment controls immediately afterwards, including organization rules and bypasses.
+
+## Setup before lifting the hold
+
+1. **Verify access.** Review collaborators, teams, installed apps, automation identities and administrator bypass permissions. Record who may merge release-sensitive changes, create tags and approve each deployment. Check repository and organization secret scopes. Leave the token read-only by default and keep workflow PR approval disabled.
+2. **Protect main.** Block deletion and force pushes, require a pull request and an independent approval of the latest changes, and dismiss stale approvals. Require [code owner review](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) for workflows, packaging, authorization, signer and publisher code, including changes to the ownership file itself. Owners must designate the reviewers.
+3. **Choose required checks.** Use an always-triggered PR check that waits for the relevant platform tests, format and Clippy checks, and publisher tests on release-sensitive changes. Allow a documented no-op for unrelated documentation. This aggregate check still needs to be configured and verified. The current workspace jobs are path-filtered, the publisher check is push-only and the Mac check is optional. Requiring these individually for all PRs can [leave checks pending](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#onpushpull_requestpull_request_targetpathspaths-ignore). Verify a docs-only PR can finish and a failing applicable test blocks a code PR.
+4. **Protect tags.** Target release tags with an active tag ruleset covering `v*`. Restrict creation to approved release maintainers or automation. Use separate restrictions on updates and deletions so permission to create a tag does not grant permission to move or remove it. Review all [ruleset bypasses](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets). A tag push can supply the workflow definition itself. The [protected-ref indicator](https://docs.github.com/en/actions/reference/workflows-and-actions/contexts#github-context) alone cannot establish which rules apply.
+5. **Configure both environments in advance.** Create `preview-release` for GitHub publication with no secrets. Retain `updates` for signing and storage credentials. For both, allow only deployment tags matching `v[0-9]*.[0-9]*.[0-9]*`, remove branch allowances, require an approved reviewer, prevent self-review and disallow administrator bypass. [GitHub may create a missing environment without protections](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments), and reviewer availability depends on visibility and plan. Keep the hold if either gate is unavailable.
+
+## Selecting a release
+
+After the controls are verified, identify the approved PR, successful checks and **current** full `main` commit ID. For an optional Apple silicon package, follow [macOS Preview](macOS%20Preview.md) for the corresponding manual run on that same commit and the separate `LUXOGIT_MACOS_PREVIEW` selection. Leave that variable empty for Windows and Linux only.
+
+Set the repository variable `LUXOGIT_PREVIEW_APPROVAL` to `<version-tag>:<40-character-lowercase-main-SHA>` for this release only. This selects the candidate. The independent environment decisions authorize publication. Have an approved maintainer create that new tag at the selected revision. Keep main and the tag fixed through distribution. The read-only [policy](../../tools/release_authorization.py) accepts lightweight and annotated tags resolving to the selected commit. It rejects branch events, forks, tag changes and unprotected refs.
+
+Review the run, source commit, package set and notes before approving `preview-release`. Only this job receives `contents: write`. If an update base is configured, review the published assets before approving `updates`. Its signing and storage credentials remain scoped to the individual steps. The workflow rechecks the live tag and main after approval and again before upload. See [Desktop updates](Desktop%20updates.md) for the R2, HTTPS PUT and manual distribution paths.
+
+When finished, clear the selection. To revoke a pending release, cancel the run, reject pending deployments and clear the selection. Do not rely on variable edits to stop a queued run. If a ref changes, stop and review the new state. Never move a published tag. A failed distribution can leave a GitHub pre-release already visible.
+
+## Non-publishing verification
+
+Run `python3 -B -m unittest discover -s tools -p test_release_authorization.py -v`. The fixtures supply push events and server responses in memory. They cover approved stable-form and prerelease tags for Preview, missing or mismatched selection, malformed tags, forks, ordinary branch pushes, tag updates and deletions, unprotected refs, stale main and missing or moved tags. They also check job ordering, action pins and separation of publication permissions. They create no Git refs, contact no publisher and do not prove live reviewer or bypass settings.
