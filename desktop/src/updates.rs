@@ -138,6 +138,9 @@ impl Updates {
         if let (Some(feed), Some(raw)) = (&self.feed, &self.prefs.signed_release) {
             self.release = feed.verify(raw, self.channel(), now).ok();
             if self.release.is_none() {
+                // Do not save an invalid cache alongside the next attempt.
+                // Another window would discard that new timestamp as well.
+                self.prefs.signed_release = None;
                 self.prefs.last_attempt = None;
             }
         }
@@ -384,6 +387,7 @@ impl Updates {
             self.transfer = None;
             self.staged = None;
             self.release = None;
+            self.prefs.signed_release = None;
             self.error = Some("Update information expired. Check again.".into());
         }
         if let Some(result) = self.pending.as_ref().and_then(|check| check.job.poll()) {

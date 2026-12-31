@@ -347,6 +347,29 @@ fn late_results_from_another_channel_leave_the_new_choice_intact() {
 }
 
 #[test]
+fn expired_cache_does_not_erase_a_new_check_in_another_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("updates.json");
+    let ctx = Context::default();
+    let now = 9 * DAY;
+    let open = || Updates::open(Some(feed()), Some(path.clone()), now);
+    let mut previous = open();
+    previous.finish(Ok(signed("1.0.0", Channel::Preview, DAY)), DAY);
+
+    let mut checking = open();
+    assert!(checking.available().is_none());
+    checking.start(&ctx, now, true, |_, _| Err(io::Error::other("offline")));
+    assert!(checking.pending.is_some());
+    let mut other = open();
+    assert_eq!(other.prefs.last_attempt, Some(now));
+    other.set_automatic(false, now);
+    checking.finish(Ok(signed("1.1.0", Channel::Preview, now)), now);
+    let saved = open();
+    assert!(saved.prefs.disabled);
+    assert_eq!(saved.available().unwrap().version, Version::new(1, 1, 0));
+}
+
+#[test]
 fn automatic_checks_honor_another_windows_schedule_and_writer_lock() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = Context::default();
