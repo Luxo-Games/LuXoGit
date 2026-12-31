@@ -79,9 +79,16 @@ struct Check {
 impl Updates {
     pub fn load(probe: bool) -> io::Result<Option<Self>> {
         let path = profile::path().map(|p| p.with_file_name("updates.json"));
-        let feed = Feed::configured();
+        Self::load_with(Feed::configured(), path, probe)
+    }
+
+    fn load_with(
+        feed: Option<Feed>,
+        path: Option<PathBuf>,
+        probe: bool,
+    ) -> io::Result<Option<Self>> {
         let runtime = match (&path, &feed) {
-            (Some(path), Some(feed)) => {
+            (Some(path), Some(feed)) if feed.platform.portable() => {
                 match launcher::Runtime::start(path.parent().unwrap(), &feed.installed, probe) {
                     Ok(None) => return Ok(None),
                     Ok(runtime) => runtime,
@@ -89,7 +96,11 @@ impl Updates {
                     Err(_) => None, // Read-only profile. Keep the manual download available.
                 }
             }
-            _ if probe => return Err(io::Error::other("Missing profile or update configuration.")),
+            _ if probe => {
+                return Err(io::Error::other(
+                    "Portable update installation is unavailable.",
+                ));
+            }
             _ => None,
         };
         let mut updates = Self::open(feed, path, Utc::now().timestamp());
@@ -224,7 +235,9 @@ impl Updates {
 
     fn available(&self) -> Option<&Release> {
         let feed = self.feed.as_ref()?;
-        self.release.as_ref().filter(|r| r.version > feed.installed)
+        self.release
+            .as_ref()
+            .filter(|r| r.version > feed.installed && r.archive(feed.platform).is_some())
     }
 
     fn reminder(&self, now: i64) -> bool {

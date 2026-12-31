@@ -11,14 +11,44 @@ use std::{
 };
 
 const LIMIT: u64 = 64 * 1024;
-pub(super) const PLATFORM: &str = if cfg!(windows) {
-    "Windows x64"
-} else {
-    "Linux x86-64"
-};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Platform {
+    WindowsX64,
+    LinuxX64,
+    MacArm64,
+}
+
+impl Platform {
+    pub fn detect(os: &str, arch: &str) -> Option<Self> {
+        match (os, arch) {
+            ("windows", "x86_64") => Some(Self::WindowsX64),
+            ("linux", "x86_64") => Some(Self::LinuxX64),
+            ("macos", "aarch64") => Some(Self::MacArm64),
+            _ => None,
+        }
+    }
+
+    pub fn current() -> Option<Self> {
+        Self::detect(std::env::consts::OS, std::env::consts::ARCH)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::WindowsX64 => "Windows x64",
+            Self::LinuxX64 => "Linux x86-64",
+            Self::MacArm64 => "macOS arm64",
+        }
+    }
+
+    pub fn portable(self) -> bool {
+        matches!(self, Self::WindowsX64 | Self::LinuxX64)
+    }
+}
 
 #[derive(Clone)]
 pub(super) struct Feed {
+    pub platform: Platform,
     pub base: &'static str,
     pub key: VerifyingKey,
     pub installed: Version,
@@ -41,6 +71,7 @@ pub(super) struct Release {
     pub notes: String,
     win64: Archive,
     linux_x86_64: Archive,
+    macos_arm64: Option<Archive>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Eq)]
@@ -58,26 +89,23 @@ impl Archive {
 }
 
 impl Release {
-    pub fn archive(&self, windows: bool) -> (&Archive, String) {
-        let (archive, suffix) = if windows {
-            (&self.win64, "win64.zip")
-        } else {
-            (&self.linux_x86_64, "linux-x86_64.tar.gz")
-        };
-        (archive, format!("LuXoGit-v{}-{suffix}", self.version))
+    // Schema 1 releases can predate Mac support. Never infer a download from
+    // another platform, or from a filename supplied by the feed.
+    pub fn archive(&self, platform: Platform) -> Option<(&Archive, &'static str)> {
+        match platform {
+            Platform::WindowsX64 => Some((&self.win64, "win64.zip")),
+            Platform::LinuxX64 => Some((&self.linux_x86_64, "linux-x86_64.tar.gz")),
+            Platform::MacArm64 => Some((self.macos_arm64.as_ref()?, "macos-arm64.dmg")),
+        }
     }
 }
 
 impl Feed {
     pub fn configured() -> Option<Self> {
-        if !cfg!(all(
-            any(windows, target_os = "linux"),
-            target_arch = "x86_64"
-        )) {
-            return None;
-        }
+        let platform = Platform::current()?;
         let key = STANDARD.decode(option_env!("LUXOGIT_VERIFY_KEY")?).ok()?;
         Some(Self {
+            platform,
             base: option_env!("LUXOGIT_FEED")?,
             key: VerifyingKey::from_bytes(&key.try_into().ok()?).ok()?,
             installed: Version::parse(option_env!("LUXOGIT_VERSION")?).ok()?,
@@ -86,6 +114,14 @@ impl Feed {
                 _ => Channel::Stable,
             },
         })
+    }
+
+    pub fn download<'a>(&self, release: &'a Release) -> Option<(&'a Archive, String)> {
+        let (archive, suffix) = release.archive(self.platform)?;
+        Some((
+            archive,
+            format!("{}LuXoGit-v{}-{suffix}", self.base, release.version),
+        ))
     }
 
     pub fn check(&self, channel: Channel) -> io::Result<String> {
@@ -117,6 +153,10 @@ impl Feed {
             || release.notes.len() > 8192
             || !release.win64.valid()
             || !release.linux_x86_64.valid()
+            || release
+                .macos_arm64
+                .as_ref()
+                .is_some_and(|mac| channel != Channel::Preview || !mac.valid())
         {
             return Err(invalid());
         }
