@@ -1,4 +1,4 @@
-use luxogit_core::{Repository, Revision, explore::Filters};
+use luxogit_core::{Diff, Repository, Revision, explore::Filters};
 use std::{fs, path::Path, process::Command};
 
 struct Fixture(tempfile::TempDir);
@@ -53,6 +53,118 @@ impl Fixture {
     fn repo(&self) -> Repository {
         Repository::open(self.0.path()).unwrap()
     }
+}
+
+fn search_ids(
+    repo: &Repository,
+    text: &str,
+    patch: &str,
+    path: Option<&Path>,
+) -> (Vec<String>, std::io::Result<()>) {
+    let mut hits = vec![];
+    let filter = Filters {
+        patch: patch.into(),
+        path: path.map(Path::to_owned),
+        ..Default::default()
+    };
+    let result = repo.search_filtered(None, text, &filter, |page| {
+        hits.extend(page.into_iter().map(|row| row.id));
+        true
+    });
+    (hits, result)
+}
+
+#[test]
+fn shallow_boundary_is_not_a_root_for_comparisons_file_history_or_patch_search() {
+    let f = Fixture::new();
+    f.write("a", "permanent\n");
+    f.write("b", "old\n");
+    let root = f.commit("original");
+    f.write("b", "new\n");
+    let tip = f.commit("update-b");
+    f.git(&["clone", "--no-local", "--depth=1", ".", "shallow"]);
+    let repo = Repository::open(&f.0.path().join("shallow")).unwrap();
+    let file = Path::new("a");
+    let patch_search = || search_ids(&repo, "", "permanent", None);
+    let boundary = repo.history().unwrap().next_page(2).unwrap().remove(0);
+    assert_eq!(boundary.id, tip);
+    assert!(boundary.parents.is_empty());
+    assert_eq!(repo.tracked_files(&tip).unwrap().len(), 2);
+    assert_eq!(repo.snapshot_bytes(&tip, file).unwrap(), b"permanent\n");
+    let range = Diff::for_commit(&boundary, 0).unwrap();
+    let (hits, search) = patch_search();
+    assert!(hits.is_empty());
+    for error in [
+        repo.changes(&boundary, 0).unwrap_err(),
+        repo.file_history(&tip, file).unwrap_err(),
+        repo.file_diff(&tip, file).unwrap_err(),
+        search.unwrap_err(),
+        range.line_counts(&repo).unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("--deepen"), "{error}");
+    }
+
+    f.git(&["-C", "shallow", "fetch", "--deepen=1"]);
+    let commits = repo.history().unwrap().next_page(3).unwrap();
+    assert_eq!(commits.len(), 2);
+    assert_eq!(commits[1].id, root);
+    let changed = repo.changes(&commits[0], 0).unwrap();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0].status, 'M');
+    assert_eq!(changed[0].path, Path::new("b"));
+    let (range, change) = repo.file_diff(&tip, Path::new("b")).unwrap();
+    assert!(range.patch(&repo, &change).unwrap().contains("-old\n+new"));
+    let additions = repo.changes(&commits[1], 0).unwrap();
+    assert_eq!(additions.len(), 2);
+    assert!(additions.iter().all(|change| change.status == 'A'));
+    let history = repo.file_history(&tip, file).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].id, root);
+    let (hits, search) = patch_search();
+    search.unwrap();
+    assert_eq!(hits, std::slice::from_ref(&root));
+    assert!(repo.file_diff(&tip, file).is_err());
+    let (range, change) = repo.file_diff(&root, file).unwrap();
+    assert_eq!(change.status, 'A');
+    assert!(range.patch(&repo, &change).unwrap().contains("+permanent"));
+}
+
+#[test]
+fn shallow_history_retains_verified_file_and_patch_matches_and_metadata() {
+    let f = Fixture::new();
+    f.write("a", "permanent\n");
+    let root = f.commit("original");
+    f.write("b", "new\n");
+    let boundary = f.commit("boundary");
+    f.write("a", "edited\n");
+    let tip = f.commit("edit");
+    f.git(&["clone", "--no-local", "--depth=2", ".", "shallow"]);
+    let repo = Repository::open(&f.0.path().join("shallow")).unwrap();
+    let a = Path::new("a");
+    let history = repo.file_history_with_warning(&tip, a).unwrap();
+    assert!(history.warning.unwrap().contains("--deepen"));
+    assert_eq!(history.revisions.len(), 1);
+    assert_eq!(history.revisions[0].id, tip);
+    assert_eq!(history.revisions[0].change.status, 'M');
+    let (hits, status) = search_ids(&repo, "boundary", "", None);
+    status.unwrap();
+    assert_eq!(hits, [boundary]);
+    let (hits, status) = search_ids(&repo, "", "edited", None);
+    status.unwrap();
+    assert_eq!(hits, std::slice::from_ref(&tip));
+    for path in [None, Some(a)] {
+        let (hits, status) = search_ids(&repo, "", "permanent", path);
+        assert!(status.unwrap_err().to_string().contains("--deepen"));
+        assert_eq!(hits, std::slice::from_ref(&tip));
+    }
+
+    f.git(&["-C", "shallow", "fetch", "--deepen=1"]);
+    let history = repo.file_history_with_warning(&tip, a).unwrap();
+    assert!(history.warning.is_none());
+    assert_eq!(history.revisions.len(), 2);
+    let (hits, status) = search_ids(&repo, "", "permanent", Some(a));
+    status.unwrap();
+    assert_eq!(hits, [tip, root]);
 }
 
 #[test]
