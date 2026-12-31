@@ -178,7 +178,6 @@ impl Write {
                         Some("Changes are out of date. Press F5 to refresh.".into());
                 } else {
                     session.hide_details();
-                    session.scroll_to = Some(0);
                 }
                 let committed = format!("Committed {}", &id[..8]);
                 if let (Err(error), Some(route)) = (result, &route) {

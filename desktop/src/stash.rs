@@ -54,7 +54,10 @@ impl Command {
             }
             Ok(()) => {
                 let text = match self {
-                    Self::Save(..) => "Changes stashed",
+                    Self::Save(..) => {
+                        session.reveal_stash();
+                        "Changes stashed"
+                    }
                     Self::Restore(_, _, Action::Apply) => "Applied changes · stash retained",
                     Self::Restore(_, _, Action::Pop) => "Applied changes and removed the stash",
                     Self::Restore(_, _, Action::Drop) => "Dropped the saved copy",

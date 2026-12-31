@@ -85,6 +85,48 @@ fn unreadable_stash_list_warns_without_losing_normal_history() {
 }
 
 #[test]
+fn refreshed_history_reveals_new_commits_and_stashes_but_keeps_an_unchanged_anchor() {
+    let ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(root);
+    run(root, &["reset", "--hard", "HEAD"]);
+    let open = || Session::open(root.to_owned()).unwrap();
+    let mut original = open();
+    original.select(&ui.ctx, 70, false);
+    original.top = 60.25;
+    let mut unchanged = open();
+    unchanged.restore(&ui.ctx, &mut original);
+    assert_eq!(unchanged.top, 60.25);
+    assert_eq!(unchanged.selected, Some(70));
+
+    run(root, &["commit", "--allow-empty", "-qm", "Newest commit"]);
+    ui.ctx.memory_mut(|m| m.request_focus(unchanged.row_id(70)));
+    let mut advanced = open();
+    advanced.restore(&ui.ctx, &mut unchanged);
+    assert_eq!(advanced.top, 0.);
+    assert!(advanced.workspace.focus_graph);
+    assert_eq!(advanced.selected, advanced.head_row);
+    assert_eq!(
+        advanced.entries[advanced.selected.unwrap()].commit.subject,
+        "Newest commit"
+    );
+
+    advanced.load_more(&ui.ctx);
+    wait_for_page(&mut advanced, &ui.ctx);
+    advanced.select(&ui.ctx, 258, false);
+    advanced.top = 240.25;
+    std::fs::write(root.join("config/other.toml"), "unfinished").unwrap();
+    run(root, &["stash", "push", "-qm", "Newest stash"]);
+    let mut stashed = open();
+    stashed.restore(&ui.ctx, &mut advanced);
+    wait_for_page(&mut stashed, &ui.ctx);
+    assert_eq!(stashed.top, 0.);
+    assert_eq!(stashed.selected, Some(258));
+    assert!(stashed.graph_rows().stash(0).is_some());
+}
+
+#[test]
 fn working_row_above_newer_tip_and_stashes_opens_and_returns_to_the_top() {
     let mut ui = BranchUi::new();
     let dir = ui._dir.path();
