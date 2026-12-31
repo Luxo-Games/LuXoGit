@@ -487,6 +487,15 @@ fn distant_head_and_dated_stash_keep_real_commit_pages_intact() {
 
 #[test]
 fn stash_review_can_keep_a_tracked_file_and_choose_one_untracked_path() {
+    check_stash_selection(false);
+}
+
+#[test]
+fn stash_refresh_preserves_the_saved_and_kept_paths_even_if_the_count_is_unchanged() {
+    check_stash_selection(true);
+}
+
+fn check_stash_selection(refresh: bool) {
     let mut ui = BranchUi::new();
     let root = ui._dir.path().to_owned();
     run(&root, &["config", "user.name", "Folio Tester"]);
@@ -502,6 +511,10 @@ fn stash_review_can_keep_a_tracked_file_and_choose_one_untracked_path() {
         ui.wait("Set aside 0 · Leave 3 on disk");
         ui.click("draft[1].txt");
         ui.wait("Set aside 1 · Leave 2 on disk");
+        if refresh {
+            ui.click("Refresh");
+            ui.wait("Set aside 1 · Leave 2 on disk");
+        }
         if confirm {
             ui.click("Stash changes");
             ui.wait_for_operation("Stash changes");
@@ -519,6 +532,61 @@ fn stash_review_can_keep_a_tracked_file_and_choose_one_untracked_path() {
     assert!(!root.join("draft[1].txt").exists());
     for name in ["toolbar.toml", "leave.txt"] {
         assert_eq!(std::fs::read_to_string(root.join(name)).unwrap(), name);
+    }
+}
+
+#[test]
+fn stash_refresh_handles_new_moved_and_vanished_rows_without_selecting_new_edits() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_owned();
+    run(&root, &["config", "user.name", "Test"]);
+    run(&root, &["config", "user.email", "test@example.org"]);
+    std::fs::write(root.join("a.txt"), "base").unwrap();
+    run(&root, &["add", "a.txt"]);
+    run(&root, &["commit", "-qm", "Second tracked file"]);
+    for name in ["toolbar.toml", "draft.txt", "gone.txt"] {
+        std::fs::write(root.join(name), name).unwrap();
+    }
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.click("Stash");
+    ui.wait("Set aside 1 · Leave 2 on disk");
+    ui.click("toolbar.toml");
+    ui.click("draft.txt");
+    ui.click("gone.txt");
+    ui.wait("Set aside 2 · Leave 1 on disk");
+    // Two new changes sort before the chosen row. The tracked one must
+    // stay on disk even though it would be selected in a new dialog.
+    std::fs::write(root.join("a.txt"), "new edit").unwrap();
+    std::fs::write(root.join("b.txt"), "new file").unwrap();
+    std::fs::write(root.join("draft.txt"), "revised draft").unwrap();
+    std::fs::remove_file(root.join("gone.txt")).unwrap();
+    ui.click("Refresh");
+    ui.click("Refresh");
+    ui.wait("Set aside 1 · Leave 3 on disk");
+    std::fs::write(root.join("gone.txt"), "replacement").unwrap();
+    ui.click("Refresh");
+    ui.wait("Set aside 1 · Leave 4 on disk");
+    ui.click("Stash changes");
+    ui.wait_for_operation("Stash changes after the file list changed");
+    let repo = &ui.app.tabs[0].repo;
+    assert_eq!(
+        repo.stashes().unwrap()[0].files(repo).unwrap(),
+        [Path::new("draft.txt")]
+    );
+    assert!(!root.join("draft.txt").exists());
+    let saved = git(&root)
+        .args(["show", "refs/stash^3:draft.txt"])
+        .output()
+        .unwrap();
+    assert!(saved.status.success());
+    assert_eq!(saved.stdout, b"revised draft");
+    for (name, bytes) in [
+        ("a.txt", "new edit"),
+        ("b.txt", "new file"),
+        ("toolbar.toml", "toolbar.toml"),
+        ("gone.txt", "replacement"),
+    ] {
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), bytes.as_bytes());
     }
 }
 

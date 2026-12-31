@@ -6,7 +6,7 @@ use luxogit_core::{
     Repository,
     stash::{Action, Entry, Part, Review, SavedPatch},
 };
-use std::{io, path::PathBuf, sync::Arc};
+use std::{collections::HashSet, ffi::OsString, io, path::PathBuf, sync::Arc};
 
 pub enum Scope {
     All(bool),
@@ -76,6 +76,7 @@ pub struct StashView {
     picker: bool,
     message: String,
     choices: Option<Vec<bool>>,
+    pending_selection: Option<HashSet<OsString>>,
     selected: usize,
     paths: Option<Read<Vec<PathBuf>>>,
     patch: Option<PatchView>,
@@ -92,6 +93,7 @@ impl StashView {
         self.listing = None;
         self.picker = picker;
         self.choices = None;
+        self.pending_selection = None;
         self.selected = 0;
         self.paths = None;
         self.patch = None;
@@ -113,22 +115,40 @@ impl StashView {
     }
 
     fn refresh(&mut self, ctx: &Context, repo: &Arc<Repository>) {
+        if !self.picker {
+            // Row numbers belong to a single review. Keep exact Git names
+            // across reordering and repeated refreshes while a read is pending.
+            let selected = match &self.review {
+                Some(Read::Ready(Ok(review))) => Some(
+                    review
+                        .changes
+                        .files
+                        .iter()
+                        .zip(self.choices.take().unwrap_or_default())
+                        .filter(|(_, chosen)| *chosen)
+                        .map(|(file, _)| file.path.as_os_str().to_owned())
+                        .collect(),
+                ),
+                _ => self.pending_selection.take(),
+            };
+            self.load(ctx, repo, false);
+            self.pending_selection = selected;
+            return;
+        }
         // The stash number may now name a different object. Keep the ID
         // through a second refresh even while the first read is pending.
-        if self.picker
-            && let Some(id) = self.pinned.take().or_else(|| {
-                let Some(Read::Ready(Ok(review))) = &self.review else {
-                    return None;
-                };
-                review
-                    .entries
-                    .get(self.selected)
-                    .map(|entry| entry.id().to_owned())
-            })
-        {
+        if let Some(id) = self.pinned.take().or_else(|| {
+            let Some(Read::Ready(Ok(review))) = &self.review else {
+                return None;
+            };
+            review
+                .entries
+                .get(self.selected)
+                .map(|entry| entry.id().to_owned())
+        }) {
             self.review_entry(ctx, repo, id);
         } else {
-            self.load(ctx, repo, self.picker);
+            self.load(ctx, repo, true);
         }
     }
 
@@ -242,6 +262,18 @@ impl StashView {
             let Some(review) = self.review.as_mut().and_then(|r| r.show(ui)).cloned() else {
                 return;
             };
+            // Even a new tracked edit starts on Keep. Reconcile an empty
+            // result too, so a vanished path cannot retain an old selection.
+            if let Some(paths) = self.pending_selection.take() {
+                self.choices = Some(
+                    review
+                        .changes
+                        .files
+                        .iter()
+                        .map(|file| paths.contains(file.path.as_os_str()))
+                        .collect(),
+                );
+            }
             // The reflog may have moved since the list was drawn. Never
             // substitute the newest stash for the one the user selected.
             if let Some(id) = self.pinned.as_deref() {
@@ -294,6 +326,8 @@ impl StashView {
         });
         if dismissed || command.is_some() {
             self.review = None;
+            self.choices = None;
+            self.pending_selection = None;
             self.paths = None;
             self.patch = None;
         }
