@@ -313,7 +313,7 @@ If the rules line itself conflicts, keeping **Current** can leave the old path i
 ## Review and run a rebase
 
 - Drag one local branch onto another and choose **Rebase feature/share onto main…**. The dragged branch would move onto `main`, which stays in place. The dashed lane shows the proposed replay. Opening the preview leaves the checkout and refs unchanged.
-- Read the original commits oldest first. Select a row to inspect that commit in history. **Published** means a local remote-tracking ref contains it. LuXoGit never fetches to check this. **Already applied** marks an equivalent patch on the target.
+- Read the original commits oldest first. Select a row to inspect that commit in history. **Published** means a local remote-tracking ref contains it. LuXoGit never fetches to check this. **Already applied** marks an equivalent nonempty patch on the target. Git keeps commits that were empty when created.
 - The preview checks up to 32 candidates at first. **Show more commits** adds up to 32 more and resumes from the last checked step if the replay inputs are unchanged. Git applies each change to temporary trees using `merge-tree --merge-base`. The first predicted conflict lists the affected paths. Later changes stay unchecked because their result depends on the resolution. Unsupported Git versions or custom merge drivers can prevent prediction.
 - **Swap sides** reverses the plan. **Recheck** checks the pinned tips and local state again. Use **Compare** for histories without a single verified base or when the source range includes merge commits.
 
