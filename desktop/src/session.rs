@@ -14,7 +14,7 @@ use std::{
 use crate::{
     branches::Branches,
     inspector::{Inspection, Inspector, Reads},
-    watch::StashVersion,
+    watch::GraphVersion,
     workspace::{Dock, View, Workspace},
 };
 
@@ -178,10 +178,10 @@ impl Reader {
     fn new(
         repo: &Repository,
         scope: Option<&str>,
-        version: Option<StashVersion>,
+        version: Option<GraphVersion>,
     ) -> io::Result<Self> {
         let mut warning = None;
-        let stashes = if version.is_some_and(StashVersion::known_empty) {
+        let stashes = if version.is_some_and(GraphVersion::no_stashes) {
             Vec::new()
         } else {
             repo.stashes().unwrap_or_else(|e| {
@@ -252,7 +252,7 @@ pub struct Session {
     pub viewer: Option<crate::viewer::Viewer>,
     pub sync: crate::sync::SyncView,
     pub stash: crate::stash::StashView,
-    pub(super) stash_version: Option<StashVersion>,
+    pub(super) graph_version: Option<GraphVersion>,
     pub branches: Branches,
     pub repo: Arc<Repository>,
     pub entries: Entries,
@@ -284,8 +284,8 @@ impl Session {
 
     pub fn from_repo(repo: Repository) -> io::Result<Self> {
         // Sample before listing so a write during the read is visible at registration.
-        let stash_version = StashVersion::read(&repo).ok();
-        let reader = Reader::new(&repo, None, stash_version)?;
+        let graph_version = GraphVersion::read(&repo).ok();
+        let reader = Reader::new(&repo, None, graph_version)?;
         let mut tips = HashMap::<_, Vec<usize>>::new();
         for (i, r) in repo.refs.iter().enumerate() {
             tips.entry(r.tip.clone()).or_default().push(i);
@@ -298,7 +298,7 @@ impl Session {
             viewer: None,
             sync: crate::sync::SyncView::new(&repo),
             stash: Default::default(),
-            stash_version,
+            graph_version,
             branches: Branches::default(),
             repo,
             tips,

@@ -7,6 +7,7 @@ use crate::{
 use eframe::egui::Context;
 use luxogit_core::{ChangeSide, Repository, WorkingChanges, sync::Routes};
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{self, Read},
@@ -178,11 +179,10 @@ fn listen(
     Ok(watcher)
 }
 
-/// The graph needs every stash base before starting its single history walk.
-/// A normal files checkout with no possible stash storage can skip listing.
-/// Other backends and ambiguous file states stay on Git's normal read path.
+/// Graph inputs that can change without moving HEAD or a branch or tag.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct StashVersion {
+pub(super) struct GraphVersion {
+    shallow: Option<[u8; 32]>,
     ordinary: bool,
     log: Option<(u64, SystemTime)>,
     tip: Option<[u8; 66]>,
@@ -190,8 +190,9 @@ pub(super) struct StashVersion {
     tables: Option<(u64, SystemTime)>,
 }
 
-impl StashVersion {
-    pub(super) fn known_empty(self) -> bool {
+impl GraphVersion {
+    /// Only skip Git's stash listing when a files checkout has no possible stash storage.
+    pub(super) fn no_stashes(self) -> bool {
         self.ordinary && self.log.is_none() && self.tip.is_none() && self.packed.is_none()
     }
 
@@ -208,6 +209,15 @@ impl StashVersion {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         };
+        // A fetch can deepen history without changing the boundary file's
+        // length or mtime. All linked worktrees share these object IDs.
+        let shallow = if stamp("shallow")?.is_some() {
+            let mut hash = Sha256::new();
+            io::copy(&mut fs::File::open(common.join("shallow"))?, &mut hash)?;
+            Some(hash.finalize().into())
+        } else {
+            None
+        };
         // The loose object ID catches a replacement even if size and mtime
         // match. Never open a special file or read more than a SHA-256 + CRLF.
         let tip = match stamp("refs/stash")? {
@@ -221,6 +231,7 @@ impl StashVersion {
         };
         let reftable = common.join("reftable").try_exists()?;
         Ok(Self {
+            shallow,
             ordinary: direct && !reftable,
             // Dropping an older stash changes the reflog but leaves the tip alone.
             log: stamp("logs/refs/stash")?,
@@ -246,7 +257,7 @@ struct Update {
 impl Update {
     fn read(
         previous: Arc<Repository>,
-        stash_version: Option<StashVersion>,
+        graph_version: Option<GraphVersion>,
         review: Option<Arc<WorkingChanges>>,
         file: Option<(PathBuf, ChangeSide)>,
         change: Change,
@@ -261,8 +272,8 @@ impl Update {
                 || next.branch != previous.branch
                 || next.head != previous.head
                 || next.refs != previous.refs
-                || stash_version.is_none()
-                || StashVersion::read(&next).ok() != stash_version
+                || graph_version.is_none()
+                || GraphVersion::read(&next).ok() != graph_version
             {
                 session = Some(Session::from_repo(next)?);
             }
@@ -578,7 +589,7 @@ impl Watch {
             viewer.check_disk(ctx);
         }
         let previous = tab.repo.clone();
-        let stash_version = tab.stash_version;
+        let graph_version = tab.graph_version;
         let review = tab.changes.review();
         let file = tab.changes.watched_file().cloned();
         #[cfg(test)]
@@ -588,7 +599,7 @@ impl Watch {
         self.read = Some((
             change,
             Job::spawn(ctx, move || {
-                Update::read(previous, stash_version, review, file, change)
+                Update::read(previous, graph_version, review, file, change)
             }),
         ));
     }

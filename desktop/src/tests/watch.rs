@@ -260,6 +260,77 @@ fn returning_to_a_tab_updates_stash_rows_and_sidebar_after_a_non_top_drop() {
 }
 
 #[test]
+fn returning_to_a_tab_rechecks_shallow_boundaries_in_the_shared_git_directory() {
+    let mut ui = BranchUi::new();
+    let origin = ui._dir.path();
+    external(origin, &["commit", "-q", "--allow-empty", "-m", "New tip"]);
+    let dir = tempfile::tempdir().unwrap();
+    let clone = dir.path().join("shallow");
+    let linked = dir.path().join("linked");
+    external(
+        dir.path(),
+        &[
+            "clone",
+            "-q",
+            "--no-local",
+            "--depth=1",
+            origin.to_str().unwrap(),
+            "shallow",
+        ],
+    );
+    external(
+        &clone,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+        ],
+    );
+    for path in [&clone, &linked] {
+        let tab = Session::open(path.clone()).unwrap();
+        assert_eq!(tab.entries.len(), 1);
+        ui.app.tabs.push(tab);
+    }
+
+    let shallow = clone.join(".git/shallow");
+    let modified = shallow.metadata().unwrap().modified().unwrap();
+    for (depth, option) in [(1, None), (2, Some("--deepen=1")), (3, Some("--unshallow"))] {
+        activate(&mut ui, 0);
+        if let Some(option) = option {
+            external(&clone, &["fetch", "-q", option, "origin"]);
+            if depth == 2 {
+                // Deepening replaces one boundary ID with another of the same size.
+                fs::File::options()
+                    .write(true)
+                    .open(&shallow)
+                    .unwrap()
+                    .set_modified(modified)
+                    .unwrap();
+            }
+        }
+        for index in [1, 2] {
+            let before = ui.app.tabs[index].repo.clone();
+            activate(&mut ui, index);
+            caught_up(&mut ui);
+            let tab = &ui.app.tabs[index];
+            assert_eq!(tab.repo.head, before.head);
+            assert_eq!(tab.repo.refs, before.refs);
+            if option.is_none() {
+                assert!(std::sync::Arc::ptr_eq(&before, &tab.repo));
+            }
+            let fresh = Session::open(tab.repo.root.clone()).unwrap();
+            assert_eq!(fresh.entries.len(), depth);
+            assert_eq!(tab.entries.len(), depth);
+            for row in 0..depth {
+                assert_eq!(tab.entries[row].commit, fresh.entries[row].commit);
+            }
+        }
+    }
+}
+
+#[test]
 fn returning_to_a_tab_refreshes_local_routes_without_fetching_or_rebuilding_history() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();
