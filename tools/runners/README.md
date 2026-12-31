@@ -11,6 +11,8 @@ Check [repository runners](https://github.com/Luxo-Games/LuXoGit/settings/action
 
 Each container accepts one job and is removed. The launcher requests the next registration while its console stays open. GitHub removes unused [just-in-time runners](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/remove-runners) automatically. An expired registration is replaced on launch. Preparing runners in advance leaves them **Offline** until the containers start.
 
+The workspace workflow runs shell steps directly in each runner. GitHub container actions and service containers would need a separate Docker setup.
+
 ## Host requirements and updates
 
 Use a private repository with trusted workflow authors. Anyone who can modify a workflow can target a runner by label. The containers have outbound network access. They receive no host directory, Docker socket or Git Credential Manager token. The launcher reads the single signed-in GitHub account from Git Credential Manager and requires repository admin access. A prepared configuration is encrypted for the Windows user outside the build context.
@@ -29,4 +31,12 @@ foreach ($platform in 'Linux', 'Windows') {
 }
 ```
 
-If Docker Desktop is in Linux container mode, switch it to Windows containers and restart the Windows launcher. Linux uses its own engine. The workspace workflow runs shell steps directly in each runner. GitHub container actions and service containers would need a separate Docker setup.
+## Restart just the Windows runner
+
+The launcher checks the Windows engine directly. If it cannot reach the engine, it starts Docker Desktop and waits up to ten minutes. If startup fails, check Docker Desktop for prompts and switch to Windows containers if needed. Linux uses its own engine and can stay running.
+
+After checking for a surviving Windows container as described above, retry from the installation root in PowerShell.
+
+```powershell
+.\pwsh\pwsh.exe -NoProfile -File .\runners\Start-Runner.ps1 -Platform Windows -DataRoot .
+```

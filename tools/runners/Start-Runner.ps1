@@ -116,6 +116,51 @@ function Initialize-LinuxEngine {
     if ($LASTEXITCODE) { throw 'Docker failed to start in LuXoGit-CI.' }
 }
 
+function Initialize-WindowsEngine([string]$Docker, [string[]]$Prefix, [int]$TimeoutSeconds = 600) {
+    # Desktop's own readiness ping can time out even while the build pipe is serving requests.
+    $info = [Diagnostics.ProcessStartInfo]::new($Docker)
+    foreach ($arg in $Prefix + @('info', '--format', '{{.OSType}}')) { $info.ArgumentList.Add($arg) }
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $requested = $false
+    $limit = $TimeoutSeconds * 1000
+    while ($timer.ElapsedMilliseconds -lt $limit) {
+        $probe = [Diagnostics.Process]::Start($info)
+        try {
+            $stdout = $probe.StandardOutput.ReadToEndAsync()
+            $stderr = $probe.StandardError.ReadToEndAsync()
+            # A stalled pipe must not hold the runner lock indefinitely.
+            $remaining = [Math]::Max(0L, $limit - $timer.ElapsedMilliseconds)
+            if (!$probe.WaitForExit([int][Math]::Min(10000L, $remaining))) {
+                $probe.Kill()
+                $reason = 'docker info timed out.'
+            } elseif ($probe.ExitCode -eq 0) {
+                $engine = $stdout.Result.Trim()
+                if ($engine -eq 'windows') { return }
+                throw "Expected the Windows Docker engine, got '$engine'. Switch Docker Desktop to Windows containers."
+            } else {
+                $reason = $stderr.Result.Trim()
+            }
+        } finally {
+            $probe.Dispose()
+        }
+
+        if ($timer.ElapsedMilliseconds -ge $limit) { break }
+        if (!$requested) {
+            Write-Host 'Starting Docker Desktop. Review its agreement if prompted.'
+            & $Docker desktop start --detach --timeout 15
+            if ($LASTEXITCODE) { Write-Warning 'Docker Desktop reported a startup error. Waiting for the Windows engine.' }
+            $requested = $true
+        }
+        Start-Sleep -Milliseconds ([Math]::Clamp($limit - $timer.ElapsedMilliseconds, 0L, 3000L))
+    }
+    throw "Windows Docker engine unavailable after $TimeoutSeconds seconds. Check Docker Desktop and retry. $reason"
+}
+
 function Start-Worker {
     $image = "luxogit-ci-$os"
     if ($os -eq 'windows') {
@@ -123,21 +168,19 @@ function Start-Worker {
         $prefix = @('--host', 'npipe:////./pipe/docker_engine')
         $options = @('--isolation=hyperv', '--memory=8g')
         $env:DOCKER_BUILDKIT = '0'
-        Write-Host 'Starting Docker Desktop. Review its agreement if prompted.'
-        & $docker desktop start --timeout 600
-        if ($LASTEXITCODE) { throw 'Could not start Docker Desktop.' }
+        Initialize-WindowsEngine $docker $prefix
         $build = @('build', '--pull', '--isolation=hyperv', '--memory=6g', '-t', $image, $context)
     } else {
         Initialize-LinuxEngine
         $docker = 'wsl.exe'
         $prefix = $wsl + '/usr/bin/docker'
+        $engine = & $docker @prefix info --format '{{.OSType}}'
+        if ($LASTEXITCODE -or $engine -ne $os) { throw 'Expected the Linux Docker engine in LuXoGit-CI.' }
         $options = @('--cap-drop=ALL', '--security-opt=no-new-privileges', '--memory=8g')
         $path = wsl.exe @wsl wslpath -a -u $context
         if ($LASTEXITCODE) { throw 'Cannot locate the Linux build context.' }
         $build = @('build', '--pull', '-t', $image, $path.Trim())
     }
-    $engine = & $docker @prefix info --format '{{.OSType}}'
-    if ($LASTEXITCODE -or $engine -ne $os) { throw "Expected the $os Docker engine. Check Docker Desktop is in Windows container mode." }
     & $docker @prefix @build
     if ($LASTEXITCODE) { throw 'Runner image build failed.' }
 
