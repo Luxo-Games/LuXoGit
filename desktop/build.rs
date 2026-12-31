@@ -95,6 +95,20 @@ fn main() {
     };
     fs::write(out.join("cup.rgba"), cup(128)).unwrap();
 
+    // Let iconutil consume the same SVG as the window icon, including Retina sizes.
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        let set = out.join("LuXoGit.iconset");
+        fs::create_dir_all(&set).unwrap();
+        for points in [16, 32, 128, 256, 512] {
+            for (scale, suffix) in [(1, ""), (2, "@2x")] {
+                let size = points * scale;
+                let file = set.join(format!("icon_{points}x{points}{suffix}.png"));
+                image::save_buffer(file, &cup(size), size, size, image::ColorType::Rgba8)
+                    .expect("render the macOS icon");
+            }
+        }
+    }
+
     if env::var_os("CARGO_CFG_WINDOWS").is_some() {
         use image::codecs::ico::{IcoEncoder, IcoFrame};
 
