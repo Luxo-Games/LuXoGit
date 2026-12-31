@@ -56,6 +56,50 @@ impl Fixture {
 }
 
 #[test]
+fn file_history_patches_follow_a_rename_away_from_a_reused_name() {
+    let f = Fixture::new();
+    f.write("f", "base\n");
+    f.write("other", "unrelated one\n");
+    let root = f.commit("Root");
+    f.git(&["mv", "f", "g"]);
+    f.write("other", "unrelated two\n");
+    let moved = f.commit("Move");
+    f.write("f", "new\n");
+    let reused = f.commit("Reuse");
+    let repo = f.repo();
+    for (name, expected) in [
+        ("f", vec![&reused, &moved, &root]),
+        ("g", vec![&moved, &root]),
+    ] {
+        let rows = repo.file_history(&reused, Path::new(name)).unwrap();
+        assert_eq!(rows.iter().map(|r| &r.id).collect::<Vec<_>>(), expected);
+        for row in rows {
+            let (diff, change) = repo.file_diff(&row.id, &row.change.path).unwrap();
+            let (patch, _) = diff.inspect_patch(&repo, &change).unwrap();
+            assert_eq!(patch.matches("diff --git ").count(), 1);
+            assert!(!patch.contains("unrelated"));
+            if row.id == moved {
+                assert_eq!(change.status, 'R');
+                assert_eq!(change.from.as_deref(), Some(Path::new("f")));
+                assert_eq!(change.path, Path::new("g"));
+                assert!(patch.contains("rename from f") && patch.contains("rename to g"));
+            } else {
+                assert!(patch.contains(if row.id == root { "+base" } else { "+new" }));
+            }
+        }
+    }
+
+    f.git(&["rm", "f"]);
+    f.write("other", "unrelated three\n");
+    let removed = f.commit("Remove");
+    let (diff, change) = repo.file_diff(&removed, Path::new("f")).unwrap();
+    assert_eq!(change.status, 'D');
+    let patch = diff.patch(&repo, &change).unwrap();
+    assert!(patch.contains("-new"));
+    assert_eq!(patch.matches("diff --git ").count(), 1);
+}
+
+#[test]
 fn file_history_and_patches_exclude_former_directory_contents() {
     let f = Fixture::new();
     let name = "nested [1]";
