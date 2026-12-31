@@ -368,7 +368,11 @@ impl Repository {
                 .trim()
                 .into();
         }
+        // Porcelain v2 can include a stash count even with a clean checkout.
+        // This snapshot needs only paths. The picker reads stashes separately.
         let status = run(git(root).args(filter_overrides(root)?).args([
+            "-c",
+            "status.showStash=false",
             "status",
             "--porcelain=v2",
             "-z",

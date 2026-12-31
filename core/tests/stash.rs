@@ -40,6 +40,32 @@ fn start(p: &Path, content: &str) -> Repository {
 }
 
 #[test]
+fn show_stash_keeps_working_files_and_the_stash_picker_available() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "base\n");
+    git(p, &["config", "status.showStash", "true"]);
+    fs::write(p.join("toolbar"), "saved\n").unwrap();
+    git(p, &["stash", "push", "-m", "Saved"]);
+    assert!(repo.working_changes().unwrap().files.is_empty());
+    let saved = repo.stash_picker().unwrap().entries;
+    assert_eq!(saved.len(), 1);
+
+    fs::write(p.join("toolbar"), "changed\n").unwrap();
+    fs::write(p.join("untracked"), "new\n").unwrap();
+    let changes = repo.working_changes().unwrap();
+    let status = |path: &str| changes.file_status(Path::new(path)).unwrap().unstaged;
+    assert_eq!(status("toolbar"), Some('M'));
+    assert_eq!(status("untracked"), Some('?'));
+    assert_eq!(repo.stash_picker().unwrap().entries, saved);
+
+    git(p, &["stash", "drop"]);
+    assert!(repo.stash_picker().unwrap().entries.is_empty());
+    assert_eq!(repo.working_changes().unwrap().files.len(), 2);
+    assert_eq!(git(p, &["config", "status.showStash"]), "true");
+}
+
+#[test]
 fn drop_follows_the_reviewed_object_without_applying_or_losing_local_work() {
     let dir = fixture();
     let p = dir.path();
@@ -190,10 +216,12 @@ fn conflicted_pop_keeps_the_stash_until_explicit_drop() {
     git(p, &["stash", "push", "-m", "Saved"]);
     fs::write(p.join("toolbar"), "new\n").unwrap();
     git(p, &["commit", "-am", "New"]);
+    git(p, &["config", "status.showStash", "true"]);
     let repo = Repository::open(p).unwrap();
     let review = repo.stash_review().unwrap();
     let e = review.restore(&repo, 0, Action::Pop).unwrap_err();
     assert!(e.to_string().contains("conflicts"), "{e}");
+    assert!(repo.working_changes().unwrap().files[0].unmerged);
     let conflict = repo.stash_review().unwrap();
     assert!(conflict.restore(&repo, 0, Action::Drop).is_err());
     assert_eq!(conflict.entries, review.entries);
