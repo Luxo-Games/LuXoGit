@@ -37,7 +37,16 @@ fn first_launch_checks_once_and_continues_without_installing_or_registering() {
     press(&mut ui, "Check dependencies");
     wait_for_report(&mut ui);
     ui.wait("Difftastic (optional)");
+    #[cfg(not(target_os = "macos"))]
     ui.wait("Add LuXoGit to search");
+    #[cfg(target_os = "macos")]
+    {
+        assert!(ui.labels.iter().any(|(s, _)| s.contains("HTTPS")));
+        assert!(!ui.labels.iter().any(|(s, _)| matches!(
+            s.as_str(),
+            "Add LuXoGit to search" | "Install Difftastic" | "Review installation…"
+        )));
+    }
     press(&mut ui, "Check again");
     wait_for_report(&mut ui);
     ui.wait("Difftastic (optional)");

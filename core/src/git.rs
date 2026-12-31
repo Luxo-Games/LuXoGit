@@ -73,6 +73,9 @@ pub(super) fn git_process(program: impl AsRef<std::ffi::OsStr>) -> Command {
 }
 
 pub(super) fn git(dir: &Path) -> Command {
+    #[cfg(target_os = "macos")]
+    let mut cmd = crate::dependency::macos::git_command();
+    #[cfg(not(target_os = "macos"))]
     let mut cmd = git_process("git");
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .args([

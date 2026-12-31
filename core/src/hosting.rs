@@ -139,7 +139,7 @@ fn pipe(cmd: &mut Command, input: &[u8]) -> Result<Vec<u8>> {
         process::Stdio,
     };
     hidden(cmd);
-    let through_git = cmd.get_program() == "git";
+    let through_git = cmd.get_args().any(|arg| arg == "credential-manager");
     let mut child = cmd
         .stdin(Stdio::piped())
         .stderr(if through_git {
@@ -264,7 +264,7 @@ fn manager(
             return e;
         }
         if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::PermissionDenied) {
-            if cmd.get_program() == "git" {
+            if cmd.get_args().any(|arg| arg == "credential-manager") {
                 crate::dependency::launch_error(e)
             } else {
                 Error::other(crate::dependency::MANAGER_START)
@@ -362,7 +362,11 @@ fn api_request(url: &str, header: &[u8], method: &str, body: Option<&Value>) -> 
 // Keep TLS verification on, ignore user curl configuration and never follow
 // redirects. OAuth exchanges use this same transport with the form on stdin.
 fn curl(dir: &Path, url: &str) -> Command {
-    let mut cmd = Command::new("curl");
+    let mut cmd = Command::new(if cfg!(target_os = "macos") {
+        "/usr/bin/curl"
+    } else {
+        "curl"
+    });
     cmd.current_dir(dir);
     cmd.args([
         "--disable",
@@ -697,7 +701,7 @@ mod tests {
             .collect::<Vec<_>>();
         let input = std::str::from_utf8(input).unwrap();
         assert!(!args.iter().any(|arg| arg.contains("only-for-tests")));
-        if cmd.get_program() == "curl" {
+        if Path::new(cmd.get_program()).ends_with("curl") {
             assert!(args.windows(2).any(|pair| pair == ["--url", target]));
             assert!(!args.contains(&"--location"));
             if target.ends_with("/oauth/token") {
@@ -721,6 +725,8 @@ mod tests {
                     .unwrap()
                     .to_owned()
             };
+            #[cfg(target_os = "macos")]
+            assert_eq!(env("GCM_CREDENTIAL_STORE"), "keychain");
             let provider = env("GCM_PROVIDER");
             let mut request = format!("{provider} {}", args.last().unwrap());
             if provider == "gitlab" {
@@ -784,7 +790,8 @@ mod tests {
         let isolated = tempfile::tempdir().unwrap();
         let install = Some(package.path());
         let fallback = manager_command(isolated.path(), install).unwrap();
-        assert_eq!(fallback.get_program(), "git");
+        let git = crate::git::git(isolated.path());
+        assert_eq!(fallback.get_program(), git.get_program());
         assert_eq!(fallback.get_args().last().unwrap(), "credential-manager");
 
         let managed = package.path().join("gcm/3.0.2");
@@ -804,7 +811,7 @@ mod tests {
             manager_command(isolated.path(), None)
                 .unwrap()
                 .get_program(),
-            "git"
+            git.get_program()
         );
     }
 

@@ -1,9 +1,13 @@
 //! Use the setup code compiled into this build, even after an in-app update.
 //! Never execute a setup file from the checkout or a user-selected folder.
+#[cfg(not(target_os = "macos"))]
+use std::env;
+#[cfg(any(windows, target_os = "linux"))]
+use std::process::{Command, Stdio};
 use std::{
-    env, io,
+    io,
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::Output,
 };
 
 #[derive(Debug)]
@@ -15,6 +19,7 @@ pub(super) struct Report {
     pub proposal: Option<String>,
 }
 
+#[cfg(any(test, not(target_os = "macos")))]
 impl Report {
     fn from_check(
         core: bool,
@@ -56,6 +61,35 @@ impl Report {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn check() -> io::Result<Report> {
+    let tools = luxogit_core::dependency::macos::check();
+    let mut details = vec![tools.description];
+    if !tools.git {
+        details.push("Install Git 2.45 or newer with Homebrew (brew install git) or update Apple's Command Line Tools. Then choose Check again.".into());
+    }
+    details.push(if tools.https {
+        "HTTPS curl is available.".into()
+    } else {
+        "Check /usr/bin/curl for HTTPS support.".into()
+    });
+    if tools.git {
+        details.push(if tools.manager {
+            "Git Credential Manager is available.".into()
+        } else {
+            "Install Git Credential Manager for optional sign-in with Keychain.".into()
+        });
+    }
+    Ok(Report {
+        core: tools.git,
+        accounts: tools.git && tools.https && tools.manager,
+        difftastic: luxogit_core::structural::check_difftastic(),
+        details: details.join("\n"),
+        proposal: None,
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
 pub(super) fn check() -> io::Result<Report> {
     let exe = env::current_exe()?;
     let difftastic = luxogit_core::structural::check_difftastic();

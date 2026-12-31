@@ -42,6 +42,8 @@ impl<'a> Provider<'a> {
 
     fn api(&self, endpoint: &str, filter: &str, paginate: bool) -> Result<Vec<u8>> {
         let mut cmd = Command::new(self.tool);
+        #[cfg(target_os = "macos")]
+        cmd.env("PATH", luxogit_core::dependency::macos::tool_path());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
