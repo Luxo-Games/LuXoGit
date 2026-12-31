@@ -171,7 +171,10 @@ fn main() -> DesktopResult {
 
 enum OpenMode {
     Focus,
-    Refresh(Arc<Repository>),
+    Refresh {
+        original: Arc<Repository>,
+        again: bool,
+    },
     MergePreview(PathBuf),
 }
 
@@ -182,6 +185,18 @@ struct Opening {
 }
 
 impl Opening {
+    fn refresh(ctx: &Context, original: Arc<Repository>) -> Self {
+        let root = original.root.clone();
+        Self {
+            job: Job::spawn(ctx, move || resume::open_saved(root)),
+            mode: OpenMode::Refresh {
+                original,
+                again: false,
+            },
+            initial: None,
+        }
+    }
+
     fn read(ctx: Option<Context>, path: PathBuf) -> Self {
         let initial = watch::Initial::start(&path);
         Self::foreground(ctx, path, initial)
@@ -236,13 +251,18 @@ impl App {
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
-        let root = tab.repo.root.clone();
+        // Replacing a job drops its receiver but leaves the Git read running.
+        // Let Open and other tabs finish. Only queue a repeat for this tab.
+        if let Some(opening) = &mut self.opening {
+            if let OpenMode::Refresh { original, again } = &mut opening.mode
+                && Arc::ptr_eq(original, &tab.repo)
+            {
+                *again = true;
+            }
+            return;
+        }
         self.error = None;
-        self.opening = Some(Opening {
-            job: Job::spawn(ctx, move || resume::open_saved(root)),
-            mode: OpenMode::Refresh(tab.repo.clone()),
-            initial: None,
-        });
+        self.opening = Some(Opening::refresh(ctx, tab.repo.clone()));
     }
 
     fn pick(&mut self, ctx: &Context) {
@@ -256,7 +276,7 @@ impl App {
         if let Some(result) = self.opening.as_ref().and_then(|opening| opening.job.poll()) {
             let Opening { mode, initial, .. } = self.opening.take().unwrap();
             match (mode, result) {
-                (OpenMode::Refresh(original), result) => {
+                (OpenMode::Refresh { original, again }, result) => {
                     // A tab can move or close during the read. A new session at
                     // the same path must never receive this result or error.
                     if let Some(tab) = self
@@ -269,7 +289,11 @@ impl App {
                                 fresh.restore(ctx, tab);
                                 *tab = fresh;
                             }
-                            Err(error) => tab.warning = Some(error.to_string()),
+                            Err(error) if !again => tab.warning = Some(error.to_string()),
+                            Err(_) => {}
+                        }
+                        if again {
+                            self.opening = Some(Opening::refresh(ctx, tab.repo.clone()));
                         }
                     }
                 }

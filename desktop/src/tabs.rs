@@ -932,7 +932,7 @@ impl App {
         let mut closed = self.tabs.remove(i);
         // Drop its receiver now so an explicit Reopen need not wait for F5.
         if let Some(Opening {
-            mode: crate::OpenMode::Refresh(original),
+            mode: crate::OpenMode::Refresh { original, .. },
             ..
         }) = &self.opening
             && std::sync::Arc::ptr_eq(&closed.repo, original)
