@@ -71,12 +71,15 @@ pub struct Inspector {
 #[derive(Clone, Default)]
 pub(crate) struct Reads {
     files: Latest,
+    history: Latest,
     counts: Latest,
     patch: Latest,
     message: Latest,
     structural: Latest,
     #[cfg(test)]
     reader: Option<Arc<TestReader>>,
+    #[cfg(test)]
+    pub(crate) history_reader: Option<Arc<browse::HistoryReader>>,
 }
 
 #[cfg(test)]

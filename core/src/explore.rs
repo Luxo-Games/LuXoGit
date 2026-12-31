@@ -197,12 +197,24 @@ impl Repository {
     /// Keep confirmed changes visible when a hidden parent prevents us
     /// from verifying an older entry in the same file's history.
     pub fn file_history_with_warning(&self, id: &str, file: &Path) -> Result<FileHistory> {
+        self.file_history_cancellable(id, file, &AtomicBool::new(false))
+    }
+
+    /// Cancel the entire walk, including any follow-up comparisons needed
+    /// to recover the historical name. Never publish a partial page on cancel.
+    pub fn file_history_cancellable(
+        &self,
+        id: &str,
+        file: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<FileHistory> {
         object_id(id.as_bytes())?;
         let mut result = FileHistory::default();
         let mut next = Some((id.to_owned(), file.to_owned()));
         while let Some((start, name)) = next {
-            next = self.follow_file(&start, &name, &mut result)?;
+            next = self.follow_file(&start, &name, &mut result, cancel)?;
         }
+        read::active(cancel)?;
         if result.revisions.is_empty()
             && let Some(reason) = result.warning.take()
         {
@@ -216,30 +228,35 @@ impl Repository {
         id: &str,
         file: &Path,
         result: &mut FileHistory,
+        cancel: &AtomicBool,
     ) -> Result<Option<(String, PathBuf)>> {
-        let data = run(git(&self.root)
-            .args([
-                "log",
-                "--follow",
-                "--root",
-                "-M",
-                "--diff-merges=first-parent",
-                "--name-status",
-                "-z",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--no-notes",
-                "--no-show-signature",
-                "--encoding=UTF-8",
-                "--format=%x00%H%x00%P%x00%an%x00%cI%x00%s",
-                id,
-                "--",
-            ])
-            .arg(file))?;
+        let data = read::run(
+            git(&self.root)
+                .args([
+                    "log",
+                    "--follow",
+                    "--root",
+                    "-M",
+                    "--diff-merges=first-parent",
+                    "--name-status",
+                    "-z",
+                    "--no-color",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--no-notes",
+                    "--no-show-signature",
+                    "--encoding=UTF-8",
+                    "--format=%x00%H%x00%P%x00%an%x00%cI%x00%s",
+                    id,
+                    "--",
+                ])
+                .arg(file),
+            cancel,
+        )?;
         let mut records = fields(&data).peekable();
         let mut selected = file.to_owned();
         while let Some(boundary) = records.next() {
+            read::active(cancel)?;
             if !boundary.is_empty() {
                 return Err(malformed());
             }
@@ -254,6 +271,7 @@ impl Repository {
             let mut matching = None;
             let mut multiple = false;
             while let Some(raw) = records.next_if(|s| !s.is_empty()) {
+                read::active(cancel)?;
                 let status = *raw.trim_ascii_start().first().ok_or_else(malformed)?;
                 let mut name = || path(records.next().ok_or_else(malformed)?);
                 let from = matches!(status, b'R' | b'C').then(&mut name).transpose()?;
@@ -270,7 +288,8 @@ impl Repository {
             }
             let Some(mut change) = matching else { continue };
             if apparent_root
-                && let Some(reason) = crate::changes::root_blocker(&self.root, &id, run)?
+                && let Some(reason) =
+                    crate::changes::root_blocker(&self.root, &id, |cmd| read::run(cmd, cancel))?
             {
                 result.warning = Some(format!("File history skipped {}. {reason}", &id[..8]));
                 continue;
@@ -285,7 +304,7 @@ impl Repository {
                     .as_ref()
                     .is_some_and(|p| p.starts_with(&selected) || selected.starts_with(p))
             {
-                let (diff, full) = self.file_diff(&id, &selected)?;
+                let (diff, full) = self.file_diff_cancellable(&id, &selected, cancel)?;
                 if full.from != change.from {
                     resume = diff.base.map(|parent| {
                         (
@@ -316,16 +335,28 @@ impl Repository {
     /// A path-limited history walk can simplify parents. Always recover the
     /// original parent from the commit before displaying a selected patch.
     pub fn file_diff(&self, id: &str, file: &Path) -> Result<(Diff, Change)> {
+        self.file_diff_cancellable(id, file, &AtomicBool::new(false))
+    }
+
+    fn file_diff_cancellable(
+        &self,
+        id: &str,
+        file: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<(Diff, Change)> {
         object_id(id.as_bytes())?;
-        let parents = run(git(&self.root).args([
-            "log",
-            "-1",
-            "--no-show-signature",
-            "--no-notes",
-            "--format=%P",
-            id,
-            "--",
-        ]))?;
+        let parents = read::run(
+            git(&self.root).args([
+                "log",
+                "-1",
+                "--no-show-signature",
+                "--no-notes",
+                "--format=%P",
+                id,
+                "--",
+            ]),
+            cancel,
+        )?;
         let range = Diff {
             base: parents
                 .split(|b| b.is_ascii_whitespace())
@@ -335,7 +366,7 @@ impl Repository {
                 .transpose()?,
             tip: id.into(),
         };
-        let changes = range.changes(self)?;
+        let changes = range.changes_cancellable(self, cancel)?;
         let change = changes
             .iter()
             .find(|c| c.path.as_os_str() == file.as_os_str())
