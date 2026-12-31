@@ -127,6 +127,128 @@ fn refreshed_history_reveals_new_commits_and_stashes_but_keeps_an_unchanged_anch
 }
 
 #[test]
+fn graph_activation_uses_the_row_reached_in_the_same_frame() {
+    let mut ui = BranchUi::new();
+    for (from, direction, activate, to) in [
+        (0, Key::ArrowDown, Key::Enter, 1),
+        (2, Key::ArrowUp, Key::ArrowRight, 1),
+        (2, Key::Home, Key::Enter, 0),
+    ] {
+        for together in [false, true] {
+            focus_commit(&mut ui, from);
+            if together {
+                keys_together(&mut ui, direction, activate);
+            } else {
+                ui.key(direction, Modifiers::NONE);
+                assert_eq!(
+                    ui.app.tabs[0].selected,
+                    Some(to),
+                    "{direction:?} before activation"
+                );
+                ui.key(activate, Modifiers::NONE);
+            }
+            let tab = &ui.app.tabs[0];
+            assert_eq!(
+                tab.selected,
+                Some(to),
+                "{direction:?} {activate:?}, together={together}"
+            );
+            assert!(tab.showing_details());
+            assert_eq!(
+                tab.inspector.as_ref().unwrap().commit_id(),
+                tab.entries[to].commit.id
+            );
+        }
+    }
+}
+
+fn focus_commit(ui: &mut BranchUi, index: usize) {
+    let tab = &mut ui.app.tabs[0];
+    tab.select(&ui.ctx, index, false);
+    ui.ctx.memory_mut(|m| m.request_focus(tab.row_id(index)));
+    ui.frame(vec![]);
+    ui.frame(vec![]);
+    assert!(ui.ctx.memory(|m| m.has_focus(ui.app.tabs[0].row_id(index))));
+}
+
+fn keys_together(ui: &mut BranchUi, first: Key, second: Key) {
+    for pressed in [true, false] {
+        ui.frame(
+            [first, second]
+                .into_iter()
+                .map(|key| Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                })
+                .collect(),
+        );
+    }
+}
+
+#[test]
+fn graph_activation_leaves_home_and_enter_to_the_working_or_stash_row() {
+    for working in [false, true] {
+        let mut ui = BranchUi::new();
+        let root = ui._dir.path();
+        save(root, "Draft");
+        if working {
+            std::fs::write(root.join("toolbar.toml"), "unfinished").unwrap();
+        }
+        ui.app.tabs[0] = Session::open(root.to_owned()).unwrap();
+        ui.wait(if working {
+            "Working Changes"
+        } else {
+            "stash@{0}"
+        });
+        focus_commit(&mut ui, 1);
+        keys_together(&mut ui, Key::Home, Key::Enter);
+        let tab = &ui.app.tabs[0];
+        assert_eq!(tab.selected, Some(1));
+        assert!(!tab.showing_details());
+        if working {
+            assert!(tab.changes.open);
+        } else {
+            assert!(tab.stash.busy());
+        }
+    }
+}
+
+#[test]
+fn graph_activation_can_navigate_from_a_stash_to_a_commit() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path();
+    save(root, "Draft");
+    ui.app.tabs[0] = Session::open(root.to_owned()).unwrap();
+    ui.wait("stash@{0}");
+    focus_commit(&mut ui, 2);
+    ui.key(Key::Home, Modifiers::NONE);
+    let stash = ui.app.tabs[0].graph_rows().stash(0).unwrap().id();
+    assert!(ui.ctx.memory(|m| m.has_focus(stash)));
+    keys_together(&mut ui, Key::ArrowDown, Key::Enter);
+    let tab = &ui.app.tabs[0];
+    assert_eq!(tab.selected, Some(0));
+    assert!(tab.showing_details());
+    assert!(!tab.stash.busy());
+}
+
+#[test]
+fn graph_activation_does_not_consume_keys_in_the_find_input() {
+    let mut ui = BranchUi::new();
+    focus_commit(&mut ui, 1);
+    ui.key(Key::F, Modifiers::COMMAND);
+    ui.wait("Find in history");
+    ui.frame(vec![Event::Text("missing result".into())]);
+    ui.wait("No matching commits");
+    keys_together(&mut ui, Key::Home, Key::Enter);
+    ui.wait("Find in history");
+    assert_eq!(ui.app.tabs[0].selected, Some(1));
+    assert!(!ui.app.tabs[0].showing_details());
+}
+
+#[test]
 fn working_row_above_newer_tip_and_stashes_opens_and_returns_to_the_top() {
     let mut ui = BranchUi::new();
     let dir = ui._dir.path();

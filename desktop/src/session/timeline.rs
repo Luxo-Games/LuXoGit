@@ -119,29 +119,30 @@ impl Session {
 
     /// Arrow navigation follows the painted rows. Focusing a stash or the
     /// worktree leaves the inspected commit intact until Enter opens it.
-    pub fn navigate_rows(&mut self, ctx: &Context, focus: Option<Id>) {
+    /// Return the commit eligible for activation after navigation. Other
+    /// focused widgets handle Enter themselves, including non-commit rows.
+    pub fn navigate_rows(&mut self, ctx: &Context, focus: Option<Id>) -> Option<usize> {
+        let selected = self.selected.unwrap_or(0);
+        let active = (!ctx.wants_keyboard_input() || focus == Some(self.row_id(selected)))
+            .then_some(selected);
         let Some(key) = ctx.input(|i| {
             [Key::ArrowDown, Key::ArrowUp, Key::Home]
                 .into_iter()
                 .find(|&k| i.key_pressed(k))
         }) else {
-            return;
+            return active;
         };
         let rows = self.graph_rows();
         let current = match focus {
             Some(id) if rows.changes && id == self.working_id() => Some(0),
-            Some(id)
-                if ctx.wants_keyboard_input() && id != self.row_id(self.selected.unwrap_or(0)) =>
-            {
-                let Some(stash) = self.entries.stashes.iter().find(|s| s.id() == id) else {
-                    return;
-                };
+            Some(id) if active.is_none() => {
+                let stash = self.entries.stashes.iter().find(|s| s.id() == id)?;
                 Some(stash.slot + usize::from(rows.changes))
             }
             _ => self.selected.map(|i| rows.visual(i)),
         };
         if !ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
-            return;
+            return active;
         }
         let target = match key {
             Key::ArrowDown => current.map_or(0, |i| i + 1),
@@ -159,12 +160,16 @@ impl Session {
             let y = target as f32;
             self.top = self.top.min(y).max(y + 1. - self.visible_rows);
             ctx.memory_mut(|m| m.request_focus(id));
+            None
         } else {
             let index = rows.commit(target);
             if index < self.entries.len() {
                 self.scroll_to = Some(index);
                 self.workspace.focus_graph = true;
                 self.select(ctx, index, self.showing_details());
+                Some(index)
+            } else {
+                active
             }
         }
     }
