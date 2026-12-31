@@ -134,6 +134,80 @@ fn terminal_keeps_dragged_height_across_repaints_and_reopening() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn terminal_cancel_preserves_both_jobs_and_end_session_only_stops_the_selected_one() {
+    use rustix::process::{Pid, test_kill_process};
+
+    fn wait_until(mut ready: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !ready() {
+            assert!(start.elapsed() < Duration::from_secs(8));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn start_job(ui: &mut BranchUi) -> Pid {
+        let tab = &ui.app.tabs[ui.app.active];
+        let pid_file = tab.repo.root.join(".git/job-pid");
+        ui.app.tools.toggle_terminal(tab);
+        ui.wait(">");
+        ui.frame(vec![Event::Text(
+            "sh -c 'echo $$ > .git/job-pid; exec sleep 120'".into(),
+        )]);
+        ui.key(Key::Enter, Modifiers::NONE);
+        let pid = || {
+            let value = std::fs::read_to_string(&pid_file).ok()?;
+            Pid::from_raw(value.trim().parse().ok()?)
+        };
+        wait_until(|| pid().is_some());
+        pid().unwrap()
+    }
+
+    let other = tempfile::tempdir().unwrap();
+    fixture(other.path());
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    ui.app
+        .tabs
+        .push(Session::open(other.path().into()).unwrap());
+    let first = start_job(&mut ui);
+    let unsent = "echo replayed > .git/replayed";
+    ui.frame(vec![Event::Text(unsent.into())]);
+    ui.click("Hide");
+    ui.key(Key::C, Modifiers::CTRL);
+    ui.app.active = 1;
+    let second = start_job(&mut ui);
+    ui.app.active = 0;
+    ui.frame(vec![]);
+    let tab = Id::new("worktree tab").with(&root);
+    ui.ctx.memory_mut(|m| m.request_focus(tab));
+    ui.key(Key::Delete, Modifiers::NONE);
+    ui.wait("End this terminal session?");
+    ui.click("Cancel");
+    assert!(ui.close_cancelled());
+    ui.wait("End terminal sessions?");
+    ui.key(Key::C, Modifiers::CTRL);
+    ui.click("Cancel");
+    ui.app.tools.review_terminal(&root);
+    ui.wait(unsent);
+    ui.frame(vec![Event::Copy]);
+    assert!(test_kill_process(first).is_ok() && test_kill_process(second).is_ok());
+
+    ui.click("End session");
+    wait_until(|| test_kill_process(first) == Err(rustix::io::Errno::SRCH));
+    assert!(test_kill_process(second).is_ok());
+    ui.app.tools.toggle_terminal(&ui.app.tabs[0]);
+    ui.wait(">");
+    assert!(!ui.labels.iter().any(|(line, _)| line.contains(unsent)));
+    assert!(!root.join(".git/replayed").exists());
+    ui.app.active = 1;
+    ui.app.tools.review_terminal(&ui.app.tabs[1].repo.root);
+    ui.wait(">");
+    ui.key(Key::C, Modifiers::CTRL);
+    wait_until(|| test_kill_process(second) == Err(rustix::io::Errno::SRCH));
+}
+
 #[test]
 fn force_push_pages_keep_the_total_visible_and_back_never_publishes() {
     let dir = tempfile::tempdir().unwrap();

@@ -1,24 +1,24 @@
 //! One local line-oriented shell per open worktree. No shell is started
 //! until the user opens its panel. Keep output in memory only.
-#[cfg(target_os = "linux")]
-mod linux;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod unix;
 #[cfg(windows)]
 pub(super) mod windows;
 use super::*;
-#[cfg(target_os = "linux")]
-use linux::Console;
 use std::{
     io::{Read, Write},
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, SyncSender},
 };
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use unix::Console;
 #[cfg(windows)]
 use windows::Console;
 
 // Preserve the plain line shell on other platforms.
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 struct Console;
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 impl Console {
     fn spawn(cmd: &mut Command) -> io::Result<(Child, Self)> {
         Ok((cmd.spawn()?, Self))
@@ -26,6 +26,27 @@ impl Console {
 
     fn interrupt(&self, _: &Child) -> io::Result<()> {
         Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+fn interrupt_requested(events: &[Event], macos: bool) -> bool {
+    // On Mac egui-winit translates Command+C into Copy. Control+C
+    // arrives separately as a key press, even with no selection.
+    if macos {
+        events.iter().any(|event| {
+            matches!(
+                event,
+                Event::Key {
+                    key: Key::C,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Modifiers::CTRL,
+                    ..
+                }
+            )
+        })
+    } else {
+        events.contains(&Event::Copy)
     }
 }
 
@@ -96,7 +117,13 @@ impl Terminal {
     }
 
     fn start(&mut self, ctx: &Context, root: &Path) -> io::Result<()> {
-        let mut shell = Command::new(if cfg!(windows) { "cmd.exe" } else { "/bin/sh" });
+        let mut shell = Command::new(if cfg!(windows) {
+            "cmd.exe"
+        } else if cfg!(target_os = "macos") {
+            "/bin/bash"
+        } else {
+            "/bin/sh"
+        });
         #[cfg(all(windows, test))]
         shell.env("LUXOGIT_TEST_EXE", std::env::current_exe()?);
         shell
@@ -229,7 +256,8 @@ impl Terminal {
                 .selectable(false)
                 .sense(Sense::click()),
         );
-        if ui.is_enabled() && ui.memory(|m| m.has_focus(id)) {
+        let prompt_focused = ui.is_enabled() && ui.memory(|m| m.has_focus(id));
+        if prompt_focused {
             for key in [Key::ArrowUp, Key::ArrowDown] {
                 if ui.input_mut(|i| i.consume_key(Modifiers::NONE, key)) {
                     // A newly reopened prompt can still have an arrow-key
@@ -258,7 +286,8 @@ impl Terminal {
         if !ui.is_enabled() || !edit.response.has_focus() {
             return;
         }
-        if ui.input(|i| i.events.contains(&Event::Copy))
+        if prompt_focused
+            && ui.input(|i| interrupt_requested(&i.events, cfg!(target_os = "macos")))
             && edit.cursor_range.is_some_and(|range| range.is_empty())
             && !ui
                 .ctx()
@@ -337,8 +366,39 @@ mod tests {
 
     #[cfg(windows)]
     const LONG_COMMAND: &str = r#"set "LUXOGIT_TEST_HELPER=wait" && "%LUXOGIT_TEST_EXE%" --exact tools::terminal::windows::console_helper --nocapture"#;
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     const LONG_COMMAND: &str = "sh -c 'echo child-ready; sleep 40'";
+
+    fn c_key(modifiers: Modifiers, pressed: bool, repeat: bool) -> Event {
+        Event::Key {
+            key: Key::C,
+            physical_key: None,
+            pressed,
+            repeat,
+            modifiers,
+        }
+    }
+
+    #[test]
+    fn mac_interrupt_requires_an_unmodified_control_c_press_and_never_uses_copy() {
+        let control = c_key(Modifiers::CTRL, true, false);
+        assert!(interrupt_requested(std::slice::from_ref(&control), true));
+        assert!(!interrupt_requested(&[control], false));
+        assert!(interrupt_requested(&[Event::Copy], false));
+        assert!(!interrupt_requested(
+            &[
+                Event::Copy,
+                c_key(Modifiers::COMMAND | Modifiers::MAC_CMD, true, false),
+                c_key(Modifiers::COMMAND | Modifiers::CTRL, true, false),
+                c_key(Modifiers::CTRL | Modifiers::SHIFT, true, false),
+                c_key(Modifiers::CTRL | Modifiers::ALT, true, false),
+                c_key(Modifiers::CTRL, true, true),
+                c_key(Modifiers::CTRL, false, false),
+                c_key(Modifiers::NONE, true, false),
+            ],
+            true
+        ));
+    }
 
     fn wait_for(term: &Terminal, needle: &str) -> String {
         let deadline = Instant::now() + Duration::from_secs(8);
@@ -356,7 +416,7 @@ mod tests {
         output
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn copy_selection_then_interrupt_from_focused_prompt() {
         let ctx = Context::default();
@@ -416,6 +476,17 @@ mod tests {
         }));
         frame(&mut term, vec![Event::Text("ignored".into())]);
         assert!(term.output.starts_with("read only output") && term.input.is_empty());
+        let interrupt = || {
+            if cfg!(target_os = "macos") {
+                vec![
+                    c_key(Modifiers::CTRL, true, false),
+                    c_key(Modifiers::CTRL, false, false),
+                ]
+            } else {
+                vec![Event::Copy]
+            }
+        };
+        frame(&mut term, interrupt());
         term.writer
             .as_ref()
             .unwrap()
@@ -427,12 +498,16 @@ mod tests {
         frame(&mut term, pointer(caret.center(), false));
         frame(&mut term, vec![Event::Text("draft".into())]);
         assert_eq!(term.input, "draft");
-        frame(&mut term, vec![Event::Copy]);
+        if cfg!(target_os = "macos") {
+            frame(&mut term, vec![Event::Copy]);
+            assert_still_running(&term, "resumed");
+        }
+        frame(&mut term, interrupt());
         wait_for(&term, "resumed");
         assert_eq!(term.input, "draft");
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     fn assert_still_running(term: &Terminal, needle: &str) {
         let deadline = Instant::now() + Duration::from_millis(350);
         while let Ok(line) = term
@@ -445,20 +520,23 @@ mod tests {
         }
     }
 
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn interrupt_keeps_shell_state_and_leaves_other_tab_running() {
         let ctx = Context::default();
         let root = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
         let folder = root.path().join("in-subfolder");
         std::fs::create_dir(&folder).unwrap();
-        assert!(
-            crate::tests::git(root.path())
-                .args(["init", "-q"])
-                .status()
-                .unwrap()
-                .success()
-        );
+        for dir in [&root, &other] {
+            assert!(
+                crate::tests::git(dir.path())
+                    .args(["init", "-q"])
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
         std::fs::write(folder.join("active.txt"), "test").unwrap();
         let mut a = Terminal::default();
         let mut b = Terminal::default();
@@ -468,17 +546,18 @@ mod tests {
             let (child, console) = term.child.as_ref().unwrap();
             console.interrupt(child).unwrap();
         };
-        for term in [&mut a, &mut b] {
-            term.start(&ctx, root.path()).unwrap();
-            send(term, "cd in-subfolder");
-            send(
-                term,
-                if cfg!(windows) {
-                    "set LX_TOKEN=retained"
-                } else {
-                    "LX_TOKEN=retained"
-                },
-            );
+        a.start(&ctx, root.path()).unwrap();
+        b.start(&ctx, other.path()).unwrap();
+        send(&a, "cd in-subfolder");
+        send(
+            &a,
+            if cfg!(windows) {
+                "set LX_TOKEN=retained"
+            } else {
+                "LX_TOKEN=retained"
+            },
+        );
+        for term in [&a, &b] {
             send(term, LONG_COMMAND);
             wait_for(term, "child-ready");
         }
