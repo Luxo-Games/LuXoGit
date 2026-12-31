@@ -9,15 +9,19 @@ pub(super) use launcher::PROBE;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use crate::{profile, session::Job};
+use crate::{
+    profile::{self, Source},
+    session::Job,
+};
 use chrono::Utc;
 use eframe::egui::Context;
 use feed::{Feed, Release};
 use semver::Version;
 use serde::{Deserialize, Serialize};
-use std::{fs, io, path::PathBuf, time::Duration};
+use std::{io, path::PathBuf, time::Duration};
 
 const DAY: i64 = 86_400;
+const RETRY_AFTER: i64 = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -51,9 +55,11 @@ struct Preferences {
 pub(super) struct Updates {
     feed: Option<Feed>,
     file: Option<PathBuf>,
+    source: Source,
     prefs: Preferences,
     release: Option<Release>,
-    pending: Option<Job<String>>,
+    pending: Option<Check>,
+    retry_check_at: Option<i64>,
     error: Option<String>,
     storage_error: Option<String>,
     runtime: Option<launcher::Runtime>,
@@ -62,6 +68,12 @@ pub(super) struct Updates {
     restart_requested: bool,
     trial: Option<launcher::Trial>,
     retry: bool,
+}
+
+struct Check {
+    job: Job<String>,
+    channel: Channel,
+    recorded: Option<i64>,
 }
 
 impl Updates {
@@ -91,37 +103,71 @@ impl Updates {
             file,
             ..Default::default()
         };
-        let Some(path) = &state.file else {
-            return state;
-        };
-        match fs::read(path) {
-            Ok(raw) => match serde_json::from_slice(&raw) {
-                Ok(prefs) => state.prefs = prefs,
-                Err(_) => state.unreadable(),
-            },
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            Err(_) => state.unreadable(),
-        }
-        if let (Some(feed), Some(raw)) = (&state.feed, &state.prefs.signed_release) {
-            state.release = feed.verify(raw, state.channel(), now).ok();
-            if state.release.is_none() {
-                state.prefs.last_attempt = None;
-            }
-        }
+        state.refresh_preferences(now);
         state
     }
 
-    fn unreadable(&mut self) {
-        self.prefs.disabled = true;
-        self.storage_error =
-            Some("Couldn’t load update preferences. Automatic checks are off.".into());
+    // Reload on an action, never on every repaint. A different window may
+    // have opted out or checked a different channel since this one opened.
+    fn refresh_preferences(&mut self, now: i64) -> bool {
+        let Some(path) = &self.file else { return true };
+        let source = Source::read(path).unwrap_or(Source::Unavailable);
+        if source != Source::Unavailable && source == self.source {
+            return true;
+        }
+        let prefs = match &source {
+            Source::Missing => Some(Preferences::default()),
+            Source::Bytes(raw) => serde_json::from_slice(raw).ok(),
+            Source::Unavailable => None,
+        };
+        let Some(prefs) = prefs else {
+            self.source = Source::Unavailable;
+            self.prefs.disabled = true;
+            self.storage_error =
+                Some("Couldn’t load update preferences. Automatic checks are off.".into());
+            return false;
+        };
+        let old_channel = self.channel();
+        self.source = source;
+        self.prefs = prefs;
+        self.storage_error = None;
+        if old_channel != self.channel() {
+            self.clear_channel();
+        }
+        self.release = None;
+        if let (Some(feed), Some(raw)) = (&self.feed, &self.prefs.signed_release) {
+            self.release = feed.verify(raw, self.channel(), now).ok();
+            if self.release.is_none() {
+                // Do not save an invalid cache alongside the next attempt.
+                // Another window would discard that new timestamp as well.
+                self.prefs.signed_release = None;
+                self.prefs.last_attempt = None;
+            }
+        }
+        true
     }
 
-    fn save(&mut self) {
-        if let Some(path) = &self.file {
-            self.storage_error = profile::save_json(path, &self.prefs)
-                .err()
-                .map(|_| "Couldn’t save update preferences.".into());
+    fn save(&mut self) -> bool {
+        let Some(path) = &self.file else { return true };
+        if self.source == Source::Unavailable {
+            return false;
+        }
+        // The profile writer checks the exact revision under a lock, so a
+        // change between refresh and replacement cannot be lost.
+        match self
+            .source
+            .save(path, Some(&self.prefs), None, "Update preferences changed.")
+        {
+            Ok(Some(source)) => {
+                self.source = source;
+                self.storage_error = None;
+                true
+            }
+            _ => {
+                self.source = Source::Unavailable;
+                self.storage_error = Some("Couldn’t save update preferences. Try again.".into());
+                false
+            }
         }
     }
 
@@ -132,20 +178,48 @@ impl Updates {
             .unwrap_or(Channel::Stable)
     }
 
-    fn select(&mut self, channel: Channel) {
+    fn clear_channel(&mut self) {
         // Dropping the receiver also discards late results for the old channel.
         self.pending = None;
+        self.retry_check_at = None;
         self.transfer = None;
         self.staged = None;
         self.retry = false;
         self.error = None;
         self.release = None;
+    }
+
+    fn select(&mut self, channel: Channel) {
+        if !self.refresh_preferences(Utc::now().timestamp()) || self.channel() == channel {
+            return;
+        }
+        self.clear_channel();
         self.prefs = Preferences {
             channel: Some(channel),
             disabled: self.prefs.disabled,
             ..Default::default()
         };
         self.save();
+    }
+
+    fn set_automatic(&mut self, enabled: bool, now: i64) {
+        if self.refresh_preferences(now) {
+            self.prefs.disabled = !enabled;
+            self.save();
+        }
+    }
+
+    fn edit_reminder(&mut self, now: i64, edit: impl FnOnce(&mut Preferences)) -> bool {
+        let channel = self.channel();
+        let version = self.available().map(|r| r.version.clone());
+        if !self.refresh_preferences(now)
+            || self.channel() != channel
+            || self.available().map(|r| &r.version) != version.as_ref()
+        {
+            return false;
+        }
+        edit(&mut self.prefs);
+        self.save()
     }
 
     fn available(&self) -> Option<&Release> {
@@ -168,14 +242,15 @@ impl Updates {
         self.reminder(Utc::now().timestamp())
     }
 
-    fn check(&mut self, ctx: &Context, now: i64) {
-        self.start(ctx, now, |feed, channel| feed.check(channel));
+    fn check(&mut self, ctx: &Context, now: i64, automatic: bool) {
+        self.start(ctx, now, automatic, |feed, channel| feed.check(channel));
     }
 
     fn start(
         &mut self,
         ctx: &Context,
         now: i64,
+        automatic: bool,
         request: impl FnOnce(Feed, Channel) -> io::Result<String> + Send + 'static,
     ) {
         let Some(feed) = self.feed.clone() else {
@@ -184,15 +259,38 @@ impl Updates {
         if self.pending.is_some() || self.transfer.is_some() || self.staged.is_some() {
             return;
         }
+        self.refresh_preferences(now);
+        if automatic && (self.prefs.disabled || self.delay(now) != 0) {
+            return;
+        }
         let channel = self.channel();
-        self.prefs.last_attempt = Some(now);
+        let previous = self.prefs.last_attempt.replace(now);
+        let recorded = self.save();
+        if !recorded && automatic {
+            // A competing writer may be changing the opt-out. Recheck later
+            // without treating the blocked write as a day's network request.
+            self.prefs.last_attempt = previous;
+            self.retry_check_at = Some(now.saturating_add(RETRY_AFTER));
+            return;
+        }
+        self.retry_check_at = None;
         self.error = None;
-        self.pending = Some(Job::spawn(ctx, move || request(feed, channel)));
-        self.save();
+        self.pending = Some(Check {
+            job: Job::spawn(ctx, move || request(feed, channel)),
+            channel,
+            recorded: recorded.then_some(now),
+        });
     }
 
     fn finish(&mut self, result: io::Result<String>, now: i64) {
-        self.pending = None;
+        let pending = self.pending.take();
+        self.refresh_preferences(now);
+        if let Some(check) = &pending
+            && (check.channel != self.channel()
+                || (check.recorded.is_some() && check.recorded != self.prefs.last_attempt))
+        {
+            return;
+        }
         let result = result.and_then(|raw| {
             let release = self
                 .feed
@@ -211,14 +309,21 @@ impl Updates {
             self.prefs.signed_release = Some(raw);
             self.prefs.last_success = Some(now);
             self.release = Some(release);
+            if pending.is_none_or(|check| check.recorded.is_some()) {
+                self.save();
+            }
             Ok(())
         });
         self.error = result.err().map(|e| e.to_string());
-        self.save();
     }
 
     fn delay(&self, now: i64) -> i64 {
         // A clock correction must not suppress checks indefinitely.
+        if let Some(retry) = self.retry_check_at
+            && (1..=RETRY_AFTER).contains(&retry.saturating_sub(now))
+        {
+            return retry - now;
+        }
         self.prefs
             .last_attempt
             .filter(|&t| t <= now)
@@ -282,9 +387,10 @@ impl Updates {
             self.transfer = None;
             self.staged = None;
             self.release = None;
+            self.prefs.signed_release = None;
             self.error = Some("Update information expired. Check again.".into());
         }
-        if let Some(result) = self.pending.as_ref().and_then(Job::poll) {
+        if let Some(result) = self.pending.as_ref().and_then(|check| check.job.poll()) {
             self.finish(result, now);
         }
         let wake = |at: i64| {
@@ -303,12 +409,10 @@ impl Updates {
             && self.transfer.is_none()
             && self.staged.is_none()
         {
-            let delay = self.delay(now);
-            if delay == 0 {
-                self.check(ctx, now);
-            } else {
-                wake(now + delay);
+            if self.delay(now) == 0 {
+                self.check(ctx, now, true);
             }
+            wake(now + self.delay(now));
         }
     }
 }

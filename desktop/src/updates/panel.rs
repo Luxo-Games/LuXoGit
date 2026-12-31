@@ -46,7 +46,7 @@ impl Updates {
                         )
                         .clicked()
                     {
-                        self.check(ui.ctx(), now);
+                        self.check(ui.ctx(), now, false);
                     }
                     if let Some(checked) = self.prefs.last_success {
                         sheet::note(ui, &format!("Last checked {}", date(checked)));
@@ -159,9 +159,10 @@ impl Updates {
                                 "Resume reminder"
                             };
                             if ui.button(text).clicked() {
-                                self.prefs.skipped = None;
-                                self.prefs.later = None;
-                                self.save();
+                                self.edit_reminder(now, |prefs| {
+                                    prefs.skipped = None;
+                                    prefs.later = None;
+                                });
                             }
                             sheet::note(
                                 ui,
@@ -176,15 +177,14 @@ impl Updates {
                             .on_hover_text("Remind me in 24 hours")
                             .clicked()
                         {
-                            self.prefs.later = Some((v.clone(), now + DAY));
-                            self.save();
-                            close = true;
+                            close =
+                                self.edit_reminder(now, |prefs| prefs.later = Some((v, now + DAY)));
                         } else if ui.button("Skip this version").clicked() {
-                            self.transfer = None;
-                            self.staged = None;
-                            self.prefs.skipped = Some(v);
-                            self.save();
-                            close = true;
+                            close = self.edit_reminder(now, |prefs| prefs.skipped = Some(v));
+                            if close {
+                                self.transfer = None;
+                                self.staged = None;
+                            }
                         }
                     });
                 } else if self.error.is_none() && self.release.is_some() && self.pending.is_none() {
@@ -204,8 +204,7 @@ impl Updates {
             }
             let mut automatic = !self.prefs.disabled;
             if sheet::toggle(ui, "Check automatically every day", &mut automatic).changed() {
-                self.prefs.disabled = !automatic;
-                self.save();
+                self.set_automatic(automatic, now);
                 ui.ctx().request_repaint();
             }
             sheet::note(
