@@ -1066,6 +1066,74 @@ fn stale_session_cannot_replace_newer_tabs_on_autosave_or_quit() {
 }
 
 #[test]
+fn cancel_restore_keeps_pending_tabs_until_explicit_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    let other = tempfile::tempdir().unwrap();
+    fixture(other.path());
+    let mut ui = BranchUi::new();
+    enable(&mut ui, &file);
+    ui.app
+        .tabs
+        .push(Session::open(other.path().into()).unwrap());
+    ui.app.active = 1;
+    ui.app.save_session().unwrap();
+    let original = fs::read(&file).unwrap();
+    let first = ui.app.tabs[0].repo.root.clone();
+    let active = ui.app.tabs[1].repo.root.clone();
+
+    for midway in [false, true] {
+        ui.app.tabs.clear();
+        ui.app.active = 0;
+        enable(&mut ui, &file);
+        ui.app.poll_restore(&ui.ctx);
+        if midway {
+            let (loaded, send) = ui.app.resume.hold_restore();
+            send.send(Ok(loaded)).unwrap();
+            ui.app.poll_restore(&ui.ctx);
+            assert_eq!(roots(&ui), [active.as_path()]);
+        }
+        let (late, send) = ui.app.resume.hold_restore();
+        ui.click("Cancel");
+        assert!(!ui.app.resume.restoring());
+        assert!(send.send(Ok(late)).is_err());
+        assert_eq!(fs::read(&file).unwrap(), original);
+        assert!(!ui.app.resume.can_restart());
+        ui.frame(vec![]);
+        assert_eq!(ui.app.tabs.len(), usize::from(midway));
+        if midway {
+            ui.click("Changes");
+            assert!(ui.app.tabs[0].changes.open);
+        }
+        ui.app.save_tab_change();
+        assert_eq!(fs::read(&file).unwrap(), original);
+        assert!(ui.close_cancelled());
+        if midway {
+            ui.click("Back up, replace session and quit");
+            let backup = fs::read_dir(dir.path())
+                .unwrap()
+                .flatten()
+                .find(|f| {
+                    f.file_name()
+                        .to_string_lossy()
+                        .starts_with("session-backup-")
+                })
+                .unwrap();
+            assert_eq!(fs::read(backup.path()).unwrap(), original);
+            restart(&mut ui, &file, None);
+            assert_eq!(roots(&ui), [active.as_path()]);
+            assert!(ui.app.tabs[0].changes.open);
+        } else {
+            ui.click("Quit without saving session");
+            assert_eq!(fs::read(&file).unwrap(), original);
+            restart(&mut ui, &file, None);
+            assert_eq!(roots(&ui), [first.as_path(), active.as_path()]);
+            assert_eq!(ui.app.active, 1);
+        }
+    }
+}
+
+#[test]
 fn failed_session_load_needs_explicit_recovery_and_backs_up_original_bytes() {
     let mut ui = BranchUi::new();
     let dir = tempfile::tempdir().unwrap();

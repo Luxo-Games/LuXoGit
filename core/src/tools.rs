@@ -157,6 +157,15 @@ fn commit(root: &Path, value: &str) -> Result<String> {
     Ok(id)
 }
 
+// A missing parent in Git's revision walk is only safe to interpret as
+// an empty-tree comparison if the commit object itself has no parents.
+fn require_root_commit(root: &Path, id: &str) -> Result<()> {
+    if let Some(reason) = crate::changes::ancestry_blocker(root, id, &[])? {
+        return Err(Error::other(reason));
+    }
+    Ok(())
+}
+
 fn clean(repo: &Repository) -> Result<()> {
     let blockers = crate::review::worktree_blockers(&repo.root)?;
     if !blockers.is_empty() {
@@ -334,19 +343,32 @@ const PATCH_LIMIT: u64 = 8 * 1024 * 1024;
 
 fn patch(repo: &Repository, revision: Option<&str>, file: &str) -> Result<Vec<u8>> {
     let mut cmd = git(&repo.root);
-    let revision = revision.map(|rev| commit(&repo.root, rev)).transpose()?;
-    if let Some(id) = &revision {
-        cmd.args([
-            "show",
-            "--format=",
-            "--first-parent",
-            "--no-show-signature",
-            "--no-notes",
-            id,
-        ]);
+    let base = if let Some(rev) = revision {
+        let id = commit(&repo.root, rev)?;
+        let parent = lookup(
+            &repo.root,
+            &["rev-parse", "-q", "--verify", &format!("{id}^1")],
+        )?;
+        if let Some(first) = &parent {
+            // Pin both ends so even a concurrent change in clone depth
+            // cannot turn the selected commit into a whole-tree patch.
+            cmd.args(["diff", first, &id]);
+        } else {
+            require_root_commit(&repo.root, &id)?;
+            cmd.args([
+                "show",
+                "--root",
+                "--format=",
+                "--no-show-signature",
+                "--no-notes",
+                &id,
+            ]);
+        }
+        parent
     } else {
         cmd.args(["diff", "--cached"]);
-    }
+        repo.head.clone()
+    };
     if !file.is_empty() {
         // Check the paths of the very patch we will write. A pathspec
         // may include former directory children even with literal paths.
@@ -396,24 +418,17 @@ fn patch(repo: &Repository, revision: Option<&str>, file: &str) -> Result<Vec<u8
             .ancestors()
             .skip(1)
             .filter(|p| !p.as_os_str().is_empty());
-        if parents.clone().next().is_some() {
-            let base = match revision {
-                Some(id) => lookup(
-                    &repo.root,
-                    &["rev-parse", "-q", "--verify", &format!("{id}^1")],
-                )?,
-                None => repo.head.clone(),
-            };
-            if let Some(base) = base {
-                let entries = run(git(&repo.root)
-                    .args(["ls-tree", "-z", &base, "--"])
-                    .args(parents))?;
-                if entries
-                    .split(|&b| b == 0)
-                    .any(|e| !e.is_empty() && !e.starts_with(b"040000 "))
-                {
-                    return Err(dependency());
-                }
+        if parents.clone().next().is_some()
+            && let Some(base) = base
+        {
+            let entries = run(git(&repo.root)
+                .args(["ls-tree", "-z", &base, "--"])
+                .args(parents))?;
+            if entries
+                .split(|&b| b == 0)
+                .any(|e| !e.is_empty() && !e.starts_with(b"040000 "))
+            {
+                return Err(dependency());
             }
         }
     }

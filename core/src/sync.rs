@@ -9,7 +9,7 @@ use crate::{
 use std::{
     io::{Error, Result},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Output},
 };
 
 mod fast_forward;
@@ -742,7 +742,7 @@ impl Destination {
     }
 
     pub fn push(&self, repo: &Repository) -> Result<String> {
-        self.send(repo, false)
+        self.send(repo, false, Command::output)
     }
 
     pub fn push_commit(&self, repo: &Repository, id: &str) -> Result<String> {
@@ -761,10 +761,15 @@ impl Destination {
                 "Commit parents changed. Review the local commit before pushing.",
             ));
         }
-        self.send(repo, true)
+        self.send(repo, true, Command::output)
     }
 
-    fn send(&self, repo: &Repository, after_commit: bool) -> Result<String> {
+    fn send(
+        &self,
+        repo: &Repository,
+        after_commit: bool,
+        transfer: impl FnOnce(&mut Command) -> Result<Output>,
+    ) -> Result<String> {
         let id = self
             .selected_tip
             .as_ref()
@@ -821,26 +826,47 @@ impl Destination {
             }
             Ok(Some(oid.to_owned()))
         };
-        if check()? != self.observed {
-            return Err(Error::other(format!(
+        let changed = || {
+            Error::other(format!(
                 "Push stopped · {label}. The server branch changed. Fetch and compare before pushing."
+            ))
+        };
+        if check()? != self.observed {
+            return Err(changed());
+        }
+        // A matching lease alone permits a rewrite. Prove a real fast-forward
+        // between the two pinned objects first, ignoring legacy local grafts
+        // as well as the replacement refs already disabled by git().
+        if let Some(old) = &self.observed
+            && old != id
+            && !git(&repo.root)
+                .env("GIT_GRAFT_FILE", guard.0.path().join("no-grafts"))
+                .args(["merge-base", "--is-ancestor", old, id])
+                .output()
+                .map_err(crate::dependency::launch_error)?
+                .status
+                .success()
+        {
+            return Err(Error::other(format!(
+                "Push rejected · {label}. Could not verify a fast-forward. Fetch and compare the tips before retrying."
             )));
         }
         self.routes.verify(repo, after_commit)?;
         self.verify_tracking(repo)?;
-        let refspec = format!("{id}:{target}");
-        let out = command()
-            .args([
-                "push",
-                "--porcelain",
-                "--no-follow-tags",
-                "--recurse-submodules=no",
-                "--",
-                remote,
-                &refspec,
-            ])
-            .output()
-            .map_err(crate::dependency::launch_error)?;
+        // Pin the reviewed server ID through publication. An empty expectation
+        // requires a genuinely new branch, even if a concurrent fetch ran.
+        let expected = self.observed.as_deref().unwrap_or_default();
+        let out = transfer(command().args([
+            "push",
+            "--porcelain",
+            "--no-follow-tags",
+            "--recurse-submodules=no",
+            &format!("--force-with-lease={target}:{expected}"),
+            "--",
+            remote,
+            &format!("{id}:{target}"),
+        ]))
+        .map_err(crate::dependency::launch_error)?;
         let response = String::from_utf8_lossy(&out.stdout);
         let lines: Vec<_> = response
             .lines()
@@ -854,6 +880,11 @@ impl Destination {
             [line] => line.as_bytes().first().copied(),
             _ => None,
         };
+        // Git reports an identical tip as up to date before checking a lease.
+        // Do not accept another client's update or set an upstream for it.
+        if status == Some(b'=') && expected != id {
+            return Err(changed());
+        }
         if status == Some(b'!') {
             return Err(Error::other(format!(
                 "Push rejected · {label}. Fetch and compare the tips. Integrate incoming changes before retrying."
@@ -895,7 +926,83 @@ impl Destination {
 
 #[cfg(test)]
 mod tests {
-    use super::fetch_hint;
+    use super::*;
+
+    #[test]
+    fn push_pins_the_server_ref_after_the_remote_probe() -> Result<()> {
+        let fixture = tempfile::tempdir()?;
+        let local = fixture.path();
+        let remote = local.join("bare");
+        let run_git = |root: &Path, args: &[&str]| -> Result<String> {
+            let bytes = run(git(root)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env(
+                    "GIT_CONFIG_GLOBAL",
+                    if cfg!(windows) { "NUL" } else { "/dev/null" },
+                )
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+                .args(args))?;
+            Ok(String::from_utf8(bytes).unwrap().trim_end().to_owned())
+        };
+        run_git(local, &["init", "-b", "main"])?;
+        run_git(local, &["init", "--bare", "-b", "trunk", "bare"])?;
+        run_git(
+            local,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        )?;
+        let commit = |name| -> Result<String> {
+            run_git(local, &["commit", "--allow-empty", "-m", name])?;
+            run_git(local, &["rev-parse", "HEAD"])
+        };
+        let first = commit("base")?;
+        run_git(local, &["push", "origin", "HEAD:trunk", "HEAD:moved"])?;
+        let middle = commit("middle")?;
+        let tip = commit("tip")?;
+        run_git(local, &["push", "origin", "HEAD:backup"])?;
+        let repo = Repository::open(local)?;
+        let routes = Routes::read(&repo)?;
+        // Every intervening commit is an ancestor of the proposed tip, or
+        // that very tip. A plain non-forced push would accept all four cases.
+        for (branch, new_tip) in [
+            ("trunk", None),
+            ("moved", Some(&middle)),
+            ("new", Some(&first)),
+            ("identical", Some(&tip)),
+        ] {
+            let dest = routes.destination(&repo, "origin", branch, None)?;
+            let target = format!("refs/heads/{branch}");
+            let mut attempted = false;
+            let err = dest
+                .send(&repo, false, |cmd| {
+                    attempted = true;
+                    match new_tip {
+                        Some(oid) => run_git(&remote, &["update-ref", &target, oid])?,
+                        None => run_git(&remote, &["update-ref", "-d", &target])?,
+                    };
+                    cmd.output()
+                })
+                .unwrap_err();
+            assert!(
+                attempted && err.to_string().contains("Fetch"),
+                "{branch}: {err}"
+            );
+            assert_eq!(
+                run_git(
+                    &remote,
+                    &["for-each-ref", "--format=%(objectname)", &target]
+                )?,
+                new_tip.map_or("", String::as_str)
+            );
+            assert_eq!(
+                run_git(
+                    local,
+                    &["for-each-ref", "--format=%(upstream)", "refs/heads/main"]
+                )?,
+                ""
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn https_login_hints_distinguish_git_credentials_from_connected_accounts() {

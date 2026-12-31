@@ -357,6 +357,20 @@ fn fetch_then_reviewed_pull_and_divergence_preserve_both_tips() {
     );
     assert_eq!(git(&remote, &["rev-parse", "trunk"]), remote_tip);
     assert_eq!(git(&local, &["rev-parse", "main"]), local_tip);
+
+    // A replacement history in this checkout must not turn a divergent
+    // Commit & Push into a force push against the matching server ID.
+    let next = commit(&local, "next");
+    fs::write(
+        local.join(".git/info/grafts"),
+        format!("{local_tip} {remote_tip}\n"),
+    )
+    .unwrap();
+    let fresh = Repository::open(&local).unwrap();
+    let error = dest.push_commit(&fresh, &next).unwrap_err().to_string();
+    assert!(error.contains("rejected"), "{error}");
+    assert_eq!(git(&remote, &["rev-parse", "trunk"]), remote_tip);
+    assert_eq!(git(&local, &["rev-parse", "main"]), next);
 }
 
 #[test]
@@ -382,6 +396,9 @@ fn commit_and_push_binds_both_the_parent_and_result() {
         .destination(&fresh, "origin", "trunk", None)
         .unwrap();
     assert!(dest.validate(&fresh).is_err());
+    let next = commit(&local, "fast-forward");
+    assert!(publish(&local).contains("Pushed"));
+    assert_eq!(git(&remote, &["rev-parse", "trunk"]), next);
 }
 
 #[test]

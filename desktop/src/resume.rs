@@ -214,6 +214,13 @@ impl Resume {
         self.next().is_some()
     }
 
+    #[cfg(test)]
+    pub(super) fn hold_restore(
+        &mut self,
+    ) -> (Session, std::sync::mpsc::Sender<io::Result<Session>>) {
+        self.reading.as_mut().unwrap().hold_result()
+    }
+
     pub fn can_restart(&self) -> bool {
         self.file.is_some() && !self.incomplete && !self.restoring()
     }
@@ -226,6 +233,9 @@ impl Resume {
     }
 
     pub fn cancel(&mut self) {
+        // Once the queues are cleared, saving would forget every unread tab.
+        // Use the same explicit replacement path as a failed restore.
+        self.incomplete |= self.restoring();
         self.reading = None;
         self.left.clear();
         self.right.clear();
