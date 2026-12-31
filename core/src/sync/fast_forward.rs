@@ -9,11 +9,11 @@ use crate::{
     review::git_path,
 };
 use std::{
-    collections::{HashMap, HashSet, hash_map::Entry},
+    collections::{HashMap, HashSet},
     fs,
     io::{Error, Result, Seek, Write},
     path::Path,
-    process::Stdio,
+    process::{Command, Stdio},
 };
 
 #[derive(Default, Debug)]
@@ -45,6 +45,46 @@ fn fetched_tips(output: &[u8]) -> Result<HashMap<&str, &str>> {
         }
     }
     Ok(tips)
+}
+
+// git() disables replacement refs. Ignore legacy grafts in both the
+// batched reachability walk and the individual comparison fallback.
+fn history(root: &Path) -> Command {
+    let mut cmd = git(root);
+    cmd.env(
+        "GIT_GRAFT_FILE",
+        if cfg!(windows) { "NUL" } else { "/dev/null" },
+    );
+    cmd
+}
+
+// Only an exact object ID in the result proves ancestry. Names can move
+// between loading the snapshot and this walk. Feed only the relevant
+// local refs on stdin, independent of the platform command-line limit.
+fn merged_ids<'a>(
+    root: &Path,
+    tip: &str,
+    branches: impl Iterator<Item = &'a Ref>,
+) -> Result<HashSet<String>> {
+    let mut names = tempfile::tempfile()?;
+    for local in branches {
+        writeln!(names, "{}", local.name)?;
+    }
+    names.rewind()?;
+    let raw = run(history(root)
+        .args([
+            "for-each-ref",
+            "--merged",
+            tip,
+            "--format=%(objectname)",
+            "--stdin",
+        ])
+        .stdin(Stdio::from(names)))?;
+    Ok(String::from_utf8(raw)
+        .map_err(Error::other)?
+        .lines()
+        .map(str::to_owned)
+        .collect())
 }
 
 impl Routes {
@@ -81,8 +121,7 @@ impl Routes {
             ));
         }
         let prefix = format!("refs/remotes/{name}/");
-        let mut candidates = Vec::new();
-        let mut bases = HashMap::new();
+        let mut groups: HashMap<_, HashMap<_, Vec<_>>> = HashMap::new();
         for local in repo.refs.iter().filter(|r| r.kind == RefKind::Local) {
             let Some(upstream) = local.upstream.as_deref() else {
                 continue;
@@ -97,24 +136,33 @@ impl Routes {
             if local.tip == tip || !valid_branch(local.short()) {
                 continue;
             }
-            // Prove ancestry once per pair of pinned IDs. git() disables
-            // replacement refs, but legacy grafts can also rewrite parents.
-            let pair = (local.tip.as_str(), tip);
-            let base = match bases.entry(pair) {
-                Entry::Occupied(e) => e.into_mut(),
-                Entry::Vacant(e) => e.insert(lookup_command(
-                    git(&repo.root)
-                        .env(
-                            "GIT_GRAFT_FILE",
-                            if cfg!(windows) { "NUL" } else { "/dev/null" },
-                        )
-                        .args(["merge-base", &local.tip, tip]),
-                )?),
+            groups
+                .entry(tip)
+                .or_default()
+                .entry(local.tip.as_str())
+                .or_default()
+                .push((local, upstream, branch, tip));
+        }
+        let mut candidates = Vec::new();
+        for (tip, pairs) in groups {
+            let merged = if pairs.len() > 1 {
+                merged_ids(&repo.root, tip, pairs.values().map(|group| group[0].0))?
+            } else {
+                HashSet::new()
             };
-            if base.as_deref() == Some(&local.tip) {
-                candidates.push((local, upstream, branch, tip));
-            } else if base.as_deref() != Some(tip) {
-                summary.diverged += 1;
+            for (id, group) in pairs {
+                // A missing result can mean ahead, diverged or a ref that
+                // moved. Compare the pinned pair just as for a single tip.
+                if !merged.contains(id) {
+                    let base = lookup_command(history(&repo.root).args(["merge-base", id, tip]))?;
+                    if base.as_deref() != Some(id) {
+                        if base.as_deref() != Some(tip) {
+                            summary.diverged += group.len();
+                        }
+                        continue;
+                    }
+                }
+                candidates.extend(group);
             }
         }
         if candidates.is_empty() {
@@ -290,6 +338,8 @@ fn advance_rechecks_both_tips_tracking_and_worktree_ownership_after_classificati
     run_git(&["branch", "--track", "stale", "origin/other"])?;
     run_git(&["commit", "--allow-empty", "-m", "middle"])?;
     let middle = id("HEAD")?;
+    // Two distinct local tips exercise the batched walk across both upstreams.
+    run_git(&["update-ref", "refs/heads/ready", "HEAD"])?;
     run_git(&["commit", "--allow-empty", "-m", "incoming"])?;
     let tip = id("HEAD")?;
     let mut fetched = String::new();
