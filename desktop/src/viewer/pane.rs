@@ -201,7 +201,10 @@ impl Viewer {
                             .stroke(Stroke::NONE)
                             .min_size(vec2(45., 29.)),
                         )
-                        .on_hover_text("Save working copy · Ctrl+S")
+                        .on_hover_text(format!(
+                            "Save working copy · {}",
+                            key_hint(ui.ctx(), Modifiers::COMMAND, Key::S)
+                        ))
                         .clicked()
                         || (ui.is_enabled()
                             && !self.confirm

@@ -94,12 +94,12 @@ pub(super) fn header(ui: &mut Ui, area: Rect, session: &mut Session) -> Rect {
     let (label, hint) = if pending {
         (
             "Review saved results",
-            "Reveal the next saved result to stage it explicitly · Alt+N",
+            "Reveal the next saved result to stage it explicitly",
         )
     } else {
         (
             "Next unresolved file",
-            "Open the next unresolved file without staging · Alt+N",
+            "Open the next unresolved file without staging",
         )
     };
     let enabled = session.viewer.is_none() && bar.is_enabled() && !Popup::is_any_open(ui.ctx());
@@ -112,7 +112,10 @@ pub(super) fn header(ui: &mut Ui, area: Rect, session: &mut Session) -> Rect {
             );
             let hit = ui
                 .add_enabled(enabled, Button::new(label))
-                .on_hover_text(hint)
+                .on_hover_text(format!(
+                    "{hint} · {}",
+                    key_hint(ui.ctx(), Modifiers::ALT, Key::N)
+                ))
                 .on_disabled_hover_text("Return to Changes to navigate conflicts");
             if progress.cleared_filter && changes.filter.is_empty() {
                 ui.add(

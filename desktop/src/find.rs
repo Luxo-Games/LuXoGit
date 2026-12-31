@@ -607,7 +607,11 @@ impl Find {
             );
             self.back_requested = hit
                 .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(format!("Back to {}   Alt+Left", &location.id[..8]))
+                .on_hover_text(format!(
+                    "Back to {}   {}",
+                    &location.id[..8],
+                    key_hint(ui.ctx(), Modifiers::ALT, Key::ArrowLeft),
+                ))
                 .clicked();
             rect = rest;
         }
@@ -662,7 +666,10 @@ impl Find {
 
 pub fn button(ui: &mut Ui, session: &mut Session) {
     if crate::icons::tool(ui, "Find", "", false, true)
-        .on_hover_text("Find in history   Ctrl+F")
+        .on_hover_text(format!(
+            "Find in history   {}",
+            key_hint(ui.ctx(), Modifiers::COMMAND, Key::F)
+        ))
         .clicked()
     {
         session.find.open();

@@ -162,6 +162,8 @@ fn main() -> DesktopResult {
         "LuXoGit",
         options,
         Box::new(move |cc| {
+            #[cfg(target_os = "macos")]
+            exit::macos::install()?;
             folders::install(&cc.egui_ctx, rfd::FileDialog::new().set_parent(cc));
             Ok(Box::new(Glow(create(&cc.egui_ctx, "glow"))))
         }),
@@ -206,7 +208,10 @@ impl Opening {
         let before_refs = initial.before_refs();
         Self {
             job: Job::start(ctx, move || {
-                Session::from_repo(Repository::open_with_root(&path, before_refs)?)
+                let repo = Repository::open_with_root(&path, before_refs);
+                #[cfg(target_os = "macos")]
+                let repo = repo.map_err(|error| folders::open_error(&path, error));
+                Session::from_repo(repo?)
             }),
             mode: OpenMode::Focus,
             initial: Some(initial),
@@ -623,13 +628,14 @@ impl App {
         }) {
             return;
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::O)) {
+        if ctx.input_mut(|i| toggle_shortcut(i, Modifiers::COMMAND, Key::O)) {
             self.pick(ctx);
+            return;
         }
         let Some(session) = self.tabs.get_mut(self.active) else {
             return;
         };
-        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::F)) {
+        if ctx.input_mut(|i| toggle_shortcut(i, Modifiers::COMMAND, Key::F)) {
             session.find.open();
             return;
         }

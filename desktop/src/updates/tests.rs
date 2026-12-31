@@ -1,6 +1,7 @@
 use super::*;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use ed25519_dalek::{Signer, SigningKey};
+use feed::Platform;
 use serde_json::json;
 use std::{fs, sync::atomic::AtomicBool};
 
@@ -31,7 +32,7 @@ fn selected_package_must_still_match_signature_channel_size_and_hash() {
 }
 
 #[test]
-#[ignore = "provide LUXOGIT_PACKAGE_DIR with the signed preview and both real archives"]
+#[ignore = "provide LUXOGIT_PACKAGE_DIR with the signed Preview and all its packages"]
 fn extract_published_packages_without_executing_them() {
     let dir = PathBuf::from(std::env::var_os("LUXOGIT_PACKAGE_DIR").unwrap());
     let raw = fs::read_to_string(dir.join("preview.json")).unwrap();
@@ -43,10 +44,17 @@ fn extract_published_packages_without_executing_them() {
     let release = source
         .verify(&raw, Channel::Preview, Utc::now().timestamp())
         .unwrap();
-    for windows in [true, false] {
-        let (archive, name) = release.archive(windows);
-        let data = fs::read(dir.join(name)).unwrap();
+    for platform in [Platform::WindowsX64, Platform::LinuxX64, Platform::MacArm64] {
+        let Some((archive, suffix)) = release.archive(platform) else {
+            assert_eq!(platform, Platform::MacArm64);
+            continue;
+        };
+        let data = fs::read(dir.join(format!("LuXoGit-v{}-{suffix}", release.version))).unwrap();
         package::verify(&data, archive).unwrap();
+        if !platform.portable() {
+            continue;
+        }
+        let windows = platform == Platform::WindowsX64;
         let tmp = tempfile::tempdir().unwrap();
         let hashes = package::extract(
             &data,
@@ -69,6 +77,17 @@ fn download_preview_without_installing() {
     let now = Utc::now().timestamp();
     let raw = source.check(Channel::Preview).unwrap();
     let selected = source.verify(&raw, Channel::Preview, now).unwrap();
+    if !source.platform.portable() {
+        // The user downloads the Mac release in their browser.
+        assert!(
+            source
+                .download(&selected)
+                .unwrap()
+                .1
+                .ends_with("-macos-arm64.dmg")
+        );
+        return;
+    }
     let tmp = tempfile::tempdir().unwrap();
     let transfer = transfer::Transfer::start(
         &Context::default(),
@@ -100,6 +119,7 @@ fn signing_key() -> SigningKey {
 
 fn feed() -> Feed {
     Feed {
+        platform: Platform::WindowsX64,
         base: "https://updates.example.org/desktop/",
         key: signing_key().verifying_key(),
         installed: "0.1.0-alpha.9".parse().unwrap(),
@@ -108,24 +128,174 @@ fn feed() -> Feed {
 }
 
 fn signed(version: &str, channel: Channel, now: i64) -> String {
-    let payload = serde_json::to_vec(&json!({
+    sign(&fixture(version, channel, now))
+}
+
+fn fixture(version: &str, channel: Channel, now: i64) -> serde_json::Value {
+    json!({
         "schema": 1, "version": version, "channel": channel, "published": now,
         "expires": now + 7 * DAY, "notes": "Restore the active worktree.",
         "win64": {"bytes": 1024, "sha256": "a".repeat(64)},
         "linux_x86_64": {"bytes": 4096, "sha256": "b".repeat(64)}
-    }))
-    .unwrap();
+    })
+}
+
+fn sign(data: &serde_json::Value) -> String {
+    let payload = serde_json::to_vec(data).unwrap();
     let signature = signing_key().sign(&payload);
     json!({"payload": STANDARD.encode(payload), "signature": STANDARD.encode(signature.to_bytes())})
         .to_string()
 }
 
 pub(crate) fn example() -> Updates {
+    example_for(Platform::WindowsX64, false)
+}
+
+pub(crate) fn browser_examples() -> [(Updates, &'static str, &'static str); 3] {
+    [
+        (example_for(Platform::WindowsX64, true), "win64.zip", "a"),
+        (
+            example_for(Platform::LinuxX64, true),
+            "linux-x86_64.tar.gz",
+            "b",
+        ),
+        (
+            example_for(Platform::MacArm64, true),
+            "macos-arm64.dmg",
+            "c",
+        ),
+    ]
+}
+
+pub(crate) fn missing_mac_example() -> Updates {
+    example_for(Platform::MacArm64, false)
+}
+
+fn example_for(platform: Platform, has_dmg: bool) -> Updates {
     let now = Utc::now().timestamp();
-    let mut updates = Updates::open(Some(feed()), None, now);
+    let source = Feed { platform, ..feed() };
+    let mut updates = Updates::open(Some(source), None, now);
     updates.prefs.last_attempt = Some(now);
-    updates.finish(Ok(signed("0.1.0-alpha.10", Channel::Preview, now)), now);
+    let mut data = fixture("0.1.0-alpha.10", Channel::Preview, now);
+    if has_dmg {
+        data["macos_arm64"] = json!({"bytes": 8192, "sha256": "c".repeat(64)});
+    }
+    updates.finish(Ok(sign(&data)), now);
     updates
+}
+
+#[test]
+fn platform_detection_and_builds_without_a_feed_do_not_default_to_linux() {
+    assert_eq!(
+        Platform::detect("windows", "x86_64"),
+        Some(Platform::WindowsX64)
+    );
+    assert_eq!(
+        Platform::detect("linux", "x86_64"),
+        Some(Platform::LinuxX64)
+    );
+    assert_eq!(
+        Platform::detect("macos", "aarch64"),
+        Some(Platform::MacArm64)
+    );
+    for (os, arch) in [
+        ("macos", "x86_64"),
+        ("windows", "aarch64"),
+        ("linux", "aarch64"),
+        ("other", "x86_64"),
+    ] {
+        assert!(Platform::detect(os, arch).is_none());
+    }
+
+    let ctx = Context::default();
+    let mut development = Updates::load_with(None, None, false).unwrap().unwrap();
+    development.poll(&ctx);
+    for automatic in [false, true] {
+        development.start(&ctx, DAY, automatic, |_, _| {
+            panic!("checked without a feed")
+        });
+        assert!(development.pending.is_none());
+        assert!(development.prefs.last_attempt.is_none());
+    }
+}
+
+#[test]
+fn mac_download_is_preview_only_and_never_uses_a_portable_installation() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("updates.json");
+    let source = Feed {
+        platform: Platform::MacArm64,
+        ..feed()
+    };
+    let load = |probe| Updates::load_with(Some(source.clone()), Some(path.clone()), probe);
+    assert!(load(true).is_err());
+    let mut state = load(false).unwrap().unwrap();
+    assert!(state.runtime.is_none());
+    assert!(!dir.path().join("versions").exists());
+    let now = Utc::now().timestamp();
+    let ctx = Context::default();
+    state.set_automatic(false, now);
+    state.start(&ctx, now, true, |_, _| panic!("checked after opt-out"));
+    assert!(state.pending.is_none());
+    let mut data = fixture("1.2.3", Channel::Preview, now);
+    data["macos_arm64"] = json!({"bytes": 8192, "sha256": "c".repeat(64)});
+    state.start(&ctx, now, false, move |_, _| Ok(sign(&data)));
+    let start = std::time::Instant::now();
+    while state.pending.is_some() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        state.poll(&ctx);
+        std::thread::yield_now();
+    }
+    assert!(state.notify());
+    state.download(&ctx);
+    assert!(state.transfer.is_none());
+    assert!(!dir.path().join("versions").exists());
+    let mut cached = load(false).unwrap().unwrap();
+    cached.finish(Err(io::Error::other("offline")), now);
+    assert!(cached.notify());
+    cached.finish(Ok(signed("1.2.2", Channel::Preview, now)), now);
+    assert!(cached.error.is_some());
+    assert!(cached.notify());
+    cached.finish(Ok(signed("1.2.4", Channel::Preview, now)), now);
+    assert!(!cached.notify());
+    assert!(source.download(cached.release.as_ref().unwrap()).is_none());
+    assert!(!load(false).unwrap().unwrap().notify());
+}
+
+#[test]
+fn invalid_or_expired_mac_metadata_cannot_offer_a_download() {
+    let source = Feed {
+        platform: Platform::MacArm64,
+        ..feed()
+    };
+    let now = DAY;
+    let mut data = fixture("1.2.3", Channel::Preview, now);
+    for invalid in [
+        json!({"bytes":0, "sha256":"a".repeat(64)}),
+        json!({"bytes":1, "sha256":"z".repeat(64)}),
+        json!({"bytes":1}),
+    ] {
+        data["macos_arm64"] = invalid;
+        assert!(source.verify(&sign(&data), Channel::Preview, now).is_err());
+    }
+    data["macos_arm64"] = json!({"bytes":1, "sha256":"c".repeat(64)});
+    let raw = sign(&data);
+    assert!(source.verify(&raw, Channel::Stable, now).is_err());
+    assert!(
+        source
+            .verify(&raw, Channel::Preview, now + 7 * DAY)
+            .is_err()
+    );
+    let mut tampered: serde_json::Value = serde_json::from_str(&raw).unwrap();
+    data["macos_arm64"]["bytes"] = json!(2);
+    tampered["payload"] = json!(STANDARD.encode(serde_json::to_vec(&data).unwrap()));
+    assert!(
+        source
+            .verify(&tampered.to_string(), Channel::Preview, now)
+            .is_err()
+    );
+    data["channel"] = json!(Channel::Stable);
+    assert!(source.verify(&sign(&data), Channel::Stable, now).is_err());
 }
 
 pub(crate) fn staged_example(dir: &std::path::Path) -> Updates {
@@ -192,12 +362,22 @@ fn cancelled_transfer_drops_late_results_and_retry_does_not_restart() {
 fn signed_preview_orders_numeric_versions_and_selects_both_archives() {
     let state = example();
     let release = state.available().unwrap();
-    let (windows, win_name) = release.archive(true);
+    let mut source = feed();
+    let (windows, win_name) = source.download(release).unwrap();
     assert_eq!(windows.bytes, 1024);
-    assert_eq!(win_name, "LuXoGit-v0.1.0-alpha.10-win64.zip");
-    let (linux, linux_name) = release.archive(false);
+    assert_eq!(
+        win_name,
+        "https://updates.example.org/desktop/LuXoGit-v0.1.0-alpha.10-win64.zip"
+    );
+    source.platform = Platform::LinuxX64;
+    let (linux, linux_name) = source.download(release).unwrap();
     assert_eq!(linux.bytes, 4096);
-    assert_eq!(linux_name, "LuXoGit-v0.1.0-alpha.10-linux-x86_64.tar.gz");
+    assert_eq!(
+        linux_name,
+        "https://updates.example.org/desktop/LuXoGit-v0.1.0-alpha.10-linux-x86_64.tar.gz"
+    );
+    source.platform = Platform::MacArm64;
+    assert!(source.download(release).is_none());
     let mut stable = feed();
     stable.installed = "0.1.0".parse().unwrap();
     stable.default_channel = Channel::Stable;
@@ -483,14 +663,20 @@ fn publisher_and_client_agree_on_signed_bytes() {
     source.key = ed25519_dalek::VerifyingKey::from_bytes(&raw.try_into().unwrap()).unwrap();
     fs::write(dir.join("LuXoGit-v0.1.1-win64.zip"), b"windows").unwrap();
     fs::write(dir.join("LuXoGit-v0.1.1-linux-x86_64.tar.gz"), b"linux").unwrap();
+    fs::write(dir.join("LuXoGit-v0.1.1-macos-arm64.dmg"), b"mac").unwrap();
     let python = std::env::var_os("PYTHON").unwrap_or_else(|| "python3".into());
-    for channel in [Channel::Preview, Channel::Stable] {
+    for (channel, mac) in [
+        (Channel::Preview, false),
+        (Channel::Preview, true),
+        (Channel::Stable, false),
+    ] {
         let name = channel.name().to_ascii_lowercase();
         assert!(
             Command::new(&python)
                 .args(["-I", "-B", "../tools/update-feed.py"])
                 .arg(dir)
                 .args(["v0.1.1", "--channel", &name])
+                .args(mac.then_some("--macos-arm64"))
                 .env(
                     "LUXOGIT_UPDATE_SIGNING_KEY",
                     fs::read_to_string(&key).unwrap()
@@ -505,8 +691,14 @@ fn publisher_and_client_agree_on_signed_bytes() {
         let release = source
             .verify(&envelope, channel, Utc::now().timestamp())
             .unwrap();
-        assert_eq!(release.archive(true).0.bytes, 7);
-        assert_eq!(release.archive(false).0.bytes, 5);
+        assert_eq!(release.archive(Platform::WindowsX64).unwrap().0.bytes, 7);
+        assert_eq!(release.archive(Platform::LinuxX64).unwrap().0.bytes, 5);
+        let dmg = release.archive(Platform::MacArm64);
+        assert_eq!(dmg.is_some(), mac);
+        if let Some((archive, suffix)) = dmg {
+            assert_eq!(suffix, "macos-arm64.dmg");
+            package::verify(b"mac", archive).unwrap();
+        }
         assert_eq!(release.notes, "Line one\nLine two · café");
     }
 }

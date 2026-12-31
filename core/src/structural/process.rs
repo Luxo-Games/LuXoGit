@@ -65,6 +65,9 @@ fn validate(version: &[u8]) -> Result<()> {
 /// since the last comparison, even if PATH has not changed.
 pub(super) fn executable(cancel: &AtomicBool) -> Result<PathBuf> {
     let managed = crate::dependency::tools_dir().map(|dir| dir.join("difftastic").join(VERSION));
+    #[cfg(target_os = "macos")]
+    let search = crate::dependency::macos::tool_path();
+    #[cfg(not(target_os = "macos"))]
     let search = env::var_os("PATH").unwrap_or_default();
     let path = locate(
         env::var_os("LUXOGIT_DIFFT").map(PathBuf::from),

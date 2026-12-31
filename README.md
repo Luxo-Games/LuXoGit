@@ -6,12 +6,12 @@ The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample da
 
 ## First launch and dependency checks
 
-Extract LuXoGit into a folder you want to keep. On first launch, **Set up LuXoGit** checks Git, desktop requirements and optional account sign-in. It also checks for Difftastic 0.72.0, which enables **Structural** view. You can use local Git features and Unified diffs without signing in or installing Difftastic.
+On Windows and Linux, extract LuXoGit into a folder you want to keep. For the experimental [Mac Preview](#try-a-mac-preview), install the app from the disk image. On first launch, **Set up LuXoGit** checks Git, desktop requirements and optional account sign-in. It also checks for Difftastic 0.72.0, which enables **Structural** view. You can use local Git features and Unified diffs without signing in or installing Difftastic.
 
 - If setup lists missing packages, choose **Review installation…** to see the proposed changes in a separate window. Confirm there to run WinGet on Windows or the distribution’s package manager on Linux. For requirements that need manual setup, follow the instructions in the check results. Restart LuXoGit after changes to PATH.
 - On Linux, **Review installation…** also offers a separate, optional download of Git Credential Manager for account sign-in if it’s missing. Confirm in the terminal and choose **Check again** when it finishes.
-- When Difftastic is missing, choose **Install Difftastic** to download and verify it for your account. The button disappears once the tool is detected. Setup reports any incompatible version or invalid override so you can correct it.
-- Choose **Add LuXoGit to search** to create or update a personal shortcut. Press the Windows key or open your Linux applications menu and type **LuXoGit**. An older launcher may ask you to locate your original extracted folder.
+- On Windows and Linux, choose **Install Difftastic** to download and verify it for your account. The button disappears once the tool is detected. Setup reports any incompatible version or invalid override so you can correct it.
+- On Windows and Linux, choose **Add LuXoGit to search** to create or update a personal shortcut. Press the Windows key or open your Linux applications menu and type **LuXoGit**. An older launcher may ask you to locate your original extracted folder.
 - Choose **Continue** to finish or skip setup. LuXoGit records completion in `setup.json` beside `session.json`. Both installation and the shortcut are optional.
 
 Use **Check dependencies** on the welcome screen or in the **+** menu. A shortcut also appears when an error identifies a missing or unusable dependency, such as an unsupported Git version. Checks start when you choose the shortcut. Choose **Check again** after a fix. Closing the check returns to the previous screen without repeating the failed operation.
@@ -22,11 +22,15 @@ In-app updates keep using the original launcher. After a manual upgrade or move,
 
 ## Check for desktop updates
 
-Open **Updates…** on the welcome screen or **+ → Settings → Updates** in a workspace. A configured Windows x64 or Linux x86-64 build checks a signed feed once a day while running. **Check for updates** works with daily checks off. Choose **Preview** for test builds or **Stable** for stable releases. Development builds and packages without a configured feed make no update requests.
+Open **Updates…** on the welcome screen or **+ → Settings → Updates** in a workspace. A configured Windows x64, Linux x86-64 or Apple silicon build checks a signed feed once a day while running. **Check for updates** works with daily checks off. Choose **Preview** for test builds or **Stable** for stable releases. Development builds and packages without a configured feed make no update requests.
 
 Select **Update available** to review the release notes and size. **Later** pauses the reminder for a day. **Skip this version** hides that release until you undo the choice or a newer release arrives.
 
 **Linux users on v0.1.0-alpha.10 or earlier need one manual upgrade.** Older launchers expect bundled credential files. Choose **Download in browser**, compare `sha256sum` with **Copy SHA-256**, extract into a fresh folder and quit the old app. Run `./luxogit` there and update your shortcut. Open **Check dependencies** for account sign-in, even if you previously completed setup.
+
+On Mac, choose **Preview** and follow the [manual replacement steps](#try-a-mac-preview). When there is no Mac package, the app offers no download for that version.
+
+On supported Windows and Linux versions, you can install the update from LuXoGit.
 
 1. Select **Download update**. You can cancel, retry or discard the verified download. Keep working until you're ready to restart.
 2. Finish Git operations and unsaved edits, including drafts in recently closed tabs. Use **End session** in each terminal, even hidden ones. Close other LuXoGit windows.
@@ -35,6 +39,22 @@ Select **Update available** to review the release notes and size. **Later** paus
 For Windows builds through v0.1.0-alpha.7, or when in-app installation is unavailable, choose **Download in browser**. Compare the archive with **Copy SHA-256**, extract into a fresh folder and quit the old app before launching the new one.
 
 The checker uses system curl and sends no Git account or checkout details. Preferences and the signed response are stored in `updates.json` beside `session.json`. See [Desktop updates](LuXoGit%20Design/Engineering/Desktop%20updates.md) for distribution setup, signing and testing.
+
+## Try a Mac Preview
+
+The first experimental build targets **Apple silicon and macOS 15 or later**. Native validation is still required before public distribution. Intel Macs are outside this Preview. The app is ad-hoc signed. Apple has not verified the developer or notarized the app.
+
+1. When a candidate is available, download `LuXoGit-v<VERSION>-macos-arm64.dmg` from the official release. Get the expected SHA-256 from the trusted release announcement or **Updates → Copy SHA-256**. Type `shasum -a 256 ` in Terminal, drag in the DMG and press Return. Compare the full value. Stop if the source is uncertain or the values differ.
+2. Open the image, drag **LuXoGit.app** to **Applications** and copy **SampleRepository** to a writable folder. Eject the image. Keep the sample separate from your own projects.
+3. Open the installed app in Finder. If macOS cannot verify the developer, [Apple describes a per-app Open Anyway option](https://support.apple.com/en-us/102445) under **System Settings → Privacy & Security**. Use it only after verifying and trusting the download. Stop if policy blocks it or macOS reports damage or malware. Leave Gatekeeper and quarantine intact.
+4. Open **Check dependencies**. You need [Git 2.45+](https://git-scm.com/install/mac) with `--no-lazy-fetch`. LuXoGit looks for Git in Apple silicon Homebrew, the selected Apple developer tools and `/usr/local/bin`. Install missing tools separately and choose **Check again**. HTTPS curl and Git Credential Manager support account sign-in. Difftastic 0.72.0 enables Structural diffs.
+5. Press **⌘O** to open your copy of the sample and follow the [Folio merge](LuXoGit%20Design/Reference/The%20Folio%20merge.md). Use **⌘F** to find, **⌘S** to save and **⌘Return** in a message field for a local commit. In the terminal, **⌘C** copies and **Control+C** interrupts the foreground job.
+
+**Terminal limits.** The Mac prompt uses a separate Bash session for each worktree. Control+C targets external foreground jobs. Shell builtins, detached processes and background jobs may continue running. End background work explicitly before closing a session.
+
+**Upgrade manually.** Choose **Download in browser**, verify the digest, finish active work, save edits and quit all windows. Keep the previous verified copy until the new one works. Replace the whole app in Applications. You may need to approve the app and grant Keychain access again. If replacement fails, quit and restore the previous trusted app. Copy any unsaved message to a safe place before quitting if draft protection is unavailable.
+
+**Remove the app** by quitting and moving it to the Trash. Your repositories, sample, Keychain items and profile remain. Settings, tabs, update choices, setup and encrypted drafts live in `~/Library/Application Support/LuXoGit`. Keep that directory and the original Keychain for draft recovery. Older development profiles under `~/.config/LuXoGit` or `$XDG_CONFIG_HOME/LuXoGit` stay untouched. Reopen those checkouts manually and finish any remaining drafts in the original build.
 
 ## Try a Windows pre-release
 
@@ -244,7 +264,7 @@ Open **More → Repository tools…** in the current tab. The review shows the w
 
 **More → Terminal** opens a shell in the active worktree. Type after `>` and press **Enter** to run a command. Click beside the prompt to resume typing. Use **Up** and **Down** to recall and edit earlier commands. Moving past the newest command restores your unfinished line.
 
-Select text and press **Ctrl+C** to copy it. With the prompt focused and nothing selected, **Ctrl+C** interrupts the foreground command and keeps the shell in its current folder. On Windows this includes commands running inside `cmd.exe`, such as a **FOR** loop. Programs can handle or ignore the interrupt. LuXoGit refreshes local changes automatically. Press **F5** to refresh immediately. Full-screen terminal programs and interactive credential prompts require a separate terminal.
+On Windows and Linux, select text and press **Ctrl+C** to copy it. With the prompt focused and nothing selected, **Ctrl+C** interrupts the foreground command and keeps the shell in its current folder. On Mac, use **⌘C** to copy and **Control+C** to interrupt. On Windows this includes commands running inside `cmd.exe`, such as a **FOR** loop. Programs can handle or ignore the interrupt. LuXoGit refreshes local changes automatically. Press **F5** to refresh immediately. Full-screen terminal programs and interactive credential prompts require a separate terminal.
 
 **Hide** keeps the shell, history and unfinished command in that tab. **End session** clears them. Closing a tab or quitting lists the affected terminals, including hidden ones. Choose **Return to terminal** to resume typing, **Cancel** to keep working, or explicitly end the session to close.
 
@@ -332,7 +352,7 @@ If the rules line itself conflicts, keeping **Current** can leave the old path i
 
 LuXoGit remembers the split, pane sizes, sidebar, Tree or List preference and list sorting separately for each worktree. When you quit, LuXoGit checks all tabs for unsaved file edits, conflict resolutions and typed commit messages, including messages in recently closed tabs. Choose **Review** or **Reopen** to return to a draft, or copy a commit message directly. Save file and conflict edits first to enable **Keep drafts and quit** for messages. **Discard and quit** clears the listed drafts. Wait for any active writes to finish before quitting.
 
-After a short typing pause, LuXoGit encrypts commit messages and their original branch and commit in the `commit-drafts` folder next to `session.json`. Windows uses your account’s Data Protection API. Linux stores the encryption key in your desktop’s Secret Service keyring. Keep the original account, profile and keyring available for recovery.
+After a short typing pause, LuXoGit encrypts commit messages and their original branch and commit in the `commit-drafts` folder next to `session.json`. Windows uses your account’s Data Protection API. Linux stores the encryption key in your desktop’s Secret Service keyring. macOS stores it in your default Keychain. Keep the original account, profile and keyring available for recovery.
 
 LuXoGit upgrades older drafts when it opens your profile, including drafts from closed worktrees. If protection is unavailable, new messages stay in memory and older files may still contain plain text. Unlock your keyring and choose **Retry**, or copy your message before quitting. Damaged files are left untouched.
 
@@ -382,6 +402,10 @@ The tests create disposable repositories, including a merge on a page boundary. 
 
 Edit shared icons in [desktop/icons.svg](desktop/icons.svg). The desktop build rasterizes the required symbols in [icon_atlas.rs](desktop/icon_atlas.rs). Run `python tools/sync-icons.py` to refresh the inline copy in the standalone mockup, then `cargo test --locked -p luxogit --test icon_atlas` to compare names and pixels.
 
+### Build a local Mac image
+
+On Apple silicon with macOS 15+, Xcode tools, Git 2.45+, stable Rust and Python 3.11+, run `python3 -I tools/macos_preview.py build v0.1.0-local.1 --smoke` from the repository root in a graphical session. This builds the locked release, signs it locally, checks the mounted image, launches a copy and tests the Folio merge. The image and checksum under `target/macos-local/` are for local testing only. No Apple account, release secrets, tags or uploads are involved. See [macOS Preview](LuXoGit%20Design/Engineering/macOS%20Preview.md) for private candidates and manual checks.
+
 ### Publish a Windows and Linux pre-release
 
 From the commit to distribute, push a new `vMAJOR.MINOR.PATCH` tag with an optional suffix such as `-alpha.1`. The tagged commit must contain the [release workflow](.github/workflows/portable-prerelease.yml). Even a tag like `v1.0.0` publishes a **pre-release** and leaves the latest stable release unchanged.
@@ -393,7 +417,7 @@ git push origin refs/tags/v0.1.0-alpha.1
 
 GitHub Actions runs the workspace tests and checks both extracted packages. The Linux job also launches the desktop under Xvfb and completes the sample merge using Git. After both jobs succeed, a separate job publishes the Windows ZIP, Linux tarball, both SHA-256 checksums and release notes together in the private repository. Use a fresh tag for each build. Branch pushes and tag deletions do not publish anything.
 
-**A release tag also publishes public downloads when R2 is configured.** The `updates` job publishes the two archives under `https://downloads.luxo.games/luxogit/`, verifies the public downloads and publishes the signed `preview.json` last. The Stable channel stays unchanged. See [R2 release setup and recovery](LuXoGit%20Design/Engineering/Desktop%20updates.md#publish-to-cloudflare-r2) before tagging.
+**A release tag also publishes public downloads when R2 is configured.** The `distribution` job publishes the packages under `https://downloads.luxo.games/luxogit/`, verifies the public downloads and publishes the signed `preview.json` last. To include a Mac DMG, [approve a tested candidate](LuXoGit%20Design/Engineering/macOS%20Preview.md) **before tagging**. Once a Mac package is live the publisher requires one on each subsequent Preview. The Stable channel stays unchanged. See [R2 release setup and recovery](LuXoGit%20Design/Engineering/Desktop%20updates.md#publish-to-cloudflare-r2) before tagging.
 
 To package locally, run `cargo build --release --locked` and then `pwsh -File tools/package-portable.ps1 -Tag v0.1.0-local.1` from the workspace root with PowerShell 7.4 or newer. Look in `target/portable` for the host platform's archive and checksum. This command creates no Git tag.
 

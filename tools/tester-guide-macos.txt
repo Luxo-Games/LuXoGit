@@ -1,0 +1,50 @@
+LuXoGit Preview for Apple silicon
+=================================
+
+This experimental build targets macOS 15 or later and Git 2.45 or newer.
+It is ad-hoc signed. Apple has not verified the developer or notarized the app.
+
+Before opening
+--------------
+Download only from the official LuXoGit distribution. Compare the entire
+SHA-256 with the value from a trusted release notice or the signed update
+feed. In Terminal type "shasum -a 256 " and drag the DMG into the window.
+Press Return. Stop if the digest differs, the source is uncertain or macOS
+reports malware or damage.
+
+1. Drag LuXoGit.app to Applications. Copy SampleRepository to a writable
+   folder of your own. Use a fresh copy for each exercise. Eject the image.
+2. Open the copy in Applications. If macOS cannot verify the developer and
+   you have verified and trust this download, look in System Settings >
+   Privacy & Security for Open Anyway. Your administrator may forbid this.
+   Leave Gatekeeper enabled and respect that decision.
+   https://support.apple.com/en-us/102445
+3. Use Check dependencies. If Git is missing or too old, install compatible
+   Git using https://git-scm.com/install/mac and reopen the app. Git
+   Credential Manager and Difftastic are optional. Local work needs neither.
+
+Try a merge
+-----------
+Use Command+O to open your writable SampleRepository. It has no remote.
+On main, merge feature/share. Resolve config/toolbar.toml with both buttons.
+
+[toolbar]
+items = ["Open", "Save", "Print", "Share"]
+compact = false
+
+Save the result, stage the toolbar file, inspect all three staged files and
+finish the merge. Check the two parents. Work in a trusted checkout only.
+Changes affect your real files and Git history.
+
+Upgrade or remove
+-----------------
+Use Download in browser and verify the checksum before upgrading. Finish
+operations and save your work. Quit all LuXoGit windows and retain the old
+app until the replacement works. Replace the whole app in Applications.
+A new build may require approval or Keychain access again. If recovery is
+unavailable, keep your message safe before quitting and retry when unlocked.
+To roll back, quit and restore your previous trusted copy.
+
+To uninstall, quit and remove the app. Your repositories, sample, Keychain
+items and profile under ~/Library/Application Support/LuXoGit remain.
+Keep that profile and its Keychain key if you need saved drafts.

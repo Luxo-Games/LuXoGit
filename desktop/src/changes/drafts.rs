@@ -7,17 +7,21 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod keyring;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use keyring::Protection;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "linux")]
-use linux::Protection;
+#[cfg(any(test, target_os = "macos"))]
+mod macos;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
 use windows::Protection;
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 enum Protection {}
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 impl Protection {
     fn open(_: &Path, _: bool) -> io::Result<Self> {
         Err(io::Error::other(

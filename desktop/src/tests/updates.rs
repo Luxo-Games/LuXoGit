@@ -11,44 +11,66 @@ fn press(ui: &mut BranchUi, label: &str) {
 
 #[test]
 fn updates_open_from_both_views_and_download_only_on_request() {
+    for (updates, suffix, hash) in crate::updates::tests::browser_examples() {
+        let mut ui = BranchUi::new();
+        ui.app.updates = updates;
+        ui.size = vec2(760., 480.);
+        press(&mut ui, "Update available");
+        ui.wait("Restore the active worktree.");
+        assert!(ui.opened_url.is_none());
+        if suffix.ends_with(".dmg") {
+            assert!(ui.labels.iter().any(|(s, _)| s.contains("macOS arm64")));
+            assert!(
+                ui.labels
+                    .iter()
+                    .any(|(s, _)| s.contains("replace LuXoGit.app"))
+            );
+            assert!(
+                !ui.labels
+                    .iter()
+                    .any(|(s, _)| matches!(s.as_str(), "Download update" | "Install and restart"))
+            );
+        }
+        press(&mut ui, "Download in browser");
+        assert_eq!(
+            ui.opened_url.take().unwrap(),
+            format!("https://updates.example.org/desktop/LuXoGit-v0.1.0-alpha.10-{suffix}")
+        );
+        press(&mut ui, "Copy SHA-256");
+        assert_eq!(ui.copied.take().unwrap(), hash.repeat(64));
+        ui.size = vec2(1280., 720.);
+        press(&mut ui, "Later");
+        assert!(!ui.app.updates.notify());
+        assert!(!ui.app.accounts.open);
+        assert_eq!(ui.app.tabs.len(), 1);
+        ui.app.tabs.clear();
+        press(&mut ui, "Updates…");
+        press(&mut ui, "Resume reminder");
+        press(&mut ui, "Done");
+        press(&mut ui, "Update available");
+        press(&mut ui, "Skip this version");
+        assert!(!ui.app.updates.notify());
+        press(&mut ui, "Updates…");
+        press(&mut ui, "Undo skip");
+        press(&mut ui, "Check automatically every day");
+        press(&mut ui, "Stable");
+        assert!(!ui.app.updates.notify());
+        assert!(ui.opened_url.is_none());
+    }
+}
+
+#[test]
+fn mac_without_a_package_does_not_offer_an_update_or_a_linux_link() {
     let mut ui = BranchUi::new();
-    ui.app.updates = crate::updates::tests::example();
-    ui.size = vec2(760., 480.);
-    press(&mut ui, "Update available");
-    ui.wait("Restore the active worktree.");
-    assert!(ui.opened_url.is_none());
-    press(&mut ui, "Download in browser");
-    let suffix = if cfg!(windows) {
-        "win64.zip"
-    } else {
-        "linux-x86_64.tar.gz"
-    };
-    assert_eq!(
-        ui.opened_url.take().unwrap(),
-        format!("https://updates.example.org/desktop/LuXoGit-v0.1.0-alpha.10-{suffix}")
-    );
-    press(&mut ui, "Copy SHA-256");
-    assert_eq!(
-        ui.copied.take().unwrap(),
-        if cfg!(windows) { "a" } else { "b" }.repeat(64)
-    );
-    ui.size = vec2(1280., 720.);
-    press(&mut ui, "Later");
-    assert!(!ui.app.updates.notify());
-    assert!(!ui.app.accounts.open);
-    assert_eq!(ui.app.tabs.len(), 1);
+    ui.app.updates = crate::updates::tests::missing_mac_example();
     ui.app.tabs.clear();
-    press(&mut ui, "Updates…");
-    press(&mut ui, "Resume reminder");
-    press(&mut ui, "Done");
-    press(&mut ui, "Update available");
-    press(&mut ui, "Skip this version");
     assert!(!ui.app.updates.notify());
     press(&mut ui, "Updates…");
-    press(&mut ui, "Undo skip");
-    press(&mut ui, "Check automatically every day");
-    press(&mut ui, "Stable");
-    assert!(!ui.app.updates.notify());
+    ui.wait("No Apple silicon download is available for this release.");
+    assert!(!ui.labels.iter().any(|(s, _)| matches!(
+        s.as_str(),
+        "Download in browser" | "Copy SHA-256" | "Download update" | "Install and restart"
+    )));
     assert!(ui.opened_url.is_none());
 }
 

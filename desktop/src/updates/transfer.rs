@@ -105,7 +105,12 @@ impl Transfer {
         let worker = progress.clone();
         let root = root.to_owned();
         let job = crate::Job::spawn(ctx, move || {
-            let (archive, name) = release.archive(cfg!(windows));
+            if !feed.platform.portable() {
+                return Err(Error::other("Use the browser to download this update."));
+            }
+            let (archive, url) = feed
+                .download(&release)
+                .ok_or_else(|| Error::other("No compatible package."))?;
             if archive.bytes > package::MAX_DOWNLOAD {
                 return Err(Error::other("Package too large. Use the browser download."));
             }
@@ -114,13 +119,13 @@ impl Transfer {
             let raw = feed.check(channel)?;
             recheck(&feed, channel, &raw, &release)?;
             worker.check()?;
-            let data = worker.download(&format!("{}{name}", feed.base), archive.bytes)?;
+            let data = worker.download(&url, archive.bytes)?;
             worker.check()?;
             package::verify(&data, archive)?;
             recheck(&feed, channel, &raw, &release)?;
             let hashes = package::extract(
                 &data,
-                cfg!(windows),
+                feed.platform == feed::Platform::WindowsX64,
                 &release.version,
                 dir.path(),
                 &worker.cancelled,

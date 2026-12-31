@@ -8,7 +8,49 @@ pub fn install(ctx: &Context, dialog: FileDialog) {
     ctx.data_mut(|d| d.insert_temp(Id::new("folder picker"), dialog));
 }
 
+// Git's stderr is localized. Check the selected directory only after a failed
+// open so an inaccessible location can be distinguished from a Git error.
+#[cfg(any(test, target_os = "macos"))]
+pub fn open_error(path: &Path, error: std::io::Error) -> std::io::Error {
+    use std::io::{Error, ErrorKind};
+    match std::fs::read_dir(path).err().map(|e| e.kind()) {
+        Some(ErrorKind::PermissionDenied) => Error::other(
+            "LuXoGit can't read this folder.\nOpen the repository again and allow access to the selected folder, or choose another location.",
+        ),
+        Some(ErrorKind::NotFound) => Error::other(
+            "This folder is unavailable.\nReconnect its drive or choose the repository's current location.",
+        ),
+        _ => error,
+    }
+}
+
+#[test]
+fn missing_directory_has_a_recovery_action_but_git_errors_are_preserved() {
+    let dir = tempfile::tempdir().unwrap();
+    let message = |path| open_error(path, std::io::Error::other("Git failed")).to_string();
+    assert_eq!(message(dir.path()), "Git failed");
+    assert!(message(&dir.path().join("missing")).contains("choose"));
+}
+
 pub fn pick(ctx: &Context, title: &'static str, start: Option<&Path>) -> Option<PathBuf> {
+    let focused = ctx.memory(|m| m.focused());
+    let selected = choose(ctx, title, start);
+    if selected.is_none()
+        && let Some(id) = focused
+    {
+        ctx.memory_mut(|m| m.request_focus(id));
+        ctx.request_repaint();
+    }
+    selected
+}
+
+fn choose(ctx: &Context, title: &'static str, start: Option<&Path>) -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(reply) =
+        ctx.data_mut(|d| d.remove_temp::<Option<PathBuf>>(Id::new("folder picker")))
+    {
+        return reply;
+    }
     let mut dialog = ctx
         .data(|d| d.get_temp::<FileDialog>(Id::new("folder picker")))
         .unwrap_or_default()

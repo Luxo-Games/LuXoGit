@@ -1,5 +1,71 @@
 use super::*;
 
+#[test]
+fn mac_open_cancellation_and_failed_open_keep_the_current_worktree_and_draft() {
+    let mut ui = BranchUi::new();
+    ui.ctx.set_os(os::OperatingSystem::Mac);
+    let command = Modifiers::MAC_CMD | Modifiers::COMMAND;
+    for key in [Key::O, Key::F, Key::S, Key::Enter] {
+        let label = key_hint(&ui.ctx, Modifiers::COMMAND, key);
+        assert!(label.contains('⌘') || label.contains("Cmd"), "{label}");
+    }
+    let original = ui.app.tabs[0].repo.root.clone();
+    ui.app.tabs[0].changes.open = true;
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Draft".into())]);
+    let focus = ui.ctx.memory(|m| m.focused()).unwrap();
+
+    let open = |ui: &mut BranchUi, path: Option<PathBuf>| {
+        let picker = Id::new("folder picker");
+        ui.ctx.data_mut(|d| d.insert_temp(picker, path));
+        ui.key(Key::O, command);
+        assert!(
+            ui.ctx
+                .data(|d| d.get_temp::<Option<PathBuf>>(picker))
+                .is_none()
+        );
+        let started = Instant::now();
+        while ui.app.opening.is_some() {
+            assert!(started.elapsed() < Duration::from_secs(15));
+            ui.frame(vec![]);
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    };
+
+    open(&mut ui, None);
+    assert!(ui.ctx.memory(|m| m.has_focus(focus)));
+    ui.frame(vec![Event::Text(" preserved".into())]);
+    ui.wait("Draft preserved");
+    let dir = tempfile::tempdir().unwrap();
+    let linked = dir.path().join("Café linked worktree");
+    open(&mut ui, Some(linked.clone()));
+    assert!(ui.app.error.is_some());
+    assert_eq!(ui.app.tabs.len(), 1);
+    assert_eq!(ui.app.tabs[0].repo.root, original);
+    assert!(ui.app.tabs[0].changes.has_commit_draft());
+
+    super::staging_keys::output(
+        &ui,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            linked.to_str().unwrap(),
+            "HEAD",
+        ],
+    );
+    open(&mut ui, Some(linked.clone()));
+    assert!(ui.app.error.is_none());
+    assert_eq!(ui.app.active, 1);
+    assert_eq!(
+        ui.app.tabs[1].repo.root.canonicalize().unwrap(),
+        linked.canonicalize().unwrap()
+    );
+    assert!(ui.app.tabs[0].changes.has_commit_draft());
+    ui.key(Key::F, command);
+    ui.wait("Find in history");
+}
+
 fn find_in_graph(ui: &mut BranchUi) {
     ui.app.tabs[ui.app.active].workspace.focus_graph = true;
     ui.frame(vec![]);

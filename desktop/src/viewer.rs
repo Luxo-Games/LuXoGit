@@ -482,6 +482,7 @@ mod tests {
         let text = "fn\n雪é\n";
         fs::write(dir.path().join(&path), text).unwrap();
         let ctx = Context::default();
+        ctx.set_os(os::OperatingSystem::Mac);
         crate::theme::setup(&ctx);
         let mut tab = Session::open(dir.path().into()).unwrap();
         let changes = tab.repo.working_changes().unwrap();
@@ -517,11 +518,15 @@ mod tests {
         assert!(output.shapes.iter().any(
             |item| matches!(&item.shape, Shape::Text(line) if line.galley.text()=="Ln 2, Col 3")
         ));
-        let _ = ctx.run(input(Event::Text("true".into())), |ctx| {
+        let _ = ctx.run(input(Event::Paste("true".into())), |ctx| {
             display(ctx, &mut tab)
         });
         assert_eq!(tab.viewer.as_ref().unwrap().draft, "fn\ntrue\n");
-        frame(&ctx, &mut tab, Some((Key::Z, Modifiers::COMMAND)));
+        frame(
+            &ctx,
+            &mut tab,
+            Some((Key::Z, Modifiers::MAC_CMD | Modifiers::COMMAND)),
+        );
         assert_eq!(tab.viewer.as_ref().unwrap().draft, text);
     }
 
@@ -574,6 +579,7 @@ mod tests {
         let path = PathBuf::from("toolbar.txt");
         fs::write(dir.path().join(&path), "Print\n").unwrap();
         let ctx = Context::default();
+        ctx.set_os(os::OperatingSystem::Mac);
         crate::theme::setup(&ctx);
         let mut tab = Session::open(dir.path().into()).unwrap();
         let changes = tab.repo.working_changes().unwrap();
@@ -596,7 +602,11 @@ mod tests {
         assert_eq!(viewer.draft, "Print\nShare\n");
         viewer.confirm = false;
         frame(&ctx, &mut tab, None);
-        frame(&ctx, &mut tab, Some((Key::S, Modifiers::COMMAND)));
+        frame(
+            &ctx,
+            &mut tab,
+            Some((Key::S, Modifiers::MAC_CMD | Modifiers::COMMAND)),
+        );
         wait(&ctx, &mut tab);
         assert!(!tab.viewer.as_ref().unwrap().dirty());
         assert_eq!(
