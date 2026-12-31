@@ -27,6 +27,23 @@ fn catalog_includes_the_reviewed_source_headers_and_jpeg_acknowledgment() {
 }
 
 #[test]
+fn both_egl_registry_files_reference_the_complete_khronos_notice() {
+    use sha2::{Digest, Sha256};
+
+    let catalog = CATALOG.replace("\r\n", "\n");
+    let id = "bd2073fc0fcb2ae9";
+    for path in ["api_egl/api/egl.xml", "api_angle/scripts/egl.xml"] {
+        assert!(catalog.contains(&format!("[{id}] {path}\n")), "{path}");
+    }
+    let marker = format!("\nNotice [{id}]\n");
+    assert_eq!(catalog.matches(&marker).count(), 1);
+    let (_, notice) = catalog.split_once(&marker).unwrap();
+    let body = notice.split("\n\nNotice [").next().unwrap().trim_end();
+    let digest = Sha256::digest(body.as_bytes());
+    assert!(format!("{digest:x}").starts_with(id));
+}
+
+#[test]
 fn release_check_rejects_missing_notices_and_stale_lockfile() {
     let mut inputs = [
         include_str!("../../Cargo.lock"),

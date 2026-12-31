@@ -74,9 +74,12 @@ cargo test --locked --offline -p luxogit --bin luxogit -- updates:: --test-threa
 Review the diff, including each added, changed or removed package. The
 generator verifies the raw archive digest against Cargo.lock and reads
 the packaged manifest, license, author, notice and font files. It also
-collects copyright blocks from Wayland and Khronos XML. The generator
-normalizes line endings and trailing whitespace and deduplicates equal
-texts. File-name matching cannot detect every attribution in source code.
+collects copyright notices from Wayland and Khronos XML elements and
+comments. Both copies of `egl.xml` in `khronos_api 3.1.0` carry the same
+2013–2017 Khronos notice in a comment. The catalog indexes both paths
+and stores the text once. The generator normalizes line endings and
+trailing whitespace. File-name matching cannot detect every attribution
+in source code.
 
 The catalog includes the Independent JPEG Group acknowledgment and the
 complete opening comments from `image 0.25.10/src/codecs/jpeg/transform.rs`
