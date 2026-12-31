@@ -160,8 +160,13 @@ fn submit(
         hit.on_hover_text(reason);
     } else {
         let hit = hit.on_hover_cursor(CursorIcon::PointingHand);
-        if split && !session.sync.is_commit_push() {
-            hit.on_hover_text("Commit locally · Ctrl+Enter in the message");
+        if split {
+            let shortcut = key_hint(ui.ctx(), Modifiers::COMMAND, Key::Enter);
+            hit.on_hover_text(if session.sync.is_commit_push() {
+                format!("{shortcut} is disabled in Commit & Push mode.")
+            } else {
+                format!("Commit locally · {shortcut} in the message")
+            });
         }
     }
     if !split {
@@ -315,7 +320,7 @@ fn fields(ui: &mut Ui, session: &mut Session, compact: bool, local: bool) -> boo
         ));
         let focused = ui.memory(|m| m.has_focus(id));
         if local && focused && ui.is_enabled() && !Popup::is_any_open(ui.ctx()) {
-            submit |= ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Enter));
+            submit |= ui.input_mut(|input| toggle_shortcut(input, Modifiers::COMMAND, Key::Enter));
         }
         let edge = if focused { TEAL } else { BORDER };
         ui.painter().rect_filled(r, 5, FORM);
@@ -398,7 +403,7 @@ pub(super) fn show(ui: &mut Ui, session: &mut Session, status: Arc<WorkingChange
         form = fields;
         let total = changes.staged_count;
         let hint = format!(
-            "Commit, Ctrl+Enter and Commit & Push include all {total} staged files. \
+            "The commit includes all {total} staged files. \
              The path filter hides {hidden}."
         );
         pane(ui, scope, "commit scope").with_layout(Layout::right_to_left(Align::Center), |ui| {

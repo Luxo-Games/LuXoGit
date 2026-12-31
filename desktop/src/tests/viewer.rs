@@ -97,7 +97,7 @@ fn find_in_unsaved_file_scrolls_repeated_matches_and_escape_restores_the_caret()
     ui.frame(vec![Event::Text(" Café".into())]);
     ui.wait("Unsaved edits");
     let editor = ui.ctx.memory(|m| m.focused()).unwrap();
-    ui.key(Key::F, Modifiers::COMMAND);
+    ui.key(Key::F, Modifiers::MAC_CMD | Modifiers::COMMAND);
     ui.wait("Find in file");
     ui.frame(vec![Event::Text("Café".into())]);
     ui.wait("1 / 2");

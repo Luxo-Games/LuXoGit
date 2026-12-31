@@ -480,7 +480,11 @@ fn path_line(
         ));
     }
     if !changes.paused {
-        tip.push_str("\nCtrl-click or Ctrl+Space to toggle · Shift-click for a range");
+        tip.push_str(if ui.ctx().os().is_mac() {
+            "\nCommand-click to toggle · Shift-click for a range"
+        } else {
+            "\nCtrl-click or Ctrl+Space to toggle · Shift-click for a range"
+        });
         if selected && changes.picked.multiple() {
             tip.push_str(&format!(
                 "\nSpace moves all {} selected files",

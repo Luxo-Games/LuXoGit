@@ -114,6 +114,10 @@ pub fn setup(ctx: &Context) {
     ctx.set_fonts(fonts);
 }
 
+pub(crate) fn key_hint(ctx: &Context, modifiers: Modifiers, key: Key) -> String {
+    ctx.format_shortcut(&KeyboardShortcut::new(modifiers, key))
+}
+
 /// A held key must not keep toggling a setting or popup. Match modifiers
 /// exactly so AltGr combinations can still reach the editor.
 pub(crate) fn toggle_shortcut(input: &mut InputState, modifiers: Modifiers, key: Key) -> bool {

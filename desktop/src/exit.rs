@@ -3,6 +3,9 @@ use crate::{App, Session, accounts::sheet, profile::Source, resume::Closed, tabs
 use eframe::egui::*;
 use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "macos")]
+pub(super) mod macos;
+
 #[derive(Default, PartialEq)]
 pub(super) enum State {
     #[default]

@@ -39,6 +39,10 @@ winresource = { version = "0.1", default-features = false }
 resvg = { version = "0.45", default-features = false }
 svgtypes = "0.15"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSWindow"] }
+
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["process", "pty", "termios"] }
 chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
