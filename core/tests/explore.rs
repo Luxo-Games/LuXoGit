@@ -213,6 +213,45 @@ fn identical_child_content_does_not_turn_an_addition_into_a_rename() {
 }
 
 #[test]
+fn file_history_always_includes_the_root_patch_even_with_log_show_root_disabled() {
+    let f = Fixture::new();
+    f.write("unchanged", "first\n");
+    f.write("old", "original\n");
+    let root = f.commit("Root");
+    f.write("old", "edited\n");
+    let edit = f.commit("Edit");
+    f.git(&["mv", "old", "new"]);
+    let tip = f.commit("Rename");
+
+    for disable_root in [false, true] {
+        if disable_root {
+            f.git(&["config", "log.showRoot", "false"]);
+        }
+        let repo = f.repo();
+        let unchanged = repo.file_history(&tip, Path::new("unchanged")).unwrap();
+        assert_eq!(unchanged.len(), 1);
+        let renamed = repo.file_history(&tip, Path::new("new")).unwrap();
+        assert_eq!(renamed.len(), 3);
+        assert_eq!(renamed[0].id, tip);
+        assert_eq!(renamed[0].change.from.as_deref(), Some(Path::new("old")));
+        assert_eq!(renamed[1].id, edit);
+        assert_eq!(renamed[1].change.status, 'M');
+        for (row, name, line) in [
+            (&unchanged[0], "unchanged", "+first"),
+            (&renamed[2], "old", "+original"),
+        ] {
+            assert_eq!(row.id, root);
+            assert_eq!(row.change.status, 'A');
+            assert_eq!(row.change.path, Path::new(name));
+            let (diff, change) = repo.file_diff(&row.id, &row.change.path).unwrap();
+            let patch = diff.patch(&repo, &change).unwrap();
+            assert!(patch.contains(line));
+            assert_eq!(patch.matches("diff --git ").count(), 1);
+        }
+    }
+}
+
+#[test]
 fn unchanged_tree_rename_and_blame_use_historical_paths_after_deletion() {
     let f = Fixture::new();
     let before = "café [1].txt";
