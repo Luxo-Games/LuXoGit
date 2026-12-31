@@ -1,8 +1,12 @@
-# LuXoGit Docker runners
+# LuXoGit Docker runners (retired)
 
-Run **Start runners.cmd** from the installed runner directory after signing in to Windows. Leave both consoles open. Docker Desktop may ask you to review its agreement. The first launch imports Ubuntu, installs Docker Engine inside WSL and builds both toolchains. Allow time and disk space for the Windows SDK and Visual Studio Build Tools.
+**Do not run the launchers or prepare registrations for LuXoGit.** The [workspace workflow](../../.github/workflows/check-workspace.yml) uses GitHub-hosted machines. Installed copies of the launchers can register private machines independently of this checkout. Leave them stopped, including after a restart.
 
-Check [repository runners](https://github.com/Luxo-Games/LuXoGit/settings/actions/runners) for **Idle** or **Active** and [workspace checks](https://github.com/Luxo-Games/LuXoGit/actions/workflows/check-workspace.yml) for jobs. Once this workflow is on the default branch, **Run workflow** starts both platforms. Press **Ctrl+C** in each console when idle to stop. If a console closes unexpectedly, check for a surviving container with `docker ps` or `wsl -d LuXoGit-CI -u root -- docker ps` before restarting. Use `docker stop <name>` on the corresponding engine only for that runner.
+Check [repository runners](https://github.com/Luxo-Games/LuXoGit/settings/actions/runners) for unexpected registrations. If a launcher is still running, wait for active jobs to finish and press **Ctrl+C** in each launcher console. Check for surviving containers with `docker ps` or `wsl -d LuXoGit-CI -u root -- docker ps`. Use `docker stop <name>` on the corresponding engine only for that runner.
+
+## Historical setup
+
+The following describes the retired private installation. Reuse requires a separate private project and a change to the repository targeted by the launcher.
 
 | Job label | Engine | Image |
 | --- | --- | --- |
