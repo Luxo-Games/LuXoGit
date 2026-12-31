@@ -1018,6 +1018,10 @@
 #luxo-spacing .sidehead .icon{width:16px;height:16px}
 #luxo-spacing .sidehead .mono{font-size:12px;color:var(--hint)}
 #luxo-spacing .sourcecode{padding:8px 0;min-height:calc(6 * var(--step) + 16px);max-height:calc(12 * var(--step) + 16px);overflow:auto;scrollbar-width:thin}
+#luxo-spacing .hunk-choice{display:flex;align-items:center;gap:9px;min-height:28px;padding:3px 6px;background:var(--sheet);color:var(--soft);font-size:12px}
+#luxo-spacing .hunk-choice button{min-width:74px;padding:0 8px;line-height:20px;font-size:12px;color:var(--accent-line);background:transparent;border:1px solid color-mix(in srgb,var(--accent-line) 55%,transparent);border-radius:4px}
+#luxo-spacing .hunk-choice button:is(:hover,:focus-visible){background:var(--extra);border-color:var(--accent-line)}
+@container (max-width:350px){#luxo-spacing .hunk-choice span{display:none}}
 #luxo-spacing .sourcecode .code-row{
   width:100%;display:grid;grid-template-columns:32px 33px minmax(0,1fr);align-items:center;
   text-align:left;padding:0 8px 0 0;min-height:var(--step);border:0;border-radius:0;background:transparent;
@@ -2770,6 +2774,10 @@
       const group=[];
       for(const side of [0,1]){
         const lines=side?right:left;
+        const label=lines.length?"Use hunk":"Use deletion";
+        const count=lines.length===1?"1 line":lines.length+" lines";
+        const hint=`Use ${captions[side]} for hunk ${hunks.length+1} (${count}). Replace this hunk’s selections and keep manual edits.`;
+        source[side].push(`<div class="hunk-choice"><button type="button" class="cursor-interaction" data-hunk="${hunks.length}" data-side="${side}" title="${esc(hint)}" aria-label="${label} · ${esc(hint)}">${label}</button><span>${count}</span></div>`);
         for(let k=0;k<Math.max(left.length,right.length);k++){
           if(k>=lines.length){source[side].push('<div class="code-row filler"></div>');continue}
           const num=(side?j:i)+k+1,key=(side?"R":"L")+num,text=lines[k];
@@ -2817,7 +2825,8 @@
       for(const el of all(".pick-line")){
         const key=el.dataset.line,item=choices.get(key),on=ids.has(key);
         el.setAttribute("aria-pressed",String(on));
-        el.setAttribute("aria-label",(on?"Remove ":"Add ")+labels[item.side]+" line "+item.num+", "+item.text);
+        el.title=(on?"Remove ":"Add ")+labels[item.side]+" line "+item.num;
+        el.setAttribute("aria-label",el.title+", "+item.text);
         el.querySelector(".sign").textContent=on?"✓":"";
       }
       const savedNow=!!issue.draft&&issue.newText===box.value;
@@ -2843,6 +2852,10 @@
       if(selection)box.setSelectionRange(selection.start,selection.end);
       box.scrollTop=scroll;box.scrollLeft=x;paint();
     }
+    function revealLine(line){
+      const y=line*parseFloat(getComputedStyle(box).lineHeight);
+      if(y<box.scrollTop||y+44>box.scrollTop+box.clientHeight)box.scrollTop=Math.max(0,y-box.clientHeight/2);
+    }
     function change(key){
       const item=choices.get(key),index=draft.findIndex(r=>r.ids.includes(key));
       remember();
@@ -2857,8 +2870,22 @@
         rows.splice(index,1,...rest);
       }
       setDraft(rows);
-      const y=line*parseFloat(getComputedStyle(box).lineHeight);
-      if(y<box.scrollTop||y+44>box.scrollTop+box.clientHeight)box.scrollTop=Math.max(0,y-box.clientHeight/2);
+      revealLine(line);
+    }
+    function chooseHunk(index,side){
+      const group=hunks[index],chosen=group.filter(item=>item.side===side);
+      const ids=new Set(group.flatMap(item=>item.ids));
+      const inHunk=row=>row.ids.some(id=>ids.has(id));
+      const active=draft.filter(inHunk);
+      if(active.length===chosen.length&&active.every((row,i)=>row.ids.length===1&&row.ids[0]===chosen[i].ids[0]))return;
+      // Only replace source selections. A hand-edited line has no source IDs.
+      const first=draft.findIndex(row=>!row.manual&&row.rank>=group[0].rank);
+      const at=first<0?draft.length:first;
+      const rows=draft.filter(row=>!inHunk(row));
+      rows.splice(at,0,...chosen);
+      remember();
+      setDraft(rows);
+      revealLine(at);
     }
     function combine(){
       const items=hunks[0];
@@ -2927,6 +2954,8 @@
       }
     };
     resolver.onclick=e=>{
+      const hunk=e.target.closest("[data-hunk]");
+      if(hunk){chooseHunk(Number(hunk.dataset.hunk),Number(hunk.dataset.side));return}
       const line=e.target.closest("[data-line]"),control=e.target.closest("[data-res]");
       if(line){change(line.dataset.line);return}
       if(!control||control.disabled)return;
