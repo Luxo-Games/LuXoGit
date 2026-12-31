@@ -108,7 +108,7 @@ fn remote_double_click_can_create_then_offer_an_existing_tracking_branch() {
     assert!(ui.app.operation.is_none());
     ui.click("Checkout after creation");
     ui.click("Create branch");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Create branch");
     let repo = &ui.app.tabs[0].repo;
     assert_eq!(repo.branch.as_deref(), Some("refs/heads/main"));
     assert_eq!(repo.head, from);
@@ -119,7 +119,7 @@ fn remote_double_click_can_create_then_offer_an_existing_tracking_branch() {
     );
     open(&mut ui);
     ui.click("Checkout shared");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout shared");
     ui.wait_for_branch("shared");
     assert_eq!(
         ui.app.tabs[0].repo.head.as_deref(),
@@ -162,7 +162,7 @@ fn new_branch_without_checkout_starts_at_the_clicked_commit() {
     ui.frame(vec![Event::Text("backup/share".into())]);
     ui.click("Checkout after creation");
     ui.click("Create branch");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Create branch");
     let repo = &ui.app.tabs[0].repo;
     assert_eq!(repo.branch.as_deref(), Some("refs/heads/main"));
     assert_eq!(repo.head, before);

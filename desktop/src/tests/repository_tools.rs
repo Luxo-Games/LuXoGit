@@ -191,7 +191,7 @@ fn repository_tools_preview_cancel_confirm_and_inspect() {
     assert!(tags().is_empty());
     press(&mut ui, "Review tag");
     press(&mut ui, "Create tag");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Create tag");
     ui.wait("Completed. The repository has been refreshed.");
     assert!(
         ui.app.tabs[0]
@@ -314,7 +314,7 @@ fn automatic_fetch_can_be_enabled_and_paused_per_worktree() {
     ui.app.tools.fetch_now(path.clone());
     ui.frame(vec![]);
     ui.frame(vec![]);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Automatic fetch");
     assert!(
         ui.app.tabs[0]
             .repo

@@ -40,7 +40,7 @@ fn abort_lists_saved_and_untracked_paths_and_can_be_cancelled() {
     assert_eq!(ui.app.tabs[0].repo.working_changes().unwrap(), before);
     ui.click("Abort merge…");
     ui.click("Abort merge");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Abort merge");
     ui.wait("Operation aborted");
     assert_eq!(
         fs::read_to_string(ui._dir.path().join("notes.txt")).unwrap(),

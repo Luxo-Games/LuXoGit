@@ -17,10 +17,11 @@ fn linked(ui: &BranchUi, branch: &str) -> tempfile::TempDir {
     dir
 }
 
+#[track_caller]
 fn checkout(ui: &mut BranchUi, pos: Pos2) {
     ui.click_at(pos);
     ui.click_at(pos);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout branch from graph");
     assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
     assert_eq!(ui.app.active, 0);
 }
@@ -105,7 +106,7 @@ fn branch_dropdown_routes_occupied_checkouts_to_the_existing_worktree() {
         .unwrap()
         .1;
     ui.click_at(choice);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout from branch dropdown");
     ui.click("Open in new tab");
     ui.wait_for_branch("feature/share");
     assert_eq!(ui.app.tabs.len(), 2);
@@ -173,7 +174,7 @@ fn linked_merge_preview_moves_to_the_target_and_waits_for_confirmation() {
     assert_eq!(ui.app.tabs[1].repo.head.as_ref(), Some(&before));
     assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "Start");
     ui.click("Fast-forward main");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Fast-forward main");
     assert_eq!(ui.app.tabs[1].repo.head.as_ref(), Some(&after));
     assert_eq!(std::fs::read_to_string(file).unwrap().trim(), "Share");
     assert_eq!(std::fs::read_to_string(source).unwrap(), "Share draft");
@@ -222,7 +223,7 @@ fn late_worktree_claim_reuses_the_tab_and_rechecks_its_edits() {
     let file = target.path().join("toolbar.toml");
     std::fs::write(&file, "Main draft").unwrap();
     ui.click("Checkout main");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout main");
     ui.click(REVIEW_MAIN);
     ui.wait("Unstaged changes");
     assert_eq!(ui.app.active, 1);
@@ -312,7 +313,7 @@ fn graph_worktree_opens_the_older_commit_and_leaves_the_original_draft_and_edits
     ui.wait(&format!("Destination · {}", path.display()));
     ui.wait(&format!("{base} Start"));
     ui.click("Create worktree");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Create worktree");
     ui.wait_for_branch("hotfix/older");
     assert_eq!(ui.app.active, 1);
     assert_eq!(ui.app.tabs[1].repo.head.as_deref(), Some(base.as_str()));

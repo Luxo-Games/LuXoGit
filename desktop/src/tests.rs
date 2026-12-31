@@ -941,18 +941,41 @@ impl BranchUi {
         self.pointer(pos, false);
     }
 
-    fn wait_for_operation(&mut self) {
-        assert!(
-            self.app.operation.is_some(),
-            "No worktree operation started"
-        );
+    #[track_caller]
+    fn wait_for_operation(&mut self, action: &'static str) {
+        self.wait_for_operation_with_timeout(action, Duration::from_secs(12));
+    }
+
+    #[track_caller]
+    fn wait_for_operation_with_timeout(&mut self, action: &'static str, timeout: Duration) {
+        if self.app.operation.is_none() {
+            self.operation_failed(action, "worktree operation never observed");
+        }
         let start = Instant::now();
         while self.app.operation.is_some() {
-            assert!(start.elapsed() < Duration::from_secs(12));
+            if start.elapsed() >= timeout {
+                self.operation_failed(action, "worktree operation timed out");
+            }
             self.frame(vec![]);
             std::thread::sleep(Duration::from_millis(12));
         }
         self.frame(vec![]);
+    }
+
+    #[track_caller]
+    fn operation_failed(&self, action: &'static str, reason: &str) -> ! {
+        // Labels and errors can contain user input. Report only fixed steps and flags.
+        let pending = self
+            .app
+            .tabs
+            .get(self.app.active)
+            .is_some_and(|tab| tab.branches.request.is_some());
+        let active = self.app.operation.is_some();
+        let modal = self.ctx.memory(|m| m.top_modal_layer().is_some());
+        let error = self.app.error.is_some();
+        panic!(
+            "{action} — {reason} (pending={pending}, active={active}, modal={modal}, error={error})"
+        );
     }
 
     fn sidebar_label(&self, name: &str) -> Pos2 {
@@ -965,6 +988,39 @@ impl BranchUi {
 }
 
 #[test]
+fn operation_diagnostics_distinguish_missed_and_stalled_actions() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let mut ui = BranchUi::new();
+    ui.app.error = Some("private error details".into());
+    let missed = catch_unwind(AssertUnwindSafe(|| {
+        ui.wait_for_operation("Ctrl+Enter after Abort merge");
+    }))
+    .unwrap_err();
+    let missed = missed.downcast_ref::<String>().unwrap();
+    assert_eq!(
+        missed,
+        "Ctrl+Enter after Abort merge — worktree operation never observed (pending=false, active=false, modal=false, error=true)"
+    );
+
+    ui.app.error = None;
+    let source = ui.pill("feature/share");
+    ui.click_at(source);
+    ui.click_at(source);
+    // Completion is only polled on the next frame, even when Git finishes immediately.
+    let stalled = catch_unwind(AssertUnwindSafe(|| {
+        ui.wait_for_operation_with_timeout("Checkout branch", Duration::ZERO);
+    }))
+    .unwrap_err();
+    ui.wait_for_operation("Checkout branch");
+    let stalled = stalled.downcast_ref::<String>().unwrap();
+    assert_eq!(
+        stalled,
+        "Checkout branch — worktree operation timed out (pending=false, active=true, modal=false, error=false)"
+    );
+}
+
+#[test]
 fn graph_and_sidebar_double_click_switch_once_and_update_the_worktree() {
     let mut ui = BranchUi::new();
     let source = ui.pill("feature/share");
@@ -973,7 +1029,7 @@ fn graph_and_sidebar_double_click_switch_once_and_update_the_worktree() {
     assert_eq!(source, ui.pill("feature/share"));
     assert!(!ui.app.tabs[0].showing_details());
     ui.click_at(source);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout branch from graph");
     assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
     ui.wait_for_branch("feature/share");
     let file = ui._dir.path().join("toolbar.toml");
@@ -985,7 +1041,7 @@ fn graph_and_sidebar_double_click_switch_once_and_update_the_worktree() {
     let target = ui.sidebar_label("main");
     ui.click_at(target);
     ui.click_at(target);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout branch from sidebar");
     assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
     ui.wait_for_branch("main");
     assert_eq!(std::fs::read_to_string(file).unwrap().trim(), "Print");
@@ -1051,7 +1107,7 @@ fn checkout_refusal_leaves_edits_and_refreshes_the_original_tab() {
     ui.frame(vec![]);
     assert_eq!(source, ui.pill("feature/share"));
     ui.click_at(source);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout branch with local edits");
     let err = ui.app.tabs[0].branches.checkout_blocker.as_deref().unwrap();
     assert!(
         err.contains("feature/share") && err.contains("toolbar.toml"),
@@ -1095,7 +1151,7 @@ fn keyboard_checkout_switches_the_focused_branch() {
         ui.key(Key::ArrowUp, Modifiers::NONE);
     }
     ui.key(Key::Enter, Modifiers::NONE);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout branch with Enter");
     ui.wait_for_branch("feature/share");
 }
 
@@ -1147,7 +1203,7 @@ fn commit_menu_keeps_selection_until_confirm_and_can_rescue_detached_head() {
     ui.context(other);
     ui.click("Checkout commit…");
     ui.click("Checkout commit");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout commit");
     assert!(ui.app.error.is_none(), "{:?}", ui.app.error);
     assert!(ui.app.tabs[0].repo.branch.is_none());
     assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&share));
@@ -1174,7 +1230,7 @@ fn commit_menu_keeps_selection_until_confirm_and_can_rescue_detached_head() {
     ui.wait("Local branch name");
     ui.frame(vec![Event::Text("saved/share".into())]);
     ui.click("Create and switch");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Create and switch");
     ui.wait_for_branch("saved/share");
     assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&share));
     assert!(ui.app.tabs[0].repo.branch.is_some());
@@ -1201,7 +1257,7 @@ fn commit_menu_lists_every_local_tip_and_checks_out_the_chosen_name() {
     ui.context(pos);
     ui.wait("Checkout feature/share");
     ui.click("Checkout alias");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout alias");
     ui.wait_for_branch("alias");
     assert_eq!(
         ui.app.tabs[0].repo.branch.as_deref(),
@@ -1232,7 +1288,7 @@ fn commit_keyboard_menu_can_compare_copy_and_create_at_a_non_tip() {
     ui.wait("Local branch name");
     ui.frame(vec![Event::Text("feature/root".into())]);
     ui.key(Key::Enter, Modifiers::NONE);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Create branch with Enter");
     ui.wait_for_branch("feature/root");
     assert_eq!(ui.app.tabs[0].repo.head, Some(root));
 }
@@ -1247,13 +1303,13 @@ fn detached_marker_keeps_the_branch_at_its_tip_clickable_in_a_narrow_graph() {
     ui.context(row);
     ui.click("Checkout commit…");
     ui.click("Checkout commit");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout commit");
     ui.wait("HEAD");
     assert!(ui.app.tabs[0].repo.branch.is_none());
     let pill = ui.pill("main");
     ui.click_at(pill);
     ui.click_at(pill);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout branch from graph");
     ui.wait_for_branch("main");
     assert_eq!(ui.app.tabs[0].repo.head, Some(tip));
 }
@@ -1291,7 +1347,7 @@ fn double_clicking_a_tag_requires_confirmation_and_rechecks_its_tip() {
             .success()
     );
     ui.click("Checkout commit");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout commit");
     assert!(
         ui.app.tabs[0]
             .branches
@@ -1348,7 +1404,7 @@ fn forward_preview_checkout_and_confirmation_are_separate_actions() {
         Some("refs/heads/feature/share")
     );
     ui.click("Checkout main");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Checkout main");
     ui.wait("Fast-forward main");
     assert_eq!(
         ui.app.tabs[0].repo.branch.as_deref(),
@@ -1358,7 +1414,7 @@ fn forward_preview_checkout_and_confirmation_are_separate_actions() {
     let file = ui._dir.path().join("toolbar.toml");
     assert_eq!(std::fs::read_to_string(&file).unwrap().trim(), "Start");
     ui.click("Fast-forward main");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Fast-forward main");
     ui.wait(&format!(
         "Fast-forwarded main   {} → {}",
         &from[..8],
@@ -1381,13 +1437,13 @@ fn forward_preview_refuses_late_edits_and_rebinds_only_on_refresh() {
     let file = ui._dir.path().join("toolbar.toml");
     std::fs::write(&file, "work in progress").unwrap();
     ui.click("Fast-forward main");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Fast-forward main");
     ui.wait("Unstaged changes");
     assert!(ui.app.tabs[0].branches.receipt.is_none());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "work in progress");
     assert_eq!(ui.app.tabs[0].repo.head.as_ref(), Some(&from));
     ui.click("Refresh preview");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Refresh preview");
     ui.wait("Fast-forward");
     ui.wait("Unstaged changes");
     assert!(!ui.labels.iter().any(|(s, _)| s == "Fast-forward main"));
@@ -1402,7 +1458,7 @@ fn forward_preview_refuses_late_edits_and_rebinds_only_on_refresh() {
             .success()
     );
     ui.click("Fast-forward main");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Fast-forward main");
     ui.wait("Refresh preview");
     assert!(
         ui.labels
@@ -1410,7 +1466,7 @@ fn forward_preview_refuses_late_edits_and_rebinds_only_on_refresh() {
             .any(|(s, _)| s.contains("feature/share moved"))
     );
     ui.click("Refresh preview");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Refresh preview");
     ui.wait("Already up to date");
     assert!(!ui.labels.iter().any(|(s, _)| s == "Fast-forward main"));
     ui.click("Close");

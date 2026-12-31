@@ -58,7 +58,7 @@ fn stage_all_reviews_nested_repositories_and_leaves_their_changes_alone() {
     ui.click("Stage folder");
     ui.wait(child);
     ui.click("Stage remaining paths (1)");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Stage remaining paths (1)");
     ui.wait("Staged   1");
     ui.wait("Unstaged   1");
     assert_eq!(
@@ -116,12 +116,12 @@ fn explicit_line_buttons_leave_clicks_and_drag_selection_read_only_in_both_patch
         .unwrap()
         .1;
     ui.click_at(button);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Stage line");
     ui.wait("Partial");
     assert_eq!(output(&ui, &["show", ":toolbar.toml"]), "Print\nShare");
     ui.click("Show staged");
     ui.click("Unstage line");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Unstage line");
     assert_eq!(output(&ui, &["diff", "--cached"]), "");
     assert_eq!(std::fs::read_to_string(file).unwrap(), work);
 }
@@ -162,7 +162,7 @@ fn wrapped_line_has_one_keyboard_action_and_held_space_cannot_stage_the_next() {
     let id = ui.ctx.memory(|m| m.focused()).unwrap();
     assert!(ui.ctx.read_response(id).unwrap().rect.contains(target));
     space(&mut ui, true, false);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Space to stage line");
     ui.wait("+Export");
     space(&mut ui, true, true);
     space(&mut ui, false, false);
@@ -202,13 +202,13 @@ fn collapsed_tree_keeps_staging_sides_independent_and_follows_keyboard_focus() {
     ui.click("second.txt");
     ui.wait("Stage hunk");
     space(&mut ui, true, false);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Space to stage file");
     ui.wait("Unstage hunk");
     ui.wait("second.txt");
     ui.wait("first.txt");
     space(&mut ui, false, false);
     space(&mut ui, true, false);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Space to unstage file");
     ui.wait("Stage hunk");
     assert_eq!(
         output(&ui, &["diff", "--cached", "--name-only"]),
@@ -236,7 +236,7 @@ fn tree_stages_a_collapsed_parent_and_unstages_a_single_subfolder() {
     assert_idle(&ui);
     assert!(!ui.labels.iter().any(|(t, _)| t == "one" || t == "two"));
     ui.click("Stage folder");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Stage folder");
     ui.wait("Staged   3");
     assert_eq!(
         output(&ui, &["diff", "--cached", "--name-only"]),
@@ -251,7 +251,7 @@ fn tree_stages_a_collapsed_parent_and_unstages_a_single_subfolder() {
         .unwrap()
         .1;
     ui.click_at(action);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Unstage folder");
     ui.wait("app/one");
     assert_eq!(
         output(&ui, &["diff", "--cached", "--name-only"]),
@@ -279,7 +279,7 @@ fn tree_folder_drag_moves_the_reviewed_files_in_both_directions() {
         ui.pointer(from, true);
         ui.frame(vec![Event::PointerMoved(to)]);
         ui.pointer(to, false);
-        ui.wait_for_operation();
+        ui.wait_for_operation(action);
         assert_eq!(output(&ui, &["diff", "--cached", "--name-only"]), expected);
     }
 }
@@ -321,7 +321,11 @@ fn space_moves_only_the_focused_file_and_ignores_repeats_after_refresh() {
     // intervening click, so it only succeeds if focus followed the file.
     for (action, expected) in [("Unstage hunk", "toolbar.toml"), ("Stage hunk", "")] {
         space(&mut ui, true, false);
-        ui.wait_for_operation();
+        ui.wait_for_operation(if expected.is_empty() {
+            "Space to unstage file"
+        } else {
+            "Space to stage file"
+        });
         ui.wait(action);
         ui.wait("+Export");
         for _ in 0..2 {
@@ -387,7 +391,7 @@ fn filtering_never_limits_commit_scope_or_drops_the_draft() {
     ui.wait("Commit includes 2 staged · 2 hidden");
     ui.click("Both files");
     ui.key(Key::Enter, Modifiers::COMMAND);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Ctrl+Enter to commit");
     assert_eq!(
         output(
             &ui,
@@ -569,7 +573,7 @@ fn scrolled_list_uses_display_order_across_pages_and_drag_targets_the_refreshed_
     ui.pointer(from, true);
     ui.frame(vec![Event::PointerMoved(to)]);
     ui.pointer(to, false);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Drag file to stage");
     assert_eq!(
         output(&ui, &["diff", "--cached", "--name-only"]),
         "dir2/path-72.txt"
@@ -586,7 +590,7 @@ fn keyboard_stage_scrolls_to_an_offscreen_destination_and_preserves_focus() {
     ui.click("path-48.txt");
     ui.wait("Stage hunk");
     ui.key(Key::Space, Modifiers::NONE);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Space to stage file");
     ui.wait("Staged   49");
     ui.wait("Unstage hunk");
     for _ in 0..30 {
@@ -597,7 +601,7 @@ fn keyboard_stage_scrolls_to_an_offscreen_destination_and_preserves_focus() {
     let focus = ui.ctx.memory(|m| m.focused()).unwrap();
     assert!(ui.ctx.read_response(focus).unwrap().rect.contains(file));
     ui.key(Key::Space, Modifiers::NONE);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Space to unstage file");
     ui.wait("Staged   48");
     assert_eq!(output(&ui, &["write-tree"]), index);
 }
@@ -674,7 +678,7 @@ fn discard_from_unstaged_reviews_mixed_selection_and_refreshes_partial_diff() {
             assert_eq!(std::fs::read(&scratch).unwrap(), b"unsaved");
         } else {
             ui.click("Discard changes and delete files");
-            ui.wait_for_operation();
+            ui.wait_for_operation("Discard changes and delete files");
         }
     }
     ui.wait("Unstaged   0");
@@ -711,7 +715,7 @@ fn discard_from_list_right_click_outside_a_range_targets_only_that_file() {
     ui.wait("Restore from the index (1)");
     assert!(!ui.labels.iter().any(|(s, _)| s == "← Graph"));
     ui.click("Discard changes");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Discard changes");
     ui.wait("Unstaged   3");
     assert_eq!(output(&ui, &["diff", "--name-only"]), "");
     for path in ["a.txt", "b.txt", "c.txt"] {
@@ -739,7 +743,7 @@ fn discard_from_tree_excludes_files_hidden_by_collapsed_folders() {
     ui.wait("Permanently delete from disk (1)");
     ui.click("Delete this untracked file permanently");
     ui.click("Delete untracked file");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Delete untracked file");
     ui.wait("Unstaged   1");
     assert!(!root.join("scratch.txt").exists());
     assert_eq!(std::fs::read(root.join("src/hidden.txt")).unwrap(), b"keep");
@@ -763,7 +767,7 @@ fn change_review_discard_line_preserves_staged_and_other_lines() {
     ui.wait("Discard line?");
     assert_idle(&ui);
     ui.click("Discard line");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Discard line");
     ui.wait("+Keep");
     assert_eq!(output(&ui, &["show", ":toolbar.toml"]), "Print\nStaged");
     assert_eq!(
@@ -772,14 +776,15 @@ fn change_review_discard_line_preserves_staged_and_other_lines() {
     );
 }
 
-pub(super) fn undo_last(ui: &mut BranchUi, first: &str) {
+#[track_caller]
+pub(super) fn undo_last(ui: &mut BranchUi, first: &str, action: &'static str) {
     ui.app.tabs[0].changes.open = true;
     ui.click("Actions ▾");
     ui.click("Undo last commit…");
     ui.wait(&format!("Proposed   {first}"));
     assert_idle(ui);
     ui.click("Undo last commit");
-    ui.wait_for_operation();
+    ui.wait_for_operation(action);
     assert_eq!(output(ui, &["rev-parse", "HEAD"]), first);
 }
 
@@ -790,7 +795,7 @@ fn change_review_undo_returns_tip_message_and_patch_to_composer() {
     ui.app.tabs[0].changes.open = true;
     ui.click("Summary");
     ui.frame(vec![Event::Text("Separate draft".into())]);
-    undo_last(&mut ui, &first);
+    undo_last(&mut ui, &first, "Undo last commit");
     ui.wait("1 file staged");
     assert_eq!(
         ui.app.tabs[0].changes.message_draft().as_deref(),
@@ -849,7 +854,7 @@ fn change_review_amend_preserves_unstaged_work_and_rechecks_after_edit() {
     assert_idle(&ui);
     assert_eq!(output(&ui, &["rev-parse", "HEAD"]), tip);
     ui.click("Amend commit");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Amend commit");
     assert_eq!(output(&ui, &["show", "HEAD:toolbar.toml"]), "Staged");
     assert_eq!(std::fs::read_to_string(path).unwrap(), "Local\n");
 }
@@ -867,7 +872,7 @@ fn change_review_ignore_and_untrack_are_independent() {
     ui.click("Ignore file, folder or pattern…");
     ui.wait("/toolbar.toml");
     ui.click("Add rule");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Add rule");
     assert_eq!(output(&ui, &["ls-files", "toolbar.toml"]), "toolbar.toml");
     ui.wait("+Local");
     ui.click("File ▾");
@@ -875,7 +880,7 @@ fn change_review_ignore_and_untrack_are_independent() {
     ui.wait("Stop tracking this file?");
     assert_idle(&ui);
     ui.click("Stop tracking");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Stop tracking");
     assert_eq!(
         output(&ui, &["diff", "--cached", "--name-status"]),
         "D\ttoolbar.toml"
@@ -900,7 +905,7 @@ fn tree_stages_nonadjacent_rows_and_keyboard_unstages_the_reviewed_selection() {
     ui.wait("+left/a.txt");
     pick(&mut ui, "d.txt", Modifiers::CTRL);
     ui.click("Stage selected (2)");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Stage selected (2)");
     ui.wait("Staged   2");
     ui.wait("Unstage hunk");
     ui.wait("+left/a.txt");
@@ -923,7 +928,7 @@ fn tree_stages_nonadjacent_rows_and_keyboard_unstages_the_reviewed_selection() {
     ui.key(Key::Space, Modifiers::CTRL);
     ui.wait("Unstage selected (2)");
     space(&mut ui, true, false);
-    ui.wait_for_operation();
+    ui.wait_for_operation("Space to unstage selection");
     ui.wait("Staged   0");
     ui.wait("Stage hunk");
     assert_eq!(output(&ui, &["diff", "--cached", "--name-only"]), "");
@@ -951,7 +956,7 @@ fn filtered_batch_unstage_preserves_hidden_commit_scope_and_draft() {
     pick(&mut ui, "a.txt", Modifiers::CTRL);
     pick(&mut ui, "c.txt", Modifiers::SHIFT);
     ui.click("Unstage selected (2)");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Unstage selected (2)");
     ui.wait("Staged   0 of 1 visible");
     ui.wait("Commit includes 1 staged · 1 hidden");
     ui.click("Review all");
@@ -986,12 +991,12 @@ fn list_range_uses_only_filtered_rows_and_context_click_outside_targets_one() {
     let pos = ui.wait("g.txt");
     ui.context(pos);
     ui.click("Stage selected (1)");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Stage selected (1)");
     assert_eq!(output(&ui, &["diff", "--cached", "--name-only"]), "g.txt");
     pick(&mut ui, "a.txt", Modifiers::CTRL);
     pick(&mut ui, "e.txt", Modifiers::SHIFT);
     ui.click("Stage selected (3)");
-    ui.wait_for_operation();
+    ui.wait_for_operation("Stage selected (3)");
     assert_eq!(
         output(&ui, &["diff", "--cached", "--name-only"]),
         "a.txt\nc.txt\ne.txt\ng.txt"
