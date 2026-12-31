@@ -228,8 +228,10 @@ def image_digest(image, tag):
 
 
 def receipt(image, tag, revision):
+    info(tag, revision)
     digest = image_digest(image, tag)
     return {"tag": tag, "revision": revision, "bytes": image.stat().st_size, "sha256": digest,
+            "filename": image.name, "target": TARGET, "bundle": BUNDLE_ID, "minimum_os": MIN_OS,
             "feed": os.environ.get("LUXOGIT_UPDATE_BASE", ""),
             "key": os.environ.get("LUXOGIT_UPDATE_KEY", "")}
 
@@ -240,8 +242,16 @@ def verify(directory, tag, revision, approved):
     actual = receipt(image, tag, revision)
     require(actual["feed"] and actual["key"], "Missing public update configuration")
     require(actual["sha256"] == approved, "The DMG differs from the approved digest")
-    require(json.loads((directory / "candidate.json").read_bytes()) == actual,
+    require(list(directory.glob("*.dmg")) == [image], "Expected exactly one candidate DMG")
+    manifest = directory / "candidate.json"
+    checksum = directory / (image.name + ".sha256")
+    require(manifest.is_file() and not manifest.is_symlink() and manifest.stat().st_size <= 16384
+            and json.loads(manifest.read_bytes()) == actual,
             "Mac candidate and release settings differ")
+    expected = f"{approved}  {image.name}\n".encode()
+    require(checksum.is_file() and not checksum.is_symlink()
+            and checksum.stat().st_size == len(expected) and checksum.read_bytes() == expected,
+            "The Mac rehearsal checksum must match the approved file and digest")
     print(f"Verified {image.name} at {revision} ({approved})")
 
 
