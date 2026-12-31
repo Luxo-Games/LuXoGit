@@ -723,18 +723,8 @@ impl Session {
             match result {
                 Ok(page) => {
                     self.loading = None;
-                    // Releasing a large walk or waiting for Git to exit can
-                    // otherwise stall the first frame of the new graph.
-                    let old = std::mem::take(&mut self.entries);
-                    let reader = self.reader.take();
-                    if reader.is_some() || old.len() > PAGE_SIZE * 8 {
-                        thread::spawn(move || drop((old, reader)));
-                    }
-                    self.head_row = None;
-                    self.lane_count = 1;
-                    self.top = 0.0;
+                    self.release_history();
                     self.scroll_to = Some(0);
-                    self.selected = None;
                     if !matches!(load.jump, Some((_, Jump::Restore { .. }))) {
                         self.inspector = None;
                         self.workspace.view = View::History;
@@ -764,34 +754,45 @@ impl Session {
         }
     }
 
-    // Closing a tab must release its Git history process. Keep only the page
-    // containing the selected row for restore, and the per-worktree drafts.
-    pub fn suspend(&mut self) {
-        if let Some(inspector) = &mut self.inspector {
-            inspector.pause();
+    fn release_history(&mut self) {
+        // Avoid blocking the UI on a large graph or a Git process exiting.
+        let old = std::mem::take(&mut self.entries);
+        let reader = self.reader.take();
+        if reader.is_some() || old.len() > PAGE_SIZE * 8 {
+            thread::spawn(move || drop((old, reader)));
         }
-        self.top -= (self.top as usize - self.top_commit()) as f32;
         self.head_row = None;
-        self.entries.stashes.clear();
-        self.entries.stash_spans.clear();
-        self.entries.head_stash = None;
-        self.entries.shared_lines = Default::default();
+        self.lane_count = 1;
+        self.top = 0.;
+        self.selected = None;
+    }
+
+    // Bookmark the destination before dropping the graph, file lists,
+    // patches and any jobs still delivering previews. Reopen reads them
+    // against a fresh repository just like restoring a saved location.
+    pub fn suspend(&mut self) {
+        self.seeking = self.saved_location().map(|location| {
+            self.find.scope = location.scope;
+            (
+                location.id,
+                Jump::Restore {
+                    position: location.position,
+                    refresh: false,
+                },
+            )
+        });
+        self.scope_load = None;
         self.find.close();
-        if let Some(load) = self.scope_load.take()
-            && matches!(load.jump, Some((_, Jump::Restore { .. })))
-        {
-            self.find.scope = load.branch;
-            self.seeking = load.jump;
-        }
-        self.reader = None;
         self.loading = None;
-        let index = self.selected.unwrap_or(self.top as usize);
-        let page = index / PAGE_SIZE;
-        if page < self.entries.chunks.len() {
-            let entries = self.entries.chunks.swap_remove(page);
-            self.entries.chunks = vec![entries];
-            self.selected = self.selected.map(|i| i % PAGE_SIZE);
-            self.top -= (page * PAGE_SIZE) as f32;
+        self.release_history();
+        self.tips = Default::default();
+        self.inspector = None;
+        self.branches.review = None;
+        self.branches.edit = None;
+        self.stash = Default::default();
+        self.changes.suspend();
+        if let Some(viewer) = &mut self.viewer {
+            viewer.suspend();
         }
     }
 

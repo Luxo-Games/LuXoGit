@@ -200,6 +200,12 @@ impl Changes {
             || !self.recovery.pending.is_empty()
     }
 
+    // A cleared message can still need to remove its saved copy.
+    pub(crate) fn pending_draft_write(&self) -> bool {
+        self.recovery.file.is_some()
+            && (self.recovery.due.is_some() || self.recovery.error.is_some())
+    }
+
     pub(crate) fn reviewing_draft(&self) -> bool {
         self.recovery.reviewing
     }
@@ -437,8 +443,7 @@ impl App {
             if changes.message.draft().is_none()
                 && changes.paused_message.draft().is_none()
                 && !changes.recovery.pending.iter().any(|m| m.edited)
-                && (changes.recovery.file.is_none()
-                    || (changes.recovery.due.is_none() && changes.recovery.error.is_none()))
+                && !changes.pending_draft_write()
             {
                 continue;
             }

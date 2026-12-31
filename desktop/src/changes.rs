@@ -349,6 +349,26 @@ impl Changes {
         self.split = None;
     }
 
+    pub(super) fn suspend(&mut self) {
+        // Keep the composer and its checkout context, but no reviewed
+        // snapshot, rendered rows, textures or pending read receivers.
+        let view = self.view();
+        let old = std::mem::take(self);
+        self.resume(view);
+        if old.exporting() {
+            self.abort_review = old.abort_review;
+        }
+        self.editor = old
+            .editor
+            .filter(|editor| editor.dirty() || editor.saving());
+        self.message = old.message;
+        self.paused_message = old.paused_message;
+        self.parents = old.parents;
+        self.source = old.source;
+        self.recovery = old.recovery;
+        self.open_viewer = old.open_viewer;
+    }
+
     pub fn restore(
         &mut self,
         old: &mut Self,
@@ -962,4 +982,37 @@ pub fn show(ui: &mut Ui, area: Rect, session: &mut Session, settings: &mut Setti
 
 pub fn show_patch(ui: &mut Ui, session: &mut Session, interactive: bool) {
     patch::show(ui, session, interactive);
+}
+
+#[test]
+fn closing_releases_image_diffs_and_rejects_late_previews() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::tests::fixture(dir.path());
+    let path = PathBuf::from("poster.png");
+    ::image::DynamicImage::new_rgb8(256, 256)
+        .save(dir.path().join(&path))
+        .unwrap();
+    let ctx = Context::default();
+    let mut tab = Session::open(dir.path().into()).unwrap();
+    let status = Changes::read(&tab.repo, None).unwrap();
+    tab.changes.update(&ctx, &tab.repo, status);
+    let key = (path, Unstaged);
+    tab.changes.select(&ctx, &tab.repo, key.clone());
+    let (preview, send) = tab.changes.diff_job.as_mut().unwrap().hold_result();
+    assert!(preview.1.is_some());
+    assert!(send.send(Ok(preview)).is_ok());
+    tab.changes.poll(&ctx, &tab.repo);
+    let diff = Arc::downgrade(tab.changes.diff.as_ref().unwrap());
+    tab.suspend();
+    assert!(diff.upgrade().is_none());
+    assert!(tab.changes.images.is_none());
+
+    let mut fresh = Session::open(dir.path().into()).unwrap();
+    fresh.restore(&ctx, &mut tab);
+    assert_eq!(fresh.changes.watched_file(), Some(&key));
+    let status = Changes::read(&fresh.repo, None).unwrap();
+    fresh.changes.update(&ctx, &fresh.repo, status);
+    let (late, send) = fresh.changes.diff_job.as_mut().unwrap().hold_result();
+    fresh.suspend();
+    assert!(send.send(Ok(late)).is_err());
 }
