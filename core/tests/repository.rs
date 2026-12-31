@@ -416,6 +416,83 @@ fn fast_forward_never_runs_custom_merge_behavior_or_merges_diverged_tips() {
 }
 
 #[test]
+fn merge_commit_pages_match_a_full_review_and_keep_the_original_write_checks() {
+    use std::{collections::HashSet, io::Write, process::Stdio};
+
+    let dir = fixture();
+    let root = dir.path();
+    let base = commit(root, "notes", "base", "Start");
+    git(root, &["config", "user.name", "Folio Tester"]);
+    git(root, &["config", "user.email", "folio@example.org"]);
+    let mut import = Command::new("git")
+        .current_dir(root)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = import.stdin.take().unwrap();
+    for (branch, total) in [("incoming", 227), ("current", 121)] {
+        for i in 1..=total {
+            let subject = format!("{branch} {i}");
+            writeln!(input, "commit refs/heads/{branch}\ncommitter Test <test@example.org> 1700000000 +0000\ndata {}\n{subject}", subject.len()).unwrap();
+            if i == 1 {
+                writeln!(input, "from {base}").unwrap();
+            }
+            writeln!(input).unwrap();
+        }
+    }
+    drop(input);
+    assert!(import.wait().unwrap().success());
+    git(root, &["switch", "current"]);
+    let repo = Repository::open(root).unwrap();
+    let source = named(&repo, "incoming");
+    let target = named(&repo, "current");
+    let mut seen = repo.review(&source, &target, true, 100).unwrap();
+    let step = seen.plan.as_ref().unwrap().step.unwrap();
+    assert_eq!(step, MergeStep::Merge);
+    assert_eq!((seen.incoming.count, seen.current.count), (227, 121));
+    for count in [100, 27] {
+        let rows = repo
+            .review_commits(&source, &target, seen.incoming.commits.len(), count)
+            .unwrap();
+        seen.incoming.commits.extend(rows);
+        assert_eq!(seen.current.commits.len(), 100);
+    }
+    seen.current
+        .commits
+        .extend(repo.review_commits(&target, &source, 100, 21).unwrap());
+    let full = repo.review(&source, &target, true, 500).unwrap();
+    for (side, expected) in [
+        (&seen.incoming, &full.incoming),
+        (&seen.current, &full.current),
+    ] {
+        assert_eq!(side.count, expected.count);
+        assert_eq!(side.commits, expected.commits);
+        assert_eq!(
+            side.commits
+                .iter()
+                .map(|(id, _)| id)
+                .collect::<HashSet<_>>()
+                .len(),
+            side.count
+        );
+    }
+
+    fs::write(root.join("notes"), "dirty").unwrap();
+    assert!(repo.merge_step(&source, &target, step).is_err());
+    assert_eq!(git(root, &["rev-parse", "HEAD"]), target.id());
+    assert_eq!(fs::read_to_string(root.join("notes")).unwrap(), "dirty");
+    git(root, &["restore", "notes"]);
+    git(root, &["branch", "-f", "incoming", &base]);
+    for (tip, other) in [(&source, &target), (&target, &source)] {
+        let error = repo.review_commits(tip, other, 100, 1).unwrap_err();
+        assert!(error.to_string().contains("moved"), "{error}");
+    }
+    assert!(repo.merge_step(&source, &target, step).is_err());
+    assert_eq!(git(root, &["rev-parse", "HEAD"]), target.id());
+}
+
+#[test]
 fn folio_preview_keeps_objects_index_refs_and_files_intact() {
     let dir = fixture();
     let p = dir.path();
