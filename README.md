@@ -283,6 +283,7 @@ Fast-forwarding requires a clean index and worktree, including no untracked file
 ### Merge diverged branches
 
 - Check out the target when prompted and review the refreshed preview. **Start merge** can create a two-parent commit immediately if Git merges cleanly. When Git pauses, LuXoGit opens the first supported unresolved text file. You can also choose **Changes → Resolve**. Use **F7** and **Shift+F7** to move between changes in the file. Compare the source lines, select the lines to keep and edit the result. Undo and redo cover both kinds of edit.
+- For a text conflict in an existing file, the draft starts with **Current** inside each marked block and keeps Git’s automatic changes elsewhere. **Save result** can keep an old reference if you leave a block unchanged. Review **Incoming** for each block and edit the result as needed.
 - For Folio’s simple toolbar array, **Combine items** joins independent additions. Ambiguous changes require manual editing. **Save result** writes the working file and leaves staging to you. **Edit result** reopens it. After changing a saved result, stage it again.
 - Changes shows unresolved files and saved results awaiting staging separately. **Next unresolved file** or **Alt+N** reveals the next conflict, clearing a path filter when necessary. With only saved results left, **Review saved results** takes you to the next Stage button. **F7** and **Shift+F7** navigate changes inside a file. **F5** refreshes file counts while preserving the open draft.
 - If another editor changes a conflicted file, **Reload from disk** shows the disk changes, your draft and the proposed result. **Keep editing** preserves the draft. After confirming a reload, **Undo** brings your previous draft back. **Copy draft** and **Export draft** let you keep a separate copy. Export requires a new filename.
@@ -292,6 +293,12 @@ Fast-forwarding requires a clean index and worktree, including no untracked file
 - When both sides add ordinary text, the editor shows the two additions without a common version. For binary files, other encodings and modify/delete conflicts, choose **Use current** or **Use incoming**. **Export version…** copies the original bytes to a new file outside the checkout. **Save deletion…** requires a second confirmation. Save first, then stage in Changes.
 - The whole-file chooser accepts regular, non-executable PNG and JPEG files beyond the 8 MiB limit that applies to other files. For ambiguous renames, links, submodules, unsupported modes, unsafe transformations or unexpected disk changes, use **Copy details** to keep the list of unmerged paths, stages and file modes. Resolve externally and refresh.
 - Compare image conflicts under **Current** and **Incoming**. Each preview shows its original pixel dimensions. **Fit**, **−** and **+** control both images together. Click the percentage for actual size. Previews are unavailable above 32 MiB or when decoded images exceed the display limits. You can still use **Export version…** to inspect the original bytes, choose **Use current** or **Use incoming**, and **Save result**. Stage separately after checking the result. **Back to Changes** cancels the selection.
+
+#### Check references after a back-merge
+
+When merging `main` back into a feature branch, search for old paths and run the application’s tests, even after a clean merge. In a [back-merge regression test](core/tests/resolve.rs), moving a rules file to a server updated the shared client. A consumer added only on the feature branch still referred to the removed file. LuXoGit and native Git produced identical trees. Neither can infer how the new consumer should fetch rules.
+
+In a second test, the shared client had a conflict on another line. The automatic reference update survived editing, saving, staging and committing. These examples show what can happen with those inputs. Without the original commits and resolution steps, the cause of a particular stale reference remains unknown.
 
 ### Squash or cherry-pick
 

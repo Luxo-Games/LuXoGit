@@ -53,6 +53,7 @@ pub struct Editor {
 
 struct Document {
     input: Arc<Resolution>,
+    default_choices: Option<String>,
     comparison: Comparison,
     toolbar: Option<Toolbar>,
     draft: Draft,
@@ -275,8 +276,17 @@ impl Document {
         if let Some(toolbar) = &toolbar {
             toolbar.restore(&mut draft);
         }
+        // Only a draft built from markers has implicit choices. An unmarked
+        // file may already contain the user's resolution, and add/add has
+        // explicit choice controls. Keep the hint through edits as other
+        // conflicts in the same file may still have the defaults.
+        let default_choices = (input.base.is_some() && input.disk_text() != input.draft).then(|| {
+            let [current, incoming] = bars::captions(input.operation);
+            format!("Conflicts start with {current}. Review {incoming} before saving. Git’s clean changes are included.")
+        });
         Ok(Self {
             input: Arc::new(input),
+            default_choices,
             comparison,
             toolbar,
             draft,
@@ -378,7 +388,7 @@ impl Document {
         bars::header(ui, header, path, self, base);
         let (mut center, footer) =
             rest.split_top_bottom_at_y(rest.bottom() - if short { 43. } else { 54. });
-        if let Some(message) = warning {
+        if let Some(message) = warning.or(self.default_choices.as_deref()) {
             let height = ui
                 .painter()
                 .layout(
@@ -393,7 +403,7 @@ impl Document {
             let (banner, rest) =
                 center.split_top_bottom_at_y(center.top() + height.min(center.height() * 0.22));
             let mut notice =
-                crate::workspace::pane(ui, banner.shrink2(vec2(12., 3.)), "save error");
+                crate::workspace::pane(ui, banner.shrink2(vec2(12., 3.)), "resolution notice");
             ScrollArea::vertical()
                 .min_scrolled_height(0.)
                 .show(&mut notice, |ui| {
