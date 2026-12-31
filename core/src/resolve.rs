@@ -7,7 +7,7 @@ use crate::{
     review::{GitOperation, git_path, operation_markers},
 };
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{Error, Result, Write},
     path::{Component, Path, PathBuf},
@@ -54,6 +54,7 @@ pub struct Resolution {
     path: PathBuf,
     disk: String,
     marker_width: usize,
+    headings: Vec<String>,
     inputs: [String; 3],
     index: Vec<u8>,
     identity: String,
@@ -70,8 +71,20 @@ impl Resolution {
         // pair of boundaries at another width still marks a conflict even
         // after the separator was edited. Allow isolated quotes and headings.
         let mut opened = BTreeSet::new();
-        for (ch, width) in draft.lines().filter_map(marker) {
+        let mut headings = self.headings.iter();
+        let mut previous = "";
+        for line in draft.lines() {
+            let title = previous;
+            previous = line;
+            let Some((ch, width)) = marker(line) else {
+                continue;
+            };
             if width == self.marker_width {
+                // Only retain the literal heading pairs seen outside the
+                // conflict. An extra separator still blocks the save.
+                if ch == b'=' && line.len() == width && headings.any(|known| known == title) {
+                    continue;
+                }
                 return true;
             }
             if ch == b'<' {
@@ -491,12 +504,47 @@ fn text_marker_width(root: &Path, path: &Path) -> Result<usize> {
 
 // Start with the current side of each unresolved region, retaining Git's
 // automatic changes elsewhere. Leave other widths intact for manual review.
-fn initial_draft(disk: &str, width: usize) -> Result<String> {
+fn initial_draft(disk: &str, width: usize, sides: [&str; 3]) -> Result<(String, Vec<String>)> {
+    // A bare divider can be a Markdown underline. Check its exact preceding
+    // title against the immutable inputs, independently of the filename.
+    let mut titles = BTreeMap::new();
+    for (side, text) in sides.into_iter().enumerate() {
+        for (title, line) in text.lines().zip(text.lines().skip(1)) {
+            if line.len() == width
+                && line.bytes().all(|b| b == b'=')
+                && !title.trim().is_empty()
+                && marker(title).is_none()
+            {
+                titles.entry(title).or_insert([0; 3])[side] += 1;
+            }
+        }
+    }
     let mut draft = String::new();
+    let mut headings = Vec::new();
+    let mut previous = "";
     let mut state = 0;
     for line in disk.split_inclusive('\n') {
         let trimmed = line.trim_end_matches(['\n', '\r']);
+        let title = previous;
+        previous = trimmed;
         let active = marker(trimmed).and_then(|(ch, n)| (n == width).then_some(ch));
+        if active == Some(b'=')
+            && trimmed.len() == width
+            && let Some(counts) = titles.get_mut(title)
+        {
+            // Inside a conflict this could be either content or the separator.
+            // Do not guess, even when a damaged block has no other divider.
+            if state != 0 || counts[0] == 0 || counts[1] == 0 {
+                return Err(Error::other(
+                    "Ambiguous conflict separator. Resolve externally.",
+                ));
+            }
+            counts[0] -= 1;
+            counts[1] -= 1;
+            headings.push(title.to_owned());
+            draft.push_str(line);
+            continue;
+        }
         match (state, active) {
             (0, Some(b'<')) => state = 1,
             (1, Some(b'|')) => state = 2,
@@ -516,7 +564,7 @@ fn initial_draft(disk: &str, width: usize) -> Result<String> {
             "Incomplete conflict markers. Resolve externally.",
         ));
     }
-    Ok(draft)
+    Ok((draft, headings))
 }
 
 fn marker(line: &str) -> Option<(u8, usize)> {
@@ -789,7 +837,11 @@ impl Repository {
             .transpose()?;
         let disk = text(fs::read(checked_file(root, path)?)?)?;
         let marker_width = text_marker_width(root, path)?;
-        let draft = initial_draft(&disk, marker_width)?;
+        let (draft, headings) = initial_draft(
+            &disk,
+            marker_width,
+            [&current, &incoming, base.as_deref().unwrap_or_default()],
+        )?;
         let progress = if source == ResolutionSource::Replay {
             self.replay_state()?.map(|s| (s.current, s.total))
         } else {
@@ -807,6 +859,7 @@ impl Repository {
             path: path.to_owned(),
             disk,
             marker_width,
+            headings,
             current_name,
             incoming_name,
             inputs: ids,
@@ -872,6 +925,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_confirmed_underlines_outside_marker_blocks_are_literal() {
+        let sides = ["Heading\n=====\n"; 3];
+        let conflict = "<<<<< ours\ncurrent\n=====\nincoming\n>>>>> theirs\n";
+        let file = format!("{conflict}Heading\r\n=====\r\n");
+        let (draft, headings) = initial_draft(&file, 5, sides).unwrap();
+        assert_eq!(draft, "current\nHeading\r\n=====\r\n");
+        assert_eq!(headings, ["Heading"]);
+        for damaged in [
+            "Heading\n=====\nHeading\n=====\n",
+            "Unrelated\n=====\n",
+            "Heading\n===== label\n",
+            "Heading\n=====\n<<<<< ours\ncurrent\n=====\nincoming\n",
+            "<<<<< ours\nHeading\n=====\nincoming\n>>>>> theirs\n",
+            "<<<<< ours\ncurrent\n||||| base\nHeading\n=====\nincoming\n>>>>> theirs\n",
+            "<<<<< ours\ncurrent\n=====\nHeading\n=====\n>>>>> theirs\n",
+        ] {
+            assert!(initial_draft(damaged, 5, sides).is_err(), "{damaged}");
+        }
+    }
+
+    #[test]
     fn older_sequence_records_only_apply_to_the_same_stop() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
@@ -904,6 +978,7 @@ mod tests {
             path: "a.txt".into(),
             disk: "first".into(),
             marker_width: 7,
+            headings: Vec::new(),
             inputs: ["".into(), "a".into(), "b".into()],
             index: vec![1, 2],
             identity: "merge".into(),

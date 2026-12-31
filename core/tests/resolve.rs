@@ -30,13 +30,7 @@ fn fixture(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision
     fixture_with_modes(conflict, false, false)
 }
 
-fn fixture_with_modes(
-    conflict: bool,
-    executable: bool,
-    change_mode: bool,
-) -> (tempfile::TempDir, Repository, Revision, Revision) {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+fn init(root: &Path) {
     git(root, &["init", "-b", "main"]);
     for (name, value) in [
         ("user.name", "Test"),
@@ -46,6 +40,16 @@ fn fixture_with_modes(
     ] {
         git(root, &["config", name, value]);
     }
+}
+
+fn fixture_with_modes(
+    conflict: bool,
+    executable: bool,
+    change_mode: bool,
+) -> (tempfile::TempDir, Repository, Revision, Revision) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    init(root);
     fs::write(root.join("toolbar"), "Open\nSave\n").unwrap();
     git(root, &["add", "."]);
     if executable || change_mode {
@@ -229,6 +233,64 @@ fn hook_merge_abort_preserves_resolution_edited_during_approval() {
         fs::read_to_string(p.join("toolbar")).unwrap(),
         "new resolution\n"
     );
+}
+
+#[test]
+fn markdown_underlines_outside_conflicts_survive_resolution() {
+    use luxogit_core::ChangeSide::Unstaged;
+    for (width, style) in [(7, "merge"), (5, "diff3")] {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        init(p);
+        let path = Path::new("README.md");
+        let rule = format!("README.md conflict-marker-size={width}\n");
+        let attrs = p.join(".git/info/attributes");
+        if width != 7 {
+            fs::write(&attrs, &rule).unwrap();
+        }
+        git(p, &["config", "merge.conflictStyle", style]);
+        let underline = "=".repeat(width);
+        let text = |line: &str| format!("Heading\n{underline}\n\n{line}\n");
+        fs::write(p.join(path), text("base")).unwrap();
+        git(p, &["add", "README.md"]);
+        git(p, &["commit", "-m", "Base"]);
+        git(p, &["switch", "-c", "feature"]);
+        fs::write(p.join(path), text("incoming")).unwrap();
+        git(p, &["commit", "-am", "Incoming"]);
+        git(p, &["switch", "main"]);
+        fs::write(p.join(path), text("current")).unwrap();
+        git(p, &["commit", "-am", "Current"]);
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(p)
+            .args(["merge", "--no-edit", "feature"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let repo = Repository::open(p).unwrap();
+        let input = repo.resolution(path).unwrap();
+        assert_eq!(input.draft, text("current"));
+        assert!(!input.has_conflict_markers(&input.draft));
+        assert!(input.has_conflict_markers(input.disk_text()));
+        assert!(repo.save_resolution(&input, input.disk_text()).is_err());
+        for unsafe_draft in [text(&underline), text(&format!("Heading\n{underline}"))] {
+            assert!(input.has_conflict_markers(&unsafe_draft));
+            assert!(repo.save_resolution(&input, &unsafe_draft).is_err());
+        }
+        let result = text("current and incoming");
+        fs::write(&attrs, "README.md conflict-marker-size=9\n").unwrap();
+        assert!(repo.save_resolution(&input, &result).is_err());
+        fs::write(&attrs, rule).unwrap();
+        repo.save_resolution(&input, &result).unwrap();
+        assert_eq!(repo.resolution(path).unwrap().draft, result);
+        repo.stage_file(&repo.working_changes().unwrap(), path, Unstaged)
+            .unwrap();
+        repo.commit_staged(&repo.working_changes().unwrap(), "Combined", "")
+            .unwrap();
+        assert_eq!(git(p, &["show", "HEAD:README.md"]), result.trim_end());
+        assert_eq!(fs::read_to_string(p.join(path)).unwrap(), result);
+        assert!(git(p, &["status", "--porcelain"]).is_empty());
+    }
 }
 
 #[test]
