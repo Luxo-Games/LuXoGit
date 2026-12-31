@@ -957,7 +957,9 @@ impl Client for App {
                     if ui.button("Cancel").clicked() {
                         if restoring {
                             self.resume.cancel();
-                            self.save_tab_change();
+                            self.error.get_or_insert_with(|| {
+                                "Tab restore canceled. Your saved session is unchanged. Choose whether to replace it when you quit.".into()
+                            });
                         } else {
                             self.opening = None;
                         }

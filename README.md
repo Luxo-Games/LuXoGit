@@ -127,7 +127,7 @@ LuXoGit reads each checkout from Git again. If you switched branches, detached H
 
 LuXoGit keeps `session.json` under `%LOCALAPPDATA%\LuXoGit` on Windows and `$XDG_CONFIG_HOME/LuXoGit` or `~/.config/LuXoGit` on Linux. The quit prompt still covers unsaved edits and commit messages. Drafts, file contents and pending Git actions stay out of the session file.
 
-If another window saved a newer session or the previous session could not be restored, automatic saves leave the file alone. At quit, choose **Keep working**, **Quit without saving session** to retain the disk copy, or **Back up, replace session and quit** to save this window and keep the previous file beside it as `session-backup-*.json`.
+Choosing **Cancel** while restoring tabs keeps the tabs that already opened and leaves the saved session intact. Automatic session saves pause after cancellation, an incomplete restore or a newer save from another window. At quit, choose **Keep working**, **Quit without saving session** to retain the disk copy, or **Back up, replace session and quit** to save this window and keep the previous file beside it as `session-backup-*.json`.
 
 ## Browse history
 
@@ -192,7 +192,7 @@ Structural compares two local Git snapshots in a temporary directory, up to 512 
 - Under **Settings → Repository → When branches diverge on pull**, choose **Ask every time** (default), **Merge** or **Rebase**. LuXoGit stores the choice in your desktop profile. Linked worktrees can each use a different preference.
 - With **Ask every time**, choose **Merge** to keep both histories or **Review rebase** to see how local commits would replay on the fetched tip. Hold **Shift** when choosing Merge to preview once. Conflicts and blockers always open a preview.
 - A saved **Merge** or **Rebase** choice opens that review when the branches diverge. Switch with **Review rebase** or **Review merge** for this pull only. **Start merge** or **Start rebase** confirms the operation. **Close** leaves the local branch and your files untouched. The fetch may already have updated remote-tracking branches.
-- **Push** shows where the current branch will go. One click sends commits to a known, fully visible tracked destination on a local remote or with a connected HTTPS account. A clipped destination or account, an unverified login or a new branch requires review. Ordinary Push never retries with force. If a transfer is rejected, refresh and compare the branches before retrying.
+- **Push** shows where the current branch will go. One click sends commits to a known, fully visible tracked destination on a local remote or with a connected HTTPS account. A clipped destination or account, an unverified login or a new branch requires review. **Push** and **Commit & Push** only create a new branch or fast-forward an existing one. If the server branch changes or disappears during review, fetch and compare again before retrying.
 - A first push sets tracking only when the branch has no tracking settings. An existing upstream, including a local branch, stays in place. If tracking changes during review, refresh and check the destination again.
 - After a successful push with a verified GitHub or GitLab account, choose **Create or view request…** to inspect requests for the published branch. Check the target or enter one if the project has no known default. To create a request, enter a title, review the account and branches, then confirm.
 
@@ -222,7 +222,7 @@ Right-click a label in the graph or sidebar, or focus it and press **Shift+F10**
 - In **Changes → Unstaged**, right-click a file and choose **Discard changes…**. Use **Ctrl-click** to select several files or **Shift-click** to select a range. Review the paths before confirming. Tracked files return to their staged versions. Deleting untracked files permanently requires a separate checkbox.
 - To discard only part of a file, open its diff and choose **File → Discard hunks or lines…**, then select a hunk or changed line. The file menu also offers ignore rules. **Stop tracking** stages the removal and keeps the file on disk.
 - Under **Changes → Actions**, amend the latest message with or without staged work, undo a clean unpublished single-parent tip, or revert it. Undo restores the previous message to the composer and leaves the patch staged. Amend refuses signed or specially encoded commits.
-- In a shallow clone, fetch more history before amending, reverting or cherry-picking a commit whose parents are missing. Run `git fetch --deepen=1` in the checkout and refresh.
+- In a shallow clone, fetch more history before amending, reverting, cherry-picking or exporting a patch for a commit whose parents are missing. This also applies to every commit in a cherry-pick sequence. Run `git fetch --deepen=1` in the checkout and refresh. **Force push with lease** needs the complete history to list displaced commits. Run `git fetch --unshallow` against a complete source before reviewing it.
 - Right-click a graph commit to **Revert** it in a new commit or **Reset** the current branch. Choose a mainline parent for a merge revert. **Soft** preserves staged and working changes. **Mixed** replaces the index too. **Hard** also updates files and can destroy local edits. Read the affected paths and obstructions before confirming. Publication warnings use local remote-tracking refs.
 
 ## Repository tools

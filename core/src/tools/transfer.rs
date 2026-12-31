@@ -92,6 +92,13 @@ pub(super) fn review(
             if expected.is_empty() {
                 return Err(invalid("Use normal Push to create a branch."));
             }
+            // Both sides of the subtraction must be complete. Git can stop
+            // at a shallow boundary and still report a successful walk.
+            if read(&repo.root, &["rev-parse", "--is-shallow-repository"])? != "false" {
+                return Err(invalid(
+                    "Force push needs complete history to list displaced commits. Run git fetch --unshallow and review again.",
+                ));
+            }
             let displaced = read(
                 &repo.root,
                 &[

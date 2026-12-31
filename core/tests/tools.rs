@@ -996,6 +996,160 @@ fn init_identity_remote_and_tag_lifecycle() {
             .contains("folio@example.org")
     );
 }
+// A adds readme, B adds only b, and C adds only c. In the clone B appears
+// parentless. Use an unrelated destination to make any extra addition visible.
+fn shallow_history(dir: &Path) -> (Repository, [String; 3]) {
+    let source = dir.join("source");
+    let a = init(&source).head.unwrap();
+    let b = change(&source, "b", "second");
+    let c = change(&source, "c", "third");
+    git(
+        dir,
+        &[
+            "clone",
+            "-c",
+            "core.autocrlf=false",
+            "--no-local",
+            "--no-single-branch",
+            "--depth=2",
+            source.to_str().unwrap(),
+            "copy",
+        ],
+    );
+    let copy = dir.join("copy");
+    for (key, value) in [
+        ("user.name", "Example"),
+        ("user.email", "tests@example.org"),
+        ("commit.gpgSign", "false"),
+    ] {
+        git(&copy, &["config", key, value]);
+    }
+    git(&copy, &["switch", "--orphan", "destination"]);
+    change(&copy, "destination", "untouched");
+    assert_eq!(git(&copy, &["log", "-1", "--format=%P", &b]), "");
+    (Repository::open(&copy).unwrap(), [a, b, c])
+}
+
+#[test]
+fn shallow_sequence_rejects_a_hidden_parent_anywhere_and_rechecks_before_writing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, [a, b, c]) = shallow_history(tmp.path());
+    let p = &repo.root;
+    let sequence = |ids| Action::Sequence(Sequence::CherryPick(ids));
+    let picks = sequence(vec![b.clone(), c.clone()]);
+    let index = fs::read(p.join(".git/index")).unwrap();
+    // Both graph IDs and the typed revisions accepted in Repository tools.
+    for action in [picks.clone(), sequence(vec!["main".into(), "main~".into()])] {
+        let err = action.review(&repo).err().unwrap();
+        assert!(err.to_string().contains("--deepen"), "{err}");
+    }
+    git(p, &["fetch", "--unshallow", "origin"]);
+    sequence(vec![a, b]).review(&repo).unwrap(); // a genuine root
+    let plan = picks.clone().review(&repo).unwrap();
+    git(p, &["fetch", "--depth=2", "origin"]);
+    let err = plan.apply(&repo).unwrap_err();
+    assert!(err.to_string().contains("--deepen"), "{err}");
+    assert_eq!(
+        git(p, &["rev-parse", "HEAD"]),
+        repo.head.as_deref().unwrap()
+    );
+    assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    assert_eq!(git(p, &["status", "--short"]), "");
+    assert!(!p.join(".git/sequencer").exists());
+    assert!(!p.join(".git/CHERRY_PICK_HEAD").exists());
+
+    git(p, &["fetch", "--deepen=1", "origin"]);
+    apply(&repo, picks);
+    assert_eq!(
+        git(p, &["ls-tree", "--name-only", "HEAD"]),
+        "b\nc\ndestination"
+    );
+    assert_eq!(git(p, &["log", "-2", "--format=%s"]), "third\nsecond");
+}
+
+#[test]
+fn shallow_patch_export_requires_the_actual_parent_even_for_one_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, [a, b, _]) = shallow_history(tmp.path());
+    let p = &repo.root;
+    let path = tmp.path().join("export.patch");
+    let export = |id: &str, file: &str| Action::Export {
+        path: path.clone(),
+        commit: Some(id.into()),
+        file: file.into(),
+    };
+    for file in ["", "b", "readme"] {
+        let err = export(&b, file).review(&repo).err().unwrap();
+        assert!(err.to_string().contains("--deepen"), "{err}");
+    }
+    git(p, &["fetch", "--unshallow", "origin"]);
+    let whole = export(&b, "").review(&repo).unwrap();
+    let single = export(&b, "b").review(&repo).unwrap();
+    git(p, &["fetch", "--depth=2", "origin"]);
+    for plan in [whole, single] {
+        let err = plan.apply(&repo).unwrap_err();
+        assert!(err.to_string().contains("--deepen"), "{err}");
+        assert!(!path.exists());
+    }
+    git(p, &["fetch", "--deepen=1", "origin"]);
+    assert!(export(&b, "readme").review(&repo).is_err());
+    let root = export(&a, "").review(&repo).unwrap();
+    assert!(root.summary().contains("+hello"));
+    apply(&repo, export(&b, ""));
+    let patch = fs::read_to_string(path).unwrap();
+    assert!(patch.contains("+second"));
+    assert!(!patch.contains("readme"));
+}
+
+#[test]
+fn merge_export_compares_against_the_first_parent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "topic"]);
+    change(&p, "topic-file", "from topic");
+    git(&p, &["switch", "main"]);
+    change(&p, "main-file", "already on main");
+    git(&p, &["merge", "--no-edit", "topic"]);
+    let repo = Repository::open(&p).unwrap();
+    for file in ["", "topic-file"] {
+        let plan = Action::Export {
+            path: tmp.path().join("merge.patch"),
+            commit: repo.head.clone(),
+            file: file.into(),
+        }
+        .review(&repo)
+        .unwrap();
+        assert!(plan.summary().contains("+from topic"));
+        assert!(!plan.summary().contains("main-file"));
+    }
+}
+
+#[test]
+fn shallow_force_push_never_reviews_an_incomplete_displaced_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (repo, ids) = shallow_history(tmp.path());
+    let p = &repo.root;
+    let force = Action::Publish {
+        access: access(Path::new(&git(p, &["remote", "get-url", "origin"]))),
+        target: Target::ForceBranch("main".into()),
+    };
+    let err = force.clone().review(&repo).err().unwrap();
+    assert!(err.to_string().contains("--unshallow"), "{err}");
+    git(p, &["fetch", "--unshallow", "origin"]);
+    let plan = force.review(&repo).unwrap();
+    for id in &ids {
+        assert!(plan.summary().contains(id));
+    }
+    git(p, &["fetch", "--depth=2", "origin"]);
+    let err = plan.apply(&repo).unwrap_err();
+    assert!(err.to_string().contains("--unshallow"), "{err}");
+    assert_eq!(
+        git(&tmp.path().join("source"), &["rev-parse", "main"]),
+        ids[2]
+    );
+}
+
 #[test]
 fn lease_stays_pinned_even_after_a_fetch() {
     let tmp = tempfile::tempdir().unwrap();

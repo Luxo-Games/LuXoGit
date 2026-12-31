@@ -290,6 +290,9 @@ fn review_picks(
         if !oid(id) || (!parents.is_empty() && !oid(parents)) {
             return Err(stale());
         }
+        if parents.is_empty() {
+            require_root_commit(root, id)?;
+        }
         if !seen.insert(id) {
             return Err(duplicate());
         }
@@ -306,6 +309,42 @@ fn review_picks(
 
 impl Sequence {
     pub const MAX_PICKS: usize = 256;
+
+    // The per-path checks below can outlive a change of clone depth. Use
+    // the pinned IDs, including on Continue, and ask Git for apparent roots
+    // in one walk without traversing their histories or resolving names.
+    fn check_pick_boundaries(&self, root: &Path, data: &str) -> Result<()> {
+        let picks = match self {
+            Self::CherryPick(_) => data,
+            Self::Resume {
+                rebase: false,
+                abort: false,
+            } => {
+                // The saved marker starts with the original destination tip.
+                data.split_once('\n').ok_or_else(stale)?.1
+            }
+            _ => return Ok(()),
+        };
+        let ids = picks.split_ascii_whitespace();
+        if !(2..=Self::MAX_PICKS).contains(&ids.clone().count()) || !ids.clone().all(oid) {
+            return Err(stale());
+        }
+        let roots = text(
+            git(root)
+                .args([
+                    "rev-list",
+                    "--no-walk=unsorted",
+                    "--max-parents=0",
+                    "--end-of-options",
+                ])
+                .args(ids)
+                .arg("--"),
+        )?;
+        for id in roots.lines() {
+            require_root_commit(root, id)?;
+        }
+        Ok(())
+    }
 
     pub(super) fn review(&self, repo: &Repository, state: &mut State) -> Result<String> {
         use Sequence::*;
@@ -522,6 +561,7 @@ impl Sequence {
         // The review and per-commit ignored-path checks can take long enough
         // for another client to switch branches, even at the same tip.
         self.check_destination(repo)?;
+        self.check_pick_boundaries(root, data)?;
         let out = cmd.output()?;
         drop(input);
         let response = format!(
@@ -940,6 +980,22 @@ mod tests {
         assert_eq!(plan.state.payload, format!("{resolved}\n").as_bytes());
         plan.recheck(&repo)?;
         picks.check_destination(&repo)?;
+        picks.check_pick_boundaries(root, &resolved)?;
+        let shallow = root.join(".git/shallow");
+        fs::write(
+            &shallow,
+            format!("{}\n", resolved.lines().next_back().unwrap()),
+        )?;
+        let err = picks.check_pick_boundaries(root, &resolved).unwrap_err();
+        assert!(err.to_string().contains("--deepen"), "{err}");
+        let marker = format!("{}\n{resolved}\n\n", repo.head.as_deref().unwrap());
+        let resume = Sequence::Resume {
+            rebase: false,
+            abort: false,
+        };
+        let err = resume.check_pick_boundaries(root, &marker).unwrap_err();
+        assert!(err.to_string().contains("--deepen"), "{err}");
+        fs::remove_file(shallow)?;
 
         fs::write(root.join("first"), "local edit")?;
         let err = picks.check_destination(&repo).unwrap_err();

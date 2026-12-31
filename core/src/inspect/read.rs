@@ -3,7 +3,7 @@
 use crate::git::diagnostic;
 use std::{
     io::{Error, ErrorKind, Read, Result},
-    process::{Child, Command, Stdio},
+    process::Command,
     sync::atomic::{AtomicBool, Ordering},
     thread,
     time::Duration,
@@ -11,72 +11,38 @@ use std::{
 
 const PREVIEW_LIMIT: u64 = 512 * 1024;
 
+#[cfg(windows)]
+mod win;
+#[cfg(windows)]
+use win::{Running, spawn};
+
+#[cfg(not(windows))]
 struct Running {
-    child: Child,
-    #[cfg(windows)]
-    job: Option<std::os::windows::io::OwnedHandle>,
+    child: std::process::Child,
 }
 
+#[cfg(not(windows))]
 impl Drop for Running {
     fn drop(&mut self) {
-        // Stop the whole launcher tree before joining the pipe readers.
-        // A successful try_wait has already reaped a normal exit.
-        #[cfg(windows)]
-        drop(self.job.take());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
 #[cfg(not(windows))]
-fn spawn(cmd: &mut Command) -> Result<Running> {
+fn spawn(cmd: &mut Command, input: Option<std::io::PipeReader>, errors: bool) -> Result<Running> {
+    use std::process::Stdio;
     Ok(Running {
-        child: cmd.spawn()?,
+        child: cmd
+            .stdin(input.map_or_else(Stdio::null, Stdio::from))
+            .stdout(Stdio::piped())
+            .stderr(if errors {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .spawn()?,
     })
-}
-
-#[cfg(windows)]
-fn spawn(cmd: &mut Command) -> Result<Running> {
-    use std::os::windows::{
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
-        process::{ChildExt, CommandExt},
-    };
-    use windows::Win32::{
-        Foundation::HANDLE,
-        System::{
-            JobObjects::*,
-            Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, ResumeThread},
-        },
-    };
-    // Git for Windows may run a second git.exe which inherits the pipes.
-    // Assign the launcher before it can create any descendants. On failure
-    // Running also cleans up a child that is still suspended.
-    // SAFETY: the unnamed job is owned exactly once, the limit buffer lives
-    // through the call and the process and thread handles borrow the child.
-    unsafe {
-        let handle = CreateJobObjectW(None, None)?;
-        let job = OwnedHandle::from_raw_handle(handle.0);
-        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(
-            handle,
-            JobObjectExtendedLimitInformation,
-            (&raw const limits).cast(),
-            size_of_val(&limits) as u32,
-        )?;
-        let child = cmd
-            .creation_flags((CREATE_NO_WINDOW | CREATE_SUSPENDED).0)
-            .spawn()?;
-        let running = Running {
-            child,
-            job: Some(job),
-        };
-        AssignProcessToJobObject(handle, HANDLE(running.child.as_raw_handle()))?;
-        if ResumeThread(HANDLE(running.child.main_thread_handle().as_raw_handle())) == u32::MAX {
-            return Err(Error::last_os_error());
-        }
-        Ok(running)
-    }
 }
 
 pub(crate) fn active(cancel: &AtomicBool) -> Result<()> {
@@ -97,12 +63,7 @@ pub(super) fn preview(cmd: &mut Command, kind: &str, cancel: &AtomicBool) -> Res
 
 fn output(cmd: &mut Command, kind: Option<&str>, cancel: &AtomicBool) -> Result<Vec<u8>> {
     active(cancel)?;
-    let child = spawn(cmd.stdout(Stdio::piped()).stderr(if kind.is_some() {
-        Stdio::null()
-    } else {
-        Stdio::piped()
-    }))
-    .map_err(crate::dependency::launch_error)?;
+    let child = spawn(cmd, None, kind.is_none()).map_err(crate::dependency::launch_error)?;
     collect(child, kind, cancel)
 }
 
@@ -188,17 +149,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         assert!(git(root).args(["init", "-q"]).status().unwrap().success());
+        let (reader, mut input) = std::io::pipe().unwrap();
         let mut running = spawn(
-            git(root)
-                .args(["cat-file", "--batch-check"])
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped()),
+            git(root).args(["cat-file", "--batch-check"]),
+            Some(reader),
+            true,
         )
         .unwrap();
         // Wait for a response from Git itself, not just its launcher. Keep
         // stdin open so no normal exit can unblock the collection below.
-        let mut input = running.child.stdin.take().unwrap();
         input.write_all(b"absent\n").unwrap();
         let mut response = [0; b"absent missing\n".len()];
         running
