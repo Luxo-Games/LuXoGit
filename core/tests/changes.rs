@@ -1371,6 +1371,123 @@ fn reset_flags_a_published_ancestor_beneath_an_unpublished_tip() {
 }
 
 #[test]
+fn hard_reset_rechecks_raw_edits_across_the_whole_review() {
+    use luxogit_core::{ResetMode, TipEdit};
+    let dir = fixture();
+    let p = dir.path();
+    let names = (0..24)
+        .map(|n| format!("-résumé [{n}] with spaces"))
+        .collect::<Vec<_>>();
+    for name in &names {
+        fs::write(p.join(name), "original").unwrap();
+    }
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-qm", "Files"]);
+    let repo = Repository::open(p).unwrap();
+    for name in &names {
+        fs::write(p.join(name), "change").unwrap();
+    }
+    let edit = TipEdit::Reset(ResetMode::Hard, repo.head.clone().unwrap());
+    let review = repo.review_tip(edit.clone()).unwrap();
+    assert_eq!(review.files().len(), names.len());
+    let last = p.join(names.last().unwrap());
+    let file = fs::File::options().write(true).open(&last).unwrap();
+    let stamp = file.metadata().unwrap().modified().unwrap();
+    fs::write(&last, "edited").unwrap();
+    file.set_modified(stamp).unwrap();
+    drop(file);
+    assert!(repo.reset_tip(&review).is_err());
+    assert_eq!(fs::read_to_string(&last).unwrap(), "edited");
+    let fresh = repo.review_tip(edit).unwrap();
+    repo.reset_tip(&fresh).unwrap();
+    assert_eq!(fs::read_to_string(&last).unwrap(), "original");
+}
+
+#[test]
+fn hard_reset_checks_filters_past_the_command_line_limit_and_rejects_hidden_entries() {
+    use luxogit_core::{ResetMode, TipEdit};
+    let dir = fixture();
+    let p = dir.path();
+    // Together the paths exceed Windows' command line limit. The filtered
+    // name sorts last, beyond the first batch of ordinary changes.
+    let mut names = (0..520)
+        .map(|n| format!("{n:04}-{}", "x".repeat(66)))
+        .collect::<Vec<_>>();
+    names.push("z-last".into());
+    #[cfg(unix)]
+    names.push("line\nbreak\tname".into());
+    for name in &names {
+        fs::write(p.join(name), "original").unwrap();
+    }
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-qm", "Many paths"]);
+    let repo = Repository::open(p).unwrap();
+    let edit = TipEdit::Reset(ResetMode::Hard, repo.head.clone().unwrap());
+    for name in &names {
+        fs::write(p.join(name), "changed").unwrap();
+    }
+    let last = p.join("z-last");
+    let permissions = last.metadata().unwrap().permissions();
+    let mut readonly = permissions.clone();
+    readonly.set_readonly(true);
+    fs::set_permissions(&last, readonly).unwrap();
+    let review = repo.review_tip(edit.clone());
+    fs::set_permissions(&last, permissions).unwrap();
+    assert_eq!(review.unwrap().files().len(), names.len());
+    let attrs = p.join(".git/info/attributes");
+    fs::write(&attrs, "z-last filter=custom\n").unwrap();
+    let err = repo.review_tip(edit.clone()).unwrap_err();
+    assert!(err.to_string().contains("content filter"), "{err}");
+    fs::remove_file(attrs).unwrap();
+    for flag in ["--assume-unchanged", "--skip-worktree"] {
+        git(p, &["update-index", flag, "z-last"]);
+        let err = repo.review_tip(edit.clone()).unwrap_err();
+        assert!(err.to_string().contains("assume-unchanged"), "{err}");
+        git(p, &["update-index", &flag.replace("--", "--no-"), "z-last"]);
+    }
+    assert_eq!(fs::read_to_string(last).unwrap(), "changed");
+}
+
+#[test]
+fn hard_reset_rechecks_ignored_obstructions_for_both_directory_replacements() {
+    use luxogit_core::{ResetMode, TipEdit};
+    let dir = fixture();
+    let p = dir.path();
+    fs::create_dir(p.join("folder")).unwrap();
+    fs::write(p.join("folder/item"), "tracked").unwrap();
+    fs::write(p.join("file"), "tracked").unwrap();
+    git(p, &["add", "-A"]);
+    git(p, &["commit", "-qm", "Target"]);
+    let target = git(p, &["rev-parse", "HEAD"]);
+    git(p, &["rm", "-r", "folder", "file"]);
+    git(p, &["commit", "-qm", "Remove paths"]);
+    fs::write(p.join(".git/info/exclude"), "/file/\n/folder\n").unwrap();
+    fs::create_dir(p.join("file")).unwrap();
+    let repo = Repository::open(p).unwrap();
+    let edit = TipEdit::Reset(ResetMode::Hard, target);
+    let paths = [Path::new("file/child"), Path::new("folder")];
+    for path in paths {
+        fs::write(p.join(path), "local").unwrap();
+    }
+    for path in paths {
+        let review = repo.review_tip(edit.clone()).unwrap();
+        assert_eq!(review.obstructions, paths);
+        let full = p.join(path);
+        let stamp = full.metadata().unwrap().modified().unwrap();
+        fs::write(&full, "other").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&full)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        assert!(repo.reset_tip(&review).is_err());
+        assert_eq!(git(p, &["rev-parse", "HEAD"]), review.old);
+        assert_eq!(fs::read_to_string(full).unwrap(), "other");
+    }
+}
+
+#[test]
 fn reset_modes_preserve_only_the_reviewed_layers_and_detect_obstructions() {
     use luxogit_core::{ResetMode::*, TipEdit};
     for mode in [Soft, Mixed, Hard] {

@@ -27,7 +27,7 @@ pub struct TipReview {
     pub blocked: Option<String>,
     pub obstructions: Vec<PathBuf>,
     snapshot: WorkingChanges,
-    fingerprints: Vec<(PathBuf, String)>,
+    fingerprints: Vec<(PathBuf, [u8; 32])>,
 }
 
 impl TipReview {
@@ -137,13 +137,15 @@ fn hard_risks(root: &Path, target: &str, review: &mut TipReview) -> Result<()> {
             review.obstructions.push(file);
         }
     }
-    for file in review
-        .snapshot
-        .files
-        .iter()
-        .filter(|f| f.staged.is_some() || f.unstaged != Some('?'))
-    {
-        check_attributes(root, &file.path)?;
+    // Send literal, NUL-delimited paths on stdin. Bound Git's attribute
+    // output independently of the size of the checkout or command line.
+    for batch in review.snapshot.files.chunks(512) {
+        let paths = names(
+            batch
+                .iter()
+                .filter(|f| f.staged.is_some() || f.unstaged != Some('?')),
+        );
+        crate::checkout::check_path_filters(root, &paths, None)?;
     }
     let edits = review
         .snapshot
@@ -153,9 +155,9 @@ fn hard_risks(root: &Path, target: &str, review: &mut TipReview) -> Result<()> {
         .map(|f| &f.path);
     for file in edits.chain(&review.obstructions) {
         crate::file::checked(root, file, false)?.ok_or_else(stale)?;
-        let hash = string(run(git(root)
-            .args(["hash-object", "--no-filters", "--"])
-            .arg(file))?)?;
+        // Compare raw bytes, not Git object IDs. Read again late in each
+        // review, including at confirmation and for ignored obstructions.
+        let hash = work::file_hash(&root.join(file))?;
         review.fingerprints.push((file.clone(), hash));
     }
     Ok(())
