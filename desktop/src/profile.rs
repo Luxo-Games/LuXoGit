@@ -231,6 +231,13 @@ pub fn path() -> Option<PathBuf> {
 }
 
 fn config_dir(get: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    // Keep macOS state independent of the app location and of Terminal's XDG
+    // settings. Pre-Preview development profiles are left intact for import.
+    if cfg!(target_os = "macos") {
+        return get("HOME")
+            .filter(|home| home.is_absolute())
+            .map(|home| home.join("Library/Application Support"));
+    }
     #[cfg(windows)]
     if let Some(dir) = get("LOCALAPPDATA").filter(|p| p.is_absolute()) {
         return Some(dir);
@@ -353,7 +360,27 @@ mod tests {
     use super::*;
     use crate::dates::{Mode, Pattern};
 
-    #[cfg(unix)]
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn finder_and_terminal_use_the_same_application_support_folder() {
+        let dir = |home: &str, xdg: Option<&str>| {
+            config_dir(|key| match key {
+                "HOME" => Some(home.into()),
+                "XDG_CONFIG_HOME" => xdg.map(PathBuf::from),
+                _ => None,
+            })
+        };
+        let expected = Some(PathBuf::from(
+            "/Users/Renée Test/Library/Application Support",
+        ));
+        assert_eq!(dir("/Users/Renée Test", None), expected);
+        assert_eq!(dir("/Users/Renée Test", Some("/legacy")), expected);
+        for home in ["", "relative"] {
+            assert_eq!(dir(home, Some("/legacy")), None);
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn xdg_config_uses_only_absolute_paths() {
         let dir = |xdg: &str| {
