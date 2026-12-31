@@ -94,6 +94,105 @@ fn staged_sequence_results_reopen_from_a_row_or_an_unchanged_path() {
     }
 }
 
+fn hunk_conflict(current: &str, incoming: &str, crlf: bool) -> (BranchUi, PathBuf) {
+    use super::staging_keys::output;
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let file = root.join("toolbar.toml");
+    output(&ui, &["config", "core.autocrlf", &crlf.to_string()]);
+    for (branch, lines) in [("feature/share", incoming), ("main", current)] {
+        output(&ui, &["switch", branch]);
+        std::fs::write(&file, lines).unwrap();
+        output(&ui, &["commit", "-qam", "Edit conflict"]);
+    }
+    let merge = git(&root)
+        .args(["merge", "feature/share"])
+        .output()
+        .unwrap();
+    assert_eq!(merge.status.code(), Some(1));
+    ui.size = vec2(790., 720.);
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.app.tabs[0].changes.open_conflict();
+    (ui, file)
+}
+
+#[test]
+fn empty_current_hunk_preserves_worktree_endings_and_incoming_final_newline() {
+    use super::staging_keys::output;
+    for incoming in ["a\nb\n", "a\nb", "a\r\nb\r\n", "a\r\nb"] {
+        let (mut ui, file) = hunk_conflict("", incoming, incoming.contains('\r'));
+        let unresolved = output(&ui, &["ls-files", "-su"]);
+        let marked = std::fs::read(&file).unwrap();
+        ui.wait("Use deletion");
+        ui.click("Use hunk");
+        ui.click("Copy draft");
+        assert_eq!(ui.copied.take().as_deref(), Some(incoming));
+        assert_eq!(std::fs::read(&file).unwrap(), marked);
+        assert_eq!(output(&ui, &["ls-files", "-su"]), unresolved);
+        ui.click("Save result");
+        ui.wait("Edit result");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), incoming);
+        assert_eq!(output(&ui, &["ls-files", "-su"]), unresolved);
+    }
+}
+
+#[test]
+fn choosing_a_hunk_is_one_undoable_draft_edit_before_explicit_save() {
+    use super::staging_keys::output;
+    let text = |first: &str, last: &str| {
+        format!("head\n{first}\n{}{last}\n", "shared\n".repeat(16)).replace('\n', "\r\n")
+    };
+    let original = text("red\nblue", "keep");
+    let incoming = text("one\ntwo\nthree", "other");
+    let (mut ui, file) = hunk_conflict(&original, &incoming, true);
+    let unresolved = output(&ui, &["ls-files", "-su"]);
+    let disk = std::fs::read(&file).unwrap();
+    let copy = |ui: &mut BranchUi| {
+        ui.click("Copy draft");
+        ui.copied.take().unwrap()
+    };
+    let buttons = |ui: &mut BranchUi| {
+        let left = ui.wait("Use hunk");
+        let right = ui
+            .labels
+            .iter()
+            .find(|(t, pos)| t == "Use hunk" && pos.x > left.x && pos.y == left.y)
+            .unwrap()
+            .1;
+        (left, right)
+    };
+    assert_eq!(copy(&mut ui), original);
+    // Move from the footer and press in the same frame on a scrollable source.
+    let (left, right) = buttons(&mut ui);
+    ui.click_at(right);
+    let chosen = text("one\ntwo\nthree", "keep");
+    assert_eq!(copy(&mut ui), chosen);
+    assert_eq!(buttons(&mut ui), (left, right));
+    ui.click("Undo");
+    assert_eq!(copy(&mut ui), original);
+    ui.click_at(left); // Choosing the same hunk must keep Redo available.
+    assert_eq!(copy(&mut ui), original);
+    ui.click("Redo");
+    assert_eq!(copy(&mut ui), chosen);
+    ui.key(Key::F7, Modifiers::NONE);
+    ui.wait("2 / 2");
+    let second = buttons(&mut ui);
+    ui.click_at(second.1);
+    assert_eq!(copy(&mut ui), incoming);
+    assert_eq!(buttons(&mut ui), second);
+    ui.click("Undo");
+    ui.key(Key::F7, Modifiers::SHIFT);
+    ui.wait("1 / 2");
+    assert_eq!(buttons(&mut ui), (left, right));
+    assert_eq!(copy(&mut ui), chosen);
+    assert_eq!(std::fs::read(&file).unwrap(), disk);
+    assert_eq!(output(&ui, &["ls-files", "-su"]), unresolved);
+    ui.click("Save result");
+    ui.wait("Edit result");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), chosen);
+    assert_eq!(output(&ui, &["ls-files", "-su"]), unresolved);
+}
+
 #[test]
 fn navigation_counts_files_not_hunks_and_never_stages_or_replaces_a_live_draft() {
     let mut ui = BranchUi::new();

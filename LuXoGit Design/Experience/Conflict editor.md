@@ -6,7 +6,7 @@ tags:
 
 # Conflict editor
 
-Compare the two complete files side by side. **Current** is on the left and **Incoming** is on the right. Click any highlighted line to include or remove it in **Merged file** below. Type directly in the bottom pane to change any part of the result.
+Compare the two complete files side by side. **Current** is on the left and **Incoming** is on the right. **Use hunk** takes one side of a changed block. Click any highlighted line to include or remove it in **Merged file** below. Type directly in the bottom pane to change any part of the result.
 
 ![[Conflict editor.svg]]
 
@@ -14,10 +14,11 @@ Compare the two complete files side by side. **Current** is on the left and **In
 
 Open the [practice merge](../Prototype/LuXoGit.html#resolve) in a browser or choose **More → Try conflict editor…**. This example expands the toolbar into several lines so you can pick individual actions and shortcuts. It runs in memory.
 
-1. The draft starts with the current file. Click the empty box beside **Share** on the right to add it. Click the checkmark beside **Print preview** on the left to remove that line. The whole highlighted row is clickable. Enter or Space does the same on a focused line.
-2. Change `compact = false` to `compact = true` in **Merged file**. Toggle either shortcut above. Your manual change stays in place. If you rewrite a selected line, the text becomes your own and the source checkmark clears. Picking that source again inserts its original text alongside your edit.
-3. Use **Undo** and **Redo** for both typing and line choices. **Save result** closes the editor and opens [[Commit panel|Changes]] with the saved file selected under **Unstaged**.
-4. Review the diff, choose **Stage** beside the file and check the commit message. **Finish merge** creates the simulated commit. To make another change before finishing, choose **Edit result**.
+1. Choose **Use hunk** above **Share** on the right. **Share** and **Copy link** replace **Print** and **Print preview** together. The shortcut below stays unchanged. One **Undo** restores both print actions.
+2. Click the empty box beside **Share** on the right to add just that line. Click the checkmark beside **Print preview** on the left to remove it. The whole highlighted row is clickable. Enter or Space activates a focused line or hunk button.
+3. Change `compact = false` to `compact = true` in **Merged file**. Choose the shortcut block on either side. Your manual change stays in place. If you rewrite a selected line, the text becomes your own and the source checkmark clears. Picking that source again inserts its original text alongside your edit.
+4. Use **Undo** and **Redo** for typing, line choices and whole hunks. **Save result** closes the editor and opens [[Commit panel|Changes]] with the saved file selected under **Unstaged**.
+5. Review the diff, choose **Stage** beside the file and check the commit message. **Finish merge** creates the simulated commit. To make another change before finishing, choose **Edit result**.
 
 ## Reading the comparison
 
@@ -35,7 +36,7 @@ Keep the two read-only files aligned, including wrapped lines and gaps on one si
 ## Working through a file
 
 1. **Find a conflict.** Next and Previous jump to a region across files. The highlight includes unchanged context. A counter says how many regions still need a decision.
-2. **Choose or compose.** Keep shared lines once. Within a changed block, insert selected lines in source order, current side first. In the original [[The Folio merge|Folio example]], selecting both assignments produces two `items` keys. Choose **Combine items** to put Print and Share in one array or edit the line yourself. This shortcut is specific to the toolbar example.
+2. **Choose or compose.** Use the button above a block to replace just that block’s source selections. **Use deletion** takes the side with no lines. Manual text and other blocks stay in the draft. To mix both sides, choose individual lines. They appear in source order, current side first. In the original [[The Folio merge|Folio example]], selecting both assignments produces two `items` keys. Choose **Combine items** to put Print and Share in one array or edit the line yourself. This shortcut is specific to the toolbar example.
 3. **Review the draft.** Undo and redo apply to result edits. Compare the result against any input. **Mark reviewed** records a manual decision. Editing a reviewed range reopens it. Keep unrelated automatic merges intact.
 4. **Save result.** Check for conflict markers and external edits. Write the draft to the working tree, preserving encoding, line endings and final newline where supported. If writing fails, keep the editor and draft open. On success, close the editor and focus **Stage** for that path in [[Commit panel|Changes]]. Leave the index and branch untouched.
 5. **Reopen if needed.** **Edit result** restores both original inputs, the saved text and its line choices. **Back to Changes** returns without overwriting the saved file. Confirm before discarding unsaved edits.

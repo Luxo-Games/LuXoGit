@@ -371,18 +371,16 @@ pub(super) fn sides(ui: &Ui, r: Rect, doc: &Document) {
         x += 22.;
         let mut right = rect.right() - 12.;
         if empty {
-            if !tight {
-                right = p
-                    .text(
-                        pos2(right, y),
-                        Align2::RIGHT_CENTER,
-                        "Empty file",
-                        FontId::proportional(12.),
-                        MUTED,
-                    )
-                    .left()
-                    - 10.;
-            }
+            right = p
+                .text(
+                    pos2(right, y),
+                    Align2::RIGHT_CENTER,
+                    "Empty file",
+                    FontId::proportional(12.),
+                    MUTED,
+                )
+                .left()
+                - 10.;
         } else if !tight
             && input.progress.is_none()
             && let Some(id) = &doc.files.hashes[i]

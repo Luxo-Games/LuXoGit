@@ -12,6 +12,7 @@ use eframe::egui::*;
 use luxogit_core::{ConflictChoice, FileConflict, Repository, Resolution};
 use std::{
     io::{Error, Result},
+    ops::Range,
     path::PathBuf,
     sync::Arc,
 };
@@ -95,8 +96,14 @@ impl Origin {
 struct Comparison {
     lines: Vec<String>,
     rows: Vec<[Option<usize>; 2]>,
-    // Starts of differences between the sources, not Git resolution state.
-    blocks: Vec<usize>,
+    // Differences between the two sources, not Git resolution state.
+    blocks: Vec<Hunk>,
+}
+
+struct Hunk {
+    row: usize,
+    // Contiguous source IDs in Current, then Incoming order.
+    sides: [Range<usize>; 2],
 }
 
 // A bounded longest-common-subsequence alignment gives repeated lines stable
@@ -151,7 +158,11 @@ impl Comparison {
                 .lines
                 .extend(a[i..x].iter().chain(&b[j..y]).map(|s| s.to_string()));
             if i != x || j != y {
-                result.blocks.push(result.rows.len());
+                let middle = first + (x - i);
+                result.blocks.push(Hunk {
+                    row: result.rows.len(),
+                    sides: [first..middle, middle..result.lines.len()],
+                });
             }
             for k in 0..(x - i).max(y - j) {
                 result.rows.push([
@@ -246,12 +257,55 @@ impl Draft {
             lines.insert(at, &source.lines[id]);
             at
         };
+        self.text = self.join(&lines);
+        changed
+    }
+
+    fn join(&self, lines: &[&str]) -> String {
         let mut text = lines.join("\n");
         if !lines.is_empty() && (self.final_newline || lines.last() == Some(&"")) {
             text.push('\n');
         }
-        self.text = text;
-        changed
+        text
+    }
+
+    fn choose_hunk(&mut self, source: &Comparison, hunk: &Hunk, side: usize) -> Option<usize> {
+        let ids = hunk.sides[0].start..hunk.sides[1].end;
+        let chosen = hunk.sides[side].clone();
+        let belongs = |origin: &Origin| origin.rank().is_some_and(|id| ids.contains(&id));
+        if self
+            .origins
+            .iter()
+            .copied()
+            .filter(belongs)
+            .eq(chosen.clone().map(Origin::Line))
+        {
+            return None;
+        }
+
+        // Anchor at the first affected source, or the next source if the
+        // block is empty. Manual lines never belong to a source selection.
+        let at = self
+            .origins
+            .iter()
+            .position(|o| o.rank().is_some_and(|id| id >= ids.start))
+            .unwrap_or(self.origins.len());
+        let mut rows = self
+            .origins
+            .iter()
+            .copied()
+            .zip(self.text.lines())
+            .filter(|(origin, _)| !belongs(origin))
+            .collect::<Vec<_>>();
+        rows.splice(
+            at..at,
+            chosen.map(|id| (Origin::Line(id), source.lines[id].as_str())),
+        );
+        let (origins, lines): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+        self.text = self.join(&lines);
+        self.origins = origins;
+        self.chosen = None;
+        Some(at)
     }
 }
 
@@ -268,7 +322,15 @@ impl Document {
         }
         let comparison = Comparison::new(&input.current, &input.incoming)?;
         let mut draft = comparison.draft(text)?;
-        draft.crlf = crlf;
+        let from_markers = input.base.is_some() && input.disk_text() != input.draft;
+        if from_markers && draft.text.is_empty() {
+            // Git can normalize the staged blob and insert a newline before
+            // the closing marker. Only the blob tells us how the file ends.
+            draft.crlf = input.disk_text().contains("\r\n");
+            draft.final_newline = input.incoming.ends_with('\n');
+        } else {
+            draft.crlf = crlf;
+        }
         let toolbar = input
             .base
             .as_deref()
@@ -280,9 +342,11 @@ impl Document {
         // file may already contain the user's resolution, and add/add has
         // explicit choice controls. Keep the hint through edits as other
         // conflicts in the same file may still have the defaults.
-        let default_choices = (input.base.is_some() && input.disk_text() != input.draft).then(|| {
+        let default_choices = from_markers.then(|| {
             let [current, incoming] = bars::captions(input.operation);
-            format!("The draft starts with {current} in each conflict. Review {incoming} before saving.")
+            format!(
+                "The draft starts with {current} in each conflict. Review {incoming} before saving."
+            )
         });
         Ok(Self {
             input: Arc::new(input),
@@ -434,8 +498,9 @@ impl Document {
         bars::sides(ui, labels, self);
         let strip = if short { 37. } else { 45. };
         let available = (pair.height() - strip).max(0.);
+        // The split reserves one point between the source and result panes.
         let wanted =
-            (self.comparison.rows.len().clamp(6, 12) as f32 * 24. + 16.).min(available * 0.55);
+            (sources::wanted_height(&self.comparison, pair.width()) + 1.).min(available * 0.55);
         let mut size = self.result_height.unwrap_or(available - wanted + strip);
         let before = size;
         let (sources, merged) = split(
@@ -797,20 +862,59 @@ mod tests {
 
     #[test]
     fn replacing_the_only_line_preserves_the_final_newline_choice() {
-        for suffix in ["", "\n"] {
+        for (suffix, incoming_suffix) in [("", ""), ("\n", "\n"), ("", "\n"), ("\n", "")] {
             let left = format!("ours{suffix}");
-            let right = format!("theirs{suffix}");
+            let right = format!("theirs{incoming_suffix}");
             let compare = Comparison::new(&left, &right).unwrap();
             let mut draft = compare.draft(left).unwrap();
             draft.toggle(&compare, 0);
             assert!(draft.text.is_empty());
             draft.toggle(&compare, 1);
-            assert_eq!(draft.text, right);
+            assert_eq!(draft.text, format!("theirs{suffix}"));
             let before = draft.clone();
             draft.text = "custom".to_string();
             draft.edited(&before);
             draft.toggle(&compare, 0);
             assert_eq!(draft.text, "custom\nours");
+        }
+    }
+
+    #[test]
+    fn hunk_replaces_only_its_source_lines_and_can_be_refined() {
+        let current = "a\na\ncommon\nkeep this\n";
+        let source = Comparison::new(current, "b\nb\nb\ncommon\nkeep that\n").unwrap();
+        let hunk = &source.blocks[0];
+        let mut draft = source.draft("a\na\ncommon\nkeep that\n".into()).unwrap();
+        let before = draft.clone();
+        draft.text = "a\nmanual\na\ncommon\nkeep that\n".into();
+        draft.edited(&before);
+        assert_eq!(draft.choose_hunk(&source, hunk, 0), None);
+        assert_eq!(draft.text, "a\nmanual\na\ncommon\nkeep that\n");
+        assert_eq!(draft.choose_hunk(&source, hunk, 1), Some(0));
+        assert_eq!(draft.text, "b\nb\nb\nmanual\ncommon\nkeep that\n");
+        draft.toggle(&source, 3);
+        assert_eq!(draft.text, "b\nb\nmanual\ncommon\nkeep that\n");
+        draft.toggle(&source, 0);
+        assert_eq!(draft.text, "a\nb\nb\nmanual\ncommon\nkeep that\n");
+        draft.choose_hunk(&source, hunk, 0);
+        assert_eq!(draft.text, "a\na\nmanual\ncommon\nkeep that\n");
+    }
+
+    #[test]
+    fn hunk_can_take_an_empty_side_and_restore_at_the_original_boundary() {
+        for suffix in ["", "\n"] {
+            let current = format!("head\nold\nold\nend{suffix}");
+            let incoming = format!("head\nend{suffix}");
+            for (left, right, remove) in [(&current, &incoming, 1), (&incoming, &current, 0)] {
+                let source = Comparison::new(left, right).unwrap();
+                let hunk = &source.blocks[0];
+                let mut draft = source.draft(current.clone()).unwrap();
+                assert_eq!(draft.choose_hunk(&source, hunk, remove), Some(1));
+                assert_eq!(draft.text, incoming);
+                assert_eq!(draft.choose_hunk(&source, hunk, remove), None);
+                assert_eq!(draft.choose_hunk(&source, hunk, 1 - remove), Some(1));
+                assert_eq!(draft.text, current);
+            }
         }
     }
 

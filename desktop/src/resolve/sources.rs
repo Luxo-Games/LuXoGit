@@ -5,7 +5,6 @@ use super::{
     *,
 };
 use crate::workspace::pane;
-use std::ops::Range;
 
 const FILL: [Color32; 2] = [Color32::from_rgb(32, 54, 46), Color32::from_rgb(29, 48, 67)];
 const ON: [Color32; 2] = [Color32::from_rgb(38, 68, 56), Color32::from_rgb(36, 60, 82)];
@@ -14,6 +13,13 @@ const EXTRA: [Color32; 2] = [
     Color32::from_rgb(37, 78, 112),
 ];
 const ACCENT: [Color32; 2] = [CURRENT, INCOMING];
+const HUNK_HEIGHT: f32 = 28.;
+const PADDING: f32 = 8.;
+
+enum Pick {
+    Line(usize),
+    Hunk { block: usize, side: usize },
+}
 
 #[derive(Default)]
 pub(super) struct Sources {
@@ -32,6 +38,7 @@ struct Row {
     y: f32,
     height: f32,
     changed: bool,
+    header: Option<usize>,
     cells: [Option<Cell>; 2],
 }
 
@@ -73,6 +80,13 @@ fn code(width: f32) -> (FontId, f32, f32) {
     (FontId::monospace(size), step, gutter)
 }
 
+pub(super) fn wanted_height(comparison: &Comparison, width: f32) -> f32 {
+    let (_, step, _) = code(width);
+    let rows = comparison.rows.len().clamp(6, 12);
+    let headers = comparison.blocks.partition_point(|hunk| hunk.row < rows);
+    rows as f32 * step + headers as f32 * HUNK_HEIGHT + 2. * PADDING
+}
+
 // egui's fixed line_height leaves extra leading below the baseline.
 // Center each native row in its slot, retaining glyph and cursor metrics.
 fn layout_code(ui: &Ui, job: text::LayoutJob, step: f32) -> Arc<Galley> {
@@ -88,7 +102,7 @@ fn layout_code(ui: &Ui, job: text::LayoutJob, step: f32) -> Arc<Galley> {
 }
 
 impl Sources {
-    pub(super) fn jump(&mut self, blocks: &[usize], forward: bool) {
+    pub(super) fn jump(&mut self, blocks: &[Hunk], forward: bool) {
         if blocks.is_empty() {
             return;
         }
@@ -97,7 +111,7 @@ impl Sources {
         } else {
             self.block + blocks.len() - 1
         } % blocks.len();
-        self.reveal = Some(blocks[self.block]);
+        self.reveal = Some(blocks[self.block].row);
         self.started = true;
     }
 
@@ -111,13 +125,18 @@ impl Sources {
         let (font, step, gutter) = code(width);
         self.rows.clear();
         self.sides = vec![None; comparison.lines.len()];
-        let mut y = 8.;
+        let mut y = PADDING;
         let mut numbers = [0usize; 2];
+        let mut blocks = comparison.blocks.iter().enumerate().peekable();
         for (row, ids) in comparison.rows.iter().enumerate() {
             let changed = ids[0] != ids[1];
-            if changed && !self.started {
-                self.started = true;
-                self.reveal = Some(row);
+            let header = blocks.next_if(|(_, hunk)| hunk.row == row).map(|(i, _)| i);
+            if header.is_some() {
+                y += HUNK_HEIGHT;
+                if !self.started {
+                    self.started = true;
+                    self.reveal = Some(row);
+                }
             }
             let mut height = step;
             let cells = [0, 1].map(|side| {
@@ -159,16 +178,84 @@ impl Sources {
                 y,
                 height,
                 changed,
+                header,
                 cells,
             });
             y += height;
         }
-        self.height = y + 8.;
+        self.height = y + PADDING;
+    }
+
+    fn paint_hunk(
+        ui: &Ui,
+        r: Rect,
+        block: usize,
+        side: usize,
+        count: usize,
+        caption: &str,
+    ) -> bool {
+        let accent = ACCENT[side];
+        let (label, width) = if count == 0 {
+            ("Use deletion", 88.)
+        } else {
+            ("Use hunk", 74.)
+        };
+        let button = Rect::from_min_size(r.min + vec2(6., 3.), vec2(width, HUNK_HEIGHT - 6.));
+        let hit = ui
+            .interact(
+                button.intersect(r),
+                ui.id().with(("hunk", block, side)),
+                Sense::click(),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if hit.gained_focus() {
+            hit.scroll_to_me(None);
+        }
+        let hot = hit.hovered() || hit.has_focus();
+        let p = ui.painter().with_clip_rect(r);
+        p.rect_filled(r, 0, PANEL);
+        if hot {
+            p.rect_filled(button, 4, EXTRA[side]);
+        }
+        let edge = if hot {
+            accent
+        } else {
+            accent.gamma_multiply(0.55)
+        };
+        p.rect_stroke(button, 4, (1., edge), StrokeKind::Inside);
+        p.text(
+            button.center(),
+            Align2::CENTER_CENTER,
+            label,
+            FontId::proportional(12.),
+            accent,
+        );
+        let lines = if count == 1 {
+            "1 line".to_owned()
+        } else {
+            format!("{count} lines")
+        };
+        if r.width() > 166. {
+            p.text(
+                button.right_center() + vec2(9., 0.),
+                Align2::LEFT_CENTER,
+                &lines,
+                FontId::proportional(12.),
+                MUTED,
+            );
+        }
+        let title = format!(
+            "Use {caption} for hunk {} ({lines}). Replace this hunk’s selections and keep manual edits.",
+            block + 1
+        );
+        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &title));
+        hit.on_hover_text(title).clicked()
     }
 
     fn paint_row(ui: &Ui, r: Rect, cell: &Cell, side: usize, changed: bool, on: bool) -> bool {
         let width = r.width() * 2.;
         let (_, step, gutter) = code(width);
+        let line_center = r.top() + step * 0.5;
         let accent = ACCENT[side];
         let p = ui.painter();
         let mut clicked = false;
@@ -197,7 +284,7 @@ impl Sources {
             if hit.has_focus() {
                 p.rect_stroke(r, 0, (1., accent), StrokeKind::Inside);
             }
-            let c = r.left_center() + vec2(if width < 797. { 13. } else { 16. }, 0.);
+            let c = pos2(r.left() + if width < 797. { 13. } else { 16. }, line_center);
             let mark = Rect::from_center_size(c, Vec2::splat(16.));
             if on {
                 p.rect_filled(mark, 4, accent);
@@ -227,7 +314,7 @@ impl Sources {
             p.text(
                 pos2(
                     r.left() + gutter - if width < 797. { 7. } else { 13. },
-                    r.top() + step * 0.5,
+                    line_center,
                 ),
                 Align2::RIGHT_CENTER,
                 cell.number.to_string(),
@@ -243,17 +330,30 @@ impl Sources {
         clicked
     }
 
-    fn show(&mut self, ui: &mut Ui, comparison: &Comparison, selected: &[bool]) -> Option<usize> {
+    fn show(
+        &mut self,
+        ui: &mut Ui,
+        comparison: &Comparison,
+        selected: &[bool],
+        captions: [&str; 2],
+    ) -> Option<Pick> {
         let area = ui.max_rect();
         self.layout(ui, comparison, area.width());
-        let mut toggle = None;
+        let mut pick = None;
         let mut scroll = ScrollArea::vertical()
             .id_salt("aligned")
+            // egui's background drag includes movement *before* a press in the
+            // same frame. Wait for a real drag so clicks stay on their target.
+            .scroll_source(scroll_area::ScrollSource {
+                drag: ui.input(|i| !i.pointer.could_any_button_be_click()),
+                ..Default::default()
+            })
             .min_scrolled_height(0.)
             .auto_shrink(false);
         if let Some(row) = self.reveal.take() {
-            scroll =
-                scroll.vertical_scroll_offset((self.rows[row].y - area.height() * 0.32).max(0.));
+            scroll = scroll.vertical_scroll_offset(
+                (self.rows[row].y - HUNK_HEIGHT - area.height() * 0.25).max(0.),
+            );
         }
         ScrollArea::show_viewport(scroll, ui, |ui, viewport| {
             ui.set_min_size(vec2(area.width(), self.height));
@@ -268,14 +368,25 @@ impl Sources {
                 let r =
                     Rect::from_min_size(origin + vec2(0., row.y), vec2(area.width(), row.height));
                 let (a, b) = r.split_left_right_at_x(r.center().x);
+                if let Some(block) = row.header {
+                    for (side, slot) in [a, b].into_iter().enumerate() {
+                        let header =
+                            Rect::from_min_max(slot.min - vec2(0., HUNK_HEIGHT), slot.right_top());
+                        let count = comparison.blocks[block].sides[side].len();
+                        if Self::paint_hunk(ui, header, block, side, count, captions[side]) {
+                            self.block = block;
+                            pick = Some(Pick::Hunk { block, side });
+                        }
+                    }
+                }
                 for (side, slot) in [a, b].into_iter().enumerate() {
                     if let Some(cell) = &row.cells[side] {
                         if Self::paint_row(ui, slot, cell, side, row.changed, selected[cell.id]) {
                             self.block = comparison
                                 .blocks
-                                .partition_point(|&start| start <= index)
+                                .partition_point(|hunk| hunk.row <= index)
                                 .saturating_sub(1);
-                            toggle = Some(cell.id);
+                            pick = Some(Pick::Line(cell.id));
                         }
                     } else {
                         let p = ui.painter().with_clip_rect(slot);
@@ -291,7 +402,7 @@ impl Sources {
                         }
                     }
                 }
-                if comparison.blocks.len() > 1 && comparison.blocks[self.block] == index {
+                if comparison.blocks.len() > 1 && row.header == Some(self.block) {
                     ui.painter().hline(r.x_range(), r.top() + 0.5, (1., TEAL));
                 }
             }
@@ -301,7 +412,7 @@ impl Sources {
             area.y_range(),
             (1., Color32::from_rgb(66, 75, 88)),
         );
-        toggle
+        pick
     }
 }
 
@@ -341,29 +452,28 @@ pub(super) fn inputs(ui: &mut Ui, area: Rect, doc: &mut Document) -> usize {
     }
     let mut panel = pane(ui, area, "source lines");
     ui.painter().rect_filled(area, 0, CANVAS);
-    if let Some(id) = doc.sources.show(&mut panel, &doc.comparison, &selected) {
-        doc.remember(doc.draft.clone());
-        doc.sources.result_line = Some(doc.draft.toggle(&doc.comparison, id));
-        selected[id] = !selected[id];
-        ui.ctx().request_repaint();
-    }
-    if area.width() < 632. {
-        for (side, empty) in [doc.input.current.is_empty(), doc.input.incoming.is_empty()]
-            .into_iter()
-            .enumerate()
-        {
-            if empty {
-                ui.painter().text(
-                    pos2(
-                        area.left() + area.width() * (0.25 + side as f32 * 0.5),
-                        area.top() + 18.,
-                    ),
-                    Align2::CENTER_CENTER,
-                    "Empty file",
-                    FontId::proportional(12.),
-                    MUTED,
-                );
+    let captions = bars::captions(doc.input.operation);
+    if let Some(pick) = doc
+        .sources
+        .show(&mut panel, &doc.comparison, &selected, captions)
+    {
+        let before = doc.draft.clone();
+        let changed = match pick {
+            Pick::Line(id) => {
+                selected[id] = !selected[id];
+                Some(doc.draft.toggle(&doc.comparison, id))
             }
+            Pick::Hunk { block, side } => {
+                let hunk = &doc.comparison.blocks[block];
+                selected[hunk.sides[side].clone()].fill(true);
+                selected[hunk.sides[1 - side].clone()].fill(false);
+                doc.draft.choose_hunk(&doc.comparison, hunk, side)
+            }
+        };
+        if let Some(line) = changed {
+            doc.remember(before);
+            doc.sources.result_line = Some(line);
+            ui.ctx().request_repaint();
         }
     }
     selected
@@ -470,22 +580,47 @@ mod tests {
     fn excluded_source_lines_have_empty_boxes_on_both_sides() {
         let ctx = Context::default();
         setup(&ctx);
-        let source = Comparison::new("one\nsame\n", "two\nsame\n").unwrap();
-        let output = ctx.run(RawInput::default(), |ctx| {
+        let source =
+            Comparison::new("one\nsame\n", &format!("{}\nsame\n", "two ".repeat(100))).unwrap();
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(760., 160.))),
+            ..Default::default()
+        };
+        let output = ctx.run(input, |ctx| {
             CentralPanel::default().show(ctx, |ui| {
-                Sources::default().show(ui, &source, &[false, false, true]);
+                Sources::default().show(
+                    ui,
+                    &source,
+                    &[false, false, true],
+                    bars::captions("Merge"),
+                );
             });
         });
+        let line_number = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == "1" => {
+                    Some(t.pos.y + t.galley.rect.center().y)
+                }
+                _ => None,
+            })
+            .unwrap();
         for accent in ACCENT {
             let mark = output
                 .shapes
                 .iter()
                 .find_map(|s| match &s.shape {
-                    Shape::Rect(r) if r.stroke.color == accent => Some(r),
+                    Shape::Rect(r)
+                        if r.stroke.color == accent && r.rect.size() == Vec2::splat(16.) =>
+                    {
+                        Some(r)
+                    }
                     _ => None,
                 })
                 .expect("missing source line checkbox");
             assert_eq!(mark.fill, Color32::TRANSPARENT);
+            assert!((mark.rect.center().y - line_number).abs() <= 1.);
             assert!(
                 !output.shapes.iter().any(|s| {
                     let bounds = s.shape.visual_bounding_rect();
@@ -497,10 +632,76 @@ mod tests {
     }
 
     #[test]
+    fn preferred_height_includes_visible_hunk_headers() {
+        let ctx = Context::default();
+        setup(&ctx);
+        let source =
+            Comparison::new("a\nb\nc\nd\ne\nf\ng\nh\n", "a\nx\nc\nd\ne\ny\ng\nh\n").unwrap();
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                let mut panes = Sources::default();
+                for width in [1004., 760., 420.] {
+                    panes.layout(ui, &source, width);
+                    assert_eq!(wanted_height(&source, width), panes.height);
+                }
+            });
+        });
+    }
+
+    #[test]
+    fn hunk_actions_support_enter_and_space_on_both_sides() {
+        for (side, key) in [
+            (0usize, Key::Enter),
+            (1, Key::Enter),
+            (0, Key::Space),
+            (1, Key::Space),
+        ] {
+            let ctx = Context::default();
+            setup(&ctx);
+            let mut clicked = false;
+            let mut frame = |events: Vec<Event>| {
+                let _ = ctx.run(
+                    RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        CentralPanel::default().show(ctx, |ui| {
+                            let id = ui.id().with(("hunk", 0usize, side));
+                            ui.memory_mut(|m| m.request_focus(id));
+                            let r = Rect::from_min_size(ui.max_rect().min, vec2(200., HUNK_HEIGHT));
+                            clicked |= Sources::paint_hunk(
+                                ui,
+                                r,
+                                0,
+                                side,
+                                side * 2,
+                                bars::captions("Rebase")[side],
+                            );
+                        });
+                    },
+                );
+            };
+            frame(vec![]);
+            frame(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::NONE,
+            }]);
+            assert!(clicked);
+        }
+    }
+
+    #[test]
     fn source_navigation_groups_adjacent_changes_and_wraps_across_gaps() {
         let comparison =
             Comparison::new("one\nremoved\nsame\nend\n", "two\nsame\nextra\nend\n").unwrap();
-        assert_eq!(comparison.blocks, [0, 3]);
+        assert_eq!(
+            comparison.blocks.iter().map(|b| b.row).collect::<Vec<_>>(),
+            [0, 3]
+        );
         let mut panes = Sources::default();
         for (forward, expected) in [(false, 3), (true, 0), (true, 3), (false, 0)] {
             panes.jump(&comparison.blocks, forward);
@@ -524,6 +725,9 @@ mod tests {
                     panes.layout(ui, &source, width);
                     let (_, step, _) = code(width);
                     let pair = &panes.rows[1];
+                    assert_eq!(pair.header, Some(0));
+                    assert_eq!(pair.y, panes.rows[0].y + step + HUNK_HEIGHT);
+                    assert!(panes.rows[2].header.is_none());
                     let longer = &pair.cells[1].as_ref().unwrap().text;
                     assert!(pair.height > step);
                     assert_eq!(pair.height, longer.size().y);
