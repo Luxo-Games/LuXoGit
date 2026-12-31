@@ -49,11 +49,11 @@ The local result stays under `target/macos-local/` with the feed disabled. Candi
 
 ## Candidate rehearsal
 
-Before sharing the test image, extract the candidate artifact into an empty directory on a trusted machine. Set the expected public feed URL and verification key as for the release job. From the reviewed checkout run `python3 -I tools/macos_preview.py verify DIRECTORY TAG FULL_COMMIT SHA256` using the digest from the independent approval record. This checks the single DMG, its checksum file, byte count, release settings, bundle ID, target and minimum OS in the receipt. Older receipts missing those fields require a new candidate and rehearsal. The declared minimum remains provisional until tested.
+Before sharing the test image, extract the candidate artifact into an empty directory on a trusted machine. Set the expected public feed URL and verification key as for the release job. From the reviewed checkout run `python3 -I tools/macos_preview.py verify DIRECTORY TAG FULL_COMMIT SHA256` using the SHA-256 recorded separately from the successful private build in step 3. This checks the single DMG, its checksum file, byte count, release settings, bundle ID, target and minimum OS in the receipt. Older receipts missing those fields require a new candidate and rehearsal. The declared minimum remains provisional until tested.
 
 In the private test record, tie that digest to the native run URL and attempt, actual Mac model family and OS version, previous app version, browser download and first launch, Folio merge, upgrade and recovery results. Note who owns recovery and when to refresh the feed. A matching receipt alone cannot establish that the app ran. If evidence is missing or the bytes change, keep distribution on hold.
 
-Record results in [#211](https://github.com/Luxo-Games/LuXoGit/issues/211). Repeat on the proposed minimum OS and the current supported OS. Use disposable worktrees and a test remote. Replace paths, account names and identifiers with neutral labels before posting results. Never include a token, Keychain contents or private commit text.
+Keep the full record private. Post only a redacted summary in [#211](https://github.com/Luxo-Games/LuXoGit/issues/211). Repeat on the proposed minimum OS and the current supported OS. Use disposable worktrees and a test remote. Replace paths, account names and identifiers with neutral labels before posting results. Never include a token, Keychain contents or private commit text.
 
 | Record | Evidence |
 | --- | --- |
