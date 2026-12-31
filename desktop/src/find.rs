@@ -10,18 +10,26 @@ use std::{
     time::{Duration, Instant},
 };
 
-struct Hit {
+struct BranchHit {
     id: String,
     title: String,
     detail: String,
 }
 
+// A broad search can keep every matching commit until the dialog closes.
+// Move just these fields out of the page and format only visible results.
+struct Hit {
+    id: Box<str>,
+    subject: Box<str>,
+    author: Box<str>,
+}
+
 impl Hit {
-    fn commit(commit: &Commit) -> Self {
+    fn commit(commit: Commit) -> Self {
         Self {
-            title: format!("{}   {}", &commit.id[..8], commit.subject),
-            detail: format!("{}\n{}\n{}", commit.subject, commit.author, commit.id),
-            id: commit.id.clone(),
+            id: commit.id.into_boxed_str(),
+            subject: commit.subject.into_boxed_str(),
+            author: commit.author.into_boxed_str(),
         }
     }
 }
@@ -44,7 +52,11 @@ impl Search {
         let done = worker.submit(ctx, move |cancel| {
             read(cancel, &mut |page| {
                 let update = !page.is_empty();
-                let sent = sender.send(page.iter().map(Hit::commit).collect()).is_ok();
+                // Collecting in place can keep the full input allocation
+                // in the channel, even when the filter removed every row.
+                let mut hits = Vec::with_capacity(page.len());
+                hits.extend(page.into_iter().map(Hit::commit));
+                let sent = sender.send(hits).is_ok();
                 if update && sent {
                     wake.request_repaint();
                 }
@@ -84,6 +96,7 @@ struct Dialog {
     next: Option<Instant>,
     search: Option<Search>,
     hits: Vec<Hit>,
+    branch_hits: Vec<BranchHit>,
     error: Option<String>,
     filters: filters::Fields,
     reflog: Option<reflog::Viewer>,
@@ -94,13 +107,13 @@ impl Dialog {
         if self.branches {
             let query = self.query.trim().to_lowercase();
             if "all branches".contains(&query) {
-                self.hits.push(Hit {
+                self.branch_hits.push(BranchHit {
                     id: String::new(),
                     title: "All branches".into(),
                     detail: "Show all tips, tags and HEAD".into(),
                 });
             }
-            self.hits.extend(
+            self.branch_hits.extend(
                 session
                     .repo
                     .refs
@@ -108,14 +121,14 @@ impl Dialog {
                     .filter(|r| {
                         r.kind == RefKind::Local && r.short().to_lowercase().contains(&query)
                     })
-                    .map(|r| Hit {
+                    .map(|r| BranchHit {
                         id: r.name.clone(),
                         title: r.short().into(),
                         detail: format!("{}\n{}", r.name, r.tip),
                     }),
             );
             let active = session.find.scope.as_deref().unwrap_or_default();
-            if let Some(selected) = self.hits.iter_mut().find(|row| row.id == active) {
+            if let Some(selected) = self.branch_hits.iter_mut().find(|row| row.id == active) {
                 selected.title.insert_str(0, "✓  ");
             }
         } else if !self.query.trim().is_empty() || self.filters.active() {
@@ -254,6 +267,7 @@ impl Dialog {
             self.search = None;
             self.accept = false;
             self.hits.clear();
+            self.branch_hits.clear();
             self.error = None;
             self.next = Some(
                 Instant::now()
@@ -271,6 +285,8 @@ impl Dialog {
         let initial = !self.branches && self.query.trim().is_empty() && !self.filters.active();
         let len = if initial {
             session.entries.len()
+        } else if self.branches {
+            self.branch_hits.len()
         } else {
             self.hits.len()
         };
@@ -283,7 +299,7 @@ impl Dialog {
                 if initial {
                     session.entries[i].commit.id == previous.id
                 } else {
-                    self.hits[i].id == previous.id
+                    self.hits[i].id.as_ref() == previous.id
                 }
             });
             self.scanned = len;
@@ -386,22 +402,18 @@ impl Dialog {
                 );
             }
             for i in range {
-                let loaded;
-                let hit = if initial {
-                    loaded = Hit::commit(&session.entries[i].commit);
-                    &loaded
-                } else {
-                    &self.hits[i]
-                };
                 let (r, response) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 28.), Sense::click());
-                response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &hit.title));
+                let response = response.on_hover_cursor(CursorIcon::PointingHand);
                 let selected = !self.restoring && i == self.cursor;
                 if selected || response.hovered() {
                     ui.painter()
                         .rect_filled(r, 4, if selected { SELECTED } else { LINE });
                 }
-                if self.branches {
+                let (id, response) = if self.branches {
+                    let hit = &self.branch_hits[i];
+                    response
+                        .widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &hit.title));
                     crate::icons::paint(
                         ui,
                         if hit.id.is_empty() {
@@ -425,14 +437,29 @@ impl Dialog {
                     if session.find.scope.as_deref().unwrap_or_default() == hit.id {
                         checkmark(ui.painter(), r.right_center() - vec2(15., 0.));
                     }
+                    (hit.id.as_str(), response.on_hover_text(&hit.detail))
                 } else {
-                    let (id, subject) = hit.title.split_once("   ").unwrap_or(("", &hit.title));
+                    let (id, subject, author): (&str, &str, &str) = if initial {
+                        let commit = &session.entries[i].commit;
+                        (&commit.id, &commit.subject, &commit.author)
+                    } else {
+                        let hit = &self.hits[i];
+                        (&hit.id, &hit.subject, &hit.author)
+                    };
+                    let short = &id[..8];
+                    response.widget_info(|| {
+                        WidgetInfo::labeled(
+                            WidgetType::Button,
+                            true,
+                            format!("{short}   {subject}"),
+                        )
+                    });
                     text(
                         ui.painter(),
                         r.left() + 10.,
                         r.center().y,
                         70.,
-                        id,
+                        short,
                         FontId::monospace(13.),
                         if selected { TEAL } else { MUTED },
                     );
@@ -445,15 +472,19 @@ impl Dialog {
                         FontId::proportional(14.),
                         TEXT,
                     );
-                }
-                let response = response
-                    .on_hover_cursor(CursorIcon::PointingHand)
-                    .on_hover_text(&hit.detail);
+                    (
+                        id,
+                        response.on_hover_ui(|ui| {
+                            ui.set_max_width(ui.spacing().tooltip_width);
+                            ui.label(format!("{subject}\n{author}\n{id}"));
+                        }),
+                    )
+                };
                 if response.clicked() {
                     self.cursor = i;
                     self.restoring = false;
                     self.queued_step = 0;
-                    pick = Some(hit.id.clone());
+                    pick = Some(id.to_owned());
                 }
                 if moved != 0 && i == self.cursor {
                     response.scroll_to_me(None);
@@ -464,20 +495,22 @@ impl Dialog {
             session.load_more(&ctx);
         }
         if !self.restoring && len > 0 {
-            let id = if initial {
+            let id: &str = if initial {
                 &session.entries[self.cursor].commit.id
+            } else if self.branches {
+                &self.branch_hits[self.cursor].id
             } else {
                 &self.hits[self.cursor].id
             };
             if !self.branches {
                 self.position = Some(Position {
-                    id: id.clone(),
+                    id: id.to_owned(),
                     screen_y: self.cursor as f32 * row_height
                         - self.resume_offset.unwrap_or(scrolled.state.offset.y),
                 });
             }
             if self.accept && self.queued_step == 0 {
-                pick = Some(id.clone());
+                pick = Some(id.to_owned());
             }
         }
         pick
@@ -680,6 +713,57 @@ mod tests {
     use super::*;
     use std::sync::atomic::Ordering;
 
+    fn sample_commit(n: usize) -> Commit {
+        Commit {
+            id: format!("{n:040x}"),
+            subject: "s".repeat(80),
+            author: "a".repeat(16),
+            parents: Vec::new(),
+            authored: String::new(),
+            committer: String::new(),
+            committed: String::new(),
+        }
+    }
+
+    #[test]
+    fn sparse_search_pages_keep_only_the_matches_in_order() {
+        let worker = Latest::default();
+        let search = Search::start(&Context::default(), &worker, |_, emit| {
+            emit(Vec::with_capacity(512));
+            let mut page = Vec::with_capacity(512);
+            page.extend([sample_commit(7), sample_commit(3)]);
+            emit(page);
+            Ok(())
+        });
+        wait_idle(&worker);
+        let empty = search.pages.try_recv().unwrap();
+        let hits = search.pages.try_recv().unwrap();
+        assert_eq!(empty.capacity(), 0);
+        assert_eq!(hits.capacity(), 2);
+        assert_eq!(hits[0].id.as_ref(), sample_commit(7).id);
+        assert_eq!(hits[1].id.as_ref(), sample_commit(3).id);
+    }
+
+    #[test]
+    fn history_hit_storage() {
+        let mut hits = Vec::with_capacity(100_000);
+        for n in 0..100_000 {
+            hits.push(Hit::commit(sample_commit(n)));
+        }
+        // Box<str> retains exactly the bytes in the slice, with no spare capacity.
+        let heap = hits
+            .iter()
+            .map(|hit| hit.id.len() + hit.subject.len() + hit.author.len())
+            .sum::<usize>();
+        let inline = hits.capacity() * size_of::<Hit>();
+        eprintln!(
+            "history storage: heap={heap} inline={inline} total={}",
+            heap + inline
+        );
+        assert_eq!(heap, 100_000 * (40 + 80 + 16));
+        assert!(size_of::<Hit>() <= 3 * size_of::<Box<str>>());
+    }
+
     fn wait_idle(worker: &Latest) {
         let deadline = Instant::now() + Duration::from_secs(8);
         while !worker.idle() {
@@ -739,7 +823,7 @@ mod tests {
                 dialog.poll(&ctx, &tab);
                 assert!(dialog.error.is_none());
                 assert_eq!(dialog.hits.len(), 1);
-                assert_eq!(dialog.hits[0].id, tab.entries[0].commit.id);
+                assert_eq!(dialog.hits[0].id.as_ref(), tab.entries[0].commit.id);
             }
         }
         let mut dialog = Dialog {
@@ -808,15 +892,15 @@ mod tests {
             Ok(())
         });
         let hit = |n| Hit {
-            id: format!("{n:040x}"),
-            title: format!("Match {n}"),
-            detail: String::new(),
+            id: format!("{n:040x}").into(),
+            subject: format!("Match {n}").into(),
+            author: "".into(),
         };
         let mut dialog = Dialog {
             query: "Match".into(),
             restoring: true,
             position: Some(Position {
-                id: hit(512).id,
+                id: hit(512).id.into(),
                 screen_y: 48.,
             }),
             search: Some(Search { pages, done }),
@@ -852,7 +936,7 @@ mod tests {
         assert_eq!(frame(None), None);
         assert_eq!(frame(Some(Key::Enter)), None);
         sender.send((513..=530).map(hit).collect()).unwrap();
-        assert_eq!(frame(None), Some(hit(513).id));
+        assert_eq!(frame(None), Some(hit(513).id.into()));
         let position = dialog.position.unwrap();
         assert!(position.screen_y > 48. && position.screen_y < 100.);
     }
@@ -885,7 +969,7 @@ mod tests {
         }
         assert_eq!(dialog.hits.len(), 1);
         assert_eq!(tab.entries.len(), 256);
-        tab.seek(&ctx, dialog.hits[0].id.clone(), true);
+        tab.seek(&ctx, dialog.hits[0].id.to_string(), true);
         wait(&mut tab, &ctx);
         let selected = tab.selected.unwrap();
         assert!(selected >= 256);

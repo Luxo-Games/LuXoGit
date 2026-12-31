@@ -43,6 +43,37 @@ fn find_navigates_to_the_displayed_stash_base_until_refresh() {
 }
 
 #[test]
+fn history_search_keeps_unicode_subjects_and_full_ids_in_result_tooltips() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let subject = "Überprüfung   差分";
+    assert!(
+        git(&root)
+            .args(["commit", "--allow-empty", "-qm", subject])
+            .status()
+            .unwrap()
+            .success()
+    );
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    ui.wait(subject);
+    let commit = ui.app.tabs[0].entries[0].commit.clone();
+    let short = &commit.id[..8];
+    find_in_graph(&mut ui);
+    ui.frame(vec![Event::Text(short.into())]);
+    ui.wait("1 match");
+    ui.frame(vec![]);
+    let result = |label: &str| ui.labels.iter().rev().find(|(s, _)| s == label).unwrap().1;
+    let row = result(subject);
+    assert!((result(short).y - row.y).abs() < 2.);
+    ui.frame(vec![Event::PointerMoved(row)]);
+    ui.wait(&format!("{subject}\n{}\n{}", commit.author, commit.id));
+    ui.click_at(row);
+    let tab = &ui.app.tabs[0];
+    assert_eq!(tab.entries[tab.selected.unwrap()].commit.id, commit.id);
+    assert!(tab.showing_details());
+}
+
+#[test]
 fn history_search_resumes_filtered_selection_scroll_and_back_after_new_commits() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();
@@ -185,6 +216,7 @@ fn history_search_is_per_worktree_and_a_missing_result_cannot_open_another_row()
     ui.key(Key::Escape, Modifiers::NONE);
     ui.click("All branches");
     ui.wait("Filter local branches");
+    ui.wait("✓  All branches");
     assert!(!ui.labels.iter().any(|(s, _)| s == "lio Test"));
     ui.frame(vec![Event::Text("main".into())]);
     ui.frame(vec![]);
