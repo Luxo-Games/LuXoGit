@@ -178,6 +178,30 @@ fn hook_rebase_skip_preserves_edit_made_during_approval() {
 }
 
 #[test]
+fn hook_rebase_skip_rechecks_dirty_bytes_even_with_an_unchanged_timestamp() {
+    let (dir, paused, state) = paused_pull_rebase();
+    let p = dir.path();
+    install_hook(p, "post-rewrite", "exit 0");
+    let file = p.join("share.rs");
+    fs::write(&file, "Before\n").unwrap();
+    let stamp = fs::metadata(&file).unwrap().modified().unwrap();
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "post-rewrite");
+            fs::write(&file, "Latest\n")?;
+            fs::File::options()
+                .write(true)
+                .open(&file)?
+                .set_modified(stamp)
+        },
+        || paused.resume_rebase(&state, Skip),
+    );
+    assert!(result.is_err());
+    assert_paused(&paused, &state);
+    assert_eq!(fs::read_to_string(p.join("share.rs")).unwrap(), "Latest\n");
+}
+
+#[test]
 fn hook_rebase_continue_preserves_file_staged_during_approval() {
     let (dir, paused, state) = paused_pull_rebase();
     let p = dir.path();
@@ -363,6 +387,50 @@ fn folio_pause_abort_skip_continue() {
 }
 
 #[test]
+fn replay_stops_for_an_empty_pick_after_a_squash_and_reopens_for_skip_or_abort() {
+    for action in [Skip, Abort] {
+        let (dir, _, _, _) = fixture(false);
+        let p = dir.path();
+        fs::write(p.join("share.rs"), "Share\n").unwrap();
+        fs::write(p.join("other"), "Extra\n").unwrap();
+        git(p, &["add", "."]);
+        git(p, &["commit", "-m", "Squashed upstream work"]);
+        let (repo, source, target) = track_main(p);
+        let first = git(p, &["rev-parse", "HEAD~1"]);
+        repo.start_rebase(&source, &target, Start).unwrap();
+        let reopened = Repository::open(p).unwrap();
+        let state = reopened.replay_state().unwrap().unwrap();
+        assert_eq!((state.current, state.total), (1, 2));
+        assert!(state.empty_stop);
+        assert_eq!(state.patch, first);
+        let changes = reopened.working_changes().unwrap();
+        assert_eq!(
+            changes.resolution_source,
+            Some(luxogit_core::ResolutionSource::Replay)
+        );
+        assert!(changes.files.is_empty());
+        assert!(reopened.resume_rebase(&state, Continue).is_err());
+        let pick = p.join(".git/CHERRY_PICK_HEAD");
+        let saved = fs::read(&pick).unwrap();
+        fs::write(&pick, format!("{}\n", source.id())).unwrap();
+        assert!(reopened.resume_rebase(&state, action).is_err());
+        fs::write(&pick, saved).unwrap();
+        reopened.resume_rebase(&state, action).unwrap();
+        assert_eq!(git(p, &["branch", "--show-current"]), "feature/share");
+        assert!(git(p, &["status", "--porcelain"]).is_empty());
+        assert_eq!(git(p, &["show", "HEAD:export.rs"]), "Export");
+        assert!(!pick.exists());
+        if action == Skip {
+            assert_eq!(git(p, &["rev-parse", "HEAD~1"]), target.id());
+            assert_eq!(git(p, &["show", "HEAD:other"]), "Extra");
+        } else {
+            assert_eq!(git(p, &["rev-parse", "HEAD"]), source.id());
+            assert!(!p.join("other").exists());
+        }
+    }
+}
+
+#[test]
 fn externally_edited_replay_stays_paused() {
     let (dir, repo, source, target) = fixture(true);
     let p = dir.path();
@@ -373,6 +441,11 @@ fn externally_edited_replay_stays_paused() {
         .unwrap();
     let repo = Repository::open(p).unwrap();
     let state = repo.replay_state().unwrap().unwrap();
+    assert!(!state.empty_stop);
+    let pick = p.join(".git/CHERRY_PICK_HEAD");
+    fs::write(&pick, format!("{}\n", state.patch)).unwrap();
+    assert!(repo.replay_state().is_err());
+    fs::remove_file(pick).unwrap();
     fs::write(p.join(".git/rebase-merge/git-rebase-todo"), "break\n").unwrap();
     assert!(repo.resume_rebase(&state, Skip).is_err());
     assert!(p.join(".git/rebase-merge").exists());

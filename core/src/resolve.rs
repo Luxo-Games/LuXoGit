@@ -208,6 +208,9 @@ pub(crate) fn resolution_source(
     let mut pending = None;
     let source = match active {
         [Merge] => Some(ResolutionSource::Merge),
+        [Rebase, CherryPick] if matches!(repo.replay_state(), Ok(Some(state)) if state.empty_stop) => {
+            Some(ResolutionSource::Replay)
+        }
         [Rebase]
             if dir
                 .join("rebase-merge")

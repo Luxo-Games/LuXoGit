@@ -319,6 +319,7 @@ If the rules line itself conflicts, keeping **Current** can leave the old path i
 
 - For a supported linear replay, check out the source when prompted and review the plan again. **Start rebase** can rewrite local commits. If Git stops, save and stage each resolution before **Continue rebase**. Review the warning before **Skip commit** or **Abort rebase**. Publishing is a separate action.
 - If an ignored file appeared during a pause, **Continue rebase** and **Skip commit** stop when a later commit would overwrite it. Move the named file aside and try again.
+- If a patch becomes empty during replay, for example after an upstream squash, Git pauses. Review the commit in Changes. **Skip commit** omits it and replays the remaining commits. **Abort rebase** restores the original branch. Both actions require confirmation.
 
 ## Move the inspector
 

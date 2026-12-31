@@ -83,6 +83,77 @@ fn rebase_requires_separate_checkout_and_confirmed_abort() {
 }
 
 #[test]
+fn rebase_empty_stop_reopens_with_confirmed_skip() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_owned();
+    let run = |args: &[&str]| {
+        let out = git(&root).args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    run(&["config", "user.name", "Test"]);
+    run(&["config", "user.email", "test@example.org"]);
+    std::fs::write(root.join("toolbar.toml"), "Share\n").unwrap();
+    std::fs::write(root.join("extra"), "Upstream\n").unwrap();
+    run(&["add", "."]);
+    run(&["commit", "--amend", "-m", "Squashed upstream work"]);
+    run(&["switch", "feature/share"]);
+    let first = run(&["rev-parse", "HEAD"]);
+    std::fs::write(root.join("tail"), "Later\n").unwrap();
+    run(&["add", "tail"]);
+    run(&["commit", "-m", "Later change"]);
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.wait("Later change");
+    ui.frame(vec![]);
+    ui.drag(ui.pill("feature/share"), ui.pill("main"));
+    ui.click("Rebase feature/share onto main…");
+    ui.click("Start rebase");
+    ui.wait_for_operation("Start rebase");
+    let warning = format!("{} became empty. Review before skipping.", &first[..8]);
+    ui.wait(&warning);
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.app.tabs[0].changes.open = true;
+    ui.wait(&warning);
+    ui.wait("Abort rebase…");
+    ui.click("Skip commit…");
+    ui.click("Keep working");
+    assert!(ui.app.tabs[0].repo.branch.is_none());
+    // A watcher update must invalidate permission to discard the old snapshot.
+    ui.click("Skip commit…");
+    ui.wait("Skip this commit");
+    std::fs::write(root.join("extra"), "New work\n").unwrap();
+    let refresh = |ui: &mut BranchUi| {
+        let tab = &mut ui.app.tabs[0];
+        let status = crate::changes::Changes::read(&tab.repo, None).unwrap();
+        tab.changes.update(&ui.ctx, &tab.repo, status);
+        ui.frame(vec![]);
+    };
+    refresh(&mut ui);
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(label, _)| label == "Skip this commit")
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("extra")).unwrap(),
+        "New work\n"
+    );
+    run(&["restore", "extra"]);
+    refresh(&mut ui);
+    ui.click("Skip commit…");
+    ui.click("Skip this commit");
+    ui.wait_for_operation("Skip this commit");
+    ui.wait("Rebase complete");
+    assert_eq!(run(&["branch", "--show-current"]), "feature/share");
+    assert_eq!(run(&["rev-parse", "HEAD~1"]), run(&["rev-parse", "main"]));
+    assert_eq!(run(&["show", "HEAD:tail"]), "Later");
+}
+
+#[test]
 fn changes_lead_the_timeline_and_files_drag_in_both_directions() {
     let mut ui = BranchUi::new();
     let path = ui.app.tabs[0].repo.root.clone();
