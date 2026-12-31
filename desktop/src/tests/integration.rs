@@ -7,6 +7,80 @@ fn output(ui: &BranchUi, args: &[&str]) -> String {
 }
 
 #[test]
+fn merge_commit_columns_expand_independently_and_recheck_restarts_both() {
+    use crate::{
+        branches::{Mode, Pair},
+        review::ReviewView,
+    };
+    use luxogit_core::Revision;
+
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_owned();
+    let mut import = git(&root)
+        .args(["fast-import", "--quiet"])
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = import.stdin.take().unwrap();
+    for (branch, base) in [("incoming", "feature/share"), ("current", "main")] {
+        for i in 1..=102 {
+            let subject = format!("{branch} {i}");
+            writeln!(input, "commit refs/heads/{branch}\ncommitter Test <test@example.org> 1700000000 +0000\ndata {}\n{subject}", subject.len()).unwrap();
+            if i == 1 {
+                writeln!(input, "from refs/heads/{base}").unwrap();
+            }
+            writeln!(input).unwrap();
+        }
+    }
+    drop(input);
+    assert!(import.wait().unwrap().success());
+    output(&ui, &["switch", "-q", "current"]);
+    ui.app.tabs[0] = Session::open(root).unwrap();
+    let repo = ui.app.tabs[0].repo.clone();
+    let named = |name| {
+        Revision::Named(
+            repo.refs
+                .iter()
+                .find(|r| r.short() == name)
+                .unwrap()
+                .clone(),
+        )
+    };
+    let pair = Pair {
+        source: named("incoming"),
+        target: named("current"),
+    };
+    ui.size = vec2(1280.0, 5400.0);
+    ui.app.tabs[0].branches.review = Some(ReviewView::new(&ui.ctx, &repo, pair, Mode::Merge));
+    ui.click("Commits");
+    ui.wait("incoming 3");
+    ui.wait("current 3");
+    ui.click("Show more commits");
+    ui.wait("incoming 1");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "current 1"));
+    ui.click("Show more commits");
+    ui.wait("current 1");
+    ui.wait("incoming 1");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "Show more commits"));
+    ui.click("Recheck");
+    ui.click("Commits");
+    let more = ui.wait("Show more commits");
+    assert!(
+        !ui.labels
+            .iter()
+            .any(|(s, _)| s == "incoming 1" || s == "current 1")
+    );
+    output(&ui, &["branch", "-f", "incoming", "main"]);
+    ui.click_at(more);
+    ui.wait("Refresh preview");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "Start merge"));
+    assert_eq!(
+        output(&ui, &["rev-parse", "HEAD"]),
+        repo.head.as_deref().unwrap()
+    );
+}
+
+#[test]
 fn explicit_merge_fast_forwards_without_opening_a_preview() {
     let mut ui = BranchUi::forward_with_preference(true, false);
     ui.wait_for_operation();

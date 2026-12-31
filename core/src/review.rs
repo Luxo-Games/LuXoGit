@@ -115,6 +115,64 @@ impl Repository {
         target.verify(&self.root)
     }
 
+    /// Read only the requested rows from one side of a pinned comparison.
+    /// The caller already has both totals and the merge plan from review().
+    pub fn review_commits(
+        &self,
+        tip: &Revision,
+        other: &Revision,
+        offset: usize,
+        count: usize,
+    ) -> Result<Vec<(String, String)>> {
+        self.verify_pair(tip, other)?;
+        let rows = self.comparison_rows(tip.id(), other.id(), offset, count)?;
+        self.verify_pair(tip, other)?;
+        Ok(rows)
+    }
+
+    fn comparison_rows(
+        &self,
+        tip: &str,
+        other: &str,
+        offset: usize,
+        count: usize,
+    ) -> Result<Vec<(String, String)>> {
+        if count == 0 {
+            return Ok(vec![]);
+        }
+        let bytes = run(git(&self.root).args([
+            "log",
+            "--topo-order",
+            "--no-color",
+            "--no-notes",
+            "--no-show-signature",
+            "--no-decorate",
+            "--encoding=UTF-8",
+            "--format=%H%x00%s",
+            "-z",
+            &format!("--skip={offset}"),
+            &format!("--max-count={count}"),
+            tip,
+            &format!("^{other}"),
+            "--",
+        ]))?;
+        let text = String::from_utf8_lossy(&bytes);
+        let mut fields = text.split_terminator('\0');
+        let mut rows = vec![];
+        while let Some(id) = fields.next() {
+            let Some(subject) = fields.next().filter(|_| valid_id(id)) else {
+                return Err(Error::other("Incomplete comparison history."));
+            };
+            rows.push((id.to_owned(), subject.to_owned()));
+        }
+        if rows.len() != count {
+            return Err(Error::other(
+                "Comparison history changed. Refresh the preview.",
+            ));
+        }
+        Ok(rows)
+    }
+
     pub fn review(
         &self,
         source: &Revision,
@@ -146,32 +204,7 @@ impl Repository {
                 .next()
                 .and_then(|n| n.parse().ok())
                 .ok_or_else(|| Error::other("Missing commit count."))?;
-            let mut commits = vec![];
-            if count > 0 && limit > 0 {
-                let bytes = run(git(&self.root).args([
-                    "log",
-                    "--topo-order",
-                    "--no-color",
-                    "--no-notes",
-                    "--no-show-signature",
-                    "--no-decorate",
-                    "--encoding=UTF-8",
-                    "--format=%H%x00%s",
-                    "-z",
-                    &format!("--max-count={limit}"),
-                    tip,
-                    &format!("^{other}"),
-                    "--",
-                ]))?;
-                let text = String::from_utf8_lossy(&bytes);
-                let mut fields = text.split_terminator('\0');
-                while let Some(id) = fields.next() {
-                    let Some(subject) = fields.next().filter(|_| valid_id(id)) else {
-                        return Err(Error::other("Incomplete comparison history."));
-                    };
-                    commits.push((id.to_owned(), subject.to_owned()));
-                }
-            }
+            let commits = self.comparison_rows(tip, other, 0, limit.min(count))?;
             Ok(Side { count, commits })
         };
         let incoming = side(a, b)?;

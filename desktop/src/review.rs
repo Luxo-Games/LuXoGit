@@ -45,11 +45,15 @@ enum Content {
     Transplant(luxogit_core::Transplant, Box<luxogit_core::TransplantPlan>),
 }
 
+const COMMIT_PAGE: usize = 100;
+type CommitJob = Job<Vec<(String, String)>>;
+
 pub struct ReviewView {
     pull: bool,
     pair: Pair,
     mode: Mode,
     data: Read<Content>,
+    pages: [Option<CommitJob>; 2],
     scope: Scope,
     files: Option<(Scope, FileView)>,
     limit: usize,
@@ -73,6 +77,7 @@ impl ReviewView {
         // Keep the selected comparison and pinned tips. The target's own
         // index, working files and merge checks decide what can run there.
         self.files = None;
+        self.pages = Default::default();
         self.lifetime = Arc::default();
         self.data = Self::load(ctx, repo, &self.pair, self.mode, self.limit, &self.lifetime);
     }
@@ -83,19 +88,25 @@ impl ReviewView {
             pair,
             mode: Mode::Merge,
             data: Read::Ready(Err(error)),
+            pages: Default::default(),
             scope: Scope::Incoming,
             files: None,
-            limit: 100,
+            limit: COMMIT_PAGE,
             lifetime: Arc::default(),
         }
     }
 
     pub fn new(ctx: &Context, repo: &Arc<Repository>, pair: Pair, mode: Mode) -> Self {
-        let limit = if mode == Mode::Rebase { 32 } else { 100 };
+        let limit = if mode == Mode::Rebase {
+            32
+        } else {
+            COMMIT_PAGE
+        };
         let lifetime = Arc::default();
         Self {
             pull: false,
             data: Self::load(ctx, repo, &pair, mode, limit, &lifetime),
+            pages: Default::default(),
             lifetime,
             pair,
             mode,
@@ -175,7 +186,33 @@ impl ReviewView {
         }))
     }
 
+    // Jobs belong to this exact review. Swapping, rechecking or opening
+    // the target's worktree drops the old receivers and their late results.
+    fn poll_pages(&mut self) -> std::io::Result<()> {
+        let Read::Ready(Ok(Content::Standard(review))) = &mut self.data else {
+            return Ok(());
+        };
+        for (page, side) in self
+            .pages
+            .iter_mut()
+            .zip([&mut review.incoming, &mut review.current])
+        {
+            let Some(result) = page.as_ref().and_then(Job::poll) else {
+                continue;
+            };
+            *page = None;
+            side.commits.extend(result?);
+        }
+        Ok(())
+    }
+
     pub fn show(&mut self, ui: &mut Ui, repo: &Arc<Repository>, prefs: &mut Preferences) -> Action {
+        if let Err(error) = self.poll_pages() {
+            // A moved tip invalidates the plan as well as both lists.
+            self.pages = Default::default();
+            self.files = None;
+            self.data = Read::Ready(Err(error));
+        }
         let mut action = Action::Stay;
         let area = ui.available_rect_before_wrap();
         let mut panel = ui.new_child(
@@ -315,7 +352,6 @@ impl ReviewView {
         );
         ui.interact(r, ui.id().with("preview description"), Sense::hover())
             .on_hover_text(detail);
-        let mut more = false;
         let data = match data {
             Content::Standard(review) => review,
             Content::Transplant(op, plan) => {
@@ -414,21 +450,32 @@ impl ReviewView {
         match self.scope {
             Scope::Commits => {
                 ui.columns(2, |cols| {
-                    for (col, rev, side) in [
-                        (0, &pair.source, &data.incoming),
-                        (1, &pair.target, &data.current),
+                    for (col, rev, other, side) in [
+                        (0, &pair.source, &pair.target, &data.incoming),
+                        (1, &pair.target, &pair.source, &data.current),
                     ] {
                         let ui = &mut cols[col];
-                        ui.push_id(col, |ui| {
-                            commits(
-                                ui,
-                                rev,
-                                side,
-                                if col == 0 { BLUE } else { TEAL },
-                                &mut action,
-                                &mut more,
-                            );
-                        });
+                        let page = &mut self.pages[col];
+                        let more = ui
+                            .push_id(col, |ui| {
+                                commits(
+                                    ui,
+                                    rev,
+                                    side,
+                                    if col == 0 { BLUE } else { TEAL },
+                                    &mut action,
+                                    page.is_some(),
+                                )
+                            })
+                            .inner;
+                        if more {
+                            let (repo, rev, other) = (repo.clone(), rev.clone(), other.clone());
+                            let offset = side.commits.len();
+                            let count = COMMIT_PAGE.min(side.count - offset);
+                            *page = Some(Job::spawn(ui.ctx(), move || {
+                                repo.review_commits(&rev, &other, offset, count)
+                            }));
+                        }
                     }
                 });
             }
@@ -473,10 +520,6 @@ impl ReviewView {
                 }
                 files.preview(ui, prefs, heading, |ui| overview::graph(ui, pair, data));
             }
-        }
-        if more {
-            self.limit = self.limit.saturating_mul(2);
-            self.data = Self::load(ui.ctx(), repo, pair, self.mode, self.limit, &self.lifetime);
         }
         action
     }
@@ -830,8 +873,9 @@ fn commits(
     side: &Side,
     color: Color32,
     action: &mut Action,
-    more: &mut bool,
-) {
+    loading: bool,
+) -> bool {
+    let mut more = false;
     let title = format!("{} only on {}", side.count, name(rev));
     let (header, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
@@ -853,8 +897,10 @@ fn commits(
         .show_rows(ui, 32.0, rows, |ui, range| {
             for index in range {
                 let Some((id, subject)) = side.commits.get(index) else {
-                    if ui.button("Show more commits").clicked() {
-                        *more = true;
+                    if loading {
+                        ui.spinner();
+                    } else {
+                        more = ui.button("Show more commits").clicked();
                     }
                     continue;
                 };
@@ -906,6 +952,7 @@ fn commits(
                 }
             }
         });
+    more
 }
 
 fn conflict_list(ui: &mut Ui, paths: &[std::path::PathBuf]) {
