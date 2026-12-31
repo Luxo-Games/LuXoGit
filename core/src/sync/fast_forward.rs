@@ -3,7 +3,7 @@ use super::{Config, Routes, valid_branch};
 use crate::{
     MergeStep, Ref, RefKind, Repository, Revision,
     checkout::WriteGuard,
-    git::{git, lookup, run},
+    git::{git, lookup, lookup_command, run},
     hosting::Connection,
     inspect::path,
     review::git_path,
@@ -97,12 +97,19 @@ impl Routes {
             if local.tip == tip || !valid_branch(local.short()) {
                 continue;
             }
-            // Prove ancestry using the exact two IDs, independent of any
-            // later ref movement. Multiple locals may share the same pair.
+            // Prove ancestry once per pair of pinned IDs. git() disables
+            // replacement refs, but legacy grafts can also rewrite parents.
             let pair = (local.tip.as_str(), tip);
             let base = match bases.entry(pair) {
                 Entry::Occupied(e) => e.into_mut(),
-                Entry::Vacant(e) => e.insert(lookup(&repo.root, &["merge-base", &local.tip, tip])?),
+                Entry::Vacant(e) => e.insert(lookup_command(
+                    git(&repo.root)
+                        .env(
+                            "GIT_GRAFT_FILE",
+                            if cfg!(windows) { "NUL" } else { "/dev/null" },
+                        )
+                        .args(["merge-base", &local.tip, tip]),
+                )?),
             };
             if base.as_deref() == Some(&local.tip) {
                 candidates.push((local, upstream, branch, tip));
@@ -250,5 +257,83 @@ fn update_inactive(repo: &Repository, guard: &WriteGuard, updates: &[(&Ref, &Ref
             "--stdin",
         ])
         .stdin(Stdio::from(input)))?;
+    Ok(())
+}
+
+#[test]
+fn advance_rechecks_both_tips_tracking_and_worktree_ownership_after_classification() -> Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path().join("repo");
+    fs::create_dir(&root)?;
+    let checkout = root.clone();
+    let run_git = move |args: &[&str]| -> Result<()> {
+        run(git(&checkout)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+            .args(args))?;
+        Ok(())
+    };
+    run_git(&["init", "-b", "main"])?;
+    run_git(&["remote", "add", "origin", "."])?;
+    let id = |name| lookup(&root, &["rev-parse", name]).map(Option::unwrap);
+    run_git(&["commit", "--allow-empty", "-m", "base"])?;
+    let base = id("HEAD")?;
+    run_git(&["update-ref", "refs/remotes/origin/trunk", "HEAD"])?;
+    run_git(&["update-ref", "refs/remotes/origin/other", "HEAD"])?;
+    for branch in ["ready", "moved", "untracked", "busy"] {
+        run_git(&["branch", "--track", branch, "origin/trunk"])?;
+    }
+    run_git(&["branch", "--track", "stale", "origin/other"])?;
+    run_git(&["commit", "--allow-empty", "-m", "middle"])?;
+    let middle = id("HEAD")?;
+    run_git(&["commit", "--allow-empty", "-m", "incoming"])?;
+    let tip = id("HEAD")?;
+    let mut fetched = String::new();
+    for source in ["refs/remotes/origin/trunk", "refs/remotes/origin/other"] {
+        run_git(&["update-ref", source, "HEAD"])?;
+        fetched.push_str(&format!("  {base} {tip} {source}\n"));
+    }
+
+    // Reviewing the write hook pauses advance after all five branches have
+    // qualified, so intervening edits require no timing or background process.
+    let hooks = root.join(".git/hooks");
+    fs::create_dir_all(&hooks)?;
+    run_git(&["config", "core.hooksPath", hooks.to_str().unwrap()])?;
+    let hook = hooks.join("reference-transaction");
+    fs::write(&hook, "#!/bin/sh\nexit 0\n")?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755))?;
+    }
+    let repo = Repository::open(&root)?;
+    let routes = Routes::read(&repo)?;
+    let mut summary = FetchSummary::default();
+    let (result, warnings) = crate::with_hook_permissions(
+        move |hook| {
+            assert_eq!(hook.name, "reference-transaction");
+            run_git(&["update-ref", "refs/heads/moved", "HEAD~1"])?;
+            run_git(&["update-ref", "refs/remotes/origin/other", "HEAD~1"])?;
+            run_git(&["branch", "--unset-upstream", "untracked"])?;
+            run_git(&["worktree", "add", "../linked", "busy"])
+        },
+        || routes.advance(&repo, "origin", fetched.as_bytes(), false, &mut summary),
+    );
+    result?;
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(
+        (summary.updated, summary.skipped, summary.in_use),
+        (1, 3, 1)
+    );
+    assert_eq!(id("ready")?, tip);
+    assert_eq!(id("moved")?, middle);
+    assert_eq!(id("origin/other")?, middle);
+    for branch in ["stale", "untracked", "busy"] {
+        assert_eq!(id(branch)?, base, "{branch}");
+    }
     Ok(())
 }

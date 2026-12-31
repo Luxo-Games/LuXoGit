@@ -112,10 +112,11 @@ pub(super) fn run(cmd: &mut Command) -> Result<Vec<u8>> {
 }
 
 pub(super) fn lookup(dir: &Path, args: &[&str]) -> Result<Option<String>> {
-    let out = git(dir)
-        .args(args)
-        .output()
-        .map_err(crate::dependency::launch_error)?;
+    lookup_command(git(dir).args(args))
+}
+
+pub(super) fn lookup_command(cmd: &mut Command) -> Result<Option<String>> {
+    let out = cmd.output().map_err(crate::dependency::launch_error)?;
     match out.status.code() {
         Some(0) => Ok(Some(
             String::from_utf8_lossy(&out.stdout).trim_end().to_owned(),
