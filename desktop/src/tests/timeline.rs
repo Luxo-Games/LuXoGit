@@ -278,6 +278,55 @@ fn sharing_stacks_only_stashes_with_the_same_base_and_keeps_each_clickable() {
 }
 
 #[test]
+fn alternating_stash_joins_preserve_selection_across_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(root);
+    // Revision 4 ends the first page. Its ancestor, Revision 1, ends the next.
+    for (i, base) in ["main~257", "main~255", "main~257", "main~255"]
+        .into_iter()
+        .enumerate()
+    {
+        run(root, &["switch", "-q", "--detach", base]);
+        save(root, &format!("Draft{i}"));
+    }
+    run(root, &["switch", "-q", "main"]);
+    let mut tab = Session::open(root.to_owned()).unwrap();
+    let ctx = Context::default();
+    tab.select(&ctx, 255, false);
+    let key = tab.graph_rows().stash(3).unwrap().id();
+    for loaded in [256, 259] {
+        if loaded > 256 {
+            tab.load_more(&ctx);
+            wait_for_page(&mut tab, &ctx);
+        }
+        assert_eq!(tab.entries.len(), loaded);
+        for share in [true, false] {
+            let rows = tab.graph_rows().with_shared_lines(share);
+            assert_eq!(tab.selected, Some(255));
+            assert_eq!(rows.commit(rows.visual(255)), 255);
+            assert_eq!(rows.stash(3).unwrap().id(), key);
+            let lanes = [0, 1, 2, 3].map(|i| rows.stash(i).unwrap().entry.row.lane);
+            for i in [2, 3] {
+                assert_eq!(rows.lane(i, lanes[i]) == rows.lane(i, lanes[i - 2]), share);
+            }
+            let first = rows.visual(255);
+            assert!(rows.stash_edge(first - 1, lanes[2]));
+            assert!(!rows.stash_edge(first, lanes[2]));
+            assert!(!rows.hidden_edge(first, lanes[2]));
+            assert_eq!(rows.hidden_edge(first, lanes[3]), share);
+            if loaded == 259 {
+                let last = rows.visual(258);
+                assert!(rows.stash_edge(last - 1, lanes[3]));
+                assert!(!rows.stash_edge(last, lanes[3]));
+                assert_eq!(rows.hidden_edge(last - 1, lanes[3]), share);
+                assert!(!rows.hidden_edge(last, lanes[3]));
+            }
+        }
+    }
+}
+
+#[test]
 fn timeline_reviews_the_clicked_object_even_after_stash_numbers_change() {
     let mut ui = BranchUi::new();
     save(ui._dir.path(), "First");
