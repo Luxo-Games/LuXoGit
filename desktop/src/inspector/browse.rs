@@ -3,6 +3,16 @@
 use super::*;
 use luxogit_core::explore::{Attribution, FileHistory, FileRevision, TreeEntry};
 
+#[cfg(test)]
+pub(crate) type HistoryReader = dyn Fn(
+        &Repository,
+        &str,
+        &std::path::Path,
+        &std::sync::atomic::AtomicBool,
+    ) -> io::Result<FileHistory>
+    + Send
+    + Sync;
+
 #[derive(Clone)]
 struct File {
     id: String,
@@ -35,6 +45,7 @@ impl Inspector {
         Some(Browser {
             revision,
             current,
+            reads: self.view.reads.clone(),
             files: Read::Loading(Job::spawn(ctx, move || repo.tracked_files(&id))),
             needle: String::new(),
             rows: None,
@@ -46,6 +57,7 @@ impl Inspector {
 pub(crate) struct Browser {
     revision: String,
     current: Option<File>,
+    reads: Reads,
     files: Read<Vec<TreeEntry>>,
     needle: String,
     rows: Option<Vec<usize>>,
@@ -111,7 +123,7 @@ impl Browser {
                 let next = ui
                     .push_id((self.stack.len(), page_id), |ui| {
                         if let Some(page) = self.stack.last_mut() {
-                            page.show(ui, repo)
+                            page.show(ui, repo, &self.reads)
                         } else {
                             self.tree(ui)
                         }
@@ -237,7 +249,7 @@ impl Page {
         }
     }
 
-    fn show(&mut self, ui: &mut Ui, repo: &Arc<Repository>) -> Option<(File, Tab)> {
+    fn show(&mut self, ui: &mut Ui, repo: &Arc<Repository>, reads: &Reads) -> Option<(File, Tab)> {
         let path = self.file.path.display().to_string();
         ui.add(Label::new(RichText::new(&path).color(TEAL)).truncate())
             .on_hover_text(path);
@@ -312,8 +324,16 @@ impl Page {
             Tab::History => {
                 let history = self.history.get_or_insert_with(|| {
                     let (file, repo) = (file.clone(), repo.clone());
-                    Read::Loading(Job::spawn(ui.ctx(), move || {
-                        repo.file_history_with_warning(&file.id, &file.path)
+                    #[cfg(test)]
+                    let reader = reads.history_reader.clone();
+                    // The page owns cancellation. Keep its result while a
+                    // nested snapshot or patch is on top of it in the stack.
+                    Read::Loading(reads.history.submit(ui.ctx(), move |cancel| {
+                        #[cfg(test)]
+                        if let Some(reader) = reader {
+                            return reader(&repo, &file.id, &file.path, cancel);
+                        }
+                        repo.file_history_cancellable(&file.id, &file.path, cancel)
                     }))
                 });
                 let history = history.show(ui)?;

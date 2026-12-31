@@ -1497,6 +1497,7 @@ mod compact;
 mod conflict_entry;
 mod conflict_images;
 mod exit;
+mod file_history;
 mod inspection;
 mod integration;
 mod layout_preview;
