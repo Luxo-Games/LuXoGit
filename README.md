@@ -4,9 +4,36 @@ LuXoGit is a desktop client for Git. Follow branches through a commit graph, sta
 
 The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample data. The desktop client runs Git against real files and refs. Use a trusted checkout and try the [Folio merge](LuXoGit%20Design/Reference/The%20Folio%20merge.md) in a disposable repository first.
 
+## Download the Preview
+
+These official downloads are for **v0.1.0-alpha.11**. This branch may describe newer features. You need Git 2.45 or newer on PATH. The [Mac Preview](#try-a-mac-preview) is on hold.
+
+| Platform | Download | SHA-256 of the archive |
+| --- | --- | --- |
+| [Windows x64](#try-a-windows-pre-release) | [Windows ZIP](https://downloads.luxo.games/luxogit/LuXoGit-v0.1.0-alpha.11-win64.zip) | `9f0fae152fb9402259909f0e4379e8bb6f2ba7db931efa4328e8d1916f08c2ba` |
+| [Linux x86-64](#try-a-linux-build) | [Linux tar.gz](https://downloads.luxo.games/luxogit/LuXoGit-v0.1.0-alpha.11-linux-x86_64.tar.gz) | `58eeb80d5992073d8d3bd2386bda4ffad9b95ac6575bd54c2a678ee2597822ef` |
+
+Both applications are **unsigned**. Before extracting, run the command for your platform in the download folder. Compare all 64 hexadecimal digits with the matching row above, ignoring letter case. Stop if the values differ or you don’t trust the source.
+
+**Windows PowerShell**
+
+```powershell
+(Get-FileHash -Algorithm SHA256 -LiteralPath .\LuXoGit-v0.1.0-alpha.11-win64.zip).Hash
+```
+
+**Linux**
+
+```sh
+sha256sum LuXoGit-v0.1.0-alpha.11-linux-x86_64.tar.gz
+```
+
+For in-app updates, LuXoGit verifies the Ed25519 signature on the [Preview metadata](https://downloads.luxo.games/luxogit/preview.json), then checks the downloaded archive against the size and hash in that metadata. This signature covers the update information.
+
+Already using LuXoGit? Read the [upgrade instructions](#check-for-desktop-updates), especially for Linux through alpha.10 and Windows through alpha.7. To [report a bug](CONTRIBUTING.md#report-a-bug), [report a security problem privately](CONTRIBUTING.md#security-reports) or [build from source](CONTRIBUTING.md#build-from-source), see the [contributor guide](CONTRIBUTING.md).
+
 ## First launch and dependency checks
 
-On Windows and Linux, extract LuXoGit into a folder you want to keep. For the experimental [Mac Preview](#try-a-mac-preview), install the app from the disk image. On first launch, **Set up LuXoGit** checks Git, desktop requirements and optional account sign-in. It also checks for Difftastic 0.72.0, which enables **Structural** view. You can use local Git features and Unified diffs without signing in or installing Difftastic.
+On Windows and Linux, extract LuXoGit into a folder you want to keep. On first launch, **Set up LuXoGit** checks Git, desktop requirements and optional account sign-in. It also checks for Difftastic 0.72.0, which enables **Structural** view. You can use local Git features and Unified diffs without signing in or installing Difftastic.
 
 - If setup lists missing packages, choose **Review installation…** to see the proposed changes in a separate window. Confirm there to run WinGet on Windows or the distribution’s package manager on Linux. For requirements that need manual setup, follow the instructions in the check results. Restart LuXoGit after changes to PATH.
 - On Linux, **Review installation…** also offers a separate, optional download of Git Credential Manager for account sign-in if it’s missing. Confirm in the terminal and choose **Check again** when it finishes.
@@ -22,7 +49,9 @@ In-app updates keep using the original launcher. After a manual upgrade or move,
 
 ## Check for desktop updates
 
-Open **Updates…** on the welcome screen or **+ → Settings → Updates** in a workspace. A configured Windows x64, Linux x86-64 or Apple silicon build checks a signed feed once a day while running. **Check for updates** works with daily checks off. Choose **Preview** for test builds or **Stable** for stable releases. Development builds and packages without a configured feed make no update requests.
+Open **Updates…** on the welcome screen or **+ → Settings → Updates** in a workspace. A configured build checks a signed feed once a day while running. **Check for updates** works with daily checks off. Choose **Preview** for the test builds above. **Stable** uses a separate feed and currently has no published download. Development builds and packages without a configured feed make no update requests.
+
+Existing clients continue to check their configured HTTPS directory using the verification key built into the app. No GitHub account or change to your repository remotes is needed. If a browser download is necessary, use **Copy SHA-256** for the version shown in the app. The table above applies only to the listed archives.
 
 Select **Update available** to review the release notes and size. **Later** pauses the reminder for a day. **Skip this version** hides that release until you undo the choice or a newer release arrives.
 
@@ -36,13 +65,13 @@ On supported Windows and Linux versions, you can install the update from LuXoGit
 2. Finish Git operations and unsaved edits, including drafts in recently closed tabs. Use **End session** in each terminal, even hidden ones. Close other LuXoGit windows.
 3. Choose **Install and restart**. The old window stays open until the new version has restored the same settings, accounts and tabs. If it fails, keep working in the original window. Keep using the same shortcut. Your repositories, sample edits, staged files and OS credentials stay in place.
 
-For Windows builds through v0.1.0-alpha.7, or when in-app installation is unavailable, choose **Download in browser**. Compare the archive with **Copy SHA-256**, extract into a fresh folder and quit the old app before launching the new one.
+For Windows builds through v0.1.0-alpha.7, or if installation cannot restore your workspace, choose **Download in browser**. Compare the archive with **Copy SHA-256**, extract into a fresh folder and quit the old app before launching the new one.
 
 The checker uses system curl and sends no Git account or checkout details. Preferences and the signed response are stored in `updates.json` beside `session.json`. See [Desktop updates](LuXoGit%20Design/Engineering/Desktop%20updates.md) for distribution setup, signing and testing.
 
 ## Try a Mac Preview
 
-The first experimental build targets **Apple silicon and macOS 15 or later**. Native validation is still required before public distribution. Intel Macs are outside this Preview. The app is ad-hoc signed. Apple has not verified the developer or notarized the app.
+**Public Mac downloads are on hold pending native validation.** The following instructions are for testers with an approved candidate for Apple silicon and macOS 15 or later. Intel Macs are outside this Preview. The app is ad-hoc signed. Apple has not verified the developer or notarized the app.
 
 1. When a candidate is available, download `LuXoGit-v<VERSION>-macos-arm64.dmg` from the official release. Get the expected SHA-256 from the trusted release announcement or **Updates → Copy SHA-256**. Type `shasum -a 256 ` in Terminal, drag in the DMG and press Return. Compare the full value. Stop if the source is uncertain or the values differ.
 2. Open the image, drag **LuXoGit.app** to **Applications** and copy **SampleRepository** to a writable folder. Eject the image. Keep the sample separate from your own projects.
@@ -58,11 +87,11 @@ The first experimental build targets **Apple silicon and macOS 15 or later**. Na
 
 ## Try a Windows pre-release
 
-Use Git 2.45 or newer on PATH. On the repository’s **Releases** page, download the **LuXoGit-v…-win64.zip** asset. Extract the entire ZIP into a new folder, launch `LuXoGit.exe` and open `SampleRepository` with **Ctrl+O**. Follow `README.txt` to try a merge. The sample has no remote. Rust is only needed to build from source.
+[Download and verify the Windows ZIP](#download-the-preview). Extract the entire ZIP into a new folder, launch `LuXoGit.exe` and open `SampleRepository` with **Ctrl+O**. Follow `README.txt` to try a merge. The sample has no remote. Rust is only needed to build from source.
 
 If the ZIP includes `setup.cmd`, double-click it to check Git. From PowerShell in the extracted folder, use `.\setup.cmd --install` to review an interactive [Git for Windows](https://git-scm.com/install/windows) install or upgrade via WinGet. Reopen the terminal after installation. Use `.\setup.cmd --accounts` to check optional sign-in. If GCM is missing, rerun the Git for Windows installer and select [Git Credential Manager](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/install.md#windows).
 
-These Windows x64 test builds are unsigned. The adjacent `.zip.sha256` file contains the ZIP checksum. Include the build ID from **Settings → Updates** in bug reports. Settings and saved tabs are shared across builds under `%LOCALAPPDATA%\LuXoGit`.
+Include the build ID from **Settings → Updates** in bug reports. Settings and saved tabs are shared across builds under `%LOCALAPPDATA%\LuXoGit`.
 
 ## Run on Windows
 
@@ -74,20 +103,16 @@ On Windows, LuXoGit uses Direct3D 11 with precompiled egui shaders. It tries the
 
 ## Try a Linux build
 
-Use the **LuXoGit-v…-linux-x86_64.tar.gz** archive and its **.sha256** file. You need an x86-64 desktop with glibc 2.39 or newer, OpenGL on X11 or Wayland, and Git 2.45 or newer on PATH. The folder picker uses the XDG desktop portal and your desktop's file chooser backend. Rust is only needed to build from source.
+[Download and verify the Linux archive](#download-the-preview). You need an x86-64 desktop with glibc 2.39 or newer, OpenGL on X11 or Wayland, and Git 2.45 or newer on PATH. The folder picker uses the XDG desktop portal and your desktop's file chooser backend. Rust is only needed to build from source.
 
 Run these commands in the download directory, replacing the example version with the one in your filename. Extract into a fresh directory to keep previous samples intact.
 
 ```sh
 build=LuXoGit-v0.1.0-alpha.11-linux-x86_64
-sha256sum -c "$build.tar.gz.sha256"
-tar -xzf "$build.tar.gz"
-cd "$build"
-if [ -x ./setup.sh ]; then
-    ./setup.sh
-else
-    git --no-lazy-fetch --version
-fi && ./luxogit SampleRepository
+tar -xzf "$build.tar.gz" &&
+  cd "$build" &&
+  ./setup.sh --check &&
+  ./luxogit SampleRepository
 ```
 
 From a desktop terminal, `./setup.sh` checks the CPU, glibc, Git, graphics libraries and file chooser. Use `./setup.sh --install` to review missing packages and confirm before installation. It uses `pacman -S --needed` on CachyOS and Arch, APT on Debian and Ubuntu, or DNF on Fedora. It leaves software sources and system upgrades to you. Add `--accounts` to either command for optional sign-in checks. On KDE, make sure your existing keyring provides [Secret Service](https://wiki.archlinux.org/title/KDE_Wallet) before using sign-in.
@@ -380,10 +405,12 @@ If another window changes the profile or the file fails to load, LuXoGit pauses 
 
 ## Development
 
+Read [CONTRIBUTING.md](CONTRIBUTING.md) for the source checkout, platform prerequisites, a first test, [rights and licensing](CONTRIBUTING.md#rights-and-licensing) and the pull request process. Local builds and tests need no maintainer permissions or release credentials.
+
 `core` runs Git, parses history and file records, and assigns graph lanes. `desktop` uses egui as the first toolkit experiment. It requests 256 commits for normal browsing and up to 2,048 at a time for distant jumps and refreshes. The graph and sidebar draw only visible rows. The [design vault](LuXoGit%20Design/Start%20Here.md) covers the intended workflows beyond this build.
 
 ```powershell
-cargo fmt --all --check
+cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked -- --test-threads=1
 ```
@@ -408,16 +435,9 @@ On Apple silicon with macOS 15+, Xcode tools, Git 2.45+, stable Rust and Python 
 
 ### Publish a Windows and Linux pre-release
 
-From the commit to distribute, push a new `vMAJOR.MINOR.PATCH` tag with an optional suffix such as `-alpha.1`. The tagged commit must contain the [release workflow](.github/workflows/portable-prerelease.yml). Even a tag like `v1.0.0` publishes a **pre-release** and leaves the latest stable release unchanged.
+Release maintainers use a fresh `vMAJOR.MINOR.PATCH` tag with an optional suffix such as `-alpha.1`. The [release workflow](.github/workflows/portable-prerelease.yml) runs the workspace tests and checks the extracted packages. The Linux job launches the desktop under Xvfb and completes the sample merge. After validation, GitHub Actions creates a GitHub **pre-release** with the Windows ZIP, Linux tarball, their `.sha256` files and release notes. Even a tag without a suffix leaves Stable unchanged.
 
-```powershell
-git tag -a v0.1.0-alpha.1 -m "LuXoGit v0.1.0-alpha.1"
-git push origin refs/tags/v0.1.0-alpha.1
-```
-
-GitHub Actions runs the workspace tests and checks both extracted packages. The Linux job also launches the desktop under Xvfb and completes the sample merge using Git. After both jobs succeed, a separate job publishes the Windows ZIP, Linux tarball, both SHA-256 checksums and release notes together in the private repository. Use a fresh tag for each build. Branch pushes and tag deletions do not publish anything.
-
-**A release tag also publishes public downloads when R2 is configured.** The `distribution` job publishes the packages under `https://downloads.luxo.games/luxogit/`, verifies the public downloads and publishes the signed `preview.json` last. To include a Mac DMG, [approve a tested candidate](LuXoGit%20Design/Engineering/macOS%20Preview.md) **before tagging**. Once a Mac package is live the publisher requires one on each subsequent Preview. The Stable channel stays unchanged. See [R2 release setup and recovery](LuXoGit%20Design/Engineering/Desktop%20updates.md#publish-to-cloudflare-r2) before tagging.
+With [R2 distribution configured](LuXoGit%20Design/Engineering/Desktop%20updates.md#publish-to-cloudflare-r2), a separate job publishes the versioned packages to `https://downloads.luxo.games/luxogit/`. It verifies each anonymous download before publishing the signed `preview.json`. This host supplies hashes in the feed. Keep the download links and hashes above together when updating the recommended Preview. A Stable update requires separate publication.
 
 To package locally, run `cargo build --release --locked` and then `pwsh -File tools/package-portable.ps1 -Tag v0.1.0-local.1` from the workspace root with PowerShell 7.4 or newer. Look in `target/portable` for the host platform's archive and checksum. This command creates no Git tag.
 
