@@ -1,1 +1,10 @@
 /target/
+
+# Local release credentials. Keep the actual signing key outside the checkout.
+updates.pem
+/.luxogit-secrets/
+/.env
+/.env.local
+/.env.*.local
+/.aws/credentials
+/.git-credentials
