@@ -1,0 +1,31 @@
+name: Check hosted runners
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  hosted-runners:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Install the distribution YAML parser
+        run: |
+          if ! /usr/bin/python3 -I -B -c 'import yaml'; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends python3-yaml
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows
+            .github/runner-policy
+      - name: Verify the runner policy and every workflow job
+        run: |
+          /usr/bin/python3 -I -B -m unittest discover -s .github/runner-policy -v
+          /usr/bin/python3 -I -B .github/runner-policy/check_hosted.py
