@@ -356,7 +356,7 @@ cargo test --workspace --locked
 
 [Check Rust workspace](.github/workflows/check-workspace.yml) runs these checks on Windows and Linux for branch pushes and pull requests that change either crate, the workspace manifests, the lockfile or shared build inputs. The desktop tests run one at a time on CI to avoid competing Git jobs.
 
-Private branch pushes and manual workspace checks use the [Windows and Linux Docker runners](tools/runners/README.md). Start both before pushing or the jobs will queue. Set the repository variable `LUXOGIT_DOCKER_RUNNERS` to `off` to return pushes to GitHub-hosted machines. Pull requests and release jobs stay on GitHub-hosted machines.
+Workspace checks use GitHub-hosted Windows and Linux runners on matching branch pushes and pull requests. The [legacy Docker launchers](tools/runners/README.md) are retired. Leave them stopped.
 
 The tests create disposable repositories, including a merge on a page boundary. They exercise desktop input against local Git fixtures and check the resulting files, index, refs and commit parents. Transfer tests use disposable local remotes. Hosted account tests use synthetic Credential Manager and provider replies. For a manual check, follow the [Folio example](LuXoGit%20Design/Reference/The%20Folio%20merge.md) through the final merge and inspect both parents.
 
