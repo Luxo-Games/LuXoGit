@@ -9,6 +9,8 @@ on:
       - tools/update-feed.py
       - tools/publish_r2.py
       - tools/test_publish_r2.py
+      - tools/macos_preview.py
+      - tools/test_macos_preview.py
 
 permissions:
   contents: read
@@ -25,5 +27,5 @@ jobs:
         run: |
           aws --version
           aws s3api put-object --generate-cli-skeleton input | jq -e 'has("IfMatch") and has("IfNoneMatch")'
-      - name: Test release signing and simulated publication
-        run: python3 -B -m unittest discover -s tools -p test_publish_r2.py -v
+      - name: Test candidate selection, release signing and simulated publication
+        run: python3 -B -m unittest discover -s tools -p 'test_*.py' -v

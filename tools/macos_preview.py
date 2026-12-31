@@ -206,12 +206,16 @@ def validate_image(image, work, expected, smoke):
     require(result.returncode != 0, "A modified app passed signature verification")
 
 
-def receipt(image, tag, revision):
+def image_digest(image, tag):
     require(image.name == name(tag) and image.is_file() and not image.is_symlink(),
             "Missing Mac package or unexpected filename")
     require(image.stat().st_size > 0, "Empty Mac package")
     with image.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def receipt(image, tag, revision):
+    digest = image_digest(image, tag)
     return {"tag": tag, "revision": revision, "bytes": image.stat().st_size, "sha256": digest,
             "feed": os.environ.get("LUXOGIT_UPDATE_BASE", ""),
             "key": os.environ.get("LUXOGIT_UPDATE_KEY", "")}
@@ -226,6 +230,18 @@ def verify(directory, tag, revision, approved):
     require(json.loads((directory / "candidate.json").read_bytes()) == actual,
             "Mac candidate and release settings differ")
     print(f"Verified {image.name} at {revision} ({approved})")
+
+
+def selection(directory, tag, approval, digest):
+    """Require agreement between repository opt-in, job output and downloaded artifacts."""
+    images = list(directory.glob("*.dmg"))
+    if not approval:
+        require(not digest and not images, "Unexpected Mac package without approval")
+        return
+    require(re.fullmatch(r"[0-9]+:[0-9a-f]{64}", approval)
+            and approval.split(":")[1] == digest, "Missing or inconsistent Mac approval")
+    require(len(images) == 1 and image_digest(images[0], tag) == digest,
+            "Expected exactly the approved Mac package")
 
 
 def package(tag, candidate, smoke):
@@ -306,8 +322,15 @@ if __name__ == "__main__":
     review.add_argument("tag")
     review.add_argument("revision")
     review.add_argument("sha256")
+    select = commands.add_parser("selection")
+    select.add_argument("directory", type=Path)
+    select.add_argument("tag")
+    select.add_argument("approval")
+    select.add_argument("sha256")
     args = parser.parse_args()
     if args.action == "build":
         package(args.tag, args.candidate, args.smoke)
-    else:
+    elif args.action == "verify":
         verify(args.directory, args.tag, args.revision, args.sha256)
+    else:
+        selection(args.directory, args.tag, args.approval, args.sha256)

@@ -162,8 +162,6 @@ jobs:
       ((vars.LUXOGIT_MACOS_PREVIEW == '' && needs.macos.result == 'skipped') ||
       (needs.macos.result == 'success' && needs.macos.outputs.digest != '')) }}
     runs-on: ubuntu-latest
-    outputs:
-      mac_digest: ${{ needs.macos.outputs.digest }}
     permissions:
       contents: write
     steps:
@@ -196,14 +194,14 @@ jobs:
           On Windows x64, check prerequisites with setup.cmd and open LuXoGit.exe. On Linux x86-64, use glibc 2.39+ and an OpenGL desktop. Run ./setup.sh and then ./luxogit. Both builds use Git 2.45+ on PATH. On first launch or in Check dependencies, you can install Difftastic and review optional sign-in tools including Git Credential Manager on Linux. These unsigned test builds change real files and Git history. Try the included SampleRepository first."
 
   distribution:
-    needs: publish
+    needs: [publish, macos]
     if: ${{ !cancelled() && needs.publish.result == 'success' && vars.LUXOGIT_UPDATE_BASE != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: updates
     concurrency: luxogit-preview-feed
     env:
-      MAC_DIGEST: ${{ needs.publish.outputs.mac_digest }}
+      MAC_DIGEST: ${{ needs.macos.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -214,11 +212,10 @@ jobs:
           merge-multiple: true
           path: target/distribution
 
-      - name: Recheck the approved Mac package before signing
-        if: env.MAC_DIGEST != ''
-        working-directory: target/distribution
-        run: |
-          printf '%s  LuXoGit-%s-macos-arm64.dmg\n' "$MAC_DIGEST" "$GITHUB_REF_NAME" | sha256sum --check
+      - name: Require the approved package set before signing
+        env:
+          APPROVAL: ${{ vars.LUXOGIT_MACOS_PREVIEW }}
+        run: python3 -I tools/macos_preview.py selection target/distribution "$GITHUB_REF_NAME" "$APPROVAL" "$MAC_DIGEST"
 
       - name: Sign the preview feed with approved release notes
         env:
@@ -250,7 +247,6 @@ jobs:
 
       - name: Upload packages first and metadata last if HTTPS PUT is enabled
         if: vars.LUXOGIT_R2_BUCKET == ''
-        working-directory: target/distribution
         env:
           UPLOAD_TOKEN: ${{ secrets.LUXOGIT_UPLOAD_TOKEN }}
         run: |
@@ -259,16 +255,4 @@ jobs:
             echo "Use the signed-preview artifact for manual distribution."
             exit 0
           fi
-          packages=("LuXoGit-${GITHUB_REF_NAME}-win64.zip" "LuXoGit-${GITHUB_REF_NAME}-linux-x86_64.tar.gz")
-          if [[ -n "$MAC_DIGEST" ]]; then packages+=("LuXoGit-${GITHUB_REF_NAME}-macos-arm64.dmg"); fi
-          for name in "${packages[@]}" preview.json; do
-            status=$(printf 'Authorization: Bearer %s\n' "$UPLOAD_TOKEN" |
-              curl --disable --proto '=https' --globoff --silent --show-error --fail \
-                --max-time 300 --header @- --upload-file "$name" --output /dev/null \
-                --write-out '%{http_code}' "${LUXOGIT_UPDATE_BASE}${name}")
-            [[ "$status" == 2?? ]] || exit 1
-            status=$(curl --disable --proto '=https' --globoff --silent --show-error --fail \
-              --max-time 300 --max-filesize "$(stat -c %s "$name")" --output "$RUNNER_TEMP/public" \
-              --write-out '%{http_code}' "${LUXOGIT_UPDATE_BASE}${name}")
-            [[ "$status" == 200 ]] && cmp "$name" "$RUNNER_TEMP/public" || exit 1
-          done
+          python3 -I tools/publish_r2.py target/distribution "$GITHUB_REF_NAME" --https-put ${{ env.MAC_DIGEST != '' && '--macos-arm64' || '' }}

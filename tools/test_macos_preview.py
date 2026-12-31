@@ -54,6 +54,31 @@ class MacPreview(unittest.TestCase):
             with self.assertRaises(ValueError):
                 mac.verify(folder, TAG, REV, approved)
 
+    def test_distribution_never_silently_adds_or_drops_a_mac(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            mac.selection(folder, TAG, "", "")
+            image = folder / mac.name(TAG)
+            image.write_bytes(b"approved")
+            digest = mac.image_digest(image, TAG)
+            approval = "1234:" + digest
+            mac.selection(folder, TAG, approval, digest)
+            for value, forwarded in [("", ""), ("", digest), (approval, ""),
+                                     ("invalid:" + digest, digest), (approval, "0" * 64)]:
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    mac.selection(folder, TAG, value, forwarded)
+            extra = folder / "unapproved.dmg"
+            extra.write_bytes(b"other")
+            with self.assertRaises(ValueError):
+                mac.selection(folder, TAG, approval, digest)
+            extra.unlink()
+            image.write_bytes(b"substitution")
+            with self.assertRaises(ValueError):
+                mac.selection(folder, TAG, approval, digest)
+            image.unlink()
+            with self.assertRaises(ValueError):
+                mac.selection(folder, TAG, approval, digest)
+
     def test_reject_incompatible_binaries(self):
         with tempfile.TemporaryDirectory() as tmp:
             exe = Path(tmp) / "luxogit"
