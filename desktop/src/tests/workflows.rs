@@ -208,7 +208,7 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     ui.click("Start merge");
     ui.wait_for_operation();
     ui.wait("Save result");
-    let defaults = "Conflicts start with Current. Review Incoming before saving. Git’s clean changes are included.";
+    let defaults = "The draft starts with Current in each conflict. Review Incoming before saving.";
     ui.wait(defaults);
     ui.click("Back to Changes");
     ui.wait("Staged   2");

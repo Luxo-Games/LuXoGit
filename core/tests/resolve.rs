@@ -98,7 +98,10 @@ fn client(rules: &str, mode: &str) -> String {
     format!("rules = {rules}\nport = 80\nretries = 2\ntimeout = 5\nmode = {mode}\n")
 }
 
-fn back_merge(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revision) {
+fn back_merge(
+    feature_client: String,
+    main_mode: &str,
+) -> (tempfile::TempDir, Repository, Revision, Revision) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     init(root);
@@ -107,15 +110,14 @@ fn back_merge(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revis
     git(root, &["add", "."]);
     git(root, &["commit", "-m", "Local rules"]);
     git(root, &["switch", "-c", "feature"]);
-    fs::write(root.join("client"), client("local.rules", "feature")).unwrap();
+    fs::write(root.join("client"), feature_client).unwrap();
     fs::write(root.join("new-consumer"), "rules = local.rules\n").unwrap();
     git(root, &["add", "."]);
     git(root, &["commit", "-m", "Add another consumer"]);
     git(root, &["switch", "main"]);
     fs::create_dir(root.join("server")).unwrap();
     git(root, &["mv", "local.rules", "server/rules"]);
-    let mode = if conflict { "production" } else { "default" };
-    fs::write(root.join("client"), client("/api/rules", mode)).unwrap();
+    fs::write(root.join("client"), client("/api/rules", main_mode)).unwrap();
     git(root, &["commit", "-am", "Serve rules from the API"]);
     git(root, &["switch", "feature"]);
     pair(dir, "main", "feature")
@@ -123,7 +125,7 @@ fn back_merge(conflict: bool) -> (tempfile::TempDir, Repository, Revision, Revis
 
 #[test]
 fn clean_back_merge_matches_git_even_when_a_new_consumer_references_a_removed_file() {
-    let (dir, repo, source, target) = back_merge(false);
+    let (dir, repo, source, target) = back_merge(client("local.rules", "feature"), "default");
     let p = dir.path();
     git(p, &["switch", "-c", "native"]);
     git(p, &["merge", "--no-edit", "main"]);
@@ -150,7 +152,7 @@ fn clean_back_merge_matches_git_even_when_a_new_consumer_references_a_removed_fi
 
 #[test]
 fn back_merge_keeps_the_clean_reference_update_through_conflict_resolution() {
-    let (dir, repo, source, target) = back_merge(true);
+    let (dir, repo, source, target) = back_merge(client("local.rules", "feature"), "production");
     let p = dir.path();
     repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
     let path = Path::new("client");
@@ -182,6 +184,25 @@ fn back_merge_keeps_the_clean_reference_update_through_conflict_resolution() {
         format!("{} {}", target.id(), source.id())
     );
     assert!(git(p, &["status", "--porcelain"]).is_empty());
+}
+
+#[test]
+fn back_merge_defaults_to_current_when_the_rules_reference_itself_conflicts() {
+    let (dir, repo, source, target) = back_merge(client("./local.rules", "default"), "production");
+    let p = dir.path();
+    repo.merge_step(&source, &target, MergeStep::Merge).unwrap();
+    assert!(!p.join("local.rules").exists());
+    let path = Path::new("client");
+    let conflict = repo.resolution(path).unwrap();
+    assert_eq!(conflict.current, client("./local.rules", "default"));
+    assert_eq!(conflict.incoming, client("/api/rules", "production"));
+    // The rules line still needs a decision, but Git already merged the mode.
+    assert_eq!(conflict.draft, client("./local.rules", "production"));
+
+    let chosen = conflict.draft.replace("./local.rules", "/api/rules");
+    repo.save_resolution(&conflict, &chosen).unwrap();
+    assert_eq!(fs::read_to_string(p.join(path)).unwrap(), conflict.incoming);
+    assert!(!git(p, &["ls-files", "-u", "--", "client"]).is_empty());
 }
 
 #[test]
