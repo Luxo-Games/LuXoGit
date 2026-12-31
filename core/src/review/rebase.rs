@@ -158,7 +158,26 @@ impl Repository {
                 .ok()
                 .and_then(|local| total.checked_sub(local))
                 .ok_or_else(|| Error::other("Invalid local commit count."))?;
-            plan.steps = candidates(&self.root, tip, onto, total, limit)?;
+            candidates(
+                &self.root,
+                tip,
+                onto,
+                Some((total, limit)),
+                |id, subject, equivalent| {
+                    plan.steps.push(ReplayStep {
+                        id: id.into(),
+                        subject: subject.into(),
+                        status: if equivalent {
+                            StepStatus::AlreadyApplied
+                        } else {
+                            StepStatus::Unchecked
+                        },
+                    });
+                },
+            )?;
+            if plan.steps.len() != limit.min(total) {
+                return Err(Error::other("Could not verify the replay order."));
+            }
             match predict(
                 &self.root,
                 branch,
@@ -192,16 +211,27 @@ fn check_cancelled(cancelled: &impl Fn() -> bool) -> Result<()> {
     Ok(())
 }
 
+/// Read the same picks as the preview, without loading every subject when
+/// verifying a paused replay. Git keeps commits that started empty.
+pub(crate) fn replay_ids(root: &Path, tip: &str, onto: &str) -> Result<Vec<String>> {
+    let mut ids = Vec::new();
+    candidates(root, tip, onto, None, |id, _, equivalent| {
+        if !equivalent {
+            ids.push(id.to_owned());
+        }
+    })?;
+    Ok(ids)
+}
+
 fn candidates(
     root: &Path,
     tip: &str,
     onto: &str,
-    total: usize,
-    limit: usize,
-) -> Result<Vec<ReplayStep>> {
-    // Git applies --max-count before --reverse. Skip the newest commits so
-    // loading more always appends to the oldest-first replay order.
-    let bytes = run(git(root).args([
+    page: Option<(usize, usize)>,
+    mut visit: impl FnMut(&str, &str, bool),
+) -> Result<()> {
+    let mut command = git(root);
+    command.args([
         "log",
         "--no-color",
         "--no-notes",
@@ -212,38 +242,53 @@ fn candidates(
         "--right-only",
         "--topo-order",
         "--reverse",
-        "--format=%m%H%x00%s",
         "-z",
-        &format!("--skip={}", total.saturating_sub(limit)),
-        &format!("--max-count={limit}"),
-        &format!("{onto}...{tip}"),
-        "--",
-    ]))?;
+    ]);
+    if let Some((total, limit)) = page {
+        // Git applies --max-count before --reverse. Each page is an
+        // oldest-first prefix, so consecutive entries share a parent edge.
+        command.args([
+            "--format=%m%H%x00%T%x00%s",
+            &format!("--skip={}", total.saturating_sub(limit)),
+            &format!("--max-count={limit}"),
+        ]);
+    } else {
+        command.arg("--format=%m%H%x00%T%x00");
+    }
+    let bytes = run(command.args([&format!("{onto}...{tip}"), "--"]))?;
     let text = String::from_utf8_lossy(&bytes);
     let mut fields = text.split_terminator('\0');
-    let mut steps = Vec::new();
+    let mut previous_tree = None;
     while let Some(marked) = fields.next() {
         let (mark, id) = marked
             .split_at_checked(1)
             .filter(|(_, id)| valid_id(id))
             .ok_or_else(|| Error::other("Invalid replay commit."))?;
+        let tree = fields
+            .next()
+            .filter(|value| valid_id(value))
+            .ok_or_else(|| Error::other("Invalid replay tree."))?;
+        // --cherry-mark also pairs two intentionally empty commits. Rebase
+        // skips equivalent *nonempty* patches, but keeps intentional empties.
+        let equivalent = mark == "="
+            && match previous_tree {
+                Some(parent) => tree != parent,
+                None => {
+                    let parent = run(git(root).args([
+                        "rev-parse",
+                        "--verify",
+                        &format!("{id}^1^{{tree}}"),
+                    ]))?;
+                    tree.as_bytes() != parent.trim_ascii()
+                }
+            };
+        previous_tree = Some(tree);
         let subject = fields
             .next()
             .ok_or_else(|| Error::other("Incomplete replay commit."))?;
-        steps.push(ReplayStep {
-            id: id.into(),
-            subject: subject.into(),
-            status: if mark == "=" {
-                StepStatus::AlreadyApplied
-            } else {
-                StepStatus::Unchecked
-            },
-        });
+        visit(id, subject, equivalent);
     }
-    if steps.len() != limit.min(total) {
-        return Err(Error::other("Could not verify the replay order."));
-    }
-    Ok(steps)
+    Ok(())
 }
 
 // The same commits can merge differently after a configuration or attribute

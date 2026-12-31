@@ -232,6 +232,80 @@ fn hook_rebase_rechecks_upstream_before_skip_and_continue() {
 }
 
 #[test]
+fn intentional_empty_commit_survives_preview_conflict_and_reopen() {
+    use luxogit_core::{RebasePreview, StepStatus};
+    for action in [Continue, Abort] {
+        let (dir, _, _, _) = fixture(false);
+        let p = dir.path();
+        git(p, &["commit", "--allow-empty", "-m", "Upstream marker"]);
+        git(p, &["switch", "-c", "topic", "main~2"]);
+        git(p, &["commit", "--allow-empty", "-m", "Topic marker"]);
+        fs::write(p.join("toolbar"), "Open\nSave\nShare\n").unwrap();
+        git(p, &["commit", "-am", "Topic change"]);
+        git(p, &["commit", "--allow-empty", "-m", "Later marker"]);
+        fs::write(p.join("tail"), "Later\n").unwrap();
+        git(p, &["add", "tail"]);
+        git(p, &["commit", "-m", "Next change"]);
+        let repo = Repository::open(p).unwrap();
+        let named = |name| {
+            Revision::Named(
+                repo.refs
+                    .iter()
+                    .find(|r| r.short() == name)
+                    .unwrap()
+                    .clone(),
+            )
+        };
+        let (source, target) = (named("topic"), named("main"));
+        let mut pages = RebasePreview::default();
+        for limit in [1, 4] {
+            let plan = repo
+                .rebase_page(&source, &target, limit, Some(&mut pages), || false)
+                .unwrap();
+            assert_eq!(plan.steps[0].status, StepStatus::Clean);
+            assert_eq!(plan.steps[0].subject, "Topic marker");
+            if limit == 4 {
+                assert!(matches!(plan.steps[1].status, StepStatus::Conflicts(_)));
+                assert_eq!(plan.steps[2].status, StepStatus::Unchecked);
+            }
+        }
+        repo.start_rebase(&source, &target, Start).unwrap();
+        let repo = Repository::open(p).unwrap();
+        let state = repo.replay_state().unwrap().unwrap();
+        assert_eq!((state.current, state.total), (2, 4));
+        assert_eq!(git(p, &["log", "-1", "--format=%s"]), "Topic marker");
+        assert_eq!(
+            git(p, &["rev-parse", "HEAD^{tree}"]),
+            git(p, &["rev-parse", "main^{tree}"])
+        );
+        let todo = p.join(".git/rebase-merge/git-rebase-todo");
+        let saved = fs::read(&todo).unwrap();
+        fs::write(&todo, format!("pick {}\n", target.id())).unwrap();
+        assert!(repo.replay_state().is_err());
+        fs::write(todo, saved).unwrap();
+        if action == Continue {
+            let path = Path::new("toolbar");
+            repo.save_resolution(&repo.resolution(path).unwrap(), "Open\nSave\nBoth\n")
+                .unwrap();
+            repo.stage_file(&repo.working_changes().unwrap(), path, Unstaged)
+                .unwrap();
+        }
+        repo.resume_rebase(&state, action).unwrap();
+        assert_eq!(git(p, &["branch", "--show-current"]), "topic");
+        assert!(git(p, &["status", "--porcelain"]).is_empty());
+        if action == Continue {
+            assert_eq!(
+                git(p, &["log", "--format=%s", "main..topic"]),
+                "Next change\nLater marker\nTopic change\nTopic marker"
+            );
+            assert_eq!(git(p, &["show", "HEAD:toolbar"]), "Open\nSave\nBoth");
+        } else {
+            assert_eq!(git(p, &["rev-parse", "HEAD"]), source.id());
+        }
+    }
+}
+
+#[test]
 fn branch_switch_is_separate_and_clean_replay_changes_only_source() {
     let (dir, repo, source, target) = fixture(false);
     let p = dir.path();

@@ -220,24 +220,13 @@ impl Repository {
                 return Err(stale());
             }
         }
-        // Check the stopped and pending commit IDs against the same
-        // linear, non-equivalent patches used by the preview.
-        let expected = run(git(root).args([
-            "rev-list",
-            "--reverse",
-            "--cherry-pick",
-            "--right-only",
-            &format!("{onto}...{original}"),
-            "--",
-        ]))?;
-        let ids = String::from_utf8(expected).map_err(Error::other)?;
-        let ids = ids.lines().collect::<Vec<_>>();
+        let ids = crate::review::replay_ids(root, &original, &onto)?;
         if ids.len() != total
             || ids[current - 1] != patch
             || !todo
                 .lines()
                 .filter_map(|line| line.split_whitespace().nth(1))
-                .eq(ids[current..].iter().copied())
+                .eq(ids[current..].iter().map(String::as_str))
         {
             return Err(stale());
         }

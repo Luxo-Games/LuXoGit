@@ -12,6 +12,7 @@ use std::{
 };
 
 mod rebase;
+pub(crate) use rebase::replay_ids;
 pub use rebase::{RebaseKind, RebasePlan, RebasePreview, ReplayStep, StepStatus};
 
 #[derive(Clone, Debug)]
