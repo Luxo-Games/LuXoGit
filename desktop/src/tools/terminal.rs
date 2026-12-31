@@ -126,6 +126,8 @@ impl Terminal {
         });
         #[cfg(all(windows, test))]
         shell.env("LUXOGIT_TEST_EXE", std::env::current_exe()?);
+        #[cfg(target_os = "macos")]
+        shell.env("PATH", luxogit_core::dependency::macos::tool_path());
         shell
             .current_dir(root)
             .stdin(Stdio::piped())
