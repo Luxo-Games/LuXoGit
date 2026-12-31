@@ -135,6 +135,42 @@ fn terminal_keeps_dragged_height_across_repaints_and_reopening() {
 }
 
 #[test]
+fn force_push_pages_keep_the_total_visible_and_back_never_publishes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fixture(root);
+    let run = |args: &[&str]| {
+        let out = git(root).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        out.stdout
+    };
+    let original = run(&["rev-parse", "main"]);
+    run(&["switch", "-c", "replacement", "main~65"]);
+    run(&["remote", "add", "origin", root.to_str().unwrap()]);
+    let mut ui = BranchUi::new();
+    ui.app.tabs[0] = Session::open(root.to_owned()).unwrap();
+    ui.click_icon("More");
+    press(&mut ui, "Repository tools…");
+    press(&mut ui, "Advanced");
+    enter(
+        &mut ui,
+        "Server branch to replace with the current local tip",
+        "main",
+    );
+    press(&mut ui, "Review displaced commits");
+    ui.wait("Page 1 of 2");
+    ui.wait("Confirming displaces all 65 commits.");
+    press(&mut ui, "Next page");
+    ui.wait("Page 2 of 2");
+    ui.wait("Confirming displaces all 65 commits.");
+    press(&mut ui, "Previous page");
+    ui.wait("Page 1 of 2");
+    press(&mut ui, "Back");
+    ui.wait("Review displaced commits");
+    assert_eq!(run(&["rev-parse", "main"]), original);
+}
+
+#[test]
 fn repository_tools_preview_cancel_confirm_and_inspect() {
     let mut ui = BranchUi::new();
     ui.click_icon("More");
