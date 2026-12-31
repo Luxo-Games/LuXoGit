@@ -1,0 +1,128 @@
+{
+  "4fc083f1c6d6784577e38b0ee8dbd344481e2fd2": [
+    [
+      "https://github.com/madsmtm/objc2/blob/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt",
+      "objc2-LICENSE.txt"
+    ]
+  ],
+  "b4167b582b2f75f9a1be75495c41b765344fd03c": [
+    [
+      "https://github.com/madsmtm/objc2/blob/b4167b582b2f75f9a1be75495c41b765344fd03c/LICENSE.md",
+      "objc2-LICENSE.md.txt"
+    ]
+  ],
+  "f5c82a7986ab40b61fc11969cdc10a243e73c175": [
+    [
+      "https://github.com/DoumanAsh/clipboard-win/blob/f5c82a7986ab40b61fc11969cdc10a243e73c175/LICENSE",
+      "clipboard-win-LICENSE.txt"
+    ]
+  ],
+  "8852b424193ca41602281b3d7540d7c8ed51e49a": [
+    [
+      "https://github.com/madsmtm/objc2/blob/8852b424193ca41602281b3d7540d7c8ed51e49a/LICENSE.md",
+      "objc2-LICENSE.md.txt"
+    ]
+  ],
+  "44cdd653e2317d300fb8a6c9c36b03f23991e803": [
+    [
+      "https://github.com/emilk/egui/blob/44cdd653e2317d300fb8a6c9c36b03f23991e803/LICENSE-APACHE",
+      "egui-LICENSE-APACHE.txt"
+    ],
+    [
+      "https://github.com/emilk/egui/blob/44cdd653e2317d300fb8a6c9c36b03f23991e803/LICENSE-MIT",
+      "egui-LICENSE-MIT.txt"
+    ]
+  ],
+  "f396f5a9d21583e62df38d78bb66b705167bdde3": [
+    [
+      "https://github.com/jni-rs/jni-rs/blob/f396f5a9d21583e62df38d78bb66b705167bdde3/LICENSE-APACHE",
+      "jni-rs-LICENSE-APACHE.txt"
+    ],
+    [
+      "https://github.com/jni-rs/jni-rs/blob/f396f5a9d21583e62df38d78bb66b705167bdde3/LICENSE-MIT",
+      "jni-rs-LICENSE-MIT.txt"
+    ]
+  ],
+  "64d77b7a5f119d7b55b4e2c169a4668067ff59e6": [
+    [
+      "https://github.com/jni-rs/jni-sys/blob/64d77b7a5f119d7b55b4e2c169a4668067ff59e6/LICENSE-APACHE",
+      "jni-sys-LICENSE-APACHE.txt"
+    ],
+    [
+      "https://github.com/jni-rs/jni-sys/blob/64d77b7a5f119d7b55b4e2c169a4668067ff59e6/LICENSE-MIT",
+      "jni-sys-LICENSE-MIT.txt"
+    ]
+  ],
+  "49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25": [
+    [
+      "https://github.com/rust-mobile/ndk/blob/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/LICENSE-APACHE",
+      "ndk-LICENSE-APACHE.txt"
+    ],
+    [
+      "https://github.com/rust-mobile/ndk/blob/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/LICENSE-MIT",
+      "ndk-LICENSE-MIT.txt"
+    ]
+  ],
+  "5237cbf081d04ef75a1f6a207b4018e7c1ae7438": [
+    [
+      "https://github.com/madsmtm/objc2/blob/5237cbf081d04ef75a1f6a207b4018e7c1ae7438/LICENSE.txt",
+      "objc2-LICENSE.txt"
+    ]
+  ],
+  "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df": [
+    [
+      "https://github.com/madsmtm/objc2/blob/d7d2fa23ceaa5e6096c923b081040e5d81b3b9df/LICENSE.md",
+      "objc2-LICENSE.md.txt"
+    ]
+  ],
+  "e282618be4c3a3b9542957e0c8540e9588472ce8": [
+    [
+      "https://github.com/madsmtm/objc2/blob/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+      "objc2-LICENSE.txt"
+    ]
+  ],
+  "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b": [
+    [
+      "https://github.com/madsmtm/objc2/blob/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+      "objc2-LICENSE.md.txt"
+    ]
+  ],
+  "8d214f5477365ffcbcbb7de058c86ed9a518efb7": [
+    [
+      "https://github.com/madsmtm/objc2/blob/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md",
+      "objc2-LICENSE.md.txt"
+    ]
+  ],
+  "8271551172eb6fa4cba47369aedd93790c623df9": [
+    [
+      "https://github.com/aclysma/profiling/blob/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE",
+      "profiling-LICENSE-APACHE.txt"
+    ],
+    [
+      "https://github.com/aclysma/profiling/blob/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+      "profiling-LICENSE-MIT.txt"
+    ]
+  ],
+  "ea503e8d5fb6d73c6030e6191ce738cd3bf3433e": [
+    [
+      "https://github.com/rust-windowing/gl-rs/blob/ea503e8d5fb6d73c6030e6191ce738cd3bf3433e/LICENSE",
+      "gl-rs-LICENSE.txt"
+    ]
+  ],
+  "f150967b1c44ae888e6676f93f639ebc82771bdc": [
+    [
+      "https://github.com/rust-windowing/gl-rs/blob/f150967b1c44ae888e6676f93f639ebc82771bdc/LICENSE",
+      "gl-rs-LICENSE.txt"
+    ]
+  ],
+  "10f2ba388fca20f7349996ebae26ccda7a6fda5c": [
+    [
+      "https://github.com/rust-mobile/ndk/blob/10f2ba388fca20f7349996ebae26ccda7a6fda5c/LICENSE-APACHE",
+      "ndk-LICENSE-APACHE.txt"
+    ],
+    [
+      "https://github.com/rust-mobile/ndk/blob/10f2ba388fca20f7349996ebae26ccda7a6fda5c/LICENSE-MIT",
+      "ndk-LICENSE-MIT.txt"
+    ]
+  ]
+}

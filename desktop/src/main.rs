@@ -26,6 +26,7 @@ mod icons;
 mod inspector;
 mod lanes;
 mod navigation;
+mod notices;
 mod operation;
 mod profile;
 mod projects;
@@ -87,6 +88,9 @@ fn main() -> DesktopResult {
     let started = std::time::Instant::now();
     // Let Git read the first page while the native window and renderer start.
     let path = std::env::args_os().nth(1);
+    if path.as_deref() == Some(std::ffi::OsStr::new("--third-party-notices")) {
+        return Ok(notices::export(std::env::args_os().nth(2).as_deref())?);
+    }
     #[cfg(feature = "g4")]
     let benchmark = std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--g4"));
     #[cfg(feature = "g4")]

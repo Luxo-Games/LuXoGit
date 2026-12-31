@@ -10,6 +10,22 @@ fn press(ui: &mut BranchUi, label: &str) {
 }
 
 #[test]
+fn notices_are_available_without_a_feed_or_repository() {
+    let mut ui = BranchUi::new();
+    ui.app.tabs.clear();
+    ui.size = vec2(760., 480.);
+    press(&mut ui, "Updates…");
+    press(&mut ui, "Third-party notices");
+    ui.wait("LuXoGit third-party notices");
+    press(&mut ui, "Copy all notices");
+    assert!(
+        ui.copied.take().unwrap()
+            == include_str!("../../THIRD_PARTY_NOTICES.txt").replace("\r\n", "\n")
+    );
+    assert!(ui.opened_url.is_none());
+}
+
+#[test]
 fn updates_open_from_both_views_and_download_only_on_request() {
     for (updates, suffix, hash) in crate::updates::tests::browser_examples() {
         let mut ui = BranchUi::new();
