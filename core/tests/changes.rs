@@ -200,6 +200,62 @@ fn nested_repositories_have_an_explicit_parent_stage_with_per_path_guidance() {
 }
 
 #[test]
+fn nested_repository_left_on_disk_after_staged_removal_is_excluded() {
+    let dir = fixture();
+    let p = dir.path();
+    let child = p.join("vendor");
+    fs::create_dir(&child).unwrap();
+    init(&child);
+    start(&child, "library");
+    git(p, &["add", "vendor"]);
+    let repo = start(p, "original");
+    git(p, &["rm", "--cached", "vendor"]);
+    fs::write(child.join("toolbar"), "local edit").unwrap();
+    fs::write(p.join("board.kicad_pcb"), "layout").unwrap();
+
+    let review = ParentStage::review(&repo.working_changes().unwrap().into(), None).unwrap();
+    assert_eq!(review.remaining(), 1);
+    assert!(review.excluded()[Path::new("vendor")].contains("Untracked repository"));
+    repo.stage_parent(&review).unwrap();
+    assert_eq!(git(p, &["show", ":board.kicad_pcb"]), "layout");
+    assert_eq!(
+        git(p, &["diff", "--cached", "--name-status", "--", "vendor"]),
+        "D\tvendor"
+    );
+    assert_eq!(git(&child, &["show", ":toolbar"]), "library");
+    assert_eq!(
+        fs::read_to_string(child.join("toolbar")).unwrap(),
+        "local edit"
+    );
+}
+
+#[test]
+fn unstage_nested_pointer_directs_the_user_to_the_parent() {
+    let dir = fixture();
+    let p = dir.path();
+    let repo = start(p, "original");
+    let child = p.join("vendor");
+    fs::create_dir(&child).unwrap();
+    init(&child);
+    start(&child, "library");
+    git(p, &["add", "vendor"]);
+    fs::write(child.join("toolbar"), "local edit").unwrap();
+    let tree = git(p, &["write-tree"]);
+    let seen = repo.working_changes().unwrap();
+    for result in [
+        repo.stage_file(&seen, Path::new("vendor"), Staged),
+        repo.stage_group(&seen, Staged),
+    ] {
+        let error = result.unwrap_err().to_string();
+        assert!(
+            error.contains("unstage") && error.contains("parent"),
+            "{error}"
+        );
+    }
+    assert_eq!(git(p, &["write-tree"]), tree);
+}
+
+#[test]
 fn nested_folder_review_checks_scope_staleness_and_preserves_partial_work() {
     let dir = fixture();
     let p = dir.path();

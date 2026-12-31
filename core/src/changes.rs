@@ -239,6 +239,7 @@ fn parse_status(
 ) -> Result<Vec<WorkingFile>> {
     let bad = || Error::other("Incomplete Git working changes record.");
     let mut files = BTreeMap::new();
+    let mut untracked_dirs = BTreeSet::new();
     for record in bytes.split(|&v| v == 0).filter(|r| !r.is_empty()) {
         // Renames are deliberately two paths. Either half can be staged
         // independently, including a replacement of a staged deletion.
@@ -262,7 +263,14 @@ fn parse_status(
         });
         let status = |c: u8| (c != b'.').then_some(char::from(c));
         match header.as_slice() {
-            ["?"] => file.unstaged = Some('?'),
+            ["?"] => {
+                file.unstaged = Some('?');
+                // Path treats "vendor" and "vendor/" as equal. A staged
+                // deletion can have supplied the spelling without the slash.
+                if name.as_os_str().as_encoded_bytes().ends_with(b"/") {
+                    untracked_dirs.insert(name);
+                }
+            }
             ["1", xy, sub, mh, mi, mw, h, i] if xy.len() == 2 => {
                 file.staged = status(xy.as_bytes()[0]);
                 file.unstaged = status(xy.as_bytes()[1]).or(file.unstaged);
@@ -288,9 +296,7 @@ fn parse_status(
                 if file.unstaged == Some('?') {
                     // With --untracked-files=all Git walks ordinary folders
                     // but reports an embedded repository as one directory.
-                    file.work_mode = if meta.is_dir()
-                        && file.path.as_os_str().as_encoded_bytes().ends_with(b"/")
-                    {
+                    file.work_mode = if meta.is_dir() && untracked_dirs.contains(&file.path) {
                         "untracked-repository"
                     } else {
                         untracked_mode(&meta)
@@ -729,17 +735,19 @@ impl WorkingFile {
         })
     }
 
-    fn check_stage(&self) -> Result<()> {
-        if let Some(hint) = self.nested_hint() {
-            return Err(Error::other(format!("{} — {hint}", self.path.display())));
-        }
-        if self.work_mode == "unsupported" {
-            return Err(Error::other(format!(
-                "{} — Review and stage this special file in Git.",
-                self.path.display()
-            )));
-        }
-        Ok(())
+    fn check_stage(&self, side: ChangeSide) -> Result<()> {
+        let hint = match self.nested_hint() {
+            Some(_) if side == ChangeSide::Staged => {
+                "Use Git in the parent repository to unstage this entry."
+            }
+            Some(hint) => hint,
+            None if self.work_mode == "unsupported" => match side {
+                ChangeSide::Staged => "Review and unstage this special file in Git.",
+                ChangeSide::Unstaged => "Review and stage this special file in Git.",
+            },
+            None => return Ok(()),
+        };
+        Err(Error::other(format!("{} — {hint}", self.path.display())))
     }
 }
 
@@ -972,7 +980,7 @@ impl Repository {
         let blocked = files
             .iter()
             .chain(&text)
-            .filter_map(|file| file.check_stage().err().map(|e| e.to_string()))
+            .filter_map(|file| file.check_stage(side).err().map(|e| e.to_string()))
             .collect::<Vec<_>>();
         if !blocked.is_empty() {
             return Err(Error::other(blocked.join("\n")));
@@ -1044,7 +1052,7 @@ impl Repository {
     ) -> Result<()> {
         let path = &file.path;
         let root = &self.root;
-        file.check_stage()?;
+        file.check_stage(side)?;
         if side == ChangeSide::Unstaged {
             check_attributes(root, path)?;
         }

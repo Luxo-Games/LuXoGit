@@ -300,7 +300,9 @@ Fast-forwarding requires a clean index and worktree, including no untracked file
 
 When merging `main` back into a feature branch, search for old paths and run the application’s tests, even after a clean merge. In a [back-merge regression test](core/tests/resolve.rs), moving a rules file to a server updated the shared client. A consumer added only on the feature branch still referred to the removed file. LuXoGit and native Git produced identical trees. Neither can infer how the new consumer should fetch rules.
 
-In a second test, the shared client had a conflict on another line. The automatic reference update survived editing, saving, staging and committing. These examples show what can happen with those inputs. Without the original commits and resolution steps, the cause of a particular stale reference remains unknown.
+In a second test, the shared client had a conflict on another line. The automatic reference update survived editing, saving, staging and committing.
+
+If the rules line itself conflicts, keeping **Current** can leave the old path in place even as Git updates `mode`. Compare **Incoming** with **Merged file** and verify the rules path before saving. Without the original commits and resolution steps, the cause of a particular stale reference remains unknown.
 
 ### Squash or cherry-pick
 

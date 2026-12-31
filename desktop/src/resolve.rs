@@ -282,7 +282,7 @@ impl Document {
         // conflicts in the same file may still have the defaults.
         let default_choices = (input.base.is_some() && input.disk_text() != input.draft).then(|| {
             let [current, incoming] = bars::captions(input.operation);
-            format!("Conflicts start with {current}. Review {incoming} before saving. Git’s clean changes are included.")
+            format!("The draft starts with {current} in each conflict. Review {incoming} before saving.")
         });
         Ok(Self {
             input: Arc::new(input),

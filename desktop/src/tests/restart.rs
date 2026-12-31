@@ -1130,7 +1130,8 @@ fn cancel_restore_keeps_pending_tabs_until_explicit_replacement() {
         ui.frame(vec![]);
         assert_eq!(ui.app.tabs.len(), usize::from(midway));
         if midway {
-            ui.click("Changes");
+            // Fast-import leaves two staged deletions. Wait for the loaded count.
+            ui.click("Changes · 2");
             assert!(ui.app.tabs[0].changes.open);
         }
         ui.app.save_tab_change();

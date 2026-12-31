@@ -2818,7 +2818,7 @@
         const key=el.dataset.line,item=choices.get(key),on=ids.has(key);
         el.setAttribute("aria-pressed",String(on));
         el.setAttribute("aria-label",(on?"Remove ":"Add ")+labels[item.side]+" line "+item.num+", "+item.text);
-        el.querySelector(".sign").textContent=on?"✓":"+";
+        el.querySelector(".sign").textContent=on?"✓":"";
       }
       const savedNow=!!issue.draft&&issue.newText===box.value;
       const duplicate=classic&&draft.filter(l=>l.text.trimStart().startsWith("items =")).length>1;
