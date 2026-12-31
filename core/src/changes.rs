@@ -76,6 +76,8 @@ pub struct WorkingFile {
 enum Content {
     #[default]
     None,
+    // A picker snapshot cannot stand in for a reviewed file or a deletion.
+    Deferred,
     File([u8; 32]),
     Link([u8; 32]),
     Unreadable,
@@ -225,10 +227,15 @@ impl WorkingChanges {
     }
 }
 
+enum Fingerprints<'a> {
+    Skip,
+    Read(Option<&'a WorkingChanges>),
+}
+
 fn parse_status(
     root: &Path,
     bytes: &[u8],
-    previous: Option<&WorkingChanges>,
+    fingerprints: Fingerprints<'_>,
 ) -> Result<Vec<WorkingFile>> {
     let bad = || Error::other("Incomplete Git working changes record.");
     let mut files = BTreeMap::new();
@@ -292,6 +299,10 @@ fn parse_status(
                 }
                 let link = meta.is_symlink() && file.work_mode == "120000";
                 if meta.is_file() || link {
+                    let Fingerprints::Read(previous) = fingerprints else {
+                        file.content = Content::Deferred;
+                        continue;
+                    };
                     // The status map and the previous snapshot are both
                     // sorted by Git path. Reuse an existing review on a
                     // background poll, never to authorize staging.
@@ -346,12 +357,17 @@ impl Repository {
         &self,
         previous: Option<&WorkingChanges>,
     ) -> Result<WorkingChanges> {
-        self.read_changes(previous, &RenameCache::default())
+        let previous = previous.filter(|old| old.root == self.root);
+        self.read_changes(Fingerprints::Read(previous), &RenameCache::default())
+    }
+
+    pub(crate) fn stash_status(&self) -> Result<WorkingChanges> {
+        self.read_changes(Fingerprints::Skip, &RenameCache::default())
     }
 
     fn read_changes(
         &self,
-        previous: Option<&WorkingChanges>,
+        fingerprints: Fingerprints<'_>,
         renames: &RenameCache,
     ) -> Result<WorkingChanges> {
         self.check_head()?;
@@ -400,7 +416,7 @@ impl Repository {
             "--untracked-files=all",
             "--ignore-submodules=none",
         ]))?;
-        let files = parse_status(root, &status, previous.filter(|old| old.root == *root))?;
+        let files = parse_status(root, &status, fingerprints)?;
         let mut unstaged_merge_file = pending.as_ref().is_some_and(|item| {
             files.iter().any(|f| {
                 f.unstaged.is_some_and(|code| {
@@ -505,7 +521,9 @@ impl Repository {
         side: ChangeSide,
         include: impl Fn(&Path) -> bool,
     ) -> Result<()> {
-        if self.read_changes(Some(seen), &index.renames)? != *seen {
+        if seen.root != self.root
+            || self.read_changes(Fingerprints::Read(Some(seen)), &index.renames)? != *seen
+        {
             return Err(stale());
         }
         if side == ChangeSide::Unstaged {

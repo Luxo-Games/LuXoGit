@@ -35,6 +35,19 @@ impl DiscardReview {
 }
 
 impl WorkingFile {
+    /// Called only on a fresh save review. Staged-only files still need a
+    /// disk read. Always enforce the editor path and writability checks.
+    pub(crate) fn stash_version(&self, root: &Path) -> Result<Option<[u8; 32]>> {
+        if !writable_file_exists(root, &self.path)? {
+            return Ok(None);
+        }
+        match self.content {
+            Content::File(hash) => Ok(Some(hash)),
+            Content::None => Ok(Some(file_hash(&root.join(&self.path))?)),
+            _ => Err(stale()),
+        }
+    }
+
     pub fn can_discard(&self) -> bool {
         self.unstaged.is_some()
             && !self.unmerged
@@ -51,18 +64,26 @@ impl WorkingFile {
 // Hash the raw bytes, including line endings, without loading a patch or
 // imposing the text viewer's size limit on a whole-file operation.
 pub(crate) fn disk_version(root: &Path, path: &Path) -> Result<Option<[u8; 32]>> {
+    writable_file_exists(root, path)?
+        .then(|| file_hash(&root.join(path)))
+        .transpose()
+}
+
+fn writable_file_exists(root: &Path, path: &Path) -> Result<bool> {
     let Some(meta) = checked(root, path, false)? else {
-        return Ok(None);
+        return Ok(false);
     };
     if meta.permissions().readonly() {
         return Err(Error::other(format!("{} is read-only.", path.display())));
     }
-    Ok(Some(file_hash(&root.join(path))?))
+    Ok(true)
 }
 
 pub(super) fn file_hash(full: &Path) -> Result<[u8; 32]> {
     let mut hash = Sha256::new();
     std::io::copy(&mut fs::File::open(full)?, &mut hash)?;
+    #[cfg(test)]
+    HASH_READS.with_borrow_mut(|reads| reads.push(full.to_owned()));
     Ok(hash.finalize().into())
 }
 
@@ -364,4 +385,71 @@ impl IgnoreReview {
         }
         Ok(result)
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static HASH_READS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[test]
+fn stash_picker_and_drop_skip_file_hashes_and_save_rechecks_once() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let command = |args: &[&str]| {
+        run(git(root)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env(
+                "GIT_CONFIG_GLOBAL",
+                if cfg!(windows) { "NUL" } else { "/dev/null" },
+            )
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.org"])
+            .args(args))
+    };
+    command(&["init", "-b", "main"])?;
+    let tracked = root.join("tracked");
+    fs::write(&tracked, "initial")?;
+    command(&["add", "tracked"])?;
+    command(&["commit", "-qm", "Base"])?;
+    fs::write(&tracked, "saved")?;
+    command(&["stash", "push", "-qm", "Saved"])?;
+    fs::write(&tracked, "work")?;
+    fs::write(root.join("staged"), "index")?;
+    command(&["add", "staged"])?;
+    fs::File::create(root.join("large"))?.set_len(8 * 1024 * 1024)?;
+    let repo = Repository::open(root)?;
+    let reads = || {
+        let mut paths = HASH_READS.take();
+        paths.sort();
+        paths
+            .into_iter()
+            .map(|p| p.file_name().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let picker = repo.stash_picker()?;
+    picker.entries[0].preview(&repo, Path::new("tracked"))?;
+    let browse = reads();
+    picker.restore(&repo, 0, crate::stash::Action::Drop)?;
+    let drop_reads = reads();
+    let review = repo.stash_review()?;
+    let save = reads();
+    let time = fs::metadata(&tracked)?.modified()?;
+    fs::write(&tracked, "edit")?;
+    fs::File::options()
+        .write(true)
+        .open(&tracked)?
+        .set_modified(time)?;
+    assert_eq!(fs::metadata(&tracked)?.modified()?, time);
+    let error = review.save(&repo, "stale", true).unwrap_err();
+    assert!(error.to_string().contains("changed"), "{error}");
+    let verify = reads();
+    assert!(repo.stashes()?.is_empty());
+    assert_eq!(fs::read_to_string(&tracked)?, "edit");
+    assert!(
+        browse.is_empty() && drop_reads.is_empty(),
+        "browse {browse:?}, drop {drop_reads:?}, save {save:?}, verify {verify:?}"
+    );
+    assert_eq!(save, ["large", "staged", "tracked"]);
+    assert_eq!(verify, save);
+    Ok(())
 }

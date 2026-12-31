@@ -107,7 +107,7 @@ impl Repository {
     }
 
     pub fn stash_review(&self) -> Result<Review> {
-        let mut review = self.stash_picker()?;
+        let mut review = self.stash_snapshot(self.working_changes()?)?;
         // A same-size edit with its timestamp restored must still invalidate
         // a selective save. Missing keys cannot be safely removed individually.
         review.versions = review
@@ -115,7 +115,7 @@ impl Repository {
             .files
             .iter()
             .filter_map(|file| {
-                crate::changes::disk_version(&self.root, &file.path)
+                file.stash_version(&self.root)
                     .ok()
                     .map(|version| (file.path.clone(), version))
             })
@@ -125,7 +125,10 @@ impl Repository {
 
     /// Browsing saved stashes never needs to hash dirty working files.
     pub fn stash_picker(&self) -> Result<Review> {
-        let changes = self.working_changes()?;
+        self.stash_snapshot(self.stash_status()?)
+    }
+
+    fn stash_snapshot(&self, changes: WorkingChanges) -> Result<Review> {
         let entries = self.stashes()?;
         let file = marker(&self.root)?;
         let retained = match fs::symlink_metadata(&file) {
