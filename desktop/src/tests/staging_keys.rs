@@ -860,6 +860,103 @@ fn change_review_amend_preserves_unstaged_work_and_rechecks_after_edit() {
 }
 
 #[test]
+fn right_click_ignore_targets_the_selected_file_or_its_containing_folder() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_owned();
+    std::fs::create_dir(root.join("logs [1]")).unwrap();
+    for path in ["logs [1]/a[1].log", "logs [1]/a1.log", "other.log"] {
+        std::fs::write(root.join(path), "keep").unwrap();
+    }
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.click("3 files · 0 staged");
+    let pos = ui.wait("a[1].log");
+    ui.context(pos);
+    ui.click("Ignore file…");
+    ui.wait(r"/logs\ \[1\]/a\[1\].log");
+    ui.click("Add rule");
+    ui.wait_for_operation("Ignore file");
+    assert_eq!(
+        output(
+            &ui,
+            &["ls-files", "--others", "--exclude-standard", "logs [1]"]
+        ),
+        "logs [1]/a1.log"
+    );
+    let pos = ui.wait("a1.log");
+    ui.context(pos);
+    ui.click("Ignore containing folder…");
+    ui.wait(r"/logs\ \[1\]/");
+    ui.click("Add rule");
+    ui.wait_for_operation("Ignore containing folder");
+    assert_eq!(
+        output(&ui, &["ls-files", "--others", "--exclude-standard"]),
+        ".gitignore\nother.log"
+    );
+    assert!(root.join("logs [1]/a[1].log").exists() && root.join("logs [1]/a1.log").exists());
+}
+
+#[test]
+fn right_click_delete_and_ignore_requires_confirmation_and_preserves_siblings() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_owned();
+    let file = root.join("trace[1].log");
+    std::fs::write(&file, "remove").unwrap();
+    std::fs::write(root.join("trace1.log"), "keep").unwrap();
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.click("2 files · 0 staged");
+    for cancel in [true, false] {
+        let pos = ui.wait("trace[1].log");
+        ui.context(pos);
+        assert!(
+            !ui.labels
+                .iter()
+                .any(|(s, _)| s == "Ignore containing folder…")
+        );
+        ui.click("Delete and ignore…");
+        ui.wait(r"/trace\[1\].log");
+        ui.click("Delete and ignore");
+        assert_idle(&ui);
+        ui.click("Delete this untracked file permanently");
+        if cancel {
+            ui.click("Cancel");
+            assert!(file.exists() && !root.join(".gitignore").exists());
+        } else {
+            ui.click("Delete and ignore");
+            ui.wait_for_operation("Delete and ignore");
+        }
+    }
+    assert!(!file.exists());
+    assert_eq!(std::fs::read(root.join("trace1.log")).unwrap(), b"keep");
+    assert_eq!(
+        std::fs::read_to_string(root.join(".gitignore")).unwrap(),
+        "/trace\\[1\\].log\n"
+    );
+    assert_eq!(output(&ui, &["diff", "--cached"]), "");
+}
+
+#[test]
+fn right_click_stop_tracking_preserves_disk_and_does_not_change_ignore_rules() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path().to_owned();
+    std::fs::write(root.join("toolbar.toml"), "local").unwrap();
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.click("1 file · 0 staged");
+    let pos = ui.wait("toolbar.toml");
+    ui.context(pos);
+    ui.wait("Stop tracking…");
+    assert!(!ui.labels.iter().any(|(s, _)| s == "Delete and ignore…"));
+    ui.click("Stop tracking…");
+    ui.click("Stop tracking");
+    ui.wait_for_operation("Stop tracking");
+    assert_eq!(
+        output(&ui, &["diff", "--cached", "--name-status"]),
+        "D\ttoolbar.toml"
+    );
+    assert_eq!(std::fs::read(root.join("toolbar.toml")).unwrap(), b"local");
+    assert!(!root.join(".gitignore").exists());
+}
+
+#[test]
 fn change_review_ignore_and_untrack_are_independent() {
     let mut ui = BranchUi::new();
     let path = ui._dir.path().join("toolbar.toml");

@@ -83,16 +83,28 @@ fn file_menu(
             ui.weak(format!("{count} files selected"));
         }
         let move_label = format!("{} selected ({count})", verb(side));
+        let enabled = !session.changes.paused && !session.viewer.as_ref().is_some_and(|v| v.busy());
         if ui
-            .add_enabled(
-                !session.changes.paused && !session.viewer.as_ref().is_some_and(|v| v.busy()),
-                Button::new(move_label),
-            )
+            .add_enabled(enabled, Button::new(move_label))
             .on_hover_text("Space")
             .clicked()
         {
             session.branches.request = Some(picked.request(status, side));
             ui.close();
+        }
+        if count == 1
+            && let Some(file) = status.file_status(path)
+        {
+            ui.separator();
+            if let Some(review) = ui
+                .add_enabled_ui(enabled, |ui| {
+                    edit::path_actions(ui, &session.repo, status, file)
+                })
+                .inner
+            {
+                session.branches.edit = Some(review);
+                ui.close();
+            }
         }
         if side == Staged {
             return;
