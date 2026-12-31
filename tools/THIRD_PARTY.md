@@ -78,6 +78,15 @@ collects copyright blocks from Wayland and Khronos XML. The generator
 normalizes line endings and trailing whitespace and deduplicates equal
 texts. File-name matching cannot detect every attribution in source code.
 
+The catalog includes the Independent JPEG Group acknowledgment and the
+complete opening comments from `image 0.25.10/src/codecs/jpeg/transform.rs`
+and `futures-channel 0.3.34/src/mpsc/queue.rs`. When either crate changes,
+review the original source and any new notices before updating
+`SOURCE_HEADERS` in the generator. Each digest covers the raw bytes from
+`/*` through the first `*/`, including both delimiters. A missing or
+changed header stops regeneration. The desktop test checks the acknowledgment
+and both source references against the complete embedded notices.
+
 For archives missing their repository-level notices,
 [upstream.json](notice_sources/upstream.json) maps the revision from
 `.cargo_vcs_info.json` to pinned source URLs and local copies. Verify the

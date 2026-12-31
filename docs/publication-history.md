@@ -1,6 +1,8 @@
 # Review the history before publication
 
-Keep the original repository private while any decision is missing. In the 31 December 2026 audit of `a3e392f`, 49 branches, 11 tags and 74 pull request heads led to 455 commits. Five distinct name and email pairs appeared across authors, committers and taggers. They do not necessarily represent five people. No approval list was supplied. Keep the identities, individual responses and any raw output private.
+The [owner's decision in #213](https://github.com/Luxo-Games/LuXoGit/issues/213#issuecomment-8266761092) is to keep the existing Git history. The 31 December 2026 review at `9a2a63a` covered 59 branches, 11 annotated tags, 84 pull request heads and 479 distinct commits. All six name and email pairs matched approved identities. Keep the identities, individual responses and raw output private.
+
+Recheck the exact refs before publication. This decision covers the reviewed history only. It does not authorize publication or establish permission to license contributed work.
 
 ## Decision and evidence
 

@@ -48,3 +48,11 @@ To roll back, quit and restore your previous trusted copy.
 To uninstall, quit and remove the app. Your repositories, sample, Keychain
 items and profile under ~/Library/Application Support/LuXoGit remain.
 Keep that profile and its Keychain key if you need saved drafts.
+
+Source and license
+------------------
+LuXoGit source code is licensed under the Mozilla Public License 2.0.
+Open Updates > LuXoGit source and license for the full text and, in an
+official build, the matching source URL. See RIGHTS.md in that revision
+for the separate LUXO Games artwork and branding terms. Third-party
+notices are available in Updates, including offline.

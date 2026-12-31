@@ -1,6 +1,6 @@
 # Repository publication decision
 
-**Hold.** The current repository is private. No publication revision, license, visibility change, migration or new release has been approved here. Use [the publication tracker](https://github.com/Luxo-Games/LuXoGit/issues/221) to coordinate the work. Record sensitive evidence separately.
+**Hold.** The current repository is private. The owners chose to [keep the existing history](https://github.com/Luxo-Games/LuXoGit/issues/213#issuecomment-8266761092). The [source license](../LICENSE) and [artwork terms](../RIGHTS.md) are separate. These decisions do not authorize a visibility change or a new release. Use [the publication tracker](https://github.com/Luxo-Games/LuXoGit/issues/221) to coordinate the work. Record sensitive evidence separately.
 
 ## Review snapshot
 
@@ -23,7 +23,7 @@ Create a restricted record for each candidate. Include the date, owner, destinat
 | [History](https://github.com/Luxo-Games/LuXoGit/issues/213) | Consent for historical metadata or an approved alternative covering tags, PRs, caches, links, signatures and rollback. Decide this first. |
 | [Runners](https://github.com/Luxo-Games/LuXoGit/issues/214) | Owner-confirmed isolation from repository and organization hosts after restart. Review all active workflow branches. |
 | [Release authority](https://github.com/Luxo-Games/LuXoGit/issues/215) | Verified writers, reviewers, bypasses, main and tag rules, credential scopes and denial tests. Name the freeze and recovery owners for controls unavailable before launch. |
-| [Rights](https://github.com/Luxo-Games/LuXoGit/issues/216) | Chosen terms, branding scope, contribution permissions, approved exceptions and a clean build from the exact published files. |
+| [Rights](https://github.com/Luxo-Games/LuXoGit/issues/216) | Verify contributor permissions, scope of reserved artwork, documentation and sample terms, and a clean build from the exact published files. Check that recipients can obtain the matching MPL source for every distributed binary, including installed updates. |
 | [Notices](https://github.com/Luxo-Games/LuXoGit/issues/217) | Reviewed platform inventories and notices, previous-client package compatibility, upgrade checks and a plan for prior distributions. |
 | [Outputs](https://github.com/Luxo-Games/LuXoGit/issues/218) | Explicit retention or removal decisions for historical outputs and tests of candidate access with an independent reader. |
 | [Reporting](https://github.com/Luxo-Games/LuXoGit/issues/219) | Monitored private route, harmless end-to-end report, triage ownership and reviewed scans against the final refs. |

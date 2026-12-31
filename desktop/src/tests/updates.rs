@@ -10,6 +10,27 @@ fn press(ui: &mut BranchUi, label: &str) {
 }
 
 #[test]
+fn source_and_license_are_available_offline() {
+    let mut ui = BranchUi::new();
+    ui.app.tabs.clear();
+    ui.size = vec2(760., 480.);
+    press(&mut ui, "Updates…");
+    press(&mut ui, "LuXoGit source and license");
+    if let Some(rev) = option_env!("LUXOGIT_BUILD") {
+        press(&mut ui, "Copy source URL");
+        assert_eq!(
+            ui.copied.take().unwrap(),
+            format!("https://github.com/Luxo-Games/LuXoGit/tree/{rev}")
+        );
+    } else {
+        ui.wait("Ask your distributor for the source code that matches this build.");
+    }
+    press(&mut ui, "Copy license");
+    assert_eq!(ui.copied.take().unwrap(), include_str!("../../../LICENSE"));
+    assert!(ui.opened_url.is_none());
+}
+
+#[test]
 fn notices_are_available_without_a_feed_or_repository() {
     let mut ui = BranchUi::new();
     ui.app.tabs.clear();

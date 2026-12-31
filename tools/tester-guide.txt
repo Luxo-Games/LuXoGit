@@ -72,3 +72,11 @@ Keep tokens out of remote URLs and reports.
 When reporting a problem, include the build from CHANGELOG.txt, your
 Windows and Git versions, steps, expected result and actual result.
 Leave credentials and private repository details out of reports.
+
+Source and license
+------------------
+LuXoGit source code is licensed under the Mozilla Public License 2.0.
+Open Updates > LuXoGit source and license for the full text and, in an
+official build, the matching source URL. See RIGHTS.md in that revision
+for the separate LUXO Games artwork and branding terms. Third-party
+notices are available in Updates, including offline.

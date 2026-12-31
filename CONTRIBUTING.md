@@ -8,7 +8,9 @@ Keep suspected vulnerabilities out of public issues, pull requests and their att
 
 ## Rights and licensing
 
-The project license and branding terms are [pending owner review](RIGHTS.md). Check the [third-party notices](tools/THIRD_PARTY.md) separately. Ask the maintainers before submitting material or redistributing it if the terms are missing or unclear. Identify the source and terms for any third-party code or assets you propose.
+Submit original code under the [Mozilla Public License 2.0](LICENSE) only if you have permission to do so. Identify the source and terms of any third-party code, fonts or assets. Check the [third-party notices](tools/THIRD_PARTY.md) and agree on permission for new artwork or documentation with the maintainers before submitting it.
+
+LUXO Games reserves the LuXoGit name, logo and artwork. You can build and test LuXoGit with the existing artwork. Read [the terms for redistribution and forks](RIGHTS.md) before publishing a build.
 
 ## Report a bug
 

@@ -4,6 +4,12 @@ LuXoGit is a desktop client for Git. Follow branches through a commit graph, sta
 
 The [interactive mockup](LuXoGit%20Design/Prototype/LuXoGit.html) uses sample data. The desktop client runs Git against real files and refs. Use a trusted checkout and try the [Folio merge](LuXoGit%20Design/Reference/The%20Folio%20merge.md) in a disposable repository first.
 
+## License and branding
+
+LuXoGit’s source code is available under the [Mozilla Public License 2.0](LICENSE). LUXO Games reserves the LuXoGit name, logo and artwork. You may build LuXoGit and redistribute the unmodified artwork with the original project. See [artwork permissions and guidance for forks](RIGHTS.md) and [third-party notices](tools/THIRD_PARTY.md).
+
+In builds from this revision onward, open **Updates… → LuXoGit source and license** to read the license offline. Official builds include a link to the matching source revision. If you distribute a modified build, provide recipients with its corresponding source.
+
 ## Download the Preview
 
 These official downloads are for **v0.1.0-alpha.11**. This branch may describe newer features. You need Git 2.45 or newer on PATH. The [Mac Preview](#try-a-mac-preview) is on hold.
