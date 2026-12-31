@@ -362,12 +362,76 @@ impl Repository {
     }
 
     pub fn add_ignore_rule(&self, review: &IgnoreReview, rule: &str) -> Result<()> {
+        self.add_ignore_rule_for(review, rule, None).map(|_| ())
+    }
+
+    /// A successful append can still leave the selected untracked file
+    /// visible. Return a notice for that case without undoing either rule.
+    pub fn add_ignore_rule_for(
+        &self,
+        review: &IgnoreReview,
+        rule: &str,
+        target: Option<&Path>,
+    ) -> Result<Option<String>> {
         if rule.trim().is_empty() || rule.starts_with('#') || rule.contains(['\n', '\r', '\0']) {
             return Err(Error::other("Enter one Git ignore pattern."));
         }
         let _index = Index::new(&self.root, self.changes_guard(&[])?)?;
         self.check_changes(&review.changes)?;
-        review.append(self, rule)
+        review.append(self, rule)?;
+        let Some(file) = target
+            .and_then(|path| review.changes.file(path, ChangeSide::Unstaged).ok())
+            .filter(|file| {
+                file.unstaged == Some('?')
+                    && IgnoreReview::literal(&file.path, false).is_ok_and(|literal| literal == rule)
+            })
+        else {
+            return Ok(None);
+        };
+        // Check the actual untracked set with a literal path. check-ignore -v
+        // can succeed for a negation, so only use it to explain the result.
+        let visible = run(git(&self.root)
+            .args(["ls-files", "--others", "--exclude-standard", "-z", "--"])
+            .arg(&file.path));
+        let path = file.path.display();
+        Ok(match visible {
+            Ok(paths) if paths.is_empty() => None,
+            Ok(paths)
+                if paths.strip_suffix(&[0]) == Some(file.path.as_os_str().as_encoded_bytes()) =>
+            {
+                let mut note = format!("Root rule added · {path} still visible");
+                if let Some(reason) = self.ignore_override(file) {
+                    note.push_str(&format!(" · {reason}"));
+                }
+                Some(note)
+            }
+            _ => Some(format!(
+                "Root rule added · Could not verify whether Git ignores {path}"
+            )),
+        })
+    }
+
+    fn ignore_override(&self, file: &WorkingFile) -> Option<String> {
+        // check-ignore rejects --literal-pathspecs. A leading "./" keeps a
+        // filename starting with ':' from being parsed as pathspec magic.
+        let query = format!("./{}", file.path.to_str()?);
+        let raw = run(git(&self.root)
+            .args([
+                "--no-literal-pathspecs",
+                "check-ignore",
+                "-v",
+                "-z",
+                "--stdin",
+            ])
+            .stdin(input(format!("{query}\0").as_bytes()).ok()?))
+        .ok()?;
+        let mut fields = std::str::from_utf8(&raw).ok()?.split_terminator('\0');
+        let source = fields.next()?;
+        let line = fields.next()?.parse::<usize>().ok()?;
+        let pattern = fields.next()?;
+        let path = fields.next()?;
+        (pattern.starts_with('!') && path == query && fields.next().is_none())
+            .then(|| format!("Overridden by {pattern} at {source}:{line}"))
     }
 
     /// Delete one reviewed, untracked regular file. Derive its exact rule
