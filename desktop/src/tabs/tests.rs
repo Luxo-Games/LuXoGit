@@ -232,6 +232,35 @@ fn delayed_refresh_error_belongs_to_the_inactive_tab() {
 }
 
 #[test]
+fn narrow_strip_reuses_even_the_offscreen_worktree_titles_on_repaint() {
+    let mut ui = BranchUi::new();
+    ui.size.x = 320.;
+    let dir = tempfile::tempdir().unwrap();
+    add_tab(&mut ui, dir.path(), "alpha");
+    add_tab(&mut ui, dir.path(), "beta");
+    let last = add_tab(&mut ui, dir.path(), "gamma");
+    let hit = ui
+        .ctx
+        .read_response(Id::new("worktree tab").with(&last))
+        .unwrap();
+    assert!(!hit.interact_rect.is_positive());
+    let cached = |ui: &BranchUi| {
+        ui.ctx.data(|data| {
+            data.get_temp::<std::sync::Arc<[(PathBuf, String)]>>(
+                Id::new("worktree tab").with("titles"),
+            )
+            .unwrap()
+        })
+    };
+    let first = cached(&ui);
+    assert_eq!(first.len(), ui.app.tabs.len());
+    assert_eq!(first[1].1, "Folio · alpha/work");
+    assert_eq!(first[3], (last, "Folio · gamma/work".into()));
+    ui.frame(vec![]);
+    assert!(std::sync::Arc::ptr_eq(&first, &cached(&ui)));
+}
+
+#[test]
 fn cycling_wraps_and_reopen_restores_in_reverse_close_order() {
     let mut ui = BranchUi::new();
     let dir = tempfile::tempdir().unwrap();

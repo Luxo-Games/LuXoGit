@@ -2,7 +2,10 @@
 //! measured before any drag displacement so nearby tabs cannot swap twice.
 use crate::{App, Job, Opening, icons, resume, theme::*};
 use eframe::egui::*;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 const HEIGHT: f32 = 36.0;
 const GAP: f32 = 2.0;
@@ -100,16 +103,16 @@ impl Status {
     }
 }
 
-struct Tab {
+struct Tab<'a> {
     id: Id,
-    title: String,
+    title: &'a str,
     status: Status,
     rect: Rect,
     active: bool,
     compact: bool,
 }
 
-impl Tab {
+impl Tab<'_> {
     fn body(&self) -> Rect {
         let trailing =
             if self.compact { 24.0 } else { 29.0 } + if self.active { 23.0 } else { 0.0 };
@@ -166,13 +169,13 @@ impl Tab {
             start,
             rect.center().y,
             room,
-            &self.title,
+            self.title,
             font.clone(),
             color,
         );
         if self.status.width() > 0. {
             let width = p
-                .layout_no_wrap(self.title.clone(), font, color)
+                .layout_no_wrap(self.title.to_owned(), font, color)
                 .size()
                 .x
                 .min(room);
@@ -205,7 +208,7 @@ impl Tab {
     }
 }
 
-fn drop_slot(tabs: &[Tab], from: usize, x: f32) -> usize {
+fn drop_slot(tabs: &[Tab<'_>], from: usize, x: f32) -> usize {
     tabs.iter()
         .enumerate()
         .filter(|(i, tab)| {
@@ -281,6 +284,42 @@ pub(super) fn worktree_title<'a>(root: &Path, peers: impl Iterator<Item = &'a Pa
         .collect::<Vec<_>>();
     parts.reverse();
     format!("{name} · {}", parts.join("/"))
+}
+
+type Titles = Arc<[(PathBuf, String)]>;
+
+fn tab_titles<'a>(cache: &mut Titles, roots: impl Iterator<Item = &'a Path> + Clone) -> Titles {
+    // Include off-screen tabs. A refresh can replace a Session without
+    // changing its root, while restoring or reordering can change any slot.
+    if roots
+        .clone()
+        .map(Path::as_os_str)
+        .eq(cache.iter().map(|(root, _)| root.as_os_str()))
+    {
+        return cache.clone();
+    }
+
+    let mut titles: Vec<_> = roots.map(|path| (path.to_owned(), String::new())).collect();
+    let mut order: Vec<_> = (0..titles.len()).collect();
+    // Canonical worktree roots are unique. In reverse-component order,
+    // all roots sharing a suffix are contiguous, so one of the immediate
+    // neighbors must share the longest suffix. Keep the output in tab order.
+    order.sort_unstable_by(|&a, &b| {
+        titles[a]
+            .0
+            .components()
+            .rev()
+            .cmp(titles[b].0.components().rev())
+    });
+    for (i, &slot) in order.iter().enumerate() {
+        let neighbors = &order[i.saturating_sub(1)..(i + 2).min(order.len())];
+        titles[slot].1 = worktree_title(
+            &titles[slot].0,
+            neighbors.iter().map(|&j| titles[j].0.as_path()),
+        );
+    }
+    *cache = titles.into();
+    cache.clone()
 }
 
 pub(super) fn recent_height(count: usize) -> f32 {
@@ -554,14 +593,18 @@ impl App {
         let strip = Id::new("worktree tab");
         let drag_id = strip.with("drag");
         let current = &self.tabs[self.active].repo.root;
-        let reveal = ui.data_mut(|d| {
+        let (reveal, titles) = ui.data_mut(|d| {
             let changed = d
                 .get_temp::<(PathBuf, usize)>(last)
                 .is_none_or(|(root, index)| root != *current || index != self.active);
             if changed {
                 d.insert_temp(last, (current.clone(), self.active));
             }
-            changed
+            let titles = tab_titles(
+                d.get_temp_mut_or_default::<Titles>(strip.with("titles")),
+                self.tabs.iter().map(|tab| tab.repo.root.as_path()),
+            );
+            (changed, titles)
         });
         let mut repository = false;
         let mut settings = false;
@@ -590,16 +633,13 @@ impl App {
                                 .enumerate()
                                 .map(|(i, tab)| {
                                     let path = &tab.repo.root;
-                                    let title = worktree_title(
-                                        path,
-                                        self.tabs.iter().map(|s| s.repo.root.as_path()),
-                                    );
+                                    let title = titles[i].1.as_str();
                                     let active = i == self.active;
                                     let status = Status::for_tab(tab);
                                     let length = ui
                                         .painter()
                                         .layout_no_wrap(
-                                            title.clone(),
+                                            title.to_owned(),
                                             bold(if compact { 12.0 } else { 13.0 }),
                                             INK,
                                         )
@@ -661,7 +701,7 @@ impl App {
                                     WidgetInfo::labeled(
                                         WidgetType::Button,
                                         hit.enabled(),
-                                        tab.status.label(&tab.title),
+                                        tab.status.label(tab.title),
                                     )
                                 });
                                 if tab.active && reveal {
@@ -956,6 +996,43 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tab_titles_follow_the_shortest_suffix_after_reorder_close_and_restore() {
+        let mut cache = Titles::default();
+        let mut roots = vec![
+            Path::new("one/src/common/app"),
+            Path::new("two/src/common/app"),
+            Path::new("three/lib/common/app"),
+            Path::new("four/lib/tool"),
+            Path::new("five/other/app"),
+        ];
+        let mut check = |roots: &[&Path]| {
+            let titles = tab_titles(&mut cache, roots.iter().copied());
+            assert_eq!(titles.len(), roots.len());
+            for ((path, title), &root) in titles.iter().zip(roots) {
+                assert_eq!(path, root);
+                assert_eq!(*title, worktree_title(root, roots.iter().copied()));
+            }
+            titles
+        };
+        let first = check(&roots);
+        assert_eq!(first[0].1, "app · one/src/common");
+        assert_eq!(first[2].1, "app · lib/common");
+        assert_eq!(first[3].1, "tool");
+        assert_eq!(first[4].1, "app · other");
+        assert!(Arc::ptr_eq(&first, &check(&roots)));
+        roots.swap(0, 3);
+        assert_eq!(check(&roots)[3].1, first[0].1);
+        let removed = roots.remove(1);
+        assert_eq!(check(&roots)[2].1, "app · src/common");
+        roots.push(removed);
+        assert_eq!(check(&roots)[2].1, first[0].1);
+        roots[4] = Path::new("fresh/tool");
+        assert_eq!(check(&roots)[0].1, "tool · lib");
+        assert_eq!(check(&[]).len(), 0);
+    }
+
     #[test]
     fn paused_operation_stays_visible_alongside_drafts_and_working_changes() {
         let status = Status {
