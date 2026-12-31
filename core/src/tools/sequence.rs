@@ -189,7 +189,12 @@ fn progress(repo: &Repository, rebase: bool) -> Result<String> {
 }
 
 fn no_local_edits(root: &Path) -> Result<()> {
-    if !read(root, &["status", "--short", "--untracked-files=normal"])?.is_empty() {
+    if !read(
+        root,
+        &["status", "--porcelain=v1", "--untracked-files=normal"],
+    )?
+    .is_empty()
+    {
         return Err(invalid(
             "Save or move local edits before changing the bisect checkout.",
         ));

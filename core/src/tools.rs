@@ -308,7 +308,12 @@ fn removal(repo: &Repository, path: &Path) -> Result<String> {
     }
     let edits = read(
         path,
-        &["status", "--short", "--ignored", "--untracked-files=all"],
+        &[
+            "status",
+            "--porcelain=v1",
+            "--ignored",
+            "--untracked-files=all",
+        ],
     )?;
     if !edits.is_empty() || !active_operations(path)?.is_empty() {
         return Err(Error::other(format!(
