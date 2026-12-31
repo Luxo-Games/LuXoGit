@@ -22,7 +22,7 @@ Linux launchers through v0.1.0-alpha.10 require seven bundled GCM files. They re
 
 ## Distribution from a private repository
 
-Keep the source repository and its GitHub Releases private. The [tag workflow](../../.github/workflows/portable-prerelease.yml) also produces a signed distribution when configured. LuXoGit uses a public R2 bucket. Other distributors can use a static HTTPS directory. The client must be able to read the JSON directly without redirects or authentication. The app never sends checkout paths, GitHub tokens or saved Git credentials.
+The signed update feed works independently of the source repository's visibility. A public source repository also exposes its GitHub Releases and workflow history. Treat all retained output as potentially public before a switch. The [tag workflow](../../.github/workflows/portable-prerelease.yml) also produces a signed distribution when configured. LuXoGit uses a public R2 bucket. Other distributors can use a static HTTPS directory. The client must be able to read the JSON directly without redirects or authentication. The app never sends checkout paths, GitHub tokens or saved Git credentials.
 
 Automatic checks fetch only `preview.json` or `stable.json` with system curl. Linux and macOS use `/usr/bin/curl`. Windows uses `System32\curl.exe`. The client checks the signature over the exact payload bytes with the embedded Ed25519 public key. It checks the channel, schema, version and expiry before offering the matching archive. It constructs the download URL from the built-in directory, version and platform. Release notes are plain text. The archive digest is available for manual comparison.
 
@@ -64,14 +64,14 @@ Run `python3 -B -m unittest discover -s tools -p test_publish_r2.py` with Python
 
 ### Manual distribution and other HTTPS hosts
 
-The workflow creates a private `signed-preview` artifact. With `LUXOGIT_R2_BUCKET` and `LUXOGIT_UPLOAD_TOKEN` unset, copy the following files from it into the configured directory in order. Never mirror the source repository, GitHub-generated source archives, private release notes or workflow logs. Set only the upload token to enable automatic HTTPS PUT for a compatible host. Use write-once archive names and publish the channel file atomically.
+The workflow creates a `signed-preview` artifact retained for seven days. It can contain a signed manifest before upload completes. Keep it free of private review evidence. Only a verified channel on the configured distribution host establishes availability. With `LUXOGIT_R2_BUCKET` and `LUXOGIT_UPLOAD_TOKEN` unset, copy the following files from it into the configured directory in order. Never mirror the source repository, GitHub-generated source archives, private release notes or workflow logs. Set only the upload token to enable automatic HTTPS PUT for a compatible host. Use write-once archive names and publish the channel file atomically.
 
 1. `LuXoGit-v<VERSION>-win64.zip`
 2. `LuXoGit-v<VERSION>-linux-x86_64.tar.gz`
 3. `LuXoGit-v<VERSION>-macos-arm64.dmg` if approved
 4. `preview.json` after anonymously verifying each package against the signed payload
 
-Pass `--macos-arm64` to both `tools/update-feed.py` and `tools/publish_r2.py` for an approved three-package Preview. A later Preview must retain the Mac entry. Adding it to an already published version requires a fresh tag. The private GitHub release includes separate SHA-256 files. Public clients read the hashes from the signed feed.
+Pass `--macos-arm64` to both `tools/update-feed.py` and `tools/publish_r2.py` for an approved three-package Preview. A later Preview must retain the Mac entry. Adding it to an already published version requires a fresh tag. The GitHub pre-release includes separate SHA-256 files. Public clients read the hashes from the signed feed.
 
 The alternative HTTPS publisher uses `--https-put` and an `UPLOAD_TOKEN` scoped to that step. The server must support anonymous GET, a strong quoted ETag on the existing feed, HTTP 404 for a missing feed, and conditional PUT with `If-None-Match: *` for new files and `If-Match` for an existing feed. Successful PUTs return 200, 201 or 204. A 412 on a package is safe only when the public bytes match. A 412 on the feed stops publication. Use manual distribution on hosts without these guarantees.
 

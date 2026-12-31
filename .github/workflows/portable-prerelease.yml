@@ -125,9 +125,13 @@ jobs:
       - name: Require a successful manual Mac run on main at the tagged revision
         id: approval
         env:
+          PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
           APPROVAL: ${{ vars.LUXOGIT_MACOS_PREVIEW }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          # A previous private candidate cannot cross a visibility change.
+          [[ "$PRIVATE_REPOSITORY" == true ]] || exit 1
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)" = private
           [[ "$APPROVAL" =~ ^([0-9]+):([0-9a-f]{64})$ ]] || exit 1
           run_id=${BASH_REMATCH[1]}
           digest=${BASH_REMATCH[2]}
@@ -226,6 +230,7 @@ jobs:
         with:
           name: signed-preview
           overwrite: true
+          retention-days: 7
           path: |
             target/distribution/LuXoGit-${{ github.ref_name }}-win64.zip
             target/distribution/LuXoGit-${{ github.ref_name }}-linux-x86_64.tar.gz
