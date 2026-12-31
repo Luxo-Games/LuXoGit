@@ -208,6 +208,8 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     ui.click("Start merge");
     ui.wait_for_operation();
     ui.wait("Save result");
+    let defaults = "Conflicts start with Current. Review Incoming before saving. Git’s clean changes are included.";
+    ui.wait(defaults);
     ui.click("Back to Changes");
     ui.wait("Staged   2");
     ui.click("Stage folder");
@@ -222,6 +224,7 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     ui.click("Combine items");
     ui.key(Key::Z, Modifiers::COMMAND);
     ui.key(Key::Y, Modifiers::COMMAND);
+    ui.wait(defaults);
     let combined = toolbar(r#""Open", "Save", "Print", "Share""#);
     assert!(ui.close_cancelled());
     ui.wait("Review 2 unsaved drafts");
@@ -248,6 +251,7 @@ fn folio_combines_print_and_share_then_commits_the_three_reviewed_files() {
     ui.click("Discard draft and reload");
     ui.click("Copy draft");
     assert_eq!(ui.copied.take().unwrap(), external);
+    assert!(!ui.labels.iter().any(|(label, _)| label == defaults));
     ui.key(Key::Z, Modifiers::COMMAND);
     ui.click("Copy draft");
     assert_eq!(ui.copied.take().unwrap(), original);

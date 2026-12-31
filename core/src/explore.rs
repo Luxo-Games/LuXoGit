@@ -204,6 +204,7 @@ impl Repository {
             .args([
                 "log",
                 "--follow",
+                "--root",
                 "-M",
                 "--diff-merges=first-parent",
                 "--name-status",
@@ -310,10 +311,21 @@ impl Repository {
                 .transpose()?,
             tip: id.into(),
         };
-        let change = range
-            .changes(self)?
-            .into_iter()
+        let changes = range.changes(self)?;
+        let change = changes
+            .iter()
             .find(|c| c.path.as_os_str() == file.as_os_str())
+            .or_else(|| {
+                // After a name is reused, --follow can show its earlier
+                // rename away as a deletion. Open the full rename patch.
+                changes.iter().find(|c| {
+                    c.status == 'R'
+                        && c.from
+                            .as_ref()
+                            .is_some_and(|p| p.as_os_str() == file.as_os_str())
+                })
+            })
+            .cloned()
             .ok_or_else(|| Error::other("No change for this path against the first parent."))?;
         Ok((range, change))
     }

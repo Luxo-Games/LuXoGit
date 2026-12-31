@@ -1,5 +1,5 @@
 use super::*;
-use crate::watch::StashVersion;
+use crate::watch::GraphVersion;
 
 fn run(dir: &Path, args: &[&str]) {
     let output = git(dir).args(args).output().unwrap();
@@ -20,15 +20,15 @@ fn empty_graph_shortcut_requires_unambiguous_files_metadata() {
     let ui = BranchUi::new();
     let tab = &ui.app.tabs[0];
     let root = ui._dir.path();
-    assert!(tab.stash_version.unwrap().known_empty());
+    assert!(tab.graph_version.unwrap().no_stashes());
     assert_eq!(tab.entries.len(), 3);
     assert!(tab.warning.is_none());
 
     run(root, &["pack-refs", "--all"]);
-    assert!(!StashVersion::read(&tab.repo).unwrap().known_empty());
+    assert!(!GraphVersion::read(&tab.repo).unwrap().no_stashes());
     // An unexpected directory where a reflog would live is not a missing file.
     std::fs::create_dir_all(root.join(".git/logs/refs/stash")).unwrap();
-    assert!(StashVersion::read(&tab.repo).is_err());
+    assert!(GraphVersion::read(&tab.repo).is_err());
 }
 
 #[test]

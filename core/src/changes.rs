@@ -13,6 +13,7 @@ use std::{
     io::{Error, ErrorKind, Result, Seek, Write},
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
     time::SystemTime,
 };
 
@@ -62,6 +63,8 @@ pub struct WorkingFile {
     head: Option<Entry>,
     index: Option<Entry>,
     work_mode: String,
+    // Porcelain v2 distinguishes a changed checkout from edits within it.
+    submodule: [u8; 4],
     conflict: String,
     work_stamp: Option<(u64, SystemTime)>,
     // Raw working bytes, before Git's EOL conversion. Keep a failed read
@@ -143,6 +146,13 @@ pub(crate) fn ancestry_blocker(
 }
 
 impl WorkingChanges {
+    fn splits_rename(&self, include: impl Fn(&Path) -> bool) -> bool {
+        self.rename_groups.iter().any(|paths| {
+            let count = paths.iter().filter(|path| include(path)).count();
+            count != 0 && count != paths.len()
+        })
+    }
+
     pub fn rename_paths(&self, path: &Path) -> Option<&[PathBuf; 3]> {
         self.rename_groups
             .iter()
@@ -246,9 +256,10 @@ fn parse_status(
         let status = |c: u8| (c != b'.').then_some(char::from(c));
         match header.as_slice() {
             ["?"] => file.unstaged = Some('?'),
-            ["1", xy, _, mh, mi, mw, h, i] if xy.len() == 2 => {
+            ["1", xy, sub, mh, mi, mw, h, i] if xy.len() == 2 => {
                 file.staged = status(xy.as_bytes()[0]);
                 file.unstaged = status(xy.as_bytes()[1]).or(file.unstaged);
+                file.submodule = sub.as_bytes().try_into().map_err(|_| bad())?;
                 file.head = entry(mh, h);
                 file.index = entry(mi, i);
                 file.work_mode = (*mw).into();
@@ -268,7 +279,16 @@ fn parse_status(
             Ok(meta) => {
                 file.work_stamp = Some((meta.len(), meta.modified()?));
                 if file.unstaged == Some('?') {
-                    file.work_mode = untracked_mode(&meta).into();
+                    // With --untracked-files=all Git walks ordinary folders
+                    // but reports an embedded repository as one directory.
+                    file.work_mode = if meta.is_dir()
+                        && file.path.as_os_str().as_encoded_bytes().ends_with(b"/")
+                    {
+                        "untracked-repository"
+                    } else {
+                        untracked_mode(&meta)
+                    }
+                    .into();
                 }
                 let link = meta.is_symlink() && file.work_mode == "120000";
                 if meta.is_file() || link {
@@ -668,16 +688,97 @@ fn entries<'a>(
 }
 
 impl WorkingFile {
+    fn nested_hint(&self) -> Option<&'static str> {
+        if self.work_mode == "untracked-repository" {
+            return Some(
+                "Untracked repository. Review it separately before adding it as a submodule in Git.",
+            );
+        }
+        if self.work_mode != "160000" && !self.index.as_ref().is_some_and(|e| e.mode == "160000") {
+            return None;
+        }
+        Some(match self.submodule {
+            [b'S', b'C', b'.', b'.'] => {
+                "Different commit. Review and stage the pointer in the parent with Git."
+            }
+            [b'S', b'C', ..] => {
+                "Different commit and local edits. Review edits inside first, then stage the pointer in the parent with Git."
+            }
+            [b'S', b'.', b'M', _] | [b'S', b'.', _, b'U'] => {
+                "Local edits. Open this repository to review and commit them there."
+            }
+            _ => "Review this nested repository entry in the parent with Git.",
+        })
+    }
+
     fn check_stage(&self) -> Result<()> {
-        if self.work_mode == "unsupported"
-            || self.work_mode == "160000"
-            || self.index.as_ref().is_some_and(|e| e.mode == "160000")
-        {
-            return Err(Error::other(
-                "Review and stage this special file or submodule in Git.",
-            ));
+        if let Some(hint) = self.nested_hint() {
+            return Err(Error::other(format!("{} — {hint}", self.path.display())));
+        }
+        if self.work_mode == "unsupported" {
+            return Err(Error::other(format!(
+                "{} — Review and stage this special file in Git.",
+                self.path.display()
+            )));
         }
         Ok(())
+    }
+}
+
+fn below(path: &Path, folder: &Path) -> bool {
+    path.parent()
+        .is_some_and(|parent| parent.starts_with(folder))
+}
+
+/// A separate, explicit offer to stage only the parent paths. Keep the
+/// original snapshot, including every exclusion, for both stale checks.
+pub struct ParentStage {
+    changes: Arc<WorkingChanges>,
+    folder: Option<PathBuf>,
+    excluded: BTreeMap<PathBuf, &'static str>,
+    remaining: usize,
+}
+
+impl ParentStage {
+    pub fn review(changes: &Arc<WorkingChanges>, folder: Option<&Path>) -> Option<Self> {
+        // A saved competing rename occupies one row. If a folder splits it,
+        // let the normal stage action explain why the group cannot proceed.
+        if folder.is_some_and(|dir| changes.splits_rename(|p| below(p, dir))) {
+            return None;
+        }
+        let mut excluded = BTreeMap::new();
+        let mut remaining = 0;
+        for file in changes.reviews(&[]) {
+            if file.unstaged.is_none() || folder.is_some_and(|dir| !below(&file.path, dir)) {
+                continue;
+            }
+            // Unresolved records must reach the normal saved-result checks.
+            if !file.unmerged
+                && let Some(hint) = file.nested_hint()
+            {
+                excluded.insert(file.path.clone(), hint);
+            } else {
+                remaining += 1;
+            }
+        }
+        (!excluded.is_empty()).then(|| Self {
+            changes: changes.clone(),
+            folder: folder.map(Path::to_owned),
+            excluded,
+            remaining,
+        })
+    }
+
+    pub fn excluded(&self) -> &BTreeMap<PathBuf, &'static str> {
+        &self.excluded
+    }
+
+    pub fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
+    }
+
+    pub fn remaining(&self) -> usize {
+        self.remaining
     }
 }
 
@@ -788,9 +889,18 @@ impl Repository {
         if folder.as_os_str().is_empty() {
             return Err(Error::other("Choose a folder in Changes."));
         }
-        self.stage_matching(changes, side, |path| {
-            path.parent()
-                .is_some_and(|parent| parent.starts_with(folder))
+        self.stage_matching(changes, side, |path| below(path, folder))
+    }
+
+    /// Only for a confirmed group or folder review. Explicit file selections
+    /// still require every requested path to be stageable.
+    pub fn stage_parent(&self, review: &ParentStage) -> Result<()> {
+        if review.remaining == 0 || review.folder().is_some_and(|p| p.as_os_str().is_empty()) {
+            return Err(Error::other("No parent paths selected to stage."));
+        }
+        self.stage_matching(&review.changes, ChangeSide::Unstaged, |path| {
+            review.folder().is_none_or(|dir| below(path, dir))
+                && !review.excluded.contains_key(path)
         })
     }
 
@@ -806,13 +916,10 @@ impl Repository {
         let saved = if side == ChangeSide::Staged || changes.rename_groups.is_empty() {
             vec![]
         } else {
-            for paths in &changes.rename_groups {
-                let count = paths.iter().filter(|path| include(path)).count();
-                if count != 0 && count != paths.len() {
-                    return Err(Error::other(
-                        "Stage the saved rename separately. It spans multiple folders.",
-                    ));
-                }
+            if changes.splits_rename(&include) {
+                return Err(Error::other(
+                    "Stage the saved rename separately. It spans multiple folders.",
+                ));
             }
             self.saved_resolutions()?
         };
@@ -842,8 +949,15 @@ impl Repository {
                 choices.push((file, saved));
             }
         }
-        for file in files.iter().chain(&text) {
-            file.check_stage()?;
+        // A strict selection can contain several nested repositories. Report
+        // every blocked path without dropping any of them from the request.
+        let blocked = files
+            .iter()
+            .chain(&text)
+            .filter_map(|file| file.check_stage().err().map(|e| e.to_string()))
+            .collect::<Vec<_>>();
+        if !blocked.is_empty() {
+            return Err(Error::other(blocked.join("\n")));
         }
         // Remove the old side of a file/directory replacement first.
         // Use exact NUL-delimited names for these update-index batches.
