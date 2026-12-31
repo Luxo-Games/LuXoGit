@@ -154,7 +154,8 @@ impl PatchLines {
                 next[0] += 1;
                 removed += 1;
                 CORAL
-            } else if line.starts_with(' ') {
+            } else if line.starts_with(' ') || line.is_empty() {
+                // diff.suppressBlankEmpty omits the space on blank context rows.
                 ids = next.map(Some);
                 next[0] += 1;
                 next[1] += 1;

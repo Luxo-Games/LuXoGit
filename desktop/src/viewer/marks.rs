@@ -35,7 +35,8 @@ impl Marks {
                         marks.added.push(*i);
                         *i += 1;
                     }
-                    Some(b' ') => *i += 1,
+                    // A blank context row may have no prefix (diff.suppressBlankEmpty).
+                    Some(b' ') | None => *i += 1,
                     Some(b'-') if marks.removed_before.last() != Some(i) => {
                         marks.removed_before.push(*i)
                     }

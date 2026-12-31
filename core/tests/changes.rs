@@ -506,6 +506,62 @@ fn apply(repo: &Repository, side: ChangeSide, prefix: &str) {
 }
 
 #[test]
+fn blank_context_survives_partial_staging_with_either_git_preference() {
+    // The no-index diff is generated outside the repository. Isolate the
+    // global setting in a subprocess so concurrent fixtures are unaffected.
+    const SETTING: &str = "LUXOGIT_TEST_SUPPRESS_BLANK_EMPTY";
+    let Ok(preference) = std::env::var(SETTING) else {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("global");
+        for value in ["false", "true"] {
+            let contents = format!("[diff]\n\tsuppressBlankEmpty = {value}\n");
+            fs::write(&config, &contents).unwrap();
+            let result = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "blank_context_survives_partial_staging_with_either_git_preference",
+                ])
+                .env(SETTING, value)
+                .env("GIT_CONFIG_GLOBAL", &config)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .output()
+                .unwrap();
+            assert!(result.status.success(), "{value}: {result:?}");
+            assert_eq!(fs::read_to_string(&config).unwrap(), contents);
+        }
+        return;
+    };
+
+    let dir = fixture();
+    let p = dir.path();
+    let base = "first\n\nold\nlast\n4\n5\n6\n7\n8\n9\n10\n";
+    let repo = start(p, base);
+    assert_eq!(git(p, &["config", "diff.suppressBlankEmpty"]), preference);
+    let changed = base.replace("old", "new");
+    let working = format!("{changed}unrelated\n");
+    fs::write(p.join("toolbar"), &working).unwrap();
+    let check = |expected: &str| {
+        let blob = Command::new("git")
+            .arg("-C")
+            .arg(p)
+            .args(["cat-file", "blob", ":toolbar"])
+            .output()
+            .unwrap();
+        assert!(blob.status.success());
+        assert_eq!(blob.stdout, expected.as_bytes());
+        assert_eq!(fs::read(p.join("toolbar")).unwrap(), working.as_bytes());
+    };
+    apply(&repo, Unstaged, "+new");
+    check(&base.replace("old", "old\nnew"));
+    apply(&repo, Staged, "+new");
+    check(base);
+    apply(&repo, Unstaged, "@@");
+    check(&changed);
+    apply(&repo, Staged, "@@");
+    check(base);
+}
+
+#[test]
 fn partial_staging_matches_git_add_for_crlf_and_text_attributes() {
     let context = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
     for (attr, eol) in [
