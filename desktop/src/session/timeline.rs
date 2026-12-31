@@ -175,21 +175,29 @@ impl Session {
 /// can switch immediately without walking history or changing row IDs.
 #[derive(Default)]
 pub(super) struct SharedLines {
-    first: HashMap<String, usize>,
+    // First lane and whether the base has any duplicates to release.
+    first: HashMap<String, (usize, bool)>,
+    // Each duplicate stash contributes one immutable target. Snapshots can
+    // share these targets even when neighboring lanes join different bases.
+    targets: Vec<usize>,
     changes: BTreeMap<usize, Box<[Hidden]>>,
     max_lane: usize,
 }
 
-/// Consecutive stashes on the same base extend a single hidden interval.
+/// Consecutive hidden lanes refer to a contiguous slice of shared targets.
 /// The prefix count keeps projection a binary search even with many bases.
 #[derive(Clone)]
 struct Hidden {
     lanes: Range<usize>,
-    first: usize,
+    offset: usize,
     before: usize,
 }
 
 impl Hidden {
+    fn target(&self, lane: usize) -> usize {
+        self.offset + (lane - self.lanes.start)
+    }
+
     fn covering(runs: &[Self], lane: usize) -> Option<&Self> {
         let i = runs.partition_point(|r| r.lanes.end <= lane);
         runs.get(i).filter(|r| r.lanes.start <= lane)
@@ -212,45 +220,62 @@ impl SharedLines {
     pub(super) fn stash(&mut self, slot: usize, stash: &StashRow) {
         let lane = stash.entry.row.lane;
         let base = &stash.entry.commit.parents[0];
-        if let Some(&first) = self.first.get(base) {
+        if let Some((first, shared)) = self.first.get_mut(base) {
+            *shared = true;
+            let offset = self.targets.len();
+            self.targets.push(*first);
             let mut hidden = self.at(slot).to_vec();
             let i = hidden.partition_point(|r| r.lanes.start < lane);
             hidden.insert(
                 i,
                 Hidden {
                     lanes: lane..lane + 1,
-                    first,
+                    offset,
                     before: 0,
                 },
             );
-            hidden.dedup_by(|next, prev| {
-                if prev.first == next.first && prev.lanes.end == next.lanes.start {
-                    prev.lanes.end = next.lanes.end;
-                    true
-                } else {
-                    false
-                }
-            });
             self.record(slot, hidden);
         } else {
-            self.first.insert(base.clone(), lane);
+            self.first.insert(base.clone(), (lane, false));
             self.measure(lane);
         }
     }
 
     pub(super) fn commit(&mut self, slot: usize, id: &str, last: usize) {
         if !self.first.is_empty()
-            && let Some(first) = self.first.remove(id)
-            && self.at(slot).iter().any(|r| r.first == first)
+            && let Some((first, true)) = self.first.remove(id)
         {
-            let mut hidden = self.at(slot).to_vec();
-            hidden.retain(|r| r.first != first);
+            // A join can split a mixed interval. Only its own lanes become
+            // available for reuse. Earlier rows still use their old targets.
+            let mut hidden = Vec::new();
+            for run in self.at(slot) {
+                let targets = &self.targets[run.offset..run.offset + run.lanes.len()];
+                let mut lane = run.lanes.start;
+                for kept in targets.split(|&target| target == first) {
+                    if !kept.is_empty() {
+                        hidden.push(Hidden {
+                            lanes: lane..lane + kept.len(),
+                            offset: run.target(lane),
+                            before: 0,
+                        });
+                    }
+                    lane += kept.len() + 1;
+                }
+            }
             self.record(slot, hidden);
         }
         self.measure(last);
     }
 
     fn record(&mut self, slot: usize, mut runs: Vec<Hidden>) {
+        runs.dedup_by(|next, prev| {
+            if prev.lanes.end == next.lanes.start && prev.offset + prev.lanes.len() == next.offset {
+                prev.lanes.end = next.lanes.end;
+                true
+            } else {
+                false
+            }
+        });
         let mut count = 0;
         for run in &mut runs {
             run.before = count;
@@ -331,7 +356,10 @@ impl<'a> GraphRows<'a> {
     /// gap for the duration of the edge, including across page boundaries.
     pub fn lane(self, visual: usize, lane: usize) -> usize {
         let hidden = self.hidden(visual);
-        let lane = Hidden::covering(hidden, lane).map_or(lane, |r| r.first);
+        let lane = match (self.shared, Hidden::covering(hidden, lane)) {
+            (Some(lines), Some(run)) => lines.targets[run.target(lane)],
+            _ => lane,
+        };
         let mut projected = lane - Hidden::removed(hidden, lane);
         if let Some((source, span)) = self.head_stash
             && span.contains(&visual)
@@ -414,15 +442,24 @@ mod tests {
 
     #[test]
     fn same_base_stash_snapshots_grow_linearly() {
-        let base = "1".repeat(40);
-        let mut layout = Layout::with_head(Some(base.clone()));
+        check_stash_snapshots(1);
+    }
+
+    #[test]
+    fn alternating_stash_bases_share_hidden_intervals() {
+        check_stash_snapshots(2);
+    }
+
+    fn check_stash_snapshots(bases: usize) {
+        let base = ["1".repeat(40), "3".repeat(40)];
+        let mut layout = Layout::with_head(Some(base[0].clone()));
         let mut entries = Entries::default();
         let mut previous = None;
         for n in [512, 1024, 2048] {
             for slot in entries.stashes.len()..n {
                 let commit = Commit {
                     id: format!("{:040x}", slot + 10),
-                    parents: vec![base.clone(), "2".repeat(40)],
+                    parents: vec![base[slot % bases].clone(), "2".repeat(40)],
                     author: "Test".into(),
                     authored: "2024-12-01T00:00:00Z".into(),
                     committer: "Test".into(),
@@ -436,12 +473,13 @@ mod tests {
 
             // Count retained collection payloads, excluding allocator,
             // Arc and map overhead. Each row has distinct occupancy here.
-            let hidden: usize = entries
+            let hidden = entries
                 .shared_lines
                 .changes
                 .values()
                 .map(|runs| size_of_val(&**runs))
-                .sum();
+                .sum::<usize>()
+                + entries.shared_lines.targets.capacity() * size_of::<usize>();
             let incoming: usize = entries
                 .stashes
                 .iter()
@@ -456,7 +494,9 @@ mod tests {
                         }
                 })
                 .sum();
-            eprintln!("{n} stashes: {hidden} hidden bytes, {incoming} incoming bytes");
+            eprintln!(
+                "{n} stashes on {bases} base(s), {hidden} hidden bytes, {incoming} incoming bytes"
+            );
             if let Some((old_hidden, old_incoming)) = previous {
                 assert!(hidden < 3 * old_hidden);
                 assert!(incoming < 3 * old_incoming);
@@ -466,9 +506,13 @@ mod tests {
             let separate = entries.graph_rows(false);
             let shared = separate.with_shared_lines(true);
             assert_eq!(separate.lane(n - 1, n), n);
-            assert_eq!(shared.lane(n - 1, n), 1);
-            assert_eq!(shared.lane(n - 1, n + 1), 2);
-            assert!(shared.hidden_runs(n - 1).eq(std::iter::once(2..n + 1)));
+            assert_eq!(shared.lane(n - 1, n), bases);
+            assert_eq!(shared.lane(n - 1, n + 1), bases + 1);
+            assert!(
+                shared
+                    .hidden_runs(n - 1)
+                    .eq(std::iter::once(bases + 1..n + 1))
+            );
             assert!(separate.hidden_runs(n - 1).next().is_none());
             assert_eq!(
                 shared.stash(n - 1).unwrap().id(),
@@ -477,12 +521,24 @@ mod tests {
         }
 
         let end = entries.stashes.len();
-        let root = layout.push(&base, &[]);
-        assert_eq!(root.joins.len(), end);
-        entries.shared_lines.commit(end, &base, root.lane);
+        let root = layout.push(&base[0], &[]);
+        assert_eq!(root.joins.len(), end / bases);
+        entries.shared_lines.commit(end, &base[0], root.lane);
+        if bases == 2 {
+            let rows = entries.graph_rows(false).with_shared_lines(true);
+            for lane in 3..=end {
+                assert_eq!(rows.lane(end - 1, lane), 1 + (lane - 1) % 2);
+                assert_eq!(rows.hidden_edge(end, lane), lane.is_multiple_of(2));
+            }
+            assert_eq!(rows.lane(end, end), 2);
+            let other = layout.push(&base[1], &[]);
+            assert_eq!(other.joins.len() + 1, end / 2);
+            entries.shared_lines.commit(end + 1, &base[1], other.lane);
+        }
+        let end = end + bases - 1;
         let shared = entries.graph_rows(false).with_shared_lines(true);
-        assert!(shared.hidden_edge(end - 1, end));
-        assert!(!shared.hidden_edge(end, end));
+        assert!(shared.hidden_edge(end - 1, entries.stashes.len()));
+        assert!(!shared.hidden_edge(end, entries.stashes.len()));
         assert_eq!(shared.source_lanes(end, 0..3), 0..3);
     }
 }
