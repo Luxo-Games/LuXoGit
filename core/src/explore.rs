@@ -204,6 +204,7 @@ impl Repository {
             .args([
                 "log",
                 "--follow",
+                "--root",
                 "-M",
                 "--diff-merges=first-parent",
                 "--name-status",
