@@ -1035,6 +1035,44 @@ fn init_identity_remote_and_tag_lifecycle() {
             .contains("folio@example.org")
     );
 }
+
+#[test]
+fn annotated_tags_keep_the_reviewed_message_and_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let target = init(&p).head.unwrap();
+    git(&p, &["branch", "release"]);
+    change(&p, "next", "later");
+    let repo = Repository::open(&p).unwrap();
+    let tag = |name: &str, message: &str| Action::Tag {
+        name: name.into(),
+        commit: "release".into(),
+        message: message.into(),
+    };
+    for (name, prefix, message) in [
+        ("heading", "#", "# Release notes\n\nFixes dark mode\n#125"),
+        ("issue", "#", "#125"),
+        ("custom", "!", "!Important\n\nBody"),
+        ("plain", "!", "First line\nSecond line"),
+    ] {
+        git(&p, &["config", "core.commentChar", prefix]);
+        let plan = tag(name, message).review(&repo).unwrap();
+        assert!(plan.summary().contains(message));
+        plan.apply(&repo).unwrap();
+        let object = git(&p, &["cat-file", "tag", &format!("refs/tags/{name}")]);
+        assert!(object.starts_with(&format!("object {target}\ntype commit\ntag {name}\n")));
+        assert_eq!(object.split_once("\n\n").unwrap().1, message);
+        assert_eq!(git(&p, &["config", "core.commentChar"]), prefix);
+    }
+    assert!(tag("issue", "replacement").review(&repo).is_err());
+    apply(&repo, tag("light", ""));
+    assert_eq!(git(&p, &["rev-parse", "refs/tags/light"]), target);
+    let stale = tag("moved", "#125").review(&repo).unwrap();
+    git(&p, &["branch", "-f", "release", "HEAD"]);
+    assert!(stale.apply(&repo).is_err());
+    assert_eq!(git(&p, &["tag", "--list", "moved"]), "");
+}
+
 // A adds readme, B adds only b, and C adds only c. In the clone B appears
 // parentless. Use an unrelated destination to make any extra addition visible.
 fn shallow_history(dir: &Path) -> (Repository, [String; 3]) {
@@ -1400,6 +1438,219 @@ fn linked_worktree_refuses_dirty_removal_and_patch_rechecks_bytes() {
         git(&p, &["rev-parse", "refs/heads/topic"]),
         target.head.unwrap()
     );
+}
+
+#[test]
+fn patch_exports_round_trip_middle_edits_even_with_zero_display_context() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["config", "diff.context", "0"]);
+    change(&p, "readme", "a\nb\nc\nd\ne");
+    let patch = tmp.path().join("edit.patch");
+    for edit in ["a\nb\nNEW\nc\nd\ne\n", "a\nb\nreplaced\nc\nd\ne\n"] {
+        let before = fs::read(p.join("readme")).unwrap();
+        fs::write(p.join("readme"), edit).unwrap();
+        git(&p, &["add", "readme"]);
+        let staged = git(&p, &["write-tree"]);
+        let repo = Repository::open(&p).unwrap();
+        // A third-party zero-context patch must not silently append the
+        // insertion at EOF. The same guard applies to replacements.
+        git(
+            &p,
+            &["diff", "--cached", "--output", patch.to_str().unwrap()],
+        );
+        fs::write(p.join("readme"), &before).unwrap();
+        let err = Action::Apply(patch.clone()).review(&repo).err().unwrap();
+        assert!(err.to_string().contains("context"), "{err}");
+        fs::remove_file(&patch).unwrap();
+        for committed in [false, true] {
+            if committed {
+                git(&p, &["commit", "-m", "Middle edit"]);
+            }
+            let repo = Repository::open(&p).unwrap();
+            for file in ["", "readme"] {
+                apply(
+                    &repo,
+                    Action::Export {
+                        path: patch.clone(),
+                        file: file.into(),
+                        commit: committed.then(|| "HEAD".into()),
+                    },
+                );
+                fs::write(p.join("readme"), &before).unwrap();
+                apply(&repo, Action::Apply(patch.clone()));
+                assert_eq!(fs::read(p.join("readme")).unwrap(), edit.as_bytes());
+                assert_eq!(git(&p, &["write-tree"]), staged);
+                fs::remove_file(&patch).unwrap();
+            }
+        }
+    }
+    assert_eq!(git(&p, &["config", "diff.context"]), "0");
+}
+
+#[test]
+fn patch_review_keeps_whole_files_and_context_at_either_edge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = init(&tmp.path().join("repo"));
+    let p = &repo.root;
+    let patch = tmp.path().join("edges.patch");
+    let edges = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\n";
+    change(p, "edges", edges.trim_end());
+    let repo = Repository::open(p).unwrap();
+    let changed = edges.replace('a', "first").replace('k', "last");
+    fs::write(p.join("edges"), &changed).unwrap();
+    fs::write(p.join("new"), "new mode 100755\nindex a..b 160000\n").unwrap();
+    fs::remove_file(p.join("readme")).unwrap();
+    git(p, &["add", "-A"]);
+    apply(
+        &repo,
+        Action::Export {
+            path: patch.clone(),
+            commit: None,
+            file: String::new(),
+        },
+    );
+    git(
+        p,
+        &["restore", "--source=HEAD", "--staged", "--worktree", "."],
+    );
+    let index = git(p, &["write-tree"]);
+    apply(&repo, Action::Apply(patch));
+    assert_eq!(git(p, &["write-tree"]), index);
+    assert_eq!(fs::read_to_string(p.join("edges")).unwrap(), changed);
+    assert_eq!(
+        fs::read_to_string(p.join("new")).unwrap(),
+        "new mode 100755\nindex a..b 160000\n"
+    );
+    assert!(!p.join("readme").exists());
+}
+
+#[test]
+fn patch_exports_preserve_gitlinks_and_worktree_apply_refuses_even_mixed_patches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    let lib = p.join("lib");
+    let child = tmp.path().join("child");
+    let a = init(&child).head.unwrap();
+    let b = change(&child, "readme", "second");
+    git(
+        &p,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "--",
+            child.to_str().unwrap(),
+            "lib",
+        ],
+    );
+    git(&lib, &["switch", "--detach", &a]);
+    git(&p, &["add", "lib"]);
+    git(&p, &["commit", "-m", "Record A"]);
+    let base = git(&p, &["rev-parse", "HEAD"]);
+    git(&lib, &["switch", "--detach", &b]);
+    git(&p, &["add", "lib"]);
+    let pointer_tree = git(&p, &["write-tree"]);
+    let pointer_patch = tmp.path().join("pointer.patch");
+    let mixed_patch = tmp.path().join("mixed.patch");
+    let export = |path, commit, file: &str| Action::Export {
+        path,
+        commit,
+        file: file.into(),
+    };
+    let repo = Repository::open(&p).unwrap();
+    apply(&repo, export(pointer_patch.clone(), None, ""));
+    fs::write(p.join("readme"), "changed\n").unwrap();
+    git(&p, &["add", "readme"]);
+    let mixed_tree = git(&p, &["write-tree"]);
+    let verify = tmp.path().join("verify");
+    git(
+        &p,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            verify.to_str().unwrap(),
+            &base,
+        ],
+    );
+    let verify_tree = |patch: &Path, expected: &str| {
+        git(&verify, &["read-tree", &base]);
+        git(&verify, &["apply", "--cached", patch.to_str().unwrap()]);
+        assert_eq!(git(&verify, &["rev-parse", ":lib"]), b);
+        assert_eq!(git(&verify, &["write-tree"]), expected);
+    };
+    verify_tree(&pointer_patch, &pointer_tree);
+    for committed in [false, true] {
+        if committed {
+            git(&p, &["commit", "-m", "Update pointer and text"]);
+        }
+        let repo = Repository::open(&p).unwrap();
+        for (format, ignore) in [("log", "none"), ("short", "all")] {
+            git(&p, &["config", "diff.submodule", format]);
+            git(&p, &["config", "diff.ignoreSubmodules", ignore]);
+            for (file, tree) in [("lib", &pointer_tree), ("", &mixed_tree)] {
+                let path = tmp
+                    .path()
+                    .join(format!("{format}-{committed}-{file}.patch"));
+                apply(
+                    &repo,
+                    export(path.clone(), committed.then(|| "HEAD".into()), file),
+                );
+                verify_tree(&path, tree);
+                if file.is_empty() {
+                    fs::copy(path, &mixed_patch).unwrap();
+                }
+            }
+            assert_eq!(git(&p, &["config", "diff.submodule"]), format);
+            assert_eq!(git(&p, &["config", "diff.ignoreSubmodules"]), ignore);
+            assert_eq!(git(&p, &["write-tree"]), mixed_tree);
+            assert_eq!(git(&lib, &["rev-parse", "HEAD"]), b);
+        }
+    }
+
+    git(&p, &["switch", "--detach", &base]);
+    git(&lib, &["switch", "--detach", &a]);
+    let repo = Repository::open(&p).unwrap();
+    for patch in [pointer_patch, mixed_patch] {
+        let err = Action::Apply(patch).review(&repo).err().unwrap();
+        assert!(err.to_string().contains("submodule pointer"), "{err}");
+        assert_eq!(git(&p, &["rev-parse", ":lib"]), a);
+        assert_eq!(git(&lib, &["rev-parse", "HEAD"]), a);
+        assert_eq!(fs::read(p.join("readme")).unwrap(), b"hello\n");
+        assert_eq!(
+            git(&p, &["status", "--short", "--ignore-submodules=none"]),
+            ""
+        );
+    }
+}
+
+#[test]
+fn patch_review_refuses_executable_bit_changes_ignored_by_the_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let repo = init(&p);
+    git(&p, &["config", "core.filemode", "false"]);
+    let index = git(&p, &["write-tree"]);
+    git(&p, &["update-index", "--chmod=+x", "readme"]);
+    let patch = tmp.path().join("mode.patch");
+    apply(
+        &repo,
+        Action::Export {
+            path: patch.clone(),
+            commit: None,
+            file: String::new(),
+        },
+    );
+    git(&p, &["restore", "--staged", "readme"]);
+    let err = Action::Apply(patch).review(&repo).err().unwrap();
+    assert!(err.to_string().contains("executable bit"), "{err}");
+    assert_eq!(git(&p, &["write-tree"]), index);
+    assert_eq!(fs::read(p.join("readme")).unwrap(), b"hello\n");
+    assert_eq!(git(&p, &["status", "--short"]), "");
 }
 
 #[test]
