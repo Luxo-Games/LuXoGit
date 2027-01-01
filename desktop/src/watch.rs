@@ -663,6 +663,46 @@ mod tests {
     }
 
     #[test]
+    fn config_only_catch_up_refreshes_routes_without_rebuilding_history() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let ctx = Context::default();
+        let mut tab = Session::open(dir.path().to_owned()).unwrap();
+        let original = tab.repo.clone();
+        // Exercise registration's catch-up independently of live config events
+        // (Reload) and of any packed-refs writes by git remote remove.
+        let mut watch = Watch::start(&ctx, &original, Pending::default(), None, None);
+        let a = "https://example.invalid/a.git";
+        let b = "https://example.invalid/b.git";
+        for (command, expected) in [
+            (vec!["remote", "add", "origin", a], Some(a)),
+            (vec!["remote", "set-url", "origin", b], Some(b)),
+            (vec!["config", "remote.origin.pushurl", a], None),
+            (vec!["config", "--unset", "remote.origin.pushurl"], Some(b)),
+            (vec!["config", "--remove-section", "remote.origin"], None),
+        ] {
+            assert!(
+                crate::tests::git(dir.path())
+                    .args(&command)
+                    .status()
+                    .unwrap()
+                    .success(),
+                "{command:?}"
+            );
+            watch.pending.signal(Change::CatchUp);
+            finish_catch_up(&mut watch, &ctx, &mut tab);
+            assert!(Arc::ptr_eq(&original, &tab.repo), "{command:?}");
+            let start = Instant::now();
+            while tab.sync.loading_routes() {
+                assert!(start.elapsed() < RETRY, "{command:?}");
+                tab.sync.poll(&ctx);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert_eq!(tab.sync.remote_endpoint("origin"), expected, "{command:?}");
+        }
+    }
+
+    #[test]
     fn ordinary_bursts_wait_until_quiet_and_keep_the_strongest_event() {
         let pending = Pending::default();
         let ctx = Context::default();

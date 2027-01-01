@@ -1,13 +1,13 @@
 //! winit handles window close, but AppKit's menu, Command-Q and Dock Quit
 //! call terminate: directly. Route them through the same window close review.
 use objc2::{
-    MainThreadMarker, ProtocolType, ffi,
+    Encode, MainThreadMarker, ffi,
     rc::Retained,
-    runtime::{AnyClass, AnyObject, Bool, Imp, Sel},
+    runtime::{AnyClass, AnyObject, Imp, Sel},
     sel,
 };
-use objc2_app_kit::{NSApplication, NSApplicationDelegate, NSApplicationTerminateReply, NSWindow};
-use std::{io::Error, panic::AssertUnwindSafe, ptr};
+use objc2_app_kit::{NSApplication, NSApplicationTerminateReply, NSWindow};
+use std::{ffi::CString, io::Error, panic::AssertUnwindSafe, ptr};
 
 // LuXoGit has one winit window. AppKit's key or main window can instead be a
 // native panel, or nil while the user is quitting a minimized app from the Dock.
@@ -69,26 +69,29 @@ fn add_quit_method(class: &AnyClass) -> Result<(), Error> {
     if class.instance_method(selector).is_some() {
         return Err(Error::other("The application already handles Quit"));
     }
-    let protocol = <dyn NSApplicationDelegate>::protocol()
-        .ok_or_else(|| Error::other("Missing NSApplicationDelegate protocol"))?;
-    // SAFETY: ask the runtime for AppKit's optional instance method encoding.
-    let description =
-        unsafe { ffi::protocol_getMethodDescription(protocol, selector, Bool::NO, Bool::YES) };
+    // The Objective-C runtime may omit NSApplicationDelegate protocol metadata.
+    // Encode the return value, self, selector and sender as objc2's ClassBuilder does.
+    let types = CString::new(format!(
+        "{}{}{}{}",
+        NSApplicationTerminateReply::ENCODING,
+        <&AnyObject>::ENCODING,
+        Sel::ENCODING,
+        <&NSApplication>::ENCODING,
+    ))?;
     type Callback =
         extern "C-unwind" fn(&AnyObject, Sel, &NSApplication) -> NSApplicationTerminateReply;
     // SAFETY: the callback matches applicationShouldTerminate: including self,
     // _cmd and its NSUInteger result. class_addMethod adds only a missing
     // method, never replacing an existing implementation or winit's delegate.
-    if description.types.is_null()
-        || !unsafe {
-            ffi::class_addMethod(
-                ptr::from_ref(class).cast_mut(),
-                selector,
-                std::mem::transmute::<Callback, Imp>(should_terminate),
-                description.types,
-            )
-        }
-        .as_bool()
+    if !unsafe {
+        ffi::class_addMethod(
+            ptr::from_ref(class).cast_mut(),
+            selector,
+            std::mem::transmute::<Callback, Imp>(should_terminate),
+            types.as_ptr(),
+        )
+    }
+    .as_bool()
     {
         return Err(Error::other("Could not register the LuXoGit quit review"));
     }
@@ -107,4 +110,9 @@ fn quit_method_uses_appkits_signature_and_cannot_replace_a_handler() {
         )
         .unwrap();
     assert!(add_quit_method(class).is_err());
+    // class_addMethod itself would allow overriding an inherited method.
+    let subclass = objc2::runtime::ClassBuilder::new(c"LuXoGitTestChildDelegate", class)
+        .unwrap()
+        .register();
+    assert!(add_quit_method(subclass).is_err());
 }
