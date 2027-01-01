@@ -66,7 +66,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: '0'
       LUXOGIT_RELEASE_TAG: v0.1.0-alpha.10
       LUXOGIT_RELEASE_CHANNEL: preview
-      LUXOGIT_UPDATE_BASE: https://updates.example.org/luxogit/
+      LUXOGIT_UPDATE_BASE: https://github.com/Luxo-Games/LuXoGit/releases/download/
       LUXOGIT_UPDATE_KEY: 11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=
       LUXOGIT_REVISION: ${{ github.sha }}
     steps:

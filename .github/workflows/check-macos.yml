@@ -72,7 +72,7 @@ jobs:
       - name: Build, ad-hoc sign and test a mounted DMG
         env:
           TAG: ${{ inputs.release_tag }}
-          LUXOGIT_UPDATE_BASE: ${{ vars.LUXOGIT_UPDATE_BASE }}
+          LUXOGIT_UPDATE_BASE: https://github.com/Luxo-Games/LuXoGit/releases/download/
           LUXOGIT_UPDATE_KEY: ${{ vars.LUXOGIT_UPDATE_KEY }}
           LUXOGIT_UPDATE_NOTES: ${{ vars.LUXOGIT_UPDATE_NOTES || 'Apple silicon Preview. Manual installation. Apple has not notarized this app.' }}
         run: |

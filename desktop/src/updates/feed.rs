@@ -1,4 +1,4 @@
-//! Only the distribution directory compiled into this build can supply URLs.
+//! Use only the compiled distribution source to construct request URLs.
 //! The network and the on-disk cache go through exactly the same verifier.
 use super::Channel;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -11,6 +11,49 @@ use std::{
 };
 
 const LIMIT: u64 = 64 * 1024;
+pub(super) const GITHUB: &str = "https://github.com/Luxo-Games/LuXoGit/releases/download/";
+const RELEASES: &str = "https://api.github.com/repos/Luxo-Games/LuXoGit/releases";
+const PAGE_LIMIT: u64 = 2 * 1024 * 1024;
+
+// The public API lists prereleases too. Use its tags and asset names only for
+// discovery. Neither a URL nor release notes from the index are trusted.
+#[derive(Deserialize)]
+struct Listing {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    assets: Vec<Asset>,
+}
+
+#[derive(Deserialize)]
+struct Asset {
+    name: String,
+    state: String,
+}
+
+fn candidate(page: &str, channel: Channel, name: &str) -> io::Result<(Option<Version>, usize)> {
+    let rows: Vec<Listing> = serde_json::from_str(page)
+        .map_err(|_| Error::other("Couldn’t read the GitHub release list."))?;
+    let version = rows
+        .iter()
+        .filter_map(|row| {
+            if row.draft
+                || (channel == Channel::Stable && row.prerelease)
+                || row.tag_name.len() > 80
+                || !row
+                    .assets
+                    .iter()
+                    .any(|a| a.name == name && a.state == "uploaded")
+            {
+                return None;
+            }
+            let version = Version::parse(row.tag_name.strip_prefix('v')?).ok()?;
+            (version.build.is_empty() && (channel == Channel::Preview || version.pre.is_empty()))
+                .then_some(version)
+        })
+        .max();
+    Ok((version, rows.len()))
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Platform {
@@ -118,15 +161,56 @@ impl Feed {
 
     pub fn download<'a>(&self, release: &'a Release) -> Option<(&'a Archive, String)> {
         let (archive, suffix) = release.archive(self.platform)?;
-        Some((
-            archive,
-            format!("{}LuXoGit-v{}-{suffix}", self.base, release.version),
-        ))
+        let name = format!("LuXoGit-v{}-{suffix}", release.version);
+        Some((archive, self.asset(&release.version, &name)))
+    }
+
+    fn asset(&self, version: &Version, name: &str) -> String {
+        if self.base == GITHUB {
+            format!("{GITHUB}v{version}/{name}")
+        } else {
+            format!("{}{name}", self.base)
+        }
     }
 
     pub fn check(&self, channel: Channel) -> io::Result<String> {
-        let url = format!("{}{}.json", self.base, channel.name().to_ascii_lowercase());
-        download(&url)
+        self.check_with(channel, download)
+    }
+
+    pub(super) fn check_with(
+        &self,
+        channel: Channel,
+        mut fetch: impl FnMut(&str, u64) -> io::Result<String>,
+    ) -> io::Result<String> {
+        let name = format!("{}.json", channel.name().to_ascii_lowercase());
+        if self.base != GITHUB {
+            return fetch(&format!("{}{name}", self.base), LIMIT);
+        }
+        // Bound both the response and the number of anonymous API requests.
+        // GitHub can list an edited older release ahead of a newer tag.
+        let mut latest = None;
+        for page in 1..=3 {
+            let url = format!("{RELEASES}?per_page=30&page={page}");
+            let (version, count) = candidate(&fetch(&url, PAGE_LIMIT)?, channel, &name)?;
+            latest = latest.max(version);
+            if count < 30 {
+                break;
+            }
+        }
+        let version = latest.ok_or_else(|| {
+            Error::other(format!(
+                "No signed {} release found on GitHub.",
+                channel.name()
+            ))
+        })?;
+        let raw = fetch(&self.asset(&version, &name), LIMIT)?;
+        let release = self.verify(&raw, channel, chrono::Utc::now().timestamp())?;
+        if release.version != version {
+            return Err(Error::other(
+                "Signed update doesn’t match the GitHub release tag.",
+            ));
+        }
+        Ok(raw)
     }
 
     pub fn verify(&self, envelope: &str, channel: Channel, now: i64) -> io::Result<Release> {
@@ -175,7 +259,16 @@ impl Feed {
 }
 
 // Use an absolute system executable even when launched from an untrusted
-// checkout. Ignore curlrc, prohibit redirects and cap chunked responses too.
+// checkout. Ignore curlrc and cap chunked responses too. Only GitHub release
+// assets need a redirect to storage. The API and static feeds remain direct.
+pub(super) fn redirect_args(url: &str) -> &'static [&'static str] {
+    if url.starts_with(GITHUB) {
+        &["--location", "--proto-redir", "=https", "--max-redirs", "2"]
+    } else {
+        &[]
+    }
+}
+
 pub(super) fn curl(url: &str, limit: u64, seconds: u32) -> io::Result<std::process::Child> {
     #[cfg(windows)]
     let mut command = {
@@ -210,9 +303,9 @@ pub(super) fn curl(url: &str, limit: u64, seconds: u32) -> io::Result<std::proce
             &limit.to_string(),
             "--write-out",
             "%{http_code}",
-            "--url",
-            url,
         ])
+        .args(redirect_args(url))
+        .args(["--url", url])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
@@ -220,19 +313,19 @@ pub(super) fn curl(url: &str, limit: u64, seconds: u32) -> io::Result<std::proce
         .map_err(|_| Error::other("Couldn’t start system curl to check for updates."))
 }
 
-fn download(url: &str) -> io::Result<String> {
+fn download(url: &str, limit: u64) -> io::Result<String> {
     let failed =
         || Error::other("Couldn’t reach the update feed. Check your connection and try again.");
-    let mut child = curl(url, LIMIT, 15)?;
+    let mut child = curl(url, limit, 15)?;
     let mut data = Vec::new();
     if child
         .stdout
         .take()
         .unwrap()
-        .take(LIMIT + 4)
+        .take(limit + 4)
         .read_to_end(&mut data)
         .is_err()
-        || data.len() > LIMIT as usize + 3
+        || data.len() > limit as usize + 3
     {
         let _ = child.kill();
         let _ = child.wait();

@@ -131,6 +131,180 @@ fn signed(version: &str, channel: Channel, now: i64) -> String {
     sign(&fixture(version, channel, now))
 }
 
+fn listing(tag: &str, name: &str) -> serde_json::Value {
+    json!({
+        "tag_name": tag, "draft": false, "prerelease": tag.contains('-'),
+        "assets": [{"name": name, "state": "uploaded", "browser_download_url": "https://invalid.example/"}]
+    })
+}
+
+#[test]
+fn github_preview_skips_unsigned_drafts_and_partial_uploads_and_orders_semver() {
+    let mut draft = listing("v2.0.0", "preview.json");
+    draft["draft"] = json!(true);
+    let mut partial = listing("v1.0.0", "preview.json");
+    partial["assets"][0]["state"] = json!("starter");
+    let page = json!([
+        listing("v0.1.0-alpha.9", "preview.json"),
+        listing("v0.1.0-alpha.11", "preview.json"),
+        listing("v0.1.0-alpha.10", "preview.json"),
+        listing("v0.1.0-alpha.12", "package.zip"),
+        listing("v3.0.0", "stable.json"),
+        listing("v4.0.0+build", "preview.json"),
+        listing("v5.0.0/../../", "preview.json"),
+        draft,
+        partial
+    ]);
+    let source = Feed {
+        base: feed::GITHUB,
+        ..feed()
+    };
+    let raw = signed("0.1.0-alpha.11", Channel::Preview, Utc::now().timestamp());
+    let mut requests = Vec::new();
+    let checked = source
+        .check_with(Channel::Preview, |url, limit| {
+            requests.push((url.to_owned(), limit));
+            Ok(if requests.len() == 1 {
+                page.to_string()
+            } else {
+                raw.clone()
+            })
+        })
+        .unwrap();
+    assert_eq!(checked, raw);
+    assert_eq!(requests, [
+        ("https://api.github.com/repos/Luxo-Games/LuXoGit/releases?per_page=30&page=1".into(), 2 << 20),
+        ("https://github.com/Luxo-Games/LuXoGit/releases/download/v0.1.0-alpha.11/preview.json".into(), 65536),
+    ]);
+}
+
+#[test]
+fn github_checks_channel_signature_and_tag_before_accepting_a_feed() {
+    let source = Feed {
+        base: feed::GITHUB,
+        ..feed()
+    };
+    let mut prerelease = listing("v3.0.0", "stable.json");
+    prerelease["prerelease"] = json!(true);
+    let page = json!([
+        prerelease,
+        listing("v2.0.0-alpha", "stable.json"),
+        listing("v2.0.0", "preview.json"),
+        listing("v1.0.0", "stable.json")
+    ]);
+    let check = |raw: String| {
+        source.check_with(Channel::Stable, |url, _| {
+            if url.starts_with("https://api.github.com/") {
+                return Ok(page.to_string());
+            }
+            assert_eq!(url, format!("{}v1.0.0/stable.json", feed::GITHUB));
+            Ok(raw.clone())
+        })
+    };
+    let now = Utc::now().timestamp();
+    assert!(check(signed("1.0.0", Channel::Stable, now)).is_ok());
+    assert!(check(signed("1.0.1", Channel::Stable, now)).is_err());
+    assert!(check(signed("1.0.0", Channel::Preview, now)).is_err());
+    assert!(check(signed("1.0.0", Channel::Stable, now - 8 * DAY)).is_err());
+    assert!(check("{}".into()).is_err());
+    let mut calls = 0;
+    let absent = source.check_with(Channel::Stable, |_, _| {
+        calls += 1;
+        Ok(json!(vec![listing("v1.0.0", "preview.json"); 30]).to_string())
+    });
+    assert!(absent.is_err());
+    assert_eq!(calls, 3);
+
+    let newer = signed("1.1.0", Channel::Stable, now);
+    let found = source
+        .check_with(Channel::Stable, |url, _| {
+            if url.ends_with("page=1") {
+                return Ok(json!(vec![listing("v1.0.0", "stable.json"); 30]).to_string());
+            }
+            if url.ends_with("page=2") {
+                return Ok(json!([listing("v1.1.0", "stable.json")]).to_string());
+            }
+            assert_eq!(url, format!("{}v1.1.0/stable.json", feed::GITHUB));
+            Ok(newer.clone())
+        })
+        .unwrap();
+    assert_eq!(found, newer);
+}
+
+#[test]
+fn bridge_uses_identical_signed_packages_but_the_next_check_and_download_use_github() {
+    let now = Utc::now().timestamp();
+    let mut data = fixture("0.1.0-alpha.12", Channel::Preview, now);
+    data["macos_arm64"] = json!({"bytes": 8192, "sha256": "c".repeat(64)});
+    let bridge = sign(&data);
+    let old = Feed {
+        base: "https://downloads.luxo.games/luxogit/",
+        ..feed()
+    };
+    let raw = old
+        .check_with(Channel::Preview, |url, _| {
+            assert_eq!(url, "https://downloads.luxo.games/luxogit/preview.json");
+            assert!(feed::redirect_args(url).is_empty());
+            Ok(bridge.clone())
+        })
+        .unwrap();
+    let release = old.verify(&raw, Channel::Preview, now).unwrap();
+    for (platform, suffix) in [
+        (Platform::WindowsX64, "win64.zip"),
+        (Platform::LinuxX64, "linux-x86_64.tar.gz"),
+        (Platform::MacArm64, "macos-arm64.dmg"),
+    ] {
+        let legacy = Feed {
+            platform,
+            ..old.clone()
+        };
+        let next = Feed {
+            base: feed::GITHUB,
+            installed: release.version.clone(),
+            ..legacy.clone()
+        };
+        let (archive, current_url) = legacy.download(&release).unwrap();
+        let (same, github_url) = next.download(&release).unwrap();
+        assert!(archive == same);
+        assert_eq!(
+            current_url,
+            format!("{}LuXoGit-v0.1.0-alpha.12-{suffix}", old.base)
+        );
+        assert_eq!(
+            github_url,
+            format!(
+                "{}v0.1.0-alpha.12/LuXoGit-v0.1.0-alpha.12-{suffix}",
+                feed::GITHUB
+            )
+        );
+        assert!(feed::redirect_args(&current_url).is_empty());
+        assert_eq!(
+            feed::redirect_args(&github_url),
+            ["--location", "--proto-redir", "=https", "--max-redirs", "2"]
+        );
+        let fresh = next
+            .check_with(Channel::Preview, |url, _| {
+                if url.starts_with("https://api.github.com/") {
+                    assert!(feed::redirect_args(url).is_empty());
+                    return Ok(json!([listing("v0.1.0-alpha.13", "preview.json")]).to_string());
+                }
+                assert_eq!(url, format!("{}v0.1.0-alpha.13/preview.json", feed::GITHUB));
+                data["version"] = json!("0.1.0-alpha.13");
+                Ok(sign(&data))
+            })
+            .unwrap();
+        let update = next.verify(&fresh, Channel::Preview, now).unwrap();
+        transfer::recheck(&next, Channel::Preview, &fresh, &update).unwrap();
+        assert_eq!(
+            next.download(&update).unwrap().1,
+            format!(
+                "{}v0.1.0-alpha.13/LuXoGit-v0.1.0-alpha.13-{suffix}",
+                feed::GITHUB
+            )
+        );
+    }
+}
+
 pub(super) fn fixture(version: &str, channel: Channel, now: i64) -> serde_json::Value {
     json!({
         "schema": 1, "version": version, "channel": channel, "published": now,
