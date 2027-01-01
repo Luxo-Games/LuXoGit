@@ -133,6 +133,16 @@ impl Repository {
         target: &Revision,
         op: Transplant,
     ) -> Result<TransplantPlan> {
+        self.plan_transplant(source, target, op)
+            .map(|(plan, _)| plan)
+    }
+
+    fn plan_transplant(
+        &self,
+        source: &Revision,
+        target: &Revision,
+        op: Transplant,
+    ) -> Result<(TransplantPlan, Vec<u8>)> {
         let Revision::Named(dest) = target else {
             return Err(stale());
         };
@@ -220,6 +230,7 @@ impl Repository {
                 Diff::between(base, id)
             }
         });
+        let mut additions = vec![];
         let forecast = if let Some(base) = base {
             let (incoming, from) = if revert {
                 (base.as_str(), Some(id))
@@ -229,7 +240,8 @@ impl Repository {
                 (id, Some(base.as_str()))
             };
             match forecast_patch(root, &dest.tip, incoming, from) {
-                Ok((tree, forecast)) => {
+                Ok((tree, forecast, paths)) => {
+                    additions = paths;
                     // A tentative conflict tree can retain our blob (e.g.
                     // for binary files). The user must still choose a side.
                     if matches!(forecast, Forecast::Clean)
@@ -255,14 +267,17 @@ impl Repository {
             blockers.push(error.to_string());
         }
         self.verify_pair(source, target)?;
-        Ok(TransplantPlan {
-            parents,
-            diff,
-            message,
-            forecast,
-            blockers,
-            checkout,
-        })
+        Ok((
+            TransplantPlan {
+                parents,
+                diff,
+                message,
+                forecast,
+                blockers,
+                checkout,
+            },
+            additions,
+        ))
     }
 
     pub fn transplant(
@@ -272,7 +287,7 @@ impl Repository {
         op: Transplant,
         checkout: bool,
     ) -> Result<()> {
-        let plan = self.transplant_preview(source, target, op)?;
+        let (plan, additions) = self.plan_transplant(source, target, op)?;
         if !plan.blockers.is_empty() {
             return Err(Error::other(plan.blockers.join(" · ")));
         }
@@ -359,6 +374,7 @@ impl Repository {
                 "Commit ancestry changed. Deepen the clone if needed and refresh the preview.",
             ));
         }
+        crate::forward::check_ignored_additions(root, &additions)?;
         let out = command.output()?;
         if out.status.success() && op != Transplant::Squash {
             if lookup(root, &["symbolic-ref", "-q", "HEAD"])?.as_ref() != Some(&dest.name)

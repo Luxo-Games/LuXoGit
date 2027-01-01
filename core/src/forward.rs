@@ -5,7 +5,7 @@ use crate::{
     checkout::WriteGuard,
     git::{diagnostic, git, lookup, run},
     inspect::path,
-    review::{GitOperation, forecast, git_path, operation_markers, worktree_blockers},
+    review::{GitOperation, forecast_patch, git_path, operation_markers, worktree_blockers},
 };
 use std::{
     collections::BTreeSet,
@@ -20,7 +20,7 @@ pub(crate) fn check_ignored(
     old: &str,
     new: &str,
     command: &mut std::process::Command,
-) -> Result<()> {
+) -> Result<Vec<u8>> {
     let additions = run(command.args([
         "diff-tree",
         "-r",
@@ -34,7 +34,8 @@ pub(crate) fn check_ignored(
         new,
         "--",
     ]))?;
-    check_ignored_additions(root, &additions)
+    check_ignored_additions(root, &additions)?;
+    Ok(additions)
 }
 
 pub(crate) fn check_ignored_additions(root: &Path, additions: &[u8]) -> Result<()> {
@@ -282,14 +283,17 @@ impl Repository {
                 "The expected merge type changed. Refresh the preview.",
             ));
         }
-        if diverged {
-            let current = forecast(&self.root, &dest.tip, &from.tip)?;
+        let additions = if diverged {
+            let (_, current, additions) = forecast_patch(&self.root, &dest.tip, &from.tip, None)?;
             if !allow_conflicts && !matches!(current, crate::Forecast::Clean) {
                 return Err(Error::other(
                     "The merge forecast changed. Review the branches again.",
                 ));
             }
-        }
+            additions
+        } else {
+            vec![]
+        };
         let reasons = worktree_blockers(&self.root)?;
         if !reasons.is_empty() {
             return Err(Error::other(reasons.join(" · ")));
@@ -314,6 +318,9 @@ impl Repository {
         self.check_head()?;
         if diverged {
             let root = &self.root;
+            // Hook approval can outlive the ignored-file inventory. Use the
+            // actual merge result, including paths created by rename handling.
+            check_ignored_additions(root, &additions)?;
             let out = guard
                 .command(root)
                 .args([

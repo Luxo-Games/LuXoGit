@@ -28,17 +28,6 @@ fn complete_history(root: &Path) -> Result<()> {
     Ok(())
 }
 
-// Count and page the same immutable graph. git() already disables replacement
-// refs, but a legacy graft can also hide or substitute parents between reads.
-fn displaced_history(root: &Path) -> Command {
-    let mut cmd = git(root);
-    cmd.env(
-        "GIT_GRAFT_FILE",
-        if cfg!(windows) { "NUL" } else { "/dev/null" },
-    );
-    cmd
-}
-
 impl Plan {
     pub fn displaced_page(&self) -> Option<&DisplacedPage> {
         self.displaced.as_ref()
@@ -61,7 +50,7 @@ impl Plan {
         // Bound both row count and subject width in Git. Keep a separate byte
         // ceiling for multibyte text and zero-width combining characters.
         let bytes = run_bounded(
-            displaced_history(&self.root).args([
+            git(&self.root).args([
                 "log",
                 "--no-show-signature",
                 "--no-notes",
@@ -204,7 +193,7 @@ pub(super) fn review(
                 return Err(invalid("Use normal Push to create a branch."));
             }
             complete_history(&repo.root)?;
-            state.displaced_count = text(displaced_history(&repo.root).args([
+            state.displaced_count = text(git(&repo.root).args([
                 "rev-list",
                 "--count",
                 &format!("{source}..{expected}"),

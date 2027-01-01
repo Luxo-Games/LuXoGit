@@ -107,6 +107,9 @@ fn worktree_removal_ignores_status_branch_but_not_ignored_files() {
 fn removing_a_detached_worktree_requires_a_retained_commit() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = init(&tmp.path().join("repo"));
+    let base = repo.head.unwrap();
+    let main = change(&repo.root, "main", "main work");
+    let repo = Repository::open(&repo.root).unwrap();
     let other = tmp.path().join("linked");
     git(
         &repo.root,
@@ -115,10 +118,15 @@ fn removing_a_detached_worktree_requires_a_retained_commit() {
             "add",
             "--detach",
             other.to_str().unwrap(),
-            "HEAD",
+            &base,
         ],
     );
     let tip = change(&other, "readme", "unreferenced");
+    // The branch only appears to contain the detached tip via this graft.
+    let grafts = repo.root.join(".git/info/grafts");
+    let fake = format!("{main} {base} {tip}\n");
+    fs::create_dir_all(repo.root.join(".git/info")).unwrap();
+    fs::write(&grafts, &fake).unwrap();
     let action = Action::RemoveWorktree(other.clone());
     let registered = tools::worktrees(&repo).unwrap();
     let reflog = git(&other, &["reflog", "--format=%H %gs"]);
@@ -148,6 +156,7 @@ fn removing_a_detached_worktree_requires_a_retained_commit() {
     reviewed.apply(&repo).unwrap();
     assert!(!other.exists());
     assert_eq!(git(&repo.root, &["rev-parse", "refs/tags/retained"]), tip);
+    assert_eq!(fs::read_to_string(grafts).unwrap(), fake);
 }
 
 #[test]
@@ -841,7 +850,7 @@ fn submodule_update_reviews_the_gitlink_and_refuses_new_local_edits() {
     init(&root);
     let original = tmp.path().join("child");
     let base = init(&original).head.unwrap();
-    let tip = change(&original, "readme", "new");
+    let tip = change(&original, "local.cache", "recorded");
     git(
         &root,
         &[
@@ -874,8 +883,24 @@ fn submodule_update_reviews_the_gitlink_and_refuses_new_local_edits() {
     assert!(plan.apply(&repo).is_err());
     assert_eq!(fs::read_to_string(child.join("readme")).unwrap(), "draft");
     git(&child, &["restore", "readme"]);
+    git(&child, &["config", "status.showUntrackedFiles", "no"]);
+    let index = git(&child, &["write-tree"]);
+    fs::create_dir_all(child.join(".git/info")).unwrap();
+    fs::write(child.join(".git/info/exclude"), "local.cache\n").unwrap();
+    for path in ["local.cache", "untracked"] {
+        let plan = action.clone().review(&repo).unwrap();
+        fs::write(child.join(path), "local work").unwrap();
+        assert!(action.clone().review(&repo).is_err());
+        assert!(plan.apply(&repo).is_err());
+        assert_eq!(git(&child, &["rev-parse", "HEAD"]), base);
+        assert_eq!(git(&child, &["write-tree"]), index);
+        assert_eq!(git(&root, &["rev-parse", ":lib"]), tip);
+        assert_eq!(fs::read(child.join(path)).unwrap(), b"local work");
+        fs::remove_file(child.join(path)).unwrap();
+    }
     apply(&repo, action);
     assert_eq!(git(&child, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(git(&child, &["config", "status.showUntrackedFiles"]), "no");
     assert_eq!(git(&child, &["config", "status.branch"]), "true");
 }
 

@@ -77,7 +77,13 @@ pub(super) fn git(dir: &Path) -> Command {
     let mut cmd = crate::dependency::macos::git_command();
     #[cfg(not(target_os = "macos"))]
     let mut cmd = git_process("git");
+    // Keep every preview, ancestry walk and write on the same stored graph.
+    // --no-replace-objects alone still honors legacy info/grafts.
     cmd.env("GIT_TERMINAL_PROMPT", "0")
+        .env(
+            "GIT_GRAFT_FILE",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
         .args([
             "--no-pager",
             "--no-optional-locks",
@@ -86,6 +92,8 @@ pub(super) fn git(dir: &Path) -> Command {
             "--literal-pathspecs",
             "-c",
             "core.fsmonitor=false",
+            "-c",
+            "advice.graftFileDeprecated=false",
         ])
         .arg("-C")
         .arg(dir)
@@ -115,11 +123,10 @@ pub(super) fn run(cmd: &mut Command) -> Result<Vec<u8>> {
 }
 
 pub(super) fn lookup(dir: &Path, args: &[&str]) -> Result<Option<String>> {
-    lookup_command(git(dir).args(args))
-}
-
-pub(super) fn lookup_command(cmd: &mut Command) -> Result<Option<String>> {
-    let out = cmd.output().map_err(crate::dependency::launch_error)?;
+    let out = git(dir)
+        .args(args)
+        .output()
+        .map_err(crate::dependency::launch_error)?;
     match out.status.code() {
         Some(0) => Ok(Some(
             String::from_utf8_lossy(&out.stdout).trim_end().to_owned(),
