@@ -114,14 +114,18 @@ jobs:
             LUXOGIT_TEST_KEYRING=1 cargo test --locked -p luxogit -- --test-threads=1 changes::drafts tests::restart
           '
       - run: cargo build --locked -p luxogit
-      - if: runner.os == 'Windows'
-        run: python tools/test-update-startup.py target/debug/luxogit.exe
-      - if: runner.os == 'Linux'
-        run: xvfb-run -a python3 tools/test-update-startup.py target/debug/luxogit
-      - name: Check the Linux archive and optional installs in an isolated profile
-        if: runner.os == 'Linux'
+      - name: Package the local test build without publishing
+        shell: pwsh
         env:
           LUXOGIT_UPDATE_NOTES: Setup smoke test
         run: |
-          pwsh -File tools/package-portable.ps1 -Tag "$LUXOGIT_RELEASE_TAG" -Executable target/debug/luxogit
+          $binary = if ($IsWindows) { 'luxogit.exe' } else { 'luxogit' }
+          ./tools/package-portable.ps1 -Tag $env:LUXOGIT_RELEASE_TAG -Executable "target/debug/$binary"
+      - name: Check Windows trial, offline notices and fallback
+        if: runner.os == 'Windows'
+        run: python tools/test-update-startup.py target/debug/luxogit.exe "target/portable/LuXoGit-$env:LUXOGIT_RELEASE_TAG-win64.zip"
+      - name: Check Linux trial, offline notices, fallback and optional installs
+        if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a python3 tools/test-update-startup.py target/debug/luxogit "target/portable/LuXoGit-$LUXOGIT_RELEASE_TAG-linux-x86_64.tar.gz"
           xvfb-run -a sh tools/test-linux-package.sh "target/portable/LuXoGit-$LUXOGIT_RELEASE_TAG-linux-x86_64.tar.gz"

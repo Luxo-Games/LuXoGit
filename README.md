@@ -12,7 +12,7 @@ Builds from this source tree include the license offline under **Updates… → 
 
 ## Download the Preview
 
-These official downloads are for **v0.1.0-alpha.11**. They predate the license panel described above. Check the terms supplied with the version you use. This branch may describe newer features. You need Git 2.45 or newer on PATH. The [Mac Preview](#try-a-mac-preview) is on hold.
+These official downloads are for **v0.1.0-alpha.11**. They predate the license panel described above. See [source code and notices for these and earlier downloads](docs/historical-releases.md). This branch may describe newer features. You need Git 2.45 or newer on PATH. The [Mac Preview](#try-a-mac-preview) is on hold.
 
 | Platform | Download | SHA-256 of the archive |
 | --- | --- | --- |

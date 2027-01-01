@@ -9,7 +9,7 @@ import tempfile
 import time
 
 
-def run(executable, home):
+def run(executable, home, archive=None):
     profile = home / "LuXoGit"
     folder = profile / "versions" / "test" / "candidate"
     folder.mkdir(parents=True)
@@ -75,12 +75,30 @@ def run(executable, home):
     ready.unlink()
     probe(True, "--profile-v2")
     assert ready.read_bytes() != legacy, "new trials must check the full current profile"
+    fingerprint = json.loads(ready.read_bytes())
     ready.unlink()
+    original = session.read_bytes()
     session.write_text(json.dumps({"tabs": [{"root": str(home / "missing")}]}), encoding="utf-8")
     probe(False, "--profile-v2")
     print("Trial restored two repositories, rejected a missing tab and preserved profile and Git data.")
+    if archive is not None:
+        session.write_bytes(original)
+        (home / "fingerprint").write_text(fingerprint, encoding="utf-8")
+        env.update(LUXOGIT_TRIAL_HOME=str(home), LUXOGIT_TRIAL_PACKAGE=str(archive))
+        subprocess.run([
+            "cargo", "test", "--locked", "--offline", "-p", "luxogit", "--bin", "luxogit",
+            "--", "--ignored", "--exact",
+            "updates::launcher::packaged::offline_notices_survive_trial_and_fallback",
+        ], check=True, env=env)
+        # Match the catalog normalization in desktop/build.rs on Windows.
+        expected = Path("desktop/THIRD_PARTY_NOTICES.txt").read_bytes().replace(b"\r\n", b"\n")
+        for label in ("fresh", "installed", "fallback", "restored"):
+            if (home / f"{label}.txt").read_bytes() != expected:
+                raise RuntimeError(f"Incorrect notices in {label} executable")
+        print("Exact offline notices verified before and after the trial, fallback and recovery.")
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        run(Path(sys.argv[1]).resolve(strict=True), Path(tmp).resolve())
+        package = Path(sys.argv[2]).resolve(strict=True) if len(sys.argv) > 2 else None
+        run(Path(sys.argv[1]).resolve(strict=True), Path(tmp).resolve(), package)
