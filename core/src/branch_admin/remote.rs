@@ -27,16 +27,7 @@ impl RemoteAccess {
         account: Option<String>,
         connection: Option<Connection>,
     ) -> Result<Self> {
-        let remote = routes
-            .remote(name)
-            .ok_or_else(|| Error::other("Choose a remote."))?;
-        if routes.remotes.iter().any(|r| {
-            r.name.starts_with(&format!("{name}/")) || name.starts_with(&format!("{}/", r.name))
-        }) {
-            return Err(Error::other(
-                "Overlapping remote branch namespaces. Review the mappings in Git.",
-            ));
-        }
+        let remote = routes.transfer_remote(name)?;
         if account.as_ref().is_some_and(|s| {
             s.is_empty()
                 || !s

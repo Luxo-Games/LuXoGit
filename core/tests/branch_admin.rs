@@ -694,4 +694,11 @@ fn remote_cleanup_refuses_ambiguous_mappings_and_late_record_updates() {
     let routes = Routes::read(&repo).unwrap();
     assert!(RemoteAccess::new(&routes, "origin", None, None).is_err());
     assert!(RemoteAccess::new(&routes, "origin/team", None, None).is_err());
+    assert!(routes.fetch(&repo, "origin").is_err());
+    assert!(routes.fetch(&repo, "origin/team").is_err());
+    assert!(
+        routes
+            .destination(&repo, "origin", "team/main", None)
+            .is_err()
+    );
 }
