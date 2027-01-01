@@ -423,6 +423,101 @@ fn binary_size_comes_from_the_selected_revision_even_after_deletion() {
 }
 
 #[test]
+fn browse_filters_available_paths_when_an_old_blob_is_missing() {
+    let mut ui = BranchUi::new();
+    let root = ui._dir.path();
+    std::fs::write(root.join("same.txt"), "offline\n").unwrap();
+    run(&ui, &["add", "same.txt"]);
+    run(&ui, &["commit", "-qm", "Available"]);
+    std::fs::write(root.join("toolbar.toml"), "Latest\n").unwrap();
+    run(&ui, &["commit", "-qam", "Later"]);
+    run(&ui, &["config", "uploadpack.allowFilter", "true"]);
+    run(
+        &ui,
+        &["clone", "--no-local", "--filter=blob:none", ".", "partial"],
+    );
+    let mut tab = Session::open(root.join("partial")).unwrap();
+    let row = (0..tab.entries.len())
+        .find(|&i| tab.entries[i].commit.subject == "Available")
+        .unwrap();
+    tab.select(&ui.ctx, row, true);
+    ui.app.tabs[0] = tab;
+    ui.wait("+offline");
+    ui.click("Browse");
+    ui.wait("2 of 2 tracked paths");
+    ui.click("Unavailable locally · toolbar.toml");
+    ui.wait("This file is unavailable locally. Retrieve it in Git, then reopen Browse.");
+    ui.click("‹ Back");
+    ui.click("Filter all tracked paths");
+    ui.frame(vec![Event::Text("SAME".into())]);
+    ui.wait("1 of 2 tracked paths");
+    // Both the inspector underneath and Browse show this name.
+    let row = ui
+        .labels
+        .iter()
+        .rev()
+        .find(|(t, _)| t == "same.txt")
+        .unwrap()
+        .1;
+    ui.click_at(row);
+    ui.wait("    1   offline");
+    let missing = git(ui._dir.path())
+        .args([
+            "-C",
+            "partial",
+            "--no-lazy-fetch",
+            "cat-file",
+            "-e",
+            "HEAD~:toolbar.toml",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+}
+
+#[test]
+fn browse_blame_explains_shallow_lines_and_restores_patch_navigation_after_deepening() {
+    let mut ui = BranchUi::new();
+    run(&ui, &["commit", "--allow-empty", "-qm", "Unrelated"]);
+    std::fs::write(ui._dir.path().join("toolbar.toml"), "Print\nEdited\n").unwrap();
+    run(&ui, &["commit", "-qam", "Edit"]);
+    run(&ui, &["clone", "--no-local", "--depth=2", ".", "shallow"]);
+    let browse = |ui: &mut BranchUi| {
+        let mut tab = Session::open(ui._dir.path().join("shallow")).unwrap();
+        tab.select(&ui.ctx, 0, true);
+        ui.app.tabs[0] = tab;
+        ui.wait("+Edited");
+        ui.click("Browse");
+        ui.wait("1 of 1 tracked path");
+        ui.click("Blame");
+        ui.wait("Select a line to inspect its last change.");
+    };
+    let line = |ui: &BranchUi, text: &str, author: &str| {
+        ui.labels
+            .iter()
+            .find(|(t, _)| t.ends_with(text) && t.contains(author))
+            .unwrap()
+            .1
+    };
+    browse(&mut ui);
+    ui.wait(
+        "Blame cannot verify the marked lines in this shallow clone. Run git fetch --deepen=1 and refresh history.",
+    );
+    ui.click_at(line(&ui, "Print", "Shallow"));
+    ui.wait("Line 1 · Last change unknown at this boundary.");
+    assert!(!ui.labels.iter().any(|(t, _)| t == "Open patch"));
+    ui.click_at(line(&ui, "Edited", "Folio Tester"));
+    ui.wait("Open patch");
+    ui.click("Done");
+    run(&ui, &["-C", "shallow", "fetch", "--deepen=2"]);
+    browse(&mut ui);
+    assert!(!ui.labels.iter().any(|(t, _)| t.contains("Shallow")));
+    ui.click_at(line(&ui, "Print", "Folio Tester"));
+    ui.click("Open patch");
+    ui.wait("+Print");
+}
+
+#[test]
 fn browse_history_and_blame_keep_the_inspected_file_and_checkout() {
     let mut ui = BranchUi::new();
     let tab = &mut ui.app.tabs[0];

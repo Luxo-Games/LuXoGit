@@ -10,6 +10,8 @@ pub struct Attribution {
     pub path: PathBuf,
     pub author: String,
     pub summary: String,
+    /// History stopped here. The commit may have inherited these lines.
+    pub shallow: bool,
 }
 
 impl Repository {
@@ -22,6 +24,8 @@ impl Repository {
         }
         let bytes = run(git(&self.root)
             .args([
+                "-c",
+                "blame.showRoot=false",
                 "blame",
                 "--incremental",
                 "--no-textconv",
@@ -31,7 +35,7 @@ impl Repository {
             ])
             .arg(file))?;
         let mut lines = bytes.split(|&b| b == b'\n').filter(|s| !s.is_empty());
-        let mut authors = HashMap::<String, (String, String)>::new();
+        let mut authors = HashMap::<String, (String, String, bool)>::new();
         let mut runs = Vec::new();
         while let Some(header) = lines.next() {
             let mut fields = header.split(|&b| b == b' ');
@@ -44,7 +48,7 @@ impl Repository {
             let _original = number()?;
             let first = number()?;
             let count = number()?;
-            let (author, summary) = authors.entry(id.clone()).or_default();
+            let (author, summary, shallow) = authors.entry(id.clone()).or_default();
             let path = loop {
                 let line = lines.next().ok_or_else(malformed)?;
                 if let Some(raw) = line.strip_prefix(b"filename ") {
@@ -53,6 +57,10 @@ impl Repository {
                     *author = display(name);
                 } else if let Some(subject) = line.strip_prefix(b"summary ") {
                     *summary = display(subject);
+                } else if line == b"boundary" {
+                    // Incremental blame emits metadata once per commit, even
+                    // for disjoint runs. A genuine root is also a boundary.
+                    *shallow = crate::changes::root_blocker(&self.root, &id, run)?.is_some();
                 }
             };
             runs.push(Attribution {
@@ -62,6 +70,7 @@ impl Repository {
                 path,
                 author: author.clone(),
                 summary: summary.clone(),
+                shallow: *shallow,
             });
         }
         runs.sort_by_key(|r| r.first);
