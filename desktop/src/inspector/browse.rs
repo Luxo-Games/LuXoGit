@@ -78,7 +78,11 @@ enum Content {
     Binary(usize),
 }
 
-type Blame = (Vec<String>, Vec<Attribution>);
+struct Blame {
+    rows: Vec<String>,
+    runs: Vec<Attribution>,
+    shallow: bool,
+}
 
 struct Page {
     find: crate::document_find::Find,
@@ -193,32 +197,37 @@ impl Browser {
                 for i in range {
                     let entry = &files[rows[i]];
                     let path = entry.path.display().to_string();
-                    let metadata = entry
-                        .size
-                        .map_or_else(|| "Submodule".into(), |n| format!("{n} bytes"));
+                    let metadata = match entry.size {
+                        Some(n) => format!("{n} bytes"),
+                        None if entry.is_submodule() => "Submodule".into(),
+                        None => "Unavailable locally".into(),
+                    };
+                    let hover = format!("{path}\n{metadata} · {}\n{}", entry.mode, entry.id);
+                    let label = if entry.size.is_none() {
+                        format!("{metadata} · {path}")
+                    } else {
+                        path
+                    };
                     let hit = ui
                         .add_sized(
                             [ui.available_width(), 24.],
-                            Label::new(&path)
+                            Label::new(label)
                                 .truncate()
                                 .halign(Align::Min)
                                 .sense(Sense::click()),
                         )
                         .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text(format!(
-                            "{path}\n{metadata} · {}\n{}",
-                            entry.mode, entry.id
-                        ));
+                        .on_hover_text(hover);
                     if hit.clicked() {
                         next = Some((
                             File {
                                 id: self.revision.clone(),
                                 path: entry.path.clone(),
                             },
-                            if entry.size.is_some() {
-                                Tab::Snapshot
-                            } else {
+                            if entry.is_submodule() {
                                 Tab::History
+                            } else {
+                                Tab::Snapshot
                             },
                         ));
                     }
@@ -347,7 +356,11 @@ impl Page {
                     let (file, repo) = (file.clone(), repo.clone());
                     Read::Loading(Job::spawn(ui.ctx(), move || {
                         let (text, runs) = repo.file_blame(&file.id, &file.path)?;
-                        Ok((lines(&text), runs))
+                        Ok(Blame {
+                            rows: lines(&text),
+                            shallow: runs.iter().any(|r| r.shallow),
+                            runs,
+                        })
                     }))
                 });
                 let data = blame.show(ui)?;
@@ -440,16 +453,33 @@ fn revisions(ui: &mut Ui, rows: &[FileRevision]) -> Option<(File, Tab)> {
 
 fn attribution(
     ui: &mut Ui,
-    (rows, runs): &Blame,
+    Blame {
+        rows,
+        runs,
+        shallow,
+    }: &Blame,
     selected: &mut Option<usize>,
 ) -> Option<(File, Tab)> {
     if rows.is_empty() {
         ui.colored_label(MUTED, "No lines to annotate.");
         return None;
     }
+    if *shallow {
+        ui.colored_label(
+            AMBER,
+            "Blame cannot verify the marked lines in this shallow clone. Run git fetch --deepen=1 and refresh history.",
+        );
+    }
     let origin = |line: usize| &runs[runs.partition_point(|r| r.first <= line + 1) - 1];
     let mut next = None;
-    if let Some(line) = *selected {
+    if let Some(line) = *selected
+        && origin(line).shallow
+    {
+        ui.colored_label(
+            MUTED,
+            format!("Line {} · Last change unknown at this boundary.", line + 1),
+        );
+    } else if let Some(line) = *selected {
         let r = origin(line);
         ui.horizontal(|ui| {
             if ui.button("Open patch").clicked() {
@@ -482,20 +512,23 @@ fn attribution(
         .show_rows(ui, 28., rows.len(), |ui, range| {
             for i in range {
                 let r = origin(i);
-                let line = format!(
-                    "{:>5}   {}   {:<18.18}   {}",
-                    i + 1,
-                    &r.id[..8],
-                    r.author,
-                    rows[i]
-                );
+                let (id, author, hover) = if r.shallow {
+                    ("Shallow", "Unknown", format!("History stops at {}", r.id))
+                } else {
+                    (
+                        &r.id[..8],
+                        r.author.as_str(),
+                        format!("{} · {}\n{}", r.author, r.summary, r.id),
+                    )
+                };
+                let line = format!("{:>5}   {id:<8}   {author:<18.18}   {}", i + 1, rows[i]);
                 if ui
                     .add(
                         Button::selectable(*selected == Some(i), RichText::new(line).monospace())
                             .wrap_mode(TextWrapMode::Extend)
                             .min_size(vec2(0., 28.)),
                     )
-                    .on_hover_text(format!("{} · {}\n{}", r.author, r.summary, r.id))
+                    .on_hover_text(hover)
                     .clicked()
                 {
                     *selected = Some(i);

@@ -75,6 +75,96 @@ fn search_ids(
 }
 
 #[test]
+fn browse_lists_missing_blobs_and_submodules_without_fetching() {
+    let f = Fixture::new();
+    f.write("same.txt", "available\n");
+    let base = f.commit("seed");
+    f.write("toolbar", "old\n");
+    f.git(&["add", "toolbar"]);
+    f.git(&[
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        &format!("160000,{base},lib"),
+    ]);
+    f.git(&["commit", "-qm", "snapshot"]);
+    let snapshot = f.git(&["rev-parse", "HEAD"]);
+    let old = f.git(&["rev-parse", "HEAD:toolbar"]);
+    f.write("toolbar", "new\n");
+    f.git(&["commit", "-qm", "edit", "--", "toolbar"]);
+    f.git(&["config", "uploadpack.allowFilter", "true"]);
+    f.git(&["clone", "--no-local", "--filter=blob:none", ".", "partial"]);
+    let repo = Repository::open(&f.0.path().join("partial")).unwrap();
+    let missing = || {
+        let out = f
+            .command()
+            .args(["-C", "partial", "--no-lazy-fetch", "cat-file", "-e", &old])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(1));
+    };
+    missing();
+    let files = repo.tracked_files(&snapshot).unwrap();
+    assert_eq!(files.len(), 3);
+    let [lib, same, toolbar] = files.as_slice() else {
+        unreachable!()
+    };
+    assert_eq!(lib.path, Path::new("lib"));
+    assert!(lib.is_submodule());
+    assert_eq!(lib.size, None);
+    assert_eq!(same.size, Some(10));
+    assert_eq!(
+        repo.snapshot_bytes(&snapshot, &same.path).unwrap(),
+        b"available\n"
+    );
+    assert_eq!(toolbar.path, Path::new("toolbar"));
+    assert_eq!(toolbar.mode, "100644");
+    assert_eq!(toolbar.id, old);
+    assert!(!toolbar.is_submodule());
+    assert_eq!(toolbar.size, None);
+    let err = repo.snapshot_bytes(&snapshot, &toolbar.path).unwrap_err();
+    assert!(err.to_string().contains("unavailable locally"), "{err}");
+    missing();
+}
+
+#[test]
+fn blame_distinguishes_disjoint_shallow_runs_from_a_genuine_root() {
+    let f = Fixture::new();
+    f.write("toolbar", "first\nmiddle\nlast\n");
+    let root = f.commit("original");
+    f.write("other", "unrelated\n");
+    let boundary = f.commit("unrelated");
+    f.write("toolbar", "first\nedited\nlast\n");
+    let tip = f.commit("edit");
+    f.git(&["clone", "--no-local", "--depth=2", ".", "shallow"]);
+    f.git(&["-C", "shallow", "config", "blame.showRoot", "true"]);
+    let repo = Repository::open(&f.0.path().join("shallow")).unwrap();
+    let file = Path::new("toolbar");
+    for (id, shallow) in [(&boundary, true), (&root, false)] {
+        if !shallow {
+            f.git(&["-C", "shallow", "fetch", "--deepen=1"]);
+        }
+        let (text, runs) = repo.file_blame(&tip, file).unwrap();
+        assert_eq!(text, "first\nedited\nlast\n");
+        assert_eq!(runs.len(), 3);
+        for i in [0, 2] {
+            assert_eq!(runs[i].id, *id);
+            assert_eq!(runs[i].shallow, shallow);
+        }
+        assert_eq!(runs[1].id, tip);
+        assert!(!runs[1].shallow);
+        assert_eq!(runs[1].summary, "edit");
+        let diff = repo.file_diff(&runs[0].id, &runs[0].path);
+        if shallow {
+            assert!(diff.unwrap_err().to_string().contains("--deepen"));
+        } else {
+            let (diff, change) = diff.unwrap();
+            assert!(diff.patch(&repo, &change).unwrap().contains("+first"));
+        }
+    }
+}
+
+#[test]
 fn shallow_boundary_is_not_a_root_for_comparisons_file_history_or_patch_search() {
     let f = Fixture::new();
     f.write("a", "permanent\n");

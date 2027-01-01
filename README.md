@@ -197,7 +197,8 @@ Choosing **Cancel** while restoring tabs keeps the tabs that already opened and 
 - Hover or focus a tracked branch for local ahead and behind counts. A recorded fetch time comes from the remote branch’s reflog. A fetch that moved no tips may leave no record.
 - The active tab refreshes after local edits, staging and commits settle. Switching tabs checks that worktree again. These checks never fetch from a remote. Press **F5** for a manual refresh.
 - If another editor changes a file while you type, LuXoGit keeps your draft and flags the disk change. Choose **Reload from disk** to compare versions before replacing your text.
-- Open **Browse** in the inspector to explore every tracked path at the selected revision. **File history** follows Git’s rename detection. **Blame** links lines to the commit that last changed them. **Patch** uses the first parent. **Back** returns to the previous path and revision. Supported PNG and JPEG comparisons share zoom and show both dimensions.
+- Open **Browse** in the inspector to explore every tracked path at the selected revision. In a partial clone, **Unavailable locally** marks files whose contents are missing. You can filter paths and read local files offline.
+- **File history** follows Git’s rename detection. **Blame** links lines to the commit that last changed them. **Shallow** marks lines whose last change is unknown. Run `git fetch --deepen=1` and refresh history to look further back. **Patch** uses the first parent. **Back** returns to the previous path and revision. Supported PNG and JPEG comparisons share zoom and show both dimensions.
 - In **Find → Filters**, combine inclusive UTC commit dates, a literal path and case-sensitive text added or removed in a patch. **Find → Reflog** lists this worktree’s HEAD movements. Create a recovery branch at a surviving commit without switching branches.
 - File history and patch-text searches show merge changes relative to the first parent.
 
