@@ -57,6 +57,16 @@ fn read_or_create(
 }
 
 #[cfg(test)]
+pub(super) fn denied_existing_key() -> io::Error {
+    read_or_create(
+        true,
+        || Err(unavailable()),
+        |_| panic!("denied access must never replace a key"),
+    )
+    .unwrap_err()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::RefCell;
