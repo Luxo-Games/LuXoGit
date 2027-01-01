@@ -130,15 +130,9 @@ and a package, change the lockfile and export from a standalone binary.
    The notice data travels inside the executable without changing this
    allowlist. For #207 also check the installed app copied from the DMG
    after ejecting the image and after manual replacement.
-4. Review historical distribution separately. On 31 December 2026 all
-   17 archives across nine GitHub pre-releases matched their checksum
-   files. Both public download URLs for each of alpha.7, .8, .9 and .11
-   matched GitHub. The other nine URLs returned HTTP 404. This checks
-   those URLs only. Compare the complete storage inventory before sign-off.
-   The six Linux archives from alpha.5 through alpha.10 carried the pinned
-   GCM 3.0.2 files, license and notice. Check native library attributions
-   separately. None of the 17 archives included a general notice bundle.
-   Review the companion notices against each historical revision and link
-   approved copies separately from each release or download page. Keep
-   archives, signatures, manifests and checksums immutable. Issue a new
-   signed release for any replacement binary.
+4. The [historical source and notice index](../docs/historical-releases.md)
+   covers the 11 retained packages across nine pre-releases. The six Linux
+   archives from alpha.5 through alpha.10 were withdrawn. Check each release
+   and download page for a working link to the approved notices and source.
+   Keep original archives, signatures, manifests and checksums immutable.
+   Issue a new signed release for any replacement binary.

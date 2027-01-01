@@ -2,11 +2,17 @@
 
 Do not change repository visibility until an owner has cleared the retained outputs. [Actions history and logs become public](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/managing-repository-settings/setting-repository-visibility) and [signed-in readers can download artifacts](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts). Expiry limits storage time. It does not restrict current readers.
 
-## Inventory on 31 December 2026
+## Inventory on 1 January 2027
 
 The [initial audit](https://github.com/Luxo-Games/LuXoGit/issues/221) identified a Windows alpha.4 candidate with no matching release. After checking every artifact and confirming the current release list, the maintainers removed only that artifact from [run 52172198237](https://github.com/Luxo-Games/LuXoGit/actions/runs/52172198237). The tag, run and published downloads were preserved.
 
-The other 16 artifacts retained their original digests. Their 19 archive entries matched published GitHub assets. The three Preview manifests passed signature verification and referenced matching packages. The maintainers chose to retain these outputs through normal expiry. The 13 portable build artifacts expire by 5 January 2027 and the three signed artifacts by 29 March 2027. GitHub reported zero caches. Recheck all new outputs, live access and historical logs before publication.
+The [Linux withdrawal](https://github.com/Luxo-Games/LuXoGit/issues/218) covered alpha.5 through alpha.10. The maintainers removed the affected portable artifacts and three mixed bundles that also contained signed Preview manifests. The Windows ZIPs and current Linux release stayed available. The [source and notice index](historical-releases.md) covers the 11 remaining release archives. GitHub listed eight retained workflow artifacts and zero caches at this check. Repeat the inventory before publication.
+
+## Check what a reader can see
+
+The [candidate rehearsal](https://github.com/Luxo-Games/LuXoGit/actions/runs/53112676794) created a disposable image and receipt on a hosted runner. The shared upload step was skipped. A second job with only `actions: read` could inspect the run and found zero artifacts.
+
+Open the same run while signed in as a separate read-only collaborator. Verify the run is visible, the upload was skipped and no artifact is available. Being unable to see the run is inconclusive. This tests that no candidate was retained. Before using restricted storage, test an actual dummy download as both an approved and an unapproved reader there.
 
 ## Before publication
 
