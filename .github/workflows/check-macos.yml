@@ -1,6 +1,10 @@
 name: Check macOS Preview
 
 on:
+  push:
+    branches: ['**']
+    paths:
+      - '.github/workflows/check-macos.yml'
   pull_request:
     paths:
       - '.github/workflows/check-macos.yml'
@@ -25,13 +29,13 @@ permissions:
 
 # Cancel superseded PR revisions without cancelling an approved candidate run.
 concurrency:
-  group: macos-preview-${{ github.ref }}
+  group: macos-preview-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   macos:
     # Private hosted minutes are limited. Keep recurring Mac checks opt-in.
-    if: github.event_name == 'workflow_dispatch' || vars.LUXOGIT_MACOS_PR_CHECKS == 'true'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && vars.LUXOGIT_MACOS_PR_CHECKS == 'true')
     runs-on: macos-15
     timeout-minutes: 90
     env:
@@ -85,7 +89,8 @@ jobs:
         run: |
           # A rerun may have an event payload from before a visibility change.
           test "$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)" = private
-      - name: Retain unapproved test image for private review
+      - &retain-candidate
+        name: Retain unapproved test image for private review
         if: github.event_name == 'workflow_dispatch' && github.event.repository.private == true && github.ref == 'refs/heads/main' && inputs.release_tag != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -98,3 +103,36 @@ jobs:
         if: always() && env.STARTED_AT != ''
         run: |
           printf 'Native Mac checks took %s seconds.\n' "$(( $(date +%s) - STARTED_AT ))" >> "$GITHUB_STEP_SUMMARY"
+
+  dummy:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 3
+    steps:
+      - name: Prepare harmless stand-ins without checking out or building the app
+        run: |
+          mkdir -p target/macos-candidate
+          printf 'dummy\n' > target/macos-candidate/dummy.dmg
+          printf '{}\n' > target/macos-candidate/candidate.json
+      # Use the exact upload step. A push must never qualify for retention.
+      - *retain-candidate
+
+  reader:
+    needs: [dummy, macos]
+    if: >-
+      ${{ !cancelled() && (
+      (github.event_name == 'push' && needs.dummy.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && inputs.release_tag == '' && needs.macos.result == 'success')) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    timeout-minutes: 3
+    steps:
+      - name: Verify the run is readable and exposes no candidate or receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          test "$(gh api "$run" --jq .id)" = "$GITHUB_RUN_ID"
+          test "$(gh api "$run/artifacts" --jq .total_count)" = 0

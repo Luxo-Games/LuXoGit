@@ -74,6 +74,15 @@ struct Pointer {
     previous: Option<Slot>,
 }
 
+impl Pointer {
+    fn programs(&self, root: &Path, installed: &Version) -> impl Iterator<Item = PathBuf> {
+        std::iter::once(&self.current)
+            .chain(&self.previous)
+            .filter(move |slot| slot.version > *installed)
+            .filter_map(move |slot| slot.program(root))
+    }
+}
+
 fn read_pointer(root: &Path) -> Option<Pointer> {
     serde_json::from_slice(&fs::read(root.join("current.json")).ok()?).ok()
 }
@@ -149,17 +158,12 @@ impl Runtime {
         let root = store.join(package::digest(exe.as_os_str().as_encoded_bytes()));
         let runtime = Self::register(&store, root, None)?;
         if let Some(pointer) = read_pointer(&runtime.root) {
-            for slot in [Some(pointer.current), pointer.previous]
-                .into_iter()
-                .flatten()
-            {
-                if slot.version > *installed
-                    && let Some(program) = slot.program(&runtime.root)
-                    && Command::new(program)
-                        .env(LAUNCHER, &launcher)
-                        .args(env::args_os().skip(1))
-                        .spawn()
-                        .is_ok()
+            for program in pointer.programs(&runtime.root, installed) {
+                if Command::new(program)
+                    .env(LAUNCHER, &launcher)
+                    .args(env::args_os().skip(1))
+                    .spawn()
+                    .is_ok()
                 {
                     return Ok(None);
                 }
@@ -357,6 +361,9 @@ impl Probe {
         Ok(false)
     }
 }
+
+#[cfg(test)]
+mod packaged;
 
 #[cfg(test)]
 mod tests {

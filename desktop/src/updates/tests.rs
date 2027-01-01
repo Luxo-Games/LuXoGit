@@ -117,7 +117,7 @@ fn signing_key() -> SigningKey {
     SigningKey::from_bytes(&[13; 32])
 }
 
-fn feed() -> Feed {
+pub(super) fn feed() -> Feed {
     Feed {
         platform: Platform::WindowsX64,
         base: "https://updates.example.org/desktop/",
@@ -131,7 +131,7 @@ fn signed(version: &str, channel: Channel, now: i64) -> String {
     sign(&fixture(version, channel, now))
 }
 
-fn fixture(version: &str, channel: Channel, now: i64) -> serde_json::Value {
+pub(super) fn fixture(version: &str, channel: Channel, now: i64) -> serde_json::Value {
     json!({
         "schema": 1, "version": version, "channel": channel, "published": now,
         "expires": now + 7 * DAY, "notes": "Restore the active worktree.",
@@ -140,7 +140,7 @@ fn fixture(version: &str, channel: Channel, now: i64) -> serde_json::Value {
     })
 }
 
-fn sign(data: &serde_json::Value) -> String {
+pub(super) fn sign(data: &serde_json::Value) -> String {
     let payload = serde_json::to_vec(data).unwrap();
     let signature = signing_key().sign(&payload);
     json!({"payload": STANDARD.encode(payload), "signature": STANDARD.encode(signature.to_bytes())})
