@@ -185,11 +185,15 @@ fn setup_preserves_repository_tool_drafts_and_does_not_repeat_the_action() {
     ui.app
         .tools
         .complete(Err(luxogit_core::dependency::GIT.into()));
+    let root = ui.app.tabs[0].repo.root.clone();
     press(&mut ui, "Check dependencies");
+    wait_for_report(&mut ui);
+    press(&mut ui, "Check again");
     wait_for_report(&mut ui);
     press(&mut ui, "Done");
     ui.wait("keep-my-remote");
     ui.wait(luxogit_core::dependency::GIT);
+    assert_eq!(ui.app.tabs[0].repo.root, root);
     assert!(ui.app.operation.is_none() && !ui.app.tools.running());
 }
 

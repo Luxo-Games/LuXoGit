@@ -17,6 +17,8 @@ pub(super) struct Report {
     pub difftastic: io::Result<PathBuf>,
     pub details: String,
     pub proposal: Option<String>,
+    #[cfg(any(target_os = "macos", test))]
+    pub mac_help: Option<(&'static str, &'static str)>,
 }
 
 #[cfg(any(test, not(target_os = "macos")))]
@@ -57,6 +59,8 @@ impl Report {
             difftastic,
             details: lines.join("\n"),
             proposal: (!proposals.is_empty()).then(|| proposals.join("\n")),
+            #[cfg(test)]
+            mac_help: None,
         }
     }
 }
@@ -64,29 +68,54 @@ impl Report {
 #[cfg(target_os = "macos")]
 pub(super) fn check() -> io::Result<Report> {
     let tools = luxogit_core::dependency::macos::check();
-    let mut details = vec![tools.description];
-    if !tools.git {
+    Ok(mac_report(
+        tools.git,
+        tools.description,
+        tools.https,
+        tools.manager,
+        luxogit_core::structural::check_difftastic(),
+    ))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn mac_report(
+    git: bool,
+    description: String,
+    https: bool,
+    manager: bool,
+    difftastic: io::Result<PathBuf>,
+) -> Report {
+    let mut details = vec![description];
+    if !git {
         details.push("Install Git 2.45 or newer with Homebrew (brew install git) or update Apple's Command Line Tools. Then choose Check again.".into());
     }
-    details.push(if tools.https {
+    details.push(if https {
         "HTTPS curl is available.".into()
     } else {
         "Check /usr/bin/curl for HTTPS support.".into()
     });
-    if tools.git {
-        details.push(if tools.manager {
-            "Git Credential Manager is available.".into()
-        } else {
-            "Install Git Credential Manager for optional sign-in with Keychain.".into()
-        });
-    }
-    Ok(Report {
-        core: tools.git,
-        accounts: tools.git && tools.https && tools.manager,
-        difftastic: luxogit_core::structural::check_difftastic(),
+    // Missing HTTPS support alone should never suggest reinstalling GCM.
+    // Its probe needs Git, so wait for that check before offering help.
+    let mac_help = if !git {
+        Some(("Git installation guide", "https://git-scm.com/install/mac"))
+    } else if !manager {
+        details.push("Install Git Credential Manager for optional sign-in with Keychain.".into());
+        Some((
+            "Git Credential Manager for macOS",
+            "https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/install.md#macos",
+        ))
+    } else {
+        details.push("Git Credential Manager is available.".into());
+        None
+    };
+    Report {
+        core: git,
+        accounts: git && https && manager,
+        difftastic,
         details: details.join("\n"),
         proposal: None,
-    })
+        mac_help,
+    }
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -307,6 +336,40 @@ pub(super) fn install(_: bool) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_setup_offers_help_only_for_the_missing_dependency() {
+        for (git, https, manager, help) in [
+            (false, true, false, Some("Git installation guide")),
+            (true, false, true, None),
+            (true, true, false, Some("Git Credential Manager for macOS")),
+            (true, false, false, Some("Git Credential Manager for macOS")),
+            (true, true, true, None),
+        ] {
+            let report = mac_report(
+                git,
+                "Git probe result".into(),
+                https,
+                manager,
+                Err(io::Error::other("Missing Difftastic")),
+            );
+            assert_eq!(report.core, git);
+            assert_eq!(report.accounts, git && https && manager);
+            assert!(report.difftastic.is_err() && report.proposal.is_none());
+            assert_eq!(report.mac_help.map(|(label, _)| label), help);
+            assert_eq!(report.details.contains("Check /usr/bin/curl"), !https);
+            assert_eq!(
+                report.details.contains("Install Git Credential Manager"),
+                git && !manager
+            );
+            assert_eq!(
+                report
+                    .details
+                    .contains("Git Credential Manager is available"),
+                git && manager
+            );
+        }
+    }
 
     #[test]
     fn distinguish_required_installs_from_optional_and_manual_fixes() {

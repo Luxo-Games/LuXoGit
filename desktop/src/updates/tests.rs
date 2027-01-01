@@ -347,14 +347,25 @@ pub(crate) fn missing_mac_example() -> Updates {
 
 fn example_for(platform: Platform, has_dmg: bool) -> Updates {
     let now = Utc::now().timestamp();
-    let source = Feed { platform, ..feed() };
-    let mut updates = Updates::open(Some(source), None, now);
+    let mut source = Feed { platform, ..feed() };
+    if platform == Platform::MacArm64 {
+        source.base = feed::GITHUB;
+    }
+    let mut updates = Updates::load_with(Some(source.clone()), None, false)
+        .unwrap()
+        .unwrap();
     updates.prefs.last_attempt = Some(now);
     let mut data = fixture("0.1.0-alpha.10", Channel::Preview, now);
     if has_dmg {
         data["macos_arm64"] = json!({"bytes": 8192, "sha256": "c".repeat(64)});
     }
-    updates.finish(Ok(sign(&data)), now);
+    let raw = source.check_with(Channel::Preview, |url, _| {
+        if url.starts_with("https://api.github.com/") {
+            return Ok(json!([listing("v0.1.0-alpha.10", "preview.json")]).to_string());
+        }
+        Ok(sign(&data))
+    });
+    updates.finish(raw, now);
     updates
 }
 

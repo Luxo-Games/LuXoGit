@@ -1,5 +1,6 @@
 """Verify public GitHub packages, then attach the signed Preview to their tag."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -58,6 +59,12 @@ def publish(directory, tag, *, macos_arm64=False):
         base = f"{BASE}{tag}/"
         for path, _, expected in files:
             check_public(base + path.name, Path(temp) / path.name, expected, github=True)
+            # Browser installs rely on the adjacent checksum. Derive the
+            # exact sha256sum line from the verified feed, not the upload.
+            sidecar = path.name + ".sha256"
+            line = f"{expected['sha256']}  {path.name}\n".encode()
+            check_public(base + sidecar, Path(temp) / sidecar,
+                         {"bytes": len(line), "sha256": hashlib.sha256(line).hexdigest()}, github=True)
 
         pages = json.loads(subprocess.check_output([
             "gh", "api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100",

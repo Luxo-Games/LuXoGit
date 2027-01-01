@@ -172,6 +172,153 @@ fn comparison_progress_resumes_exact_patches_per_worktree() {
 }
 
 #[test]
+fn denied_keychain_retry_recovers_linked_drafts_without_mutating_the_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let linked = dir.path().join("linked");
+    let run = |path: &Path, args: &[&str]| {
+        let out = git(path).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+    };
+    run(
+        &root,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            linked.to_str().unwrap(),
+            "feature/share",
+        ],
+    );
+    for path in [&root, &linked] {
+        fs::write(path.join("toolbar.toml"), "staged\n").unwrap();
+        run(path, &["add", "toolbar.toml"]);
+        fs::write(path.join("toolbar.toml"), "unstaged\n").unwrap();
+    }
+    let checkout = || {
+        [&root, &linked].map(|path| {
+            let git_dir = PathBuf::from(run(path, &["rev-parse", "--absolute-git-dir"]));
+            (
+                run(path, &["rev-parse", "HEAD"]),
+                fs::read(git_dir.join("HEAD")).unwrap(),
+                fs::read(git_dir.join("index")).unwrap(),
+                fs::read(path.join("toolbar.toml")).unwrap(),
+            )
+        })
+    };
+    let before = checkout();
+    enable(&mut ui, &file);
+    ui.app.tabs.push(Session::open(linked.clone()).unwrap());
+    let saved = [
+        ("Private main", "First line\nSecond line", "main"),
+        ("Private linked", "Other line\nMore text", "feature/share"),
+    ];
+    for (i, (summary, body, _)) in saved.iter().enumerate() {
+        ui.app.active = i;
+        message(&mut ui, summary, body);
+    }
+    ui.app.save_session().unwrap();
+    let drafts = ui.app.resume.draft_dir().unwrap();
+    let ciphertext = || {
+        let mut files = fs::read_dir(&drafts)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .collect::<Vec<_>>();
+        files.sort();
+        files
+            .into_iter()
+            .map(|path| fs::read(path).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let start = Instant::now();
+    while ui.app.tabs.iter().any(|tab| {
+        !crate::changes::DraftStore::has_saved(&drafts, &tab.repo.root)
+            || tab.changes.pending_draft_write()
+    }) {
+        assert!(start.elapsed() < Duration::from_secs(15));
+        ui.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    let encrypted = ciphertext();
+    assert_eq!(encrypted.len(), 2);
+    for bytes in &encrypted {
+        let record: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        assert!(record["encrypted_v1"].is_string());
+        assert!(!String::from_utf8_lossy(bytes).contains("Private "));
+    }
+
+    // Simulate interruption, with no quit sheet or explicit final save.
+    ui.app.tabs.clear();
+    ui.app.active = 0;
+    enable(&mut ui, &file);
+    ui.app.resume.drafts.deny_keychain_once(&ui.ctx);
+    ui.wait("Retry");
+    assert!(
+        ui.labels
+            .iter()
+            .any(|(s, _)| s.contains("macOS Keychain") && s.contains("only in memory"))
+    );
+    let start = Instant::now();
+    while ui.app.resume.restoring() {
+        assert!(start.elapsed() < Duration::from_secs(15));
+        ui.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    assert_eq!(ui.app.tabs.len(), 2);
+    assert_eq!(ui.app.active, 1);
+    message(&mut ui, "During denial", "New line\nStill here");
+    assert!(ui.app.finish_messages(true).is_err());
+    assert_eq!(ciphertext(), encrypted);
+    assert!(!fs::read_to_string(&file).unwrap().contains("During denial"));
+    ui.click("Retry");
+    ui.wait("Review saved draft");
+    assert_eq!(
+        ui.app.tabs[1].changes.message_draft().as_deref(),
+        Some("During denial\n\nNew line\nStill here")
+    );
+    for (i, (summary, body, branch)) in saved.iter().enumerate() {
+        ui.app.active = i;
+        ui.wait("Review saved draft");
+        ui.click("Review saved draft");
+        ui.wait(summary);
+        ui.wait(body);
+        let origin = format!("Saved on {branch} · {}", &before[i].0[..8]);
+        assert!(ui.labels.iter().any(|(s, _)| s.starts_with(&origin)));
+        ui.click(if i == 0 {
+            "Restore draft"
+        } else {
+            "Keep aside"
+        });
+    }
+    assert_eq!(
+        ui.app.tabs[0].changes.message_draft().as_deref(),
+        Some("Private main\n\nFirst line\nSecond line")
+    );
+    ui.app.finish_messages(true).unwrap();
+    restart(&mut ui, &file, None);
+    ui.wait("Next draft  1/2");
+    ui.click("Review saved draft");
+    ui.wait("Private linked");
+    ui.wait("Restore draft");
+    ui.click("Restore draft");
+    assert_eq!(
+        ui.app.tabs[1].changes.message_draft().as_deref(),
+        Some("Private linked\n\nOther line\nMore text")
+    );
+    ui.wait("Review saved draft");
+    ui.click("Review saved draft");
+    ui.wait("During denial");
+    ui.wait("New line\nStill here");
+    ui.click("Keep aside");
+    assert!(ui.app.operation.is_none());
+    assert_eq!(checkout(), before);
+}
+
+#[test]
 fn keep_review_commit_and_discard_drafts_in_separate_worktrees() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("session.json");
