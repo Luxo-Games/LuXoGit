@@ -341,6 +341,9 @@ def open_and_quit(exe, home, env, session, roots, active):
         until = time.monotonic() + 45
         while time.monotonic() < until and proc.poll() is None:
             if session_matches(session, roots, active):
+                # The initial tab save happens before Quit. The close handler
+                # atomically replaces it, even when the JSON is identical.
+                before = session.stat()
                 # Ask AppKit to quit only this child, never a user's open
                 # LuXoGit window. SIGTERM would skip the application's review.
                 run("/usr/bin/osascript", "-l", "JavaScript", "-e",
@@ -349,6 +352,7 @@ def open_and_quit(exe, home, env, session, roots, active):
                     "if (!app || !app.terminate) throw Error('AppKit rejected Quit');",
                     timeout=15)
                 require(proc.wait(timeout=20) == 0, "Installed app failed to quit normally")
+                require(not os.path.samestat(before, session.stat()), "Quit skipped the session save")
                 require(session_matches(session, roots, active), "Quit lost tabs or focus")
                 return
             time.sleep(.2)

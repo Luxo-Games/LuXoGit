@@ -198,6 +198,30 @@ class MacPreview(unittest.TestCase):
             self.assertFalse(mac.session_matches(file, roots[::-1], 1))
             self.assertFalse(mac.session_matches(file, roots[:1], 0))
 
+    def test_quit_must_save_even_when_the_tabs_did_not_change(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(mac.subprocess, "Popen") as start:
+            home = Path(tmp)
+            session = home / "session.json"
+            snapshot = json.dumps({"tabs": [{"root": str(home)}], "active": 0})
+
+            def save_on_quit(*args, **kwargs):
+                replacement = home / "new.json"
+                replacement.write_text(snapshot)
+                replacement.replace(session)
+
+            def spawn(*args, **kwargs):
+                session.write_text(snapshot)
+                start.return_value.poll.side_effect = [None, 0]
+                start.return_value.wait.return_value = 0
+                return start.return_value
+
+            start.side_effect = spawn
+            with patch.object(mac, "run"), self.assertRaisesRegex(ValueError, "skipped"):
+                mac.open_and_quit("fixture", home, {}, session, [home], 0)
+            session.unlink()
+            with patch.object(mac, "run", side_effect=save_on_quit):
+                mac.open_and_quit("fixture", home, {}, session, [home], 0)
+
     def test_folio_resolves_into_two_ordered_parents(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
                 os.environ, GIT_DIR="unrelated-checkout", GIT_WORK_TREE="unrelated-tree"):
