@@ -247,6 +247,53 @@ fn force_push_pages_keep_the_total_visible_and_back_never_publishes() {
 }
 
 #[test]
+fn empty_cherry_pick_requires_a_separate_skip_review_after_reopen() {
+    use luxogit_core::tools::{Action, Sequence};
+    let mut ui = BranchUi::new();
+    ui.size = vec2(1500., 960.);
+    let root = ui.app.tabs[0].repo.root.clone();
+    let run = |args: &[&str]| {
+        let out = git(&root).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?} {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim_end().to_owned()
+    };
+    run(&["config", "user.name", "Folio Tester"]);
+    run(&["config", "user.email", "test@example.org"]);
+    run(&["config", "commit.gpgSign", "false"]);
+    let already = run(&["rev-parse", "HEAD"]);
+    run(&["switch", "-c", "extra"]);
+    std::fs::write(root.join("extra.txt"), "extra\n").unwrap();
+    run(&["add", "extra.txt"]);
+    run(&["commit", "-m", "extra"]);
+    run(&["switch", "main"]);
+    let repo = Repository::open(&root).unwrap();
+    let pause = Action::Sequence(Sequence::CherryPick(vec![already.clone(), "extra".into()]))
+        .review(&repo)
+        .unwrap()
+        .apply(&repo)
+        .unwrap();
+    assert!(pause.contains("Skip empty pick"), "{pause}");
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.click_icon("More");
+    for label in [
+        "Repository tools…",
+        "Advanced",
+        "Cherry-pick sequence",
+        "Skip empty pick",
+        "Review skip",
+    ] {
+        press(&mut ui, label);
+    }
+    ui.wait_with_timeout("Review before continuing", Duration::from_secs(60));
+    assert_eq!(run(&["rev-parse", "CHERRY_PICK_HEAD"]), already);
+    assert!(!root.join("extra.txt").exists());
+    press(&mut ui, "Skip empty pick");
+    ui.wait_for_operation_with_timeout("Skip empty pick", Duration::from_secs(90));
+    assert_eq!(run(&["rev-parse", "HEAD~"]), already);
+    assert!(root.join("extra.txt").exists());
+}
+
+#[test]
 fn repository_tools_preview_cancel_confirm_and_inspect() {
     let mut ui = BranchUi::new();
     ui.click_icon("More");

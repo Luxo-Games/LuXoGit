@@ -1614,6 +1614,43 @@ fn interactive_reorder_fixup_and_drop_only_the_reviewed_list() {
 }
 
 #[test]
+fn interactive_sequence_checks_the_base_and_kept_steps_but_not_dropped_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    let add = change(&p, "generated", "incoming");
+    git(&p, &["rm", "generated"]);
+    git(&p, &["commit", "-m", "remove"]);
+    let remove = git(&p, &["rev-parse", "HEAD"]);
+    let kept = change(&p, "kept", "kept");
+    fs::create_dir_all(p.join(".git/info")).unwrap();
+    fs::write(p.join(".git/info/exclude"), "generated\n").unwrap();
+    fs::write(p.join("generated"), "local").unwrap();
+    let repo = Repository::open(&p).unwrap();
+    let run = |base: &str, todo| {
+        Action::Sequence(Sequence::Interactive {
+            base: base.into(),
+            todo,
+        })
+        .review(&repo)
+        .unwrap()
+        .apply(&repo)
+    };
+    for (target, todo) in [
+        (&base, format!("pick {add}\npick {remove}\npick {kept}")),
+        (&add, format!("drop {remove}\npick {kept}")),
+    ] {
+        let err = run(target, todo).unwrap_err();
+        assert!(err.to_string().contains("ignored file generated"), "{err}");
+        assert_eq!(git(&p, &["rev-parse", "HEAD"]), kept);
+    }
+    run(&base, format!("drop {add}\ndrop {remove}\npick {kept}")).unwrap();
+    assert_eq!(git(&p, &["log", "--format=%s"]), "kept\nhello");
+    assert_eq!(fs::read_to_string(p.join("generated")).unwrap(), "local");
+    assert_eq!(git(&p, &["status", "--short"]), "");
+}
+
+#[test]
 fn reword_stop_can_amend_and_continue_or_abort() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -1721,6 +1758,178 @@ fn finish_paused_sequence(p: &Path, rebase: bool, abort: bool) {
 }
 
 #[test]
+fn sequence_abort_checks_the_restore_tree_instead_of_future_picks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    change(&p, "restore", "original");
+    git(&p, &["switch", "-c", "topic"]);
+    git(&p, &["rm", "restore"]);
+    git(&p, &["commit", "-m", "remove"]);
+    let remove = git(&p, &["rev-parse", "HEAD"]);
+    let conflict = change(&p, "readme", "incoming");
+    let future = change(&p, "generated", "future");
+    git(&p, &["switch", "main"]);
+    let initial = change(&p, "readme", "ours");
+    fs::create_dir_all(p.join(".git/info")).unwrap();
+    fs::write(p.join(".git/info/exclude"), "generated\nrestore\n").unwrap();
+    let pause = apply(
+        &Repository::open(&p).unwrap(),
+        Action::Sequence(Sequence::CherryPick(vec![remove, conflict, future])),
+    );
+    assert!(pause.contains("Paused"), "{pause}");
+    let repo = Repository::open(&p).unwrap();
+    let resume = |abort| {
+        Action::Sequence(Sequence::Resume {
+            rebase: false,
+            abort,
+        })
+        .review(&repo)
+        .unwrap()
+    };
+    let forward = resume(false);
+    fs::write(p.join("generated"), "local").unwrap();
+    let err = forward.apply(&repo).unwrap_err();
+    assert!(err.to_string().contains("ignored file generated"), "{err}");
+    let abort = resume(true);
+    fs::write(p.join("restore"), "late").unwrap();
+    let err = abort.apply(&repo).unwrap_err();
+    assert!(err.to_string().contains("ignored file restore"), "{err}");
+    assert_eq!(fs::read_to_string(p.join("restore")).unwrap(), "late");
+    fs::remove_file(p.join("restore")).unwrap();
+    resume(true).apply(&repo).unwrap();
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), initial);
+    assert_eq!(fs::read_to_string(p.join("restore")).unwrap(), "original\n");
+    assert_eq!(fs::read_to_string(p.join("generated")).unwrap(), "local");
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "ours\n");
+    assert_eq!(git(&p, &["status", "--short"]), "");
+}
+
+#[test]
+fn staged_binary_conflict_kept_as_ours_is_not_an_empty_sequence_pick() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "topic"]);
+    fs::write(p.join("readme"), "binary\0incoming").unwrap();
+    git(&p, &["commit", "-am", "incoming"]);
+    let other = change(&p, "other", "other");
+    git(&p, &["switch", "main"]);
+    fs::write(p.join("readme"), "binary\0ours").unwrap();
+    git(&p, &["commit", "-am", "ours"]);
+    let initial = git(&p, &["rev-parse", "HEAD"]);
+    let pause = apply(
+        &Repository::open(&p).unwrap(),
+        Action::Sequence(Sequence::CherryPick(vec!["topic~".into(), other])),
+    );
+    assert!(
+        pause.contains("Paused") && !pause.contains("Skip empty pick"),
+        "{pause}"
+    );
+    git(&p, &["add", "readme"]);
+    assert_eq!(git(&p, &["status", "--short"]), "");
+    let repo = Repository::open(&p).unwrap();
+    assert!(
+        Action::Sequence(Sequence::SkipEmptyPick)
+            .review(&repo)
+            .is_err()
+    );
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), initial);
+    assert!(!p.join("other").exists());
+}
+
+#[test]
+fn empty_sequence_pick_can_be_reviewed_and_skipped_or_aborted_after_reopen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "topic"]);
+    let a = change(&p, "first", "first");
+    let b = change(&p, "already", "already");
+    let c = change(&p, "needed", "needed");
+    git(&p, &["switch", "main"]);
+    let initial = change(&p, "already", "already");
+    assert_ne!(initial, b);
+    fs::create_dir_all(p.join(".git/info")).unwrap();
+    fs::write(p.join(".git/info/exclude"), "needed\n").unwrap();
+    let start = || {
+        let result = apply(
+            &Repository::open(&p).unwrap(),
+            Action::Sequence(Sequence::CherryPick(vec![a.clone(), b.clone(), c.clone()])),
+        );
+        assert!(
+            result.contains("Skip empty pick") && result.contains(&b),
+            "{result}"
+        );
+        assert_eq!(git(&p, &["rev-parse", "CHERRY_PICK_HEAD"]), b);
+        assert_eq!(git(&p, &["status", "--short"]), "");
+        assert!(!p.join("needed").exists());
+        Repository::open(&p).unwrap()
+    };
+    let repo = start();
+    let resume = |abort| {
+        Action::Sequence(Sequence::Resume {
+            rebase: false,
+            abort,
+        })
+    };
+    let err = resume(false).review(&repo).err().unwrap();
+    assert!(err.to_string().contains("Skip empty pick"), "{err}");
+    fs::remove_file(p.join(".git/AUTO_MERGE")).unwrap();
+    apply(&repo, resume(true));
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), initial);
+    assert!(!p.join("first").exists());
+    let repo = start();
+    let skip = || {
+        Action::Sequence(Sequence::SkipEmptyPick)
+            .review(&repo)
+            .unwrap()
+    };
+    let plan = skip();
+    assert!(
+        plan.summary()
+            .contains(&format!("Skip empty cherry-pick {b}"))
+    );
+    fs::write(p.join("readme"), "local").unwrap();
+    assert!(plan.apply(&repo).is_err());
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "local");
+    fs::write(p.join("readme"), "hello\n").unwrap();
+    let plan = skip();
+    let current = p.join(".git/CHERRY_PICK_HEAD");
+    fs::write(&current, format!("{c}\n")).unwrap();
+    assert!(plan.apply(&repo).is_err());
+    fs::write(current, format!("{b}\n")).unwrap();
+    let plan = skip();
+    fs::write(p.join("needed"), "local").unwrap();
+    let err = plan.apply(&repo).unwrap_err();
+    assert!(err.to_string().contains("ignored file needed"), "{err}");
+    assert_eq!(fs::read_to_string(p.join("needed")).unwrap(), "local");
+    fs::remove_file(p.join("needed")).unwrap();
+    let plan = skip();
+    let shallow = p.join(".git/shallow");
+    fs::write(&shallow, format!("{c}\n")).unwrap();
+    let err = plan.apply(&repo).unwrap_err();
+    assert!(err.to_string().contains("--deepen"), "{err}");
+    fs::remove_file(shallow).unwrap();
+    assert_eq!(
+        git(&p, &["rev-parse", "HEAD"]),
+        repo.head.as_deref().unwrap()
+    );
+    skip().apply(&repo).unwrap();
+    assert_eq!(
+        git(&p, &["log", "--format=%s", &format!("{initial}..HEAD")]),
+        "needed\nfirst"
+    );
+    assert_eq!(
+        git(&p, &["rev-parse", "HEAD~"]),
+        repo.head.as_deref().unwrap()
+    );
+    assert_eq!(fs::read_to_string(p.join("needed")).unwrap(), "needed\n");
+    assert!(!p.join(".git/sequencer").exists());
+    assert_eq!(git(&p, &["status", "--short"]), "");
+}
+
+#[test]
 fn cherry_pick_sequence_stops_on_second_and_can_abort_or_continue() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -1740,6 +1949,12 @@ fn cherry_pick_sequence_stops_on_second_and_can_abort_or_continue() {
         assert!(
             result.contains("first") && result.contains("Paused"),
             "{result}"
+        );
+        assert!(!result.contains("Skip empty pick"));
+        assert!(
+            Action::Sequence(Sequence::SkipEmptyPick)
+                .review(&Repository::open(&p).unwrap())
+                .is_err()
         );
         review_paused_result(&p, ResolutionSource::CherryPickSequence, abort);
         finish_paused_sequence(&p, false, abort);
@@ -2093,6 +2308,52 @@ fn cherry_pick_sequence_peels_aliases_and_rejects_ranges_missing_objects_and_dup
 }
 
 #[test]
+fn sequence_checks_temporary_file_and_directory_collisions_after_hook_approval() {
+    for (incoming, ignored) in [
+        ("generated", "generated/cache"),
+        ("generated/cache", "generated"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("repo");
+        let initial = init(&p).head.unwrap();
+        git(&p, &["switch", "-c", "topic"]);
+        fs::create_dir_all(p.join(incoming).parent().unwrap()).unwrap();
+        let add = change(&p, incoming, "incoming");
+        git(&p, &["rm", incoming]);
+        git(&p, &["commit", "-m", "remove"]);
+        let remove = git(&p, &["rev-parse", "HEAD"]);
+        let other = change(&p, "other", "first");
+        git(&p, &["switch", "main"]);
+        fs::create_dir_all(p.join(".git/info")).unwrap();
+        fs::write(p.join(".git/info/exclude"), "generated\n").unwrap();
+        let repo = Repository::open(&p).unwrap();
+        reference_hook(&repo);
+        let action = Action::Sequence(Sequence::CherryPick(vec![other, add, remove]));
+        let cancelled = action.clone().review(&repo).unwrap();
+        let (result, _) = luxogit_core::with_hook_permissions(
+            |_| Err(std::io::ErrorKind::Interrupted.into()),
+            || cancelled.apply(&repo),
+        );
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
+        let plan = action.review(&repo).unwrap();
+        let path = p.join(ignored);
+        let (result, _) = luxogit_core::with_hook_permissions(
+            move |_| {
+                fs::create_dir_all(path.parent().unwrap())?;
+                fs::write(&path, "local")
+            },
+            || plan.apply(&repo),
+        );
+        let err = result.unwrap_err();
+        assert!(err.to_string().contains("ignored file generated"), "{err}");
+        assert_eq!(git(&p, &["rev-parse", "HEAD"]), initial);
+        assert_eq!(git(&p, &["status", "--short"]), "");
+        assert_eq!(fs::read_to_string(p.join(ignored)).unwrap(), "local");
+        assert!(!p.join(".git/hook-log").exists());
+    }
+}
+
+#[test]
 fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_destination() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -2149,6 +2410,9 @@ fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_desti
     assert!(!p.join("a").exists() && !p.join("b").exists());
     fs::write(p.join("readme"), "hello\n").unwrap();
     git(&p, &["add", "readme"]);
+    fs::create_dir_all(p.join(".git/info")).unwrap();
+    fs::write(p.join(".git/info/exclude"), "ignored\n").unwrap();
+    fs::write(p.join("ignored"), "local").unwrap();
     review().apply(&repo).unwrap();
     assert_eq!(
         git(&p, &["log", "--reverse", "--format=%s"]),
@@ -2156,7 +2420,7 @@ fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_desti
     );
     assert_eq!(fs::read_to_string(p.join("a")).unwrap(), "first\n");
     assert_eq!(fs::read_to_string(p.join("b")).unwrap(), "second\n");
-    assert!(!p.join("ignored").exists());
+    assert_eq!(fs::read_to_string(p.join("ignored")).unwrap(), "local");
 }
 
 #[test]
