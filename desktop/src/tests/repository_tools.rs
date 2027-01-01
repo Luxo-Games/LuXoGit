@@ -226,6 +226,8 @@ fn force_push_pages_keep_the_total_visible_and_back_never_publishes() {
     ui.click_icon("More");
     press(&mut ui, "Repository tools…");
     press(&mut ui, "Advanced");
+    // The form can open before the remote lookup selects the fixture's origin.
+    ui.wait("origin");
     enter(
         &mut ui,
         "Server branch to replace with the current local tip",
