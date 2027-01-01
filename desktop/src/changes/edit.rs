@@ -158,6 +158,7 @@ enum Form {
 struct TipForm {
     edit: TipEdit,
     review: Read<Arc<TipReview>>,
+    paths: Option<TipPaths>,
     message: Option<String>,
     staged: bool,
     amendment: Option<Read<Arc<Amendment>>>,
@@ -241,6 +242,7 @@ impl EditReview {
         Self::new(Form::Tip(Box::new(TipForm {
             edit,
             review,
+            paths: None,
             message: None,
             staged: false,
             amendment: None,
@@ -517,6 +519,85 @@ fn load_tip(ctx: &Context, repo: &Arc<Repository>, edit: TipEdit) -> Read<Arc<Ti
     Read::Loading(Job::spawn(ctx, move || repo.review_tip(edit).map(Arc::new)))
 }
 
+// Keep the full immutable review for confirmation. Index just the displayed
+// files once per review, followed by any untracked obstructions.
+#[derive(Default)]
+struct TipPaths {
+    files: Vec<(usize, &'static str)>,
+    layout: Vec2,
+    offsets: Vec<f32>,
+}
+
+impl TipPaths {
+    fn new(review: &TipReview, hard: bool) -> Self {
+        let files = review
+            .files()
+            .iter()
+            .enumerate()
+            .filter_map(|(i, file)| {
+                let unstaged = hard && file.unstaged.is_some_and(|s| s != '?');
+                let state = match (file.staged.is_some(), unstaged) {
+                    (true, true) => "Staged and unstaged",
+                    (true, false) => "Staged",
+                    (false, true) => "Unstaged",
+                    _ => return None,
+                };
+                Some((i, state))
+            })
+            .collect();
+        Self {
+            files,
+            ..Self::default()
+        }
+    }
+
+    fn show(&mut self, ui: &mut Ui, review: &TipReview) {
+        let count = self.files.len() + review.obstructions.len();
+        let spacing = ui.spacing().item_spacing.y;
+        let height = ui.text_style_height(&TextStyle::Body) + spacing;
+        let layout = vec2(ui.available_width(), height);
+        if self.layout != layout {
+            self.layout = layout;
+            self.offsets = (0..=count).map(|i| i as f32 * height).collect();
+        }
+
+        // Share the modal's scrollbar. Estimate one line until the row is
+        // visible, then remember its wrapped height at this width.
+        let clip = ui.clip_rect();
+        let top = ui.next_widget_position().y;
+        let mut i = self
+            .offsets
+            .partition_point(|&y| y <= clip.top() - top)
+            .saturating_sub(1);
+        let mut y = self.offsets[i];
+        ui.add_space(y);
+        ui.skip_ahead_auto_ids(i);
+        let mut delta = 0.;
+        while i < count && top + y <= clip.bottom() {
+            let text = if let Some(&(index, state)) = self.files.get(i) {
+                RichText::new(format!(
+                    "{state}   {}",
+                    review.files()[index].path.display()
+                ))
+            } else {
+                let path = &review.obstructions[i - self.files.len()];
+                RichText::new(format!("Untracked obstruction   {}", path.display())).color(CORAL)
+            };
+            y += ui.add(Label::new(text).wrap()).rect.height() + spacing;
+            i += 1;
+            delta = y - self.offsets[i];
+            self.offsets[i] = y;
+        }
+        if delta != 0. {
+            for offset in &mut self.offsets[i + 1..] {
+                *offset += delta;
+            }
+        }
+        ui.add_space(self.offsets[count] - y);
+        ui.skip_ahead_auto_ids(count - i);
+    }
+}
+
 impl TipForm {
     fn show(
         &mut self,
@@ -551,6 +632,7 @@ impl TipForm {
             });
             if previous != *mode {
                 *confirmed = false;
+                self.paths = None;
                 self.review = load_tip(ui.ctx(), repo, self.edit.clone());
             }
         }
@@ -584,12 +666,16 @@ impl TipForm {
             return None;
         }
         let hard = matches!(review.edit, TipEdit::Reset(ResetMode::Hard, _));
-        let staged_count = review.files().iter().filter(|f| f.staged.is_some()).count();
         if self.edit == TipEdit::Undo {
             ui.label("The patch returns to the index and the message to the composer.");
             ui.monospace(&review.message);
         } else if self.edit == TipEdit::Amend {
             ui.label("Keep the original author and parents. Unstaged edits stay on disk.");
+            let staged_count = self
+                .paths
+                .get_or_insert_with(|| TipPaths::new(review, false))
+                .files
+                .len();
             let text = self.message.get_or_insert_with(|| review.message.clone());
             if ui
                 .add(
@@ -617,20 +703,9 @@ impl TipForm {
             } else {
                 "Staged paths"
             });
-            for file in review.files() {
-                let unstaged = hard && file.unstaged.is_some_and(|s| s != '?');
-                if file.staged.is_some() || unstaged {
-                    let state = match (file.staged.is_some(), unstaged) {
-                        (true, true) => "Staged and unstaged",
-                        (true, false) => "Staged",
-                        _ => "Unstaged",
-                    };
-                    ui.label(format!("{state}   {}", file.path.display()));
-                }
-            }
-            for item in &review.obstructions {
-                ui.colored_label(CORAL, format!("Untracked obstruction   {}", item.display()));
-            }
+            self.paths
+                .get_or_insert_with(|| TipPaths::new(review, hard))
+                .show(ui, review);
         }
         let proposal = if let Some(message) = &self.message {
             if ui
