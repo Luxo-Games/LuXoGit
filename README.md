@@ -421,7 +421,14 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --locked -- --test-threads=1
 ```
 
-[Check Rust workspace](.github/workflows/check-workspace.yml) runs these checks on Windows and Linux for pushes that change the workspace or its build inputs. Every pull request runs the publisher tests. Only changes confined to Markdown at the root, in `docs/` or in `LuXoGit Design/` skip the Rust checks on pull requests. The test command uses one thread per test binary, as in CI. Competing Git jobs can cause desktop tests to time out on a busy machine.
+[Check Rust workspace](.github/workflows/check-workspace.yml) checks Windows and Linux on pushes that change the workspace or its build inputs. A feature-branch push can defer to a PR testing the proposed merge of the same repository, branch and commit. All three Rust jobs must be queued, running or successful. If coverage cannot be confirmed, the push runs its own checks. New commits cancel superseded runs for that PR or feature branch. Default-branch pushes run independently.
+
+Every pull request runs the publisher tests. Only changes confined to Markdown at the root, in `docs/` or in `LuXoGit Design/` skip the Rust checks on pull requests. Linux runs the full serial command above. Windows runs the following commands on separate runners. Run them one at a time locally because competing Git jobs can cause desktop tests to time out.
+
+```powershell
+cargo test --locked --workspace --exclude luxogit-core -- --test-threads=1
+cargo test --locked -p luxogit-core -- --test-threads=2
+```
 
 If a desktop test fails, keep the original log and rerun that test alone with its full name from the failure report. For example, to inspect the draft recovery test, run
 
