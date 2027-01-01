@@ -76,6 +76,61 @@ fn stage_all_reviews_nested_repositories_and_leaves_their_changes_alone() {
 }
 
 #[test]
+fn local_commit_shortcut_preserves_unstaged_line_and_unrelated_modes() {
+    let mut ui = BranchUi::new();
+    let root = ui.app.tabs[0].repo.root.clone();
+    let toolbar = root.join("toolbar.toml");
+    output(&ui, &["config", "user.name", "Folio Tester"]);
+    output(&ui, &["config", "user.email", "folio@example.org"]);
+    output(&ui, &["config", "core.autocrlf", "false"]);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let script = root.join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        symlink("toolbar.toml", root.join("current")).unwrap();
+        output(&ui, &["add", "run.sh", "current"]);
+        output(&ui, &["commit", "-qm", "Add executable and symlink"]);
+    }
+    let before = output(&ui, &["rev-parse", "HEAD"]);
+    let other = output(&ui, &["rev-parse", "feature/share"]);
+    let work = "Print\nShare\nExport\n";
+    std::fs::write(&toolbar, work).unwrap();
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    ui.click("1 file · 0 staged");
+    ui.click("toolbar.toml");
+    ui.click("+Share");
+    ui.wait_for_operation("Stage line");
+    ui.wait("Partial");
+    assert_eq!(output(&ui, &["show", ":toolbar.toml"]), "Print\nShare");
+    ui.click("Summary");
+    ui.frame(vec![Event::Text("Add Share only".into())]);
+    ui.key(Key::Enter, Modifiers::COMMAND);
+    ui.wait_for_operation("Local commit");
+    assert_eq!(output(&ui, &["rev-parse", "HEAD^"]), before);
+    assert_eq!(output(&ui, &["rev-parse", "feature/share"]), other);
+    assert_eq!(output(&ui, &["show", "HEAD:toolbar.toml"]), "Print\nShare");
+    assert_eq!(output(&ui, &["diff", "--cached"]), "");
+    assert_eq!(output(&ui, &["diff", "--numstat"]), "1\t0\ttoolbar.toml");
+    assert_eq!(std::fs::read_to_string(toolbar).unwrap(), work);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert!(output(&ui, &["ls-tree", "HEAD", "run.sh"]).starts_with("100755 "));
+        assert!(output(&ui, &["ls-tree", "HEAD", "current"]).starts_with("120000 "));
+        assert_ne!(
+            root.join("run.sh").metadata().unwrap().permissions().mode() & 0o111,
+            0
+        );
+        assert_eq!(
+            root.join("current").read_link().unwrap(),
+            Path::new("toolbar.toml")
+        );
+    }
+}
+
+#[test]
 fn explicit_line_buttons_leave_clicks_and_drag_selection_read_only_in_both_patches() {
     let mut ui = BranchUi::new();
     ui.size.y = 1000.;

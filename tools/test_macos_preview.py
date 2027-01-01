@@ -155,6 +155,49 @@ class MacPreview(unittest.TestCase):
                 with patch.object(mac, "output", side_effect=[arch, build, libs]), self.assertRaises(ValueError):
                     mac.check_binary(exe)
 
+    def test_strict_verification_also_requires_the_expected_ad_hoc_identity(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(mac, "check_binary"), patch.object(mac, "run"):
+            app = Path(tmp) / "LuXoGit.app"
+            contents = app / "Contents"
+            (contents / "Resources").mkdir(parents=True)
+            (contents / "Resources/LuXoGit.icns").write_bytes(b"icon")
+            expected = mac.info(TAG, REV)
+            (contents / "Info.plist").write_bytes(mac.plistlib.dumps(expected))
+            seal = f"Identifier={mac.BUNDLE_ID}\nSignature=adhoc"
+            with patch.object(mac, "output", return_value=seal):
+                mac.check_app(app, expected)
+            for bad in [seal.replace("adhoc", "other"), seal.replace(mac.BUNDLE_ID, "another")]:
+                with patch.object(mac, "output", return_value=bad), self.assertRaisesRegex(ValueError, "signature"):
+                    mac.check_app(app, expected)
+
+    def test_mounted_volume_rejects_stale_notes_and_unrelated_files(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(os, "readlink", return_value="/Applications"):
+            volume = Path(tmp)
+            (volume / "Applications").touch()
+            (volume / "LuXoGit.app").mkdir()
+            (volume / "SampleRepository").mkdir()
+            (volume / "README.txt").write_bytes(mac.GUIDE.read_bytes())
+            (volume / "CHANGELOG.txt").write_bytes(b"Reviewed")
+            mac.check_volume(volume, b"Reviewed")
+            with self.assertRaisesRegex(ValueError, "notes"):
+                mac.check_volume(volume, b"Different")
+            (volume / "private.txt").touch()
+            with self.assertRaisesRegex(ValueError, "contents"):
+                mac.check_volume(volume, b"Reviewed")
+
+    def test_relaunch_requires_both_worktrees_in_order_and_current_focus(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            file = Path(tmp) / "session.json"
+            roots = [Path(tmp) / name for name in ("Folio café", "Édition liée")]
+            for root in roots:
+                root.mkdir()
+            self.assertFalse(mac.session_matches(file, roots, 1))
+            file.write_text(json.dumps({"tabs": [{"root": str(r)} for r in roots], "active": 1}))
+            self.assertTrue(mac.session_matches(file, roots, 1))
+            self.assertFalse(mac.session_matches(file, roots, 0))
+            self.assertFalse(mac.session_matches(file, roots[::-1], 1))
+            self.assertFalse(mac.session_matches(file, roots[:1], 0))
+
     def test_folio_resolves_into_two_ordered_parents(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
                 os.environ, GIT_DIR="unrelated-checkout", GIT_WORK_TREE="unrelated-tree"):

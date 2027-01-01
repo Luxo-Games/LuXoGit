@@ -69,9 +69,14 @@ fn updates_open_from_both_views_and_download_only_on_request() {
             );
         }
         press(&mut ui, "Download in browser");
+        let base = if suffix.ends_with(".dmg") {
+            "https://github.com/Luxo-Games/LuXoGit/releases/download/v0.1.0-alpha.10/"
+        } else {
+            "https://updates.example.org/desktop/"
+        };
         assert_eq!(
             ui.opened_url.take().unwrap(),
-            format!("https://updates.example.org/desktop/LuXoGit-v0.1.0-alpha.10-{suffix}")
+            format!("{base}LuXoGit-v0.1.0-alpha.10-{suffix}")
         );
         press(&mut ui, "Copy SHA-256");
         assert_eq!(ui.copied.take().unwrap(), hash.repeat(64));

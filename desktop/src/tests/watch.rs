@@ -630,7 +630,7 @@ fn switching_during_bursts_rechecks_linked_checkout_and_shared_refs() {
     let mut ui = BranchUi::new();
     let root = ui.app.tabs[0].repo.root.clone();
     let other = tempfile::tempdir().unwrap();
-    let path = other.path().join("linked");
+    let path = other.path().join("Édition liée");
     external(
         &root,
         &[
@@ -643,6 +643,9 @@ fn switching_during_bursts_rechecks_linked_checkout_and_shared_refs() {
         ],
     );
     ui.app.tabs.push(Session::open(path.clone()).unwrap());
+    // Keep an inspected commit anchored while live History follows new tips.
+    ui.app.tabs[0].select(&ui.ctx, 1, true);
+    let selected = ui.app.tabs[0].entries[1].commit.id.clone();
     for i in 0..15 {
         fs::write(root.join("one"), i.to_string()).unwrap();
         fs::write(path.join("two"), i.to_string()).unwrap();
@@ -654,6 +657,14 @@ fn switching_during_bursts_rechecks_linked_checkout_and_shared_refs() {
     external(&path, &["add", "two"]);
     until(&mut ui, |tab| tab.changes.counts() == Some((1, 1)));
     assert_eq!(ui.app.active, 1);
+    external(&path, &["mv", "toolbar.toml", "Toolbar.toml"]);
+    // Changes requests --no-renames. Both sides must remain visible, even
+    // when the filesystem resolves these spellings to the same file.
+    until(&mut ui, |tab| tab.changes.counts() == Some((3, 3)));
+    ui.click("3 files · 3 staged");
+    ui.wait("Toolbar.toml");
+    ui.wait("toolbar.toml");
+    ui.key(Key::Escape, Modifiers::NONE);
     external(&path, &["commit", "-qm", "Linked tip"]);
     until(&mut ui, |tab| {
         tab.changes.counts() == Some((0, 0))
@@ -669,6 +680,10 @@ fn switching_during_bursts_rechecks_linked_checkout_and_shared_refs() {
                 .iter()
                 .any(|r| r.short() == "linked" && r.tip == tip)
     });
+    let tab = &ui.app.tabs[0];
+    assert_eq!(tab.entries[tab.selected.unwrap()].commit.id, selected);
+    assert_eq!(tab.inspector.as_ref().unwrap().commit_id(), selected);
+    ui.key(Key::Escape, Modifiers::NONE);
     ui.click("1 file · 0 staged");
     ui.click("one");
     ui.wait("+14");

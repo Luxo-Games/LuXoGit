@@ -114,6 +114,10 @@ def check_app(app, expected):
     require((contents / "Resources/LuXoGit.icns").stat().st_size > 0, "Empty icon")
     check_binary(contents / "MacOS/luxogit")
     run("codesign", "--verify", "--deep", "--strict", "--verbose=2", app)
+    seal = output("codesign", "--display", "--verbose=4", app,
+                  stderr=subprocess.STDOUT).splitlines()
+    require("Signature=adhoc" in seal and f"Identifier={BUNDLE_ID}" in seal,
+            "Expected the LuXoGit ad-hoc signature")
 
 
 def assemble(app, binary, icons, expected):
@@ -192,19 +196,32 @@ def check_sample(repo):
             "Incorrect Folio merge parents or dirty checkout")
 
 
-def validate_image(image, work, expected, smoke):
+def check_volume(root, changelog):
+    payload = {"Applications", "LuXoGit.app", "SampleRepository", "README.txt", "CHANGELOG.txt"}
+    # hdiutil can add filesystem metadata. Never accept extra user files or
+    # a link in place of a bundle, sample or document.
+    metadata = {".fseventsd", ".Trashes", ".Spotlight-V100", ".DS_Store"}
+    require({item.name for item in root.iterdir()} - metadata == payload,
+            "Unexpected disk image contents")
+    require(all(not (root / item).is_symlink() for item in payload - {"Applications"}),
+            "Unexpected link in disk image")
+    require(os.readlink(root / "Applications") == "/Applications", "Missing Applications link")
+    require((root / "README.txt").read_bytes() == GUIDE.read_bytes(), "Unexpected tester guide")
+    require((root / "CHANGELOG.txt").read_bytes() == changelog, "Unexpected version or release notes")
+
+
+def validate_image(image, work, expected, changelog, smoke):
     mount = work / "mount"
     mount.mkdir()
     run("hdiutil", "verify", image)
     run("hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, image)
     try:
-        require(os.readlink(mount / "Applications") == "/Applications", "Missing Applications link")
-        require((mount / "README.txt").read_bytes() == GUIDE.read_bytes(), "Unexpected tester guide")
+        check_volume(mount, changelog)
         check_app(mount / "LuXoGit.app", expected)
         installed = work / "Installed copy/LuXoGit.app"
         installed.parent.mkdir()
         run("ditto", mount / "LuXoGit.app", installed)
-        repo = work / "Folio sample"
+        repo = work / "Folio café"
         run("ditto", mount / "SampleRepository", repo)
     finally:
         run("hdiutil", "detach", mount)
@@ -290,12 +307,13 @@ def package(tag, candidate, smoke):
         shutil.copyfile(GUIDE, source / "README.txt")
         notes = os.environ.get("LUXOGIT_UPDATE_NOTES", "").strip() if candidate else "Local test only"
         require(notes and len(notes.encode()) <= 8192, "Missing or oversized public notes")
-        (source / "CHANGELOG.txt").write_text(f"LuXoGit {tag} ({revision[:8]})\n\n{notes}\n", encoding="utf-8")
+        changelog = f"LuXoGit {tag} ({revision[:8]})\n\n{notes}\n".encode()
+        (source / "CHANGELOG.txt").write_bytes(changelog)
         sample(source / "SampleRepository")
         image = work / name(tag)
         run("hdiutil", "create", "-volname", "LuXoGit", "-fs", "HFS+", "-format", "UDZO",
             "-srcfolder", source, image)
-        validate_image(image, work, expected, smoke)
+        validate_image(image, work, expected, changelog, smoke)
         record = receipt(image, tag, revision)
         image.replace(directory / image.name)
         checksum = f"{record['sha256']}  {image.name}\n"
@@ -305,31 +323,70 @@ def package(tag, candidate, smoke):
         print(f"{directory}\n{checksum}", end="")
 
 
+def session_matches(session, roots, active):
+    if not session.exists():
+        return False
+    state = json.loads(session.read_bytes())
+    tabs = state["tabs"]
+    return (len(tabs) == len(roots) and state["active"] == active
+            and all(root.samefile(tab["root"]) for root, tab in zip(roots, tabs)))
+
+
+def open_and_quit(exe, home, env, session, roots, active):
+    # Each launch changes the expected tabs or focus. A stale snapshot must
+    # never pass as evidence that the new process opened the requested root.
+    require(not session_matches(session, roots, active), "Already in expected session")
+    proc = subprocess.Popen([exe, roots[active]], cwd=home, env=env)
+    try:
+        until = time.monotonic() + 45
+        while time.monotonic() < until and proc.poll() is None:
+            if session_matches(session, roots, active):
+                # Ask AppKit to quit only this child, never a user's open
+                # LuXoGit window. SIGTERM would skip the application's review.
+                run("/usr/bin/osascript", "-l", "JavaScript", "-e",
+                    "ObjC.import('AppKit');"
+                    f"const app = $.NSRunningApplication.runningApplicationWithProcessIdentifier({proc.pid});"
+                    "if (!app || !app.terminate) throw Error('AppKit rejected Quit');",
+                    timeout=15)
+                require(proc.wait(timeout=20) == 0, "Installed app failed to quit normally")
+                require(session_matches(session, roots, active), "Quit lost tabs or focus")
+                return
+            time.sleep(.2)
+        raise RuntimeError(f"No session from installed app (exit {proc.poll()})")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+
+
 def launch(exe, repo, work):
-    # This checks that the installed executable enters the native event loop and
-    # opens a checkout. Finder, Gatekeeper and Keychain prompts need a real user.
     home = work / "test home"
     profile = home / "Library/Application Support/LuXoGit"
     profile.mkdir(parents=True)
     (profile / "setup.json").write_text("true")
     (profile / "updates.json").write_text('{"disabled":true}')
-    env = dict(sample_environment(), HOME=str(home), CFFIXED_USER_HOME=str(home))
+    env = dict(sample_environment(), HOME=str(home), CFFIXED_USER_HOME=str(home),
+               PATH="/usr/bin:/bin:/usr/sbin:/sbin")
     session = profile / "session.json"
-    proc = subprocess.Popen([exe, repo], cwd=home, env=env)
-    try:
-        until = time.monotonic() + 45
-        while time.monotonic() < until and proc.poll() is None:
-            if session.exists():
-                tabs = json.loads(session.read_bytes())["tabs"]
-                if len(tabs) == 1 and Path(tabs[0]["root"]).samefile(repo):
-                    print("Installed app opened the isolated Folio checkout")
-                    return
-            time.sleep(.2)
-        raise RuntimeError(f"No session from installed app (exit {proc.poll()})")
-    finally:
-        if proc.poll() is None:
-            proc.terminate()
-        proc.wait(timeout=10)
+    linked = work / "Édition liée"
+
+    def git(*args):
+        return output("git", "-C", linked, *args, env=sample_environment())
+
+    run("git", "-C", repo, "worktree", "add", "--detach", "-q", linked,
+        "feature/share", env=sample_environment())
+    toolbar = linked / "config/toolbar.toml"
+    toolbar.write_bytes(toolbar.read_bytes() + b"# staged\n")
+    git("add", "config/toolbar.toml")
+    toolbar.write_bytes(toolbar.read_bytes() + b"# working\n")
+    before = git("rev-parse", "HEAD"), git("write-tree"), toolbar.read_bytes()
+    open_and_quit(exe, home, env, session, [repo], 0)
+    open_and_quit(exe, home, env, session, [repo, linked], 1)
+    open_and_quit(exe, home, env, session, [repo, linked], 0)
+    require((git("rev-parse", "HEAD"), git("write-tree"), toolbar.read_bytes()) == before,
+            "Reopening changed the linked checkout")
+    require(not (profile / "versions").exists(), "Unexpected portable updater on Mac")
+    print("Installed app passed AppKit Quit and linked worktree relaunch with a minimal PATH")
 
 
 if __name__ == "__main__":

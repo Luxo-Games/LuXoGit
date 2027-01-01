@@ -1,5 +1,6 @@
 """Exercise the GitHub handoff with disposable keys and no network or publication."""
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -27,20 +28,31 @@ class GitHubTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.names = [f"LuXoGit-{TAG}-{suffix}" for suffix in ("win64.zip", "linux-x86_64.tar.gz")]
-        self.public = {name: name.encode() for name in self.names}
-        for name, content in self.public.items():
-            (self.root / name).write_bytes(content)
         key = subprocess.check_output(["openssl", "genpkey", "-algorithm", "ED25519"])
         public = subprocess.check_output(["openssl", "pkey", "-pubout", "-outform", "DER"], input=key)
         self.enterContext(patch.dict(os.environ, LUXOGIT_UPDATE_BASE=github.BASE,
                                      LUXOGIT_UPDATE_KEY=base64.b64encode(public[-32:]).decode()))
-        RUN([sys.executable, "-I", str(Path(__file__).with_name("update-feed.py")), str(self.root), TAG],
-            env=dict(os.environ, LUXOGIT_UPDATE_SIGNING_KEY=key.decode(),
-                     LUXOGIT_UPDATE_NOTES="Approved."), capture_output=True, check=True)
+        self.key = key.decode()
+        self.prepare_packages()
         self.pages = [[listing(), listing("v0.1.0-alpha.11", "checksum")]]
         self.requests = []
         self.enterContext(patch.object(subprocess, "check_output", side_effect=self.read))
         self.enterContext(patch.object(subprocess, "run", side_effect=self.run_command))
+
+    def prepare_packages(self, mac=False):
+        if mac:
+            self.names.append(f"LuXoGit-{TAG}-macos-arm64.dmg")
+        self.public = {}
+        for name in self.names:
+            content = name.encode()
+            (self.root / name).write_bytes(content)
+            self.public[name] = content
+            self.public[name + ".sha256"] = hashlib.sha256(content).hexdigest().encode() + b"  " + content + b"\n"
+        self.downloads = list(self.public)
+        RUN([sys.executable, "-I", str(Path(__file__).with_name("update-feed.py")), str(self.root), TAG,
+             *(["--macos-arm64"] if mac else [])],
+            env=dict(os.environ, LUXOGIT_UPDATE_SIGNING_KEY=self.key,
+                     LUXOGIT_UPDATE_NOTES="Approved."), capture_output=True, check=True)
 
     def read(self, args, **kwargs):
         if args[0] == "gh":
@@ -63,7 +75,7 @@ class GitHubTests(unittest.TestCase):
             return RUN(args, **kwargs)
         self.assertEqual(args[:4], ["gh", "release", "upload", TAG])
         self.assertEqual(args[5:], ["--repo", "Luxo-Games/LuXoGit"])
-        self.assertEqual(self.requests, self.names)
+        self.assertEqual(self.requests, self.downloads)
         self.assertNotIn("preview.json", self.public)
         self.assertTrue(kwargs["check"])
         self.requests.append("upload")
@@ -71,12 +83,12 @@ class GitHubTests(unittest.TestCase):
 
     def test_only_first_signed_preview_bridges_including_identical_retry(self):
         self.assertTrue(github.publish(self.root, TAG))
-        self.assertEqual(self.requests, self.names + ["upload", "preview.json"])
+        self.assertEqual(self.requests, self.downloads + ["upload", "preview.json"])
         self.assertEqual(self.public["preview.json"], (self.root / "preview.json").read_bytes())
         self.pages[0][0] = listing(TAG, "preview.json")
         self.requests.clear()
         self.assertTrue(github.publish(self.root, TAG))
-        self.assertEqual(self.requests, self.names + ["preview.json"])
+        self.assertEqual(self.requests, self.downloads + ["preview.json"])
         self.pages.append([listing("v0.1.0-alpha.11", "preview.json")])
         self.assertFalse(github.publish(self.root, TAG))
         self.public["preview.json"] = b"conflict"
@@ -86,7 +98,24 @@ class GitHubTests(unittest.TestCase):
     def test_second_signed_preview_uses_only_github(self):
         self.pages.append([listing("v0.1.0-alpha.11", "preview.json")])
         self.assertFalse(github.publish(self.root, TAG))
-        self.assertEqual(self.requests, self.names + ["upload", "preview.json"])
+        self.assertEqual(self.requests, self.downloads + ["upload", "preview.json"])
+
+    def test_three_platforms_require_all_checksums_before_feed_and_retry(self):
+        self.prepare_packages(mac=True)
+        for name in self.downloads:
+            with self.subTest(asset=name), patch.dict(self.public, {name: b"wrong bytes"}):
+                self.requests.clear()
+                with self.assertRaisesRegex(RuntimeError, "differs"):
+                    github.publish(self.root, TAG, macos_arm64=True)
+                self.assertNotIn("upload", self.requests)
+                self.assertNotIn("preview.json", self.public)
+        self.requests.clear()
+        self.assertTrue(github.publish(self.root, TAG, macos_arm64=True))
+        self.assertEqual(self.requests, self.downloads + ["upload", "preview.json"])
+        self.pages[0][0] = listing(TAG, *self.public)
+        self.requests.clear()
+        self.assertTrue(github.publish(self.root, TAG, macos_arm64=True))
+        self.assertEqual(self.requests, self.downloads + ["preview.json"])
 
     def test_broken_public_package_stops_before_upload(self):
         self.public[self.names[1]] = b"wrong bytes"
