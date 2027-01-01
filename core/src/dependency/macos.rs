@@ -16,26 +16,25 @@ struct Git {
     description: String,
 }
 
-impl Git {
-    fn path(&self) -> OsString {
-        let mut path = OsString::new();
-        if let Some(dir) = self.executable.as_deref().and_then(Path::parent)
-            && dir != Path::new(BREW)
-        {
-            path.push(dir);
-            path.push(":");
-        }
-        path.push(SEARCH);
-        path
+fn search_path(executable: Option<&Path>) -> OsString {
+    let mut path = OsString::new();
+    if let Some(dir) = executable.and_then(Path::parent)
+        && dir != Path::new(BREW)
+    {
+        path.push(dir);
+        path.push(":");
     }
+    path.push(SEARCH);
+    path
+}
 
-    fn command(&self) -> Command {
-        // An empty program fails to spawn. Never fall back to searching a
-        // checkout or invoking /usr/bin/git's developer-tools install prompt.
-        let mut cmd = crate::git::git_process(self.executable.as_deref().unwrap_or(Path::new("")));
-        cmd.env("PATH", self.path()).env_remove("GIT_EXEC_PATH");
-        cmd
-    }
+fn command(executable: Option<&Path>) -> Command {
+    // An empty program fails to spawn. Never fall back to searching a
+    // checkout or invoking /usr/bin/git's developer-tools install prompt.
+    let mut cmd = crate::git::git_process(executable.unwrap_or(Path::new("")));
+    cmd.env("PATH", search_path(executable))
+        .env_remove("GIT_EXEC_PATH");
+    cmd
 }
 
 // Probe once on the first Git job. "Check again" replaces the selection
@@ -48,11 +47,11 @@ fn selection() -> Git {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn git_command() -> Command {
-    selection().command()
+    command(selection().executable.as_deref())
 }
 
 pub fn tool_path() -> OsString {
-    selection().path()
+    search_path(selection().executable.as_deref())
 }
 
 fn output(command: &mut Command) -> Option<String> {
@@ -85,20 +84,17 @@ fn detect() -> Git {
     let paths = std::iter::once(Path::new(BREW).join("git"))
         .chain(std::iter::once_with(developer_git).flatten())
         .chain([PathBuf::from("/usr/local/bin/git")]);
+    detect_candidates(paths, Path::new("/usr/bin/git"))
+}
+
+fn detect_candidates(paths: impl IntoIterator<Item = PathBuf>, shim: &Path) -> Git {
     choose(paths, |path, args| {
-        if !path.is_file()
-            || path
-                .canonicalize()
-                .is_ok_and(|p| p == Path::new("/usr/bin/git"))
-        {
+        if !path.is_file() || path.canonicalize().ok()? == shim {
             return None;
         }
-        output(
-            crate::git::git_process(path)
-                .env("PATH", SEARCH)
-                .env_remove("GIT_EXEC_PATH")
-                .args(args),
-        )
+        // A fallback installation can invoke its own helpers by name.
+        // Its probe needs the same search order as repository operations.
+        output(command(Some(path)).args(args))
     })
 }
 
@@ -162,7 +158,8 @@ pub fn check() -> Check {
     let https = output(Command::new("/usr/bin/curl").args(["--disable", "--version"]))
         .is_some_and(|v| https_available(&v));
     let manager = git.executable.is_some()
-        && output(git.command().args(["credential-manager", "--version"])).is_some();
+        && output(command(git.executable.as_deref()).args(["credential-manager", "--version"]))
+            .is_some();
     Check {
         git: git.executable.is_some(),
         description: git.description,
@@ -183,7 +180,11 @@ mod tests {
             assert_eq!(candidate, path);
             None
         });
-        assert!(absent.command().get_program().is_empty());
+        assert!(
+            command(absent.executable.as_deref())
+                .get_program()
+                .is_empty()
+        );
         let old = choose([path.clone()], |_, args| {
             (args == ["--version"]).then(|| "git version 2.44.0 (Apple Git)".into())
         });
@@ -210,18 +211,76 @@ mod tests {
         });
         assert!(git.description.contains("2.45.0"));
         assert!(git.description.contains(&tool.display().to_string()));
-        let command = git.command();
+        let command = command(git.executable.as_deref());
         assert_eq!(command.get_program(), tool);
         assert!(
             command
                 .get_envs()
-                .any(|(key, value)| key == "PATH" && value == Some(&*git.path()))
+                .any(|(key, value)| key == "PATH" && value == Some(&*search_path(Some(&tool))))
         );
         assert!(
             command
                 .get_envs()
                 .any(|(key, value)| key == "GIT_EXEC_PATH" && value.is_none())
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn finder_recheck_skips_the_apple_shim_and_probes_the_same_git_workers_use() {
+        use std::{
+            fs,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let shim = root.join("apple-shim");
+        let alias = root.join("git");
+        let old = root.join("old");
+        let installed = root.join("Developer Tools/bin/git");
+        let executable = |path: &Path, script: &str| {
+            fs::write(path, script).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        executable(
+            &shim,
+            "#!/bin/sh\ntouch \"$0.invoked\"\necho 'git version 2.50.0'\n",
+        );
+        symlink(&shim, &alias).unwrap();
+        executable(
+            &old,
+            "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\necho 'git version 2.47.0'\n",
+        );
+        let check = || detect_candidates([alias.clone(), old.clone(), installed.clone()], &shim);
+        let unavailable = check();
+        assert!(unavailable.executable.is_none());
+        assert!(unavailable.description.contains("--no-lazy-fetch"));
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        executable(
+            &installed,
+            r#"#!/bin/sh
+[ "$(command -v git)" = "$0" ] || exit 1
+case "$*" in
+    "--no-lazy-fetch --version") echo "git version 2.45.0 (Apple Git)" ;;
+    "--exec-path") printf '%s\n' "$0" ;;
+    *) exit 1 ;;
+esac
+"#,
+        );
+        let ready = check();
+        assert_eq!(ready.executable.as_deref(), Some(installed.as_path()));
+        assert!(ready.description.contains("2.45.0 (Apple Git)"));
+        let worker = command(ready.executable.as_deref())
+            .current_dir(&root)
+            .arg("--exec-path")
+            .output()
+            .unwrap();
+        assert!(worker.status.success());
+        assert_eq!(
+            String::from_utf8(worker.stdout).unwrap().trim(),
+            installed.to_str().unwrap()
+        );
+        assert!(!root.join("git.invoked").exists());
     }
 
     #[test]
