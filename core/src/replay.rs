@@ -46,7 +46,17 @@ fn stale() -> Error {
     )
 }
 
-pub(crate) fn guard(root: &Path, head: &str, tip: &str) -> Result<WriteGuard> {
+fn guard(root: &Path, head: &str, tip: &str) -> Result<WriteGuard> {
+    check_ignored(root, head, tip, &mut git(root))?;
+    let guard = sequence_guard(root, head, tip)?;
+    // An ignored file can appear at an incoming path while hook approval is pending.
+    check_ignored(root, head, tip, &mut git(root))?;
+    Ok(guard)
+}
+
+// Unlike a linear replay, a selection of picks doesn't check out the
+// source tip. Its caller checks the selected deltas after hook approval.
+pub(crate) fn sequence_guard(root: &Path, head: &str, tip: &str) -> Result<WriteGuard> {
     if lookup(
         root,
         &[
@@ -64,8 +74,7 @@ pub(crate) fn guard(root: &Path, head: &str, tip: &str) -> Result<WriteGuard> {
             "Signed commits or custom merge drivers require a rebase outside LuXoGit.",
         ));
     }
-    check_ignored(root, head, tip, &mut git(root))?;
-    let guard = WriteGuard::new(
+    WriteGuard::new(
         root,
         head,
         tip,
@@ -80,10 +89,7 @@ pub(crate) fn guard(root: &Path, head: &str, tip: &str) -> Result<WriteGuard> {
             "post-merge",
             "pre-merge-commit",
         ],
-    )?;
-    // An ignored file can appear at an incoming path while hook approval is pending.
-    check_ignored(root, head, tip, &mut git(root))?;
-    Ok(guard)
+    )
 }
 
 fn command(guard: &WriteGuard, root: &Path) -> Command {
