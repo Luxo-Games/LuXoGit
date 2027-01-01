@@ -458,8 +458,11 @@ impl Snapshot {
             return Err(Error::other("Staging changed since the comparison."));
         }
         let current = repo.work_file(&self.path, Some(&self.text))?;
+        // After saving a single unterminated line the editor still knows
+        // its preferred separator, but there is none on disk to compare.
+        let changed_endings = self.crlf != current.crlf && self.text.contains('\n');
         if self.working_path != current.working_path
-            || (self.exists() && (current.text != self.text || current.crlf != self.crlf))
+            || (self.exists() && (current.text != self.text || changed_endings))
         {
             return Err(changed());
         }

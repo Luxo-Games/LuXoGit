@@ -1073,7 +1073,7 @@ fn accepting_current_side_only_can_finish_with_an_unchanged_tree() {
 }
 
 #[test]
-fn partial_discard_of_a_deletion_restores_checkout_line_endings() {
+fn partial_discard_of_a_deleted_or_empty_file_restores_checkout_line_endings() {
     for (attr, indexed, checkout) in [
         ("", "\r\n", "\r\n"),
         ("", "\n", "\n"),
@@ -1098,33 +1098,42 @@ fn partial_discard_of_a_deletion_restores_checkout_line_endings() {
             format!("first{checkout}second{checkout}").as_bytes()
         );
         fs::write(p.join("unrelated"), "keep me").unwrap();
-        fs::remove_file(&path).unwrap();
-        let view = diff(&repo, Unstaged);
-        let index = fs::read(p.join(".git/index")).unwrap();
-        let hunk = view.lines[0].selection.unwrap();
-        let line = view.lines[2].selection.unwrap();
-        repo.discard(&view, Some(line)).unwrap();
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            format!("second{checkout}")
-        );
-        assert!(repo.discard(&view, Some(hunk)).is_err());
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            format!("second{checkout}")
-        );
+        for empty in [true, false] {
+            let clear = || {
+                if empty {
+                    fs::write(&path, "").unwrap();
+                } else {
+                    fs::remove_file(&path).unwrap();
+                }
+            };
+            clear();
+            let view = diff(&repo, Unstaged);
+            let index = fs::read(p.join(".git/index")).unwrap();
+            let hunk = view.lines[0].selection.unwrap();
+            let line = view.lines[2].selection.unwrap();
+            repo.discard(&view, Some(line)).unwrap();
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                format!("second{checkout}")
+            );
+            assert!(repo.discard(&view, Some(hunk)).is_err());
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                format!("second{checkout}")
+            );
 
-        fs::remove_file(&path).unwrap();
-        repo.discard(&diff(&repo, Unstaged), Some(hunk)).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), expected);
-        let changes = repo.working_changes().unwrap();
-        let file = changes.file_status(Path::new("toolbar")).unwrap();
-        assert_eq!(file.unstaged, None);
-        assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
-        fs::remove_file(&path).unwrap();
-        repo.discard(&diff(&repo, Unstaged), None).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), expected);
-        assert_eq!(fs::read(p.join("unrelated")).unwrap(), b"keep me");
+            clear();
+            repo.discard(&diff(&repo, Unstaged), Some(hunk)).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), expected);
+            let changes = repo.working_changes().unwrap();
+            let file = changes.file_status(Path::new("toolbar")).unwrap();
+            assert_eq!(file.unstaged, None);
+            assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+            clear();
+            repo.discard(&diff(&repo, Unstaged), None).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), expected);
+            assert_eq!(fs::read(p.join("unrelated")).unwrap(), b"keep me");
+        }
     }
 }
 

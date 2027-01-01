@@ -44,6 +44,36 @@ fn start(p: &Path, content: &str) -> Repository {
 }
 
 #[test]
+fn consecutive_saves_keep_the_separator_across_unterminated_text() {
+    for ending in ["\r\n", "\n"] {
+        let dir = fixture();
+        let p = dir.path();
+        let repo = start(p, &format!("old{ending}text{ending}"));
+        let index = fs::read(p.join(".git/index")).unwrap();
+        let file = Path::new("toolbar");
+        let history = repo
+            .commit_file(repo.head.as_deref().unwrap(), file)
+            .unwrap();
+        let mut editor = history.edit(&repo).unwrap();
+        for short in ["one", ""] {
+            let saved = editor.save(&repo, short).unwrap();
+            assert_eq!(fs::read(p.join(file)).unwrap(), short.as_bytes());
+            editor = saved.save(&repo, "next\nline\n").unwrap();
+            assert_eq!(
+                fs::read_to_string(p.join(file)).unwrap(),
+                format!("next{ending}line{ending}")
+            );
+        }
+        let saved = editor.save(&repo, "mine").unwrap();
+        fs::write(p.join(file), "external").unwrap();
+        assert!(saved.save(&repo, "draft").is_err());
+        assert_eq!(saved.text(), "mine");
+        assert_eq!(fs::read(p.join(file)).unwrap(), b"external");
+        assert_eq!(fs::read(p.join(".git/index")).unwrap(), index);
+    }
+}
+
+#[test]
 fn history_index_and_disk_are_distinct_and_saving_keeps_staging() {
     let dir = fixture();
     let p = dir.path();
