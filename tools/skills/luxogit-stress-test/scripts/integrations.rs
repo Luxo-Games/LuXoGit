@@ -354,7 +354,7 @@ fn scheduled_local_fetch() {
         ui.app.tools.fetch_now(path.clone());
         ui.frame(vec![]);
         ui.frame(vec![]);
-        ui.wait_for_operation();
+        ui.wait_for_operation("Automatic fetch");
     });
     let remote = ui.app.tabs[0]
         .repo

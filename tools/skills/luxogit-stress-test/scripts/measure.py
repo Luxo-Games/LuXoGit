@@ -45,7 +45,7 @@ def scale_probe(source):
     return probe[:start] + "let page = |limit| repo.rebase_preview(&source, &target, limit);\n" + probe[end:]
 
 
-def build(mode, results, source=ROOT, *, baseline=False, actions=None):
+def stage(mode, results, source, *, baseline=False, actions=None):
     workspace = source
     args = ["--workspace"]
     if mode != "cases":
@@ -55,8 +55,12 @@ def build(mode, results, source=ROOT, *, baseline=False, actions=None):
             # Keep current mtimes so cached Rust targets cannot mistake an older archive for a fresh build.
             shutil.copytree(source / name, workspace / name, copy_function=shutil.copyfile,
                             ignore=shutil.ignore_patterns("target", ".git"))
-        for name in ("Cargo.toml", "Cargo.lock", "tools/setup.cmd", "tools/setup.sh",
+        embedded = ("LICENSE", "tools/install-difftastic.ps1")
+        for name in ("Cargo.toml", "Cargo.lock", "tools/setup.cmd", "tools/setup.sh", *embedded,
                      "LuXoGit Design/Prototype/LuXoGit.html", "LuXoGit Design/Figures/LuXoGit cup.svg"):
+            # Older clients predate some embedded resources.
+            if baseline and name in embedded and not (source / name).is_file():
+                continue
             (workspace / name).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source / name, workspace / name)
     if mode == "steps":
@@ -79,8 +83,11 @@ def build(mode, results, source=ROOT, *, baseline=False, actions=None):
         probe = tests / "scale_benchmark.rs"
         probe.write_text(scale_probe(source), encoding="utf-8")
         probe.with_suffix("").mkdir()
-        for module in ("operations.rs", "integrations.rs"):
-            shutil.copyfile(HERE / module, probe.with_suffix("") / module)
+        shutil.copyfile(HERE / "operations.rs", probe.with_suffix("") / "operations.rs")
+        integrations = (HERE / "integrations.rs").read_text(encoding="utf-8")
+        if "fn wait_for_operation(&mut self)" in tests.with_suffix(".rs").read_text(encoding="utf-8"):
+            integrations = integrations.replace('ui.wait_for_operation("Automatic fetch");', 'ui.wait_for_operation();')
+        (probe.with_suffix("") / "integrations.rs").write_text(integrations, encoding="utf-8")
         if ((source / "core/src/changes/stash_paths.rs").is_file()
                 and (source / "desktop/src/document_find.rs").is_file()
                 and "pub fn reviewed_resolutions" in (source / "core/src/resolve.rs").read_text(encoding="utf-8")):
@@ -92,6 +99,11 @@ def build(mode, results, source=ROOT, *, baseline=False, actions=None):
         with tests.with_suffix(".rs").open("a", encoding="utf-8") as file:
             file.write("\nmod scale_benchmark;\n")
         args = ["-p", "luxogit"]
+    return workspace, args
+
+
+def build(mode, results, source=ROOT, *, baseline=False, actions=None):
+    workspace, args = stage(mode, results, source, baseline=baseline, actions=actions)
     cmd = ["cargo", "test", "--locked", "--release", "--no-run", "--message-format=json", *args]
     if os.name == "nt" and mode != "providers":
         # The regular release has a GUI subsystem. A console test binary lets

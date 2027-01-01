@@ -1,7 +1,7 @@
 """Time selected parts of existing Rust tests, including their UI waits.
 
 Only instrument disposable copies. A step is identified by its full test
-name, the first and last lines of a top-level span and its line count.
+name, the first and last lines of a span and its line count.
 A changed or ambiguous span must be reviewed before it can be timed.
 """
 from pathlib import Path
@@ -16,6 +16,7 @@ class Step(NamedTuple):
     first: str
     last: str
     description: str
+    when: str | None = None
 
     def insert(self, text):
         lines = text.splitlines(keepends=True)
@@ -35,8 +36,11 @@ class Step(NamedTuple):
         if len(spans) != 1:
             raise RuntimeError(f"Review the action boundaries for {self.metric} in {self.file}")
         start = spans[0]
-        lines.insert(start + self.count, inner +
-                     f'println!("METRIC {self.metric} {{:.6}}", __bench_start.elapsed().as_secs_f64() * 1000.0);\n')
+        report = f'println!("METRIC {self.metric} {{:.6}}", __bench_start.elapsed().as_secs_f64() * 1000.0);'
+        if self.when:
+            # Run every fixture assertion, but emit one measurement for the selected example.
+            report = f"if {self.when} {{ {report} }}"
+        lines.insert(start + self.count, inner + report + "\n")
         lines.insert(start, inner + "let __bench_start = std::time::Instant::now();\n")
         return "".join(lines), start + 1
 
@@ -47,9 +51,10 @@ STEPS = [
     Step('updates_notice_ms',
          'luxogit/tests::updates::updates_open_from_both_views_and_download_only_on_request',
          'desktop/src/tests/updates.rs', 2,
-         'press(&mut ui, "Update available");',
-         'ui.wait("Restore the active worktree.");',
-         'Open the update notice and wait for its details'),
+         '    press(&mut ui, "Update available");',
+         '    ui.wait("Restore the active worktree.");',
+         'Open the Windows update notice and wait for its details',
+         when='suffix == "win64.zip"'),
     Step('restart_changed_files_ms',
          'luxogit/tests::updates::updates_keep_accounts_tabs_and_git_changes_when_staged_files_disappear',
          'desktop/src/tests/updates.rs', 2,
@@ -130,10 +135,10 @@ STEPS = [
          'Classify launch errors and diagnostic examples including negative checks'),
     Step('parse_setup_reports_ms',
          'luxogit/setup::system::tests::distinguish_required_installs_from_optional_and_manual_fixes',
-         'desktop/src/setup/system.rs', 21,
+         'desktop/src/setup/system.rs', 27,
          'let missing = Report::from_check(false, false,',
          'assert!(ready.accounts && ready.details.is_empty() && ready.proposal.is_none());',
-         'Parse and verify three prepared dependency reports including missing Difftastic'),
+         'Parse and verify four prepared dependency reports including missing Difftastic'),
     Step('compact_previews_ms',
          'luxogit/tests::accessibility::compact_comparison_keeps_both_keyboard_previews_and_exact_tips',
          'desktop/src/tests/accessibility.rs', 3,
@@ -214,10 +219,10 @@ STEPS = [
          'Double-click a historical file and display its patch'),
     Step('save_file_draft_ms',
          'luxogit/viewer::tests::dirty_draft_survives_escape_and_keyboard_save_only_updates_disk',
-         'desktop/src/viewer.rs', 2,
-         'frame(&ctx, &mut tab, Some((Key::S, Modifiers::COMMAND)));',
+         'desktop/src/viewer.rs', 6,
+         'frame(',
          'wait(&ctx, &mut tab);',
-         'Save an edited file with Ctrl+S and wait for completion'),
+         'Save an edited file with Command+S and wait for completion'),
     Step('push_bound_commit_ms',
          'sync/commit_and_push_binds_both_the_parent_and_result',
          'core/tests/sync.rs', 1,
@@ -258,13 +263,13 @@ STEPS = [
          'luxogit/tests::commit_menu_keeps_selection_until_confirm_and_can_rescue_detached_head',
          'desktop/src/tests.rs', 2,
          'ui.click("Checkout commit");',
-         'ui.wait_for_operation();',
+         'ui.wait_for_operation("Checkout commit");',
          'Confirm a detached checkout and wait for the operation'),
     Step('pull_merge_commit_ms',
          'luxogit/tests::pull::diverged_pull_explicit_clean_merge_records_both_parents',
          'desktop/src/tests/pull.rs', 2,
          'ui.click("Merge");',
-         'ui.wait_for_operation();',
+         'ui.wait_for_operation("Merge");',
          'Confirm a clean merge after a diverged local pull'),
     Step('merge_two_parents_ms',
          'resolve/guarded_clean_merge_is_final_and_keeps_source',
@@ -306,7 +311,7 @@ STEPS = [
          'luxogit/tests::worktrees::linked_merge_preview_moves_to_the_target_and_waits_for_confirmation',
          'desktop/src/tests/worktrees.rs', 2,
          'ui.click("Fast-forward main");',
-         'ui.wait_for_operation();',
+         'ui.wait_for_operation("Fast-forward main");',
          'Confirm a fast-forward in a linked worktree while a draft remains in the source'),
     Step('confirm_account_unlink_ms',
          'luxogit/tests::account_forms::linked_accounts_fit_and_unlink_requires_confirmation',

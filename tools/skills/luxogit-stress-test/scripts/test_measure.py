@@ -35,6 +35,36 @@ class Runner(unittest.TestCase):
             self.assertIn("for limit in [32, 64, 96]", probe)
             self.assertIn("page(limit).unwrap()", probe)
 
+    def test_workspace_scale_and_older_inputs(self):
+        source = measure.HERE.parents[3]
+        workspace, _ = measure.stage("scale", self.root, source)
+        assets = ("LICENSE", "tools/install-difftastic.ps1")
+        for path in assets:
+            self.assertEqual((workspace / path).read_bytes(), (source / path).read_bytes())
+        probe = Path("desktop/src/tests/scale_benchmark/integrations.rs")
+        self.assertIn('ui.wait_for_operation("Automatic fetch");', (workspace / probe).read_text(encoding="utf-8"))
+
+        # Model a baseline before those assets and the operation label existed.
+        old, _ = measure.stage("steps", self.root / "old", source, actions={})
+        for path in assets:
+            (old / path).unlink()
+        tests = old / "desktop/src/tests.rs"
+        tests.write_text("fn wait_for_operation(&mut self) {}\n", encoding="utf-8")
+        baseline, _ = measure.stage("scale", self.root / "comparison", old, baseline=True)
+        self.assertIn("ui.wait_for_operation();", (baseline / probe).read_text(encoding="utf-8"))
+
+    def test_workspace_steps(self):
+        actions = measure.steps.selected([])
+        source = measure.HERE.parents[3]
+        workspace, _ = measure.stage("steps", self.root, source, actions=actions)
+        spans = json.loads((self.root / "steps.json").read_text(encoding="utf-8"))
+        self.assertEqual(spans.keys(), actions.keys())
+        for case, step in actions.items():
+            with self.subTest(case=case):
+                text = (workspace / step.file).read_text(encoding="utf-8")
+                self.assertEqual(text.count(f'METRIC {step.metric} '), 1)
+                self.assertEqual(spans[case]["last"] - spans[case]["first"] + 1, step.count)
+
     def test_isolation(self):
         with patch.dict(os.environ, {"GIT_DIR": "unrelated", "GIT_TRACE2_EVENT": "real",
                                      "LUXOGIT_UPDATE_KEY": "unused"}):
