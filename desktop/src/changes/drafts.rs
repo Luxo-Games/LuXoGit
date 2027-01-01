@@ -336,30 +336,39 @@ impl Changes {
                 ui.label(&saved.summary);
                 ui.label(&saved.description);
                 ui.separator();
-                if self.snapshot.is_none() {
-                    sheet::note(
-                        ui,
-                        self.error
-                            .as_deref()
-                            .unwrap_or("Checking the current checkout…"),
-                    );
-                } else if !ordinary {
-                    sheet::note(ui, "Finish the current operation before restoring a draft.");
-                } else if replacing {
-                    ui.colored_label(
-                        AMBER,
-                        "Restoring replaces the text currently in the commit fields.",
-                    );
-                }
-                if ordinary {
-                    sheet::note(
-                        ui,
-                        "Restoring fills the message and resets the action to local commit. Nothing is submitted.",
-                    );
-                }
+                // Keep the action IDs stable even if the checkout finishes
+                // loading between pointer press and release.
+                ui.scope(|ui| {
+                    if self.snapshot.is_none() {
+                        sheet::note(
+                            ui,
+                            self.error
+                                .as_deref()
+                                .unwrap_or("Checking the current checkout…"),
+                        );
+                    } else if !ordinary {
+                        sheet::note(ui, "Finish the current operation before restoring a draft.");
+                    } else {
+                        if replacing {
+                            ui.colored_label(
+                                AMBER,
+                                "Restoring replaces the text currently in the commit fields.",
+                            );
+                        }
+                        sheet::note(
+                            ui,
+                            "Restoring fills the message and resets the action to local commit. Nothing is submitted.",
+                        );
+                    }
+                });
                 ui.horizontal_wrapped(|ui| {
-                    restore = ordinary
-                        && sheet::action(
+                    // Reserve Restore's slot so Keep and Discard cannot
+                    // inherit another button's click or change places.
+                    ui.scope(|ui| {
+                        if !ordinary {
+                            ui.set_invisible();
+                        }
+                        let button = sheet::action(
                             ui,
                             if replacing {
                                 "Replace current text"
@@ -368,8 +377,9 @@ impl Changes {
                             } else {
                                 "Restore draft"
                             },
-                        )
-                        .clicked();
+                        );
+                        restore = ordinary && button.clicked();
+                    });
                     keep = ui.button("Keep aside").clicked();
                     discard = ui
                         .button(if saved.edited {
@@ -466,6 +476,80 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_aside_cannot_turn_into_restore_or_discard_during_a_checkout_read() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::tests::fixture(dir.path());
+        let repo = Arc::new(Repository::open(dir.path()).unwrap());
+        let snapshot = Arc::new(repo.working_changes().unwrap());
+        for (ready, editing) in [(false, false), (true, false), (false, true), (true, true)] {
+            let ctx = Context::default();
+            crate::setup(&ctx);
+            let mut sync = crate::sync::SyncView::new(&repo);
+            let mut changes = Changes::default();
+            if editing {
+                changes.message.summary = "In progress".into();
+                changes.message.edited = true;
+            }
+            let before = changes.message_draft();
+            changes.recovery.pending.push(CommitMessage {
+                summary: "Saved draft".into(),
+                context: context(&repo),
+                ..Default::default()
+            });
+            changes.recovery.reviewing = true;
+            let mut frame = |loaded: bool, events| {
+                changes.snapshot = loaded.then(|| snapshot.clone());
+                ctx.run(
+                    RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        changes.recover_message(ctx, &repo, &mut sync, true);
+                    },
+                )
+            };
+            for _ in 0..3 {
+                frame(ready, vec![]);
+            }
+            let pos = frame(ready, vec![])
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(t) if t.galley.text() == "Keep aside" => {
+                        Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            let pointer = |pressed| {
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]
+            };
+            frame(ready, pointer(true));
+            frame(!ready, pointer(false));
+            assert_eq!(
+                changes.message_draft(),
+                before,
+                "Keep aside restored the draft"
+            );
+            assert_eq!(
+                changes.recovery.pending.len(),
+                1,
+                "Keep aside discarded the draft"
+            );
+            assert!(!changes.reviewing_draft());
+        }
+    }
 
     #[test]
     fn only_a_confirmed_commit_of_the_same_review_can_clear_the_live_text() {
