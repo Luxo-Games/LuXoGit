@@ -844,6 +844,91 @@ fn change_review_graph_reset_and_revert_wait_for_explicit_confirmation() {
 }
 
 #[test]
+fn change_review_scrolls_wrapped_reset_paths_and_rechecks_mode() {
+    let mut ui = BranchUi::new();
+    let target = ui.commit_id("Print");
+    let root = ui._dir.path().to_owned();
+    output(&ui, &["rm", "toolbar.toml"]);
+    std::fs::write(root.join("other"), "base").unwrap();
+    output(&ui, &["add", "other"]);
+    output(&ui, &["commit", "-qm", "Remove toolbar"]);
+    let long = format!("path-36-{}", "w".repeat(110));
+    for i in 0..72 {
+        let name = if i == 36 {
+            long.clone()
+        } else {
+            format!("path-{i:02}")
+        };
+        std::fs::write(root.join(name), "staged").unwrap();
+    }
+    output(&ui, &["add", "."]);
+    for name in ["path-00", "other", "toolbar.toml"] {
+        std::fs::write(root.join(name), "local").unwrap();
+    }
+    let head = output(&ui, &["rev-parse", "HEAD"]);
+    let index = output(&ui, &["write-tree"]);
+    ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+    let pos = ui.wait("Print");
+    ui.context(pos);
+    ui.click("Reset to commit…");
+    ui.click("Mixed");
+    // The modal recenters when the async review replaces its spinner.
+    ui.wait("Staged paths");
+    ui.frame(vec![]);
+    let first = ui.wait("Staged   path-00");
+    let step = ui.wait("Staged   path-01").y - first.y;
+    assert!(step > 0.);
+    assert!(!ui.labels.iter().any(|(s, _)| s.contains("path-71")));
+    scroll_paths(&mut ui, first, -36. * step);
+    let middle = ui.wait(&format!("Staged   {long}"));
+    assert!(ui.wait("Staged   path-37").y - middle.y > step);
+    assert!(!ui.labels.iter().any(|(s, _)| s.contains("path-00")));
+    // Narrow the dialog while scrolled so cached wrapping must adjust.
+    ui.size = vec2(460., 720.);
+    let center = Rect::from_min_size(Pos2::ZERO, ui.size).center();
+    for _ in 0..4 {
+        ui.frame(vec![]);
+    }
+    let middle = ui.wait(&format!("Staged   {long}"));
+    assert!(ui.wait("Staged   path-37").y - middle.y > step);
+    scroll_paths(&mut ui, center, -3000.);
+    let last = ui.wait("Staged   path-71");
+    let confirm = ui.wait("Reset to commit");
+    assert!(last.y < confirm.y && confirm.y < ui.size.y);
+    scroll_paths(&mut ui, center, 3000.);
+    ui.click("Soft");
+    ui.wait(&format!("Proposed   {target}"));
+    ui.wait("Reset to commit");
+    assert!(!ui.labels.iter().any(|(s, _)| s.starts_with("Staged")));
+    ui.click("Hard");
+    ui.wait("Working changes and obstructions at risk");
+    ui.frame(vec![]);
+    ui.wait("Unstaged   other");
+    ui.wait("Staged and unstaged   path-00");
+    scroll_paths(&mut ui, center, -3000.);
+    ui.wait("Staged   path-71");
+    ui.wait("Untracked obstruction   toolbar.toml");
+    ui.click("I understand these edits and obstructions may be lost.");
+    scroll_paths(&mut ui, center, 3000.);
+    ui.click("Mixed");
+    ui.wait("Staged   path-00");
+    ui.click("Hard");
+    ui.wait("Working changes and obstructions at risk");
+    ui.frame(vec![]);
+    ui.wait("Staged and unstaged   path-00");
+    scroll_paths(&mut ui, center, -3000.);
+    ui.click("Reset to commit");
+    assert_idle(&ui);
+    ui.click("Cancel");
+    assert_idle(&ui);
+    assert_eq!(output(&ui, &["rev-parse", "HEAD"]), head);
+    assert_eq!(output(&ui, &["write-tree"]), index);
+    for name in ["path-00", "other", "toolbar.toml"] {
+        assert_eq!(std::fs::read(root.join(name)).unwrap(), b"local");
+    }
+}
+
+#[test]
 fn change_review_amend_preserves_unstaged_work_and_rechecks_after_edit() {
     let mut ui = BranchUi::new();
     output(&ui, &["config", "user.name", "Test"]);
