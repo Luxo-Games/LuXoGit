@@ -385,6 +385,9 @@ fn patch(repo: &Repository, revision: Option<&str>, file: &str) -> Result<Vec<u8
     }
     cmd.args([
         "--binary",
+        "--unified=3",
+        "--submodule=short",
+        "--ignore-submodules=none",
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
@@ -457,6 +460,81 @@ fn patch_input(data: &[u8]) -> Result<fs::File> {
 
 fn display_patch(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+// Git can accept a hunk without any unchanged lines by matching it at EOF,
+// even when its header names a different position. A whole-file hunk is
+// safe because Git also anchors it to the beginning of the file.
+fn check_hunk<'a>(header: &[u8], lines: impl Iterator<Item = &'a [u8]>) -> Result<()> {
+    let range = header.split(|&b| b == b' ').next().unwrap_or_default();
+    let range = std::str::from_utf8(range).map_err(Error::other)?;
+    let (start, count) = range.split_once(',').unwrap_or((range, "1"));
+    let old = count.parse::<usize>().map_err(Error::other)?;
+    if start == "0" || (start == "1" && old > 0) {
+        return Ok(());
+    }
+    // Every old line is either a deletion or context. Stop at the first
+    // context line, including an empty one from diff.suppressBlankEmpty.
+    let removed = lines
+        .take_while(|line| matches!(line.first(), Some(b'+' | b'-' | b'\\')))
+        .filter(|line| line.starts_with(b"-"))
+        .take(old)
+        .count();
+    if removed == old {
+        return Err(invalid(
+            "This patch lacks context to place a change safely. Export it again with surrounding lines.",
+        ));
+    }
+    Ok(())
+}
+
+fn check_patch(root: &Path, data: &[u8]) -> Result<()> {
+    let mut lines = data.split(|&b| b == b'\n');
+    let mut extended = false;
+    let mut executable = false;
+    while let Some(line) = lines.next() {
+        if let Some(header) = line.strip_prefix(b"@@ -") {
+            check_hunk(header, lines.clone())?;
+            extended = false;
+        } else if line.starts_with(b"diff --git ") {
+            extended = true;
+        } else if line.starts_with(b"--- ") || line == b"GIT binary patch" {
+            extended = false;
+        } else if extended {
+            // Worktree-only Git apply ignores gitlinks and can silently
+            // drop the executable bit. Refuse the entire patch up front.
+            let mode = line.trim_ascii_end();
+            if matches!(
+                mode,
+                b"old mode 160000"
+                    | b"new mode 160000"
+                    | b"new file mode 160000"
+                    | b"deleted file mode 160000"
+            ) || (mode.starts_with(b"index ") && mode.ends_with(b" 160000"))
+            {
+                return Err(invalid(
+                    "This patch changes a submodule pointer. Apply it in Git with the index instead.",
+                ));
+            }
+            executable |= matches!(
+                mode,
+                b"old mode 100755" | b"new mode 100755" | b"new file mode 100755"
+            );
+        }
+    }
+    if executable
+        && (cfg!(windows)
+            || lookup(root, &["config", "--bool", "--get", "core.filemode"])?.as_deref()
+                == Some("false"))
+    {
+        return Err(invalid(
+            "This checkout cannot apply the executable bit through working files alone. Apply the patch in Git with the index instead.",
+        ));
+    }
+    run(git(root)
+        .args(["apply", "--check", "--whitespace=nowarn", "-"])
+        .stdin(patch_input(data)?))?;
+    Ok(())
 }
 
 fn validate_url(root: &Path, name: &str, url: &str) -> Result<()> {
@@ -675,9 +753,7 @@ impl Action {
                     return Err(invalid("Choose a regular patch file up to 8 MiB."));
                 }
                 state.payload = fs::read(path)?;
-                run(git(root)
-                    .args(["apply", "--check", "--whitespace=nowarn", "-"])
-                    .stdin(patch_input(&state.payload)?))?;
+                check_patch(root, &state.payload)?;
                 format!(
                     "Apply to working files only. Staging stays unchanged.\n{}",
                     display_patch(&state.payload)
@@ -775,7 +851,7 @@ impl Plan {
                 let mut cmd = command();
                 cmd.args(["-c", "tag.gpgSign=false", "tag", "--no-sign"]);
                 if !message.is_empty() {
-                    cmd.args(["-a", "-m", message]);
+                    cmd.args(["-a", "--cleanup=verbatim", "-m", message]);
                 }
                 run(cmd.args(["--", name, id()?]))?
             }
