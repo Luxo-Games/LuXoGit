@@ -102,24 +102,39 @@ class ReleaseAuthorization(unittest.TestCase):
     def test_workflow_gates_both_destinations_and_keeps_actions_pinned(self):
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github/workflows/portable-prerelease.yml").read_text(encoding="utf-8")
-        self.assertEqual(workflow.count("contents: write"), 1)
+        self.assertEqual(workflow.count("contents: write"), 2)
         for action in re.findall(r"uses:\s+(\S+)", workflow):
             self.assertRegex(action, r"@[a-f0-9]{40}$")
         jobs = workflow.split("\njobs:\n", 1)[1]
         for name in ["windows", "linux", "macos"]:
             self.assertIn(f"  {name}:\n    needs: authorize\n", jobs)
         before, later = jobs.split("\n  publish:\n")
-        publish, distribution = later.split("\n  distribution:\n")
+        publish, later = later.split("\n  distribution:\n")
+        distribution, later = later.split("\n  github-feed:\n")
+        github, legacy = later.split("\n  legacy-bridge:\n")
         self.assertIn("ref: refs/heads/main", before)
         self.assertIn("python3 -I tools/release_authorization.py", before)
-        self.assertNotIn("secrets.", before + publish)
-        self.assertIn("environment: preview-release", publish)
-        self.assertIn("contents: write", publish)
-        self.assertIn("environment: updates", distribution)
-        for stage in [publish, distribution]:
+        self.assertNotIn("secrets.", before + publish + github)
+        for stage in [publish, github]:
+            self.assertIn("environment: preview-release", stage)
+            self.assertIn("contents: write", stage)
+        for stage in [distribution, legacy]:
+            self.assertIn("environment: updates", stage)
+            self.assertNotIn("contents: write", stage)
+            self.assertLess(stage.index("*verify-release"), stage.index("secrets."))
+        for stage in [publish, distribution, github, legacy]:
             self.assertIn("needs.authorize.result == 'success'", stage)
         self.assertIn("needs.publish.result == 'success'", distribution)
         self.assertLess(publish.index("*verify-release"), publish.index("gh release create"))
-        self.assertLess(distribution.index("*verify-release"), distribution.index("secrets."))
-        self.assertLess(distribution.rindex("*verify-release"), distribution.index("secrets.R2_"))
-        self.assertLess(distribution.rindex("*verify-release"), distribution.index("secrets.LUXOGIT_UPLOAD_TOKEN"))
+        self.assertIn("needs.distribution.result == 'success'", github)
+        self.assertLess(github.index("*verify-release"), github.index("tools/publish_github.py"))
+        self.assertIn("needs.github-feed.result == 'success'", legacy)
+        self.assertIn("needs.github-feed.outputs.bridge == 'true'", legacy)
+        self.assertIn("secrets.R2_ACCOUNT_ID", legacy)
+        self.assertNotIn("R2_", workflow.split("\n  legacy-bridge:\n")[0])
+        self.assertNotIn("secrets.LUXOGIT_UPDATE_SIGNING_KEY", legacy)
+        self.assertNotIn("vars.LUXOGIT_UPDATE_BASE", workflow)
+        base = "LUXOGIT_UPDATE_BASE: https://github.com/Luxo-Games/LuXoGit/releases/download/"
+        self.assertIn(base, workflow.split("\njobs:\n")[0])
+        for file in ("check-updater.yml", "check-macos.yml"):
+            self.assertIn(base, (root / ".github/workflows" / file).read_text(encoding="utf-8"))

@@ -33,7 +33,7 @@ Both applications are **unsigned**. Before extracting, run the command for your 
 sha256sum LuXoGit-v0.1.0-alpha.11-linux-x86_64.tar.gz
 ```
 
-For in-app updates, LuXoGit verifies the Ed25519 signature on the [Preview metadata](https://downloads.luxo.games/luxogit/preview.json), then checks the downloaded archive against the size and hash in that metadata. This signature covers the update information.
+For in-app updates, LuXoGit verifies the Ed25519 signature on the channel metadata, then checks the downloaded archive against the signed size and SHA-256. The [Preview feed for alpha.11](https://downloads.luxo.games/luxogit/preview.json) stays on the original download host during the transition.
 
 Already using LuXoGit? Read the [upgrade instructions](#check-for-desktop-updates), especially for Linux through alpha.10 and Windows through alpha.7. For a suspected vulnerability, follow the [private reporting instructions](SECURITY.md). The [contributor guide](CONTRIBUTING.md) explains how to [report a bug](CONTRIBUTING.md#report-a-bug) or [build from source](CONTRIBUTING.md#build-from-source).
 
@@ -57,7 +57,9 @@ In-app updates keep using the original launcher. After a manual upgrade or move,
 
 Open **Updates…** on the welcome screen or **+ → Settings → Updates** in a workspace. A configured build checks a signed feed once a day while running. **Check for updates** works with daily checks off. Choose **Preview** for the test builds above. **Stable** uses a separate feed and currently has no published download. Development builds and packages without a configured feed make no update requests.
 
-Existing clients continue to check their configured HTTPS directory using the verification key built into the app. No GitHub account or change to your repository remotes is needed. If a browser download is necessary, use **Copy SHA-256** for the version shown in the app. The table above applies only to the listed archives.
+**Moving to GitHub Releases.** If you use alpha.11, install the next Preview from the usual update prompt. That build checks [GitHub Releases](https://github.com/Luxo-Games/LuXoGit/releases) for all future updates and downloads packages there. You need no GitHub account or changes to your repository remotes. If you skip that first upgrade, choose **Check for updates** again after installing it to get any newer releases. If the original feed has expired, download a newer Preview manually and verify its checksum.
+
+For browser downloads offered in the app, use **Copy SHA-256** for the version shown. The table above applies only to the listed archives.
 
 Select **Update available** to review the release notes and size. **Later** pauses the reminder for a day. **Skip this version** hides that release until you undo the choice or a newer release arrives.
 
@@ -454,7 +456,7 @@ On Apple silicon with macOS 15+, Xcode tools, Git 2.45+, stable Rust and Python 
 
 Once authorized, release maintainers use a fresh `vMAJOR.MINOR.PATCH` tag with an optional suffix such as `-alpha.1`. The [release workflow](.github/workflows/portable-prerelease.yml) runs the workspace tests and checks the extracted packages. The Linux job launches the desktop under Xvfb and completes the sample merge. After validation and `preview-release` approval, GitHub Actions creates a GitHub **pre-release** with the Windows ZIP, Linux tarball, their `.sha256` files and release notes. Even a tag without a suffix leaves Stable unchanged.
 
-With [R2 distribution configured](LuXoGit%20Design/Engineering/Desktop%20updates.md#publish-to-cloudflare-r2), a separate job requires `updates` approval before it publishes the versioned packages to `https://downloads.luxo.games/luxogit/`. It verifies each anonymous download before publishing the signed `preview.json`. This host supplies hashes in the feed. Keep the download links and hashes above together when updating the recommended Preview. A Stable update requires separate publication.
+After `updates` approval, a separate job signs `preview.json`. A second `preview-release` approval permits the publisher to check the anonymous GitHub downloads and attach the signed file to that release. The [first GitHub-enabled Preview](LuXoGit%20Design/Engineering/Desktop%20updates.md#upgrade-existing-installations) also needs one final `updates` approval to serve the same files to existing R2 clients. Later Previews use GitHub alone. Keep the links and hashes above together when updating the recommended Preview. Stable requires separate publication.
 
 To package locally, run `cargo build --release --locked` and then `pwsh -File tools/package-portable.ps1 -Tag v0.1.0-local.1` from the workspace root with PowerShell 7.4 or newer. Look in `target/portable` for the host platform's archive and checksum. This command creates no Git tag.
 

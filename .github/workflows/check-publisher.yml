@@ -8,6 +8,8 @@ on:
       - .github/workflows/portable-prerelease.yml
       - tools/update-feed.py
       - tools/publish_r2.py
+      - tools/publish_github.py
+      - tools/test_publish_github.py
       - tools/test_publish_r2.py
       - tools/release_authorization.py
       - tools/test_release_authorization.py

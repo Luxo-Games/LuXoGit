@@ -24,65 +24,45 @@ Linux launchers through v0.1.0-alpha.10 require seven bundled GCM files. They re
 
 **Release hold.** Complete [Preview release authorization](Preview%20release%20authorization.md) before creating or rerunning a release tag. The workflow requires protected main, a protected new tag at its tip and an exact `LUXOGIT_PREVIEW_APPROVAL` selection. GitHub publication and distribution require separate approvals.
 
-The signed update feed works independently of the source repository's visibility. A public source repository also exposes its GitHub Releases and workflow history. Treat all retained output as potentially public before a switch. The [tag workflow](../../.github/workflows/portable-prerelease.yml) also produces a signed distribution when configured. LuXoGit uses a public R2 bucket. Other distributors can use a static HTTPS directory. The client must be able to read the JSON directly without redirects or authentication. The app never sends checkout paths, GitHub tokens or saved Git credentials.
+The [tag workflow](../../.github/workflows/portable-prerelease.yml) embeds `https://github.com/Luxo-Games/LuXoGit/releases/download/` and the public verification key in the build. The repository must be public and allow the signed metadata to be attached after package publication. Leave Mac promotion on hold while its candidate storage requires a private repository.
 
-Automatic checks fetch only `preview.json` or `stable.json` with system curl. Linux and macOS use `/usr/bin/curl`. Windows uses `System32\curl.exe`. The client checks the signature over the exact payload bytes with the embedded Ed25519 public key. It checks the channel, schema, version and expiry before offering the matching archive. It constructs the download URL from the built-in directory, version and platform. Release notes are plain text. The archive digest is available for manual comparison.
+The client reads the [public release list](https://docs.github.com/en/rest/releases/releases#list-releases) without signing in. It selects the highest semantic version with an uploaded `preview.json` or `stable.json` across up to three pages of 30 entries, each limited to 2 MiB. Drafts, invalid tags and incomplete metadata uploads do not qualify. Stable also excludes prereleases. The client uses the tag to construct the metadata URL and checks the Ed25519 signature, version, channel, schema and expiry. It builds package URLs from the signed version and platform. For example, the Windows package for `v1.2.3` is under `releases/download/v1.2.3/LuXoGit-v1.2.3-win64.zip`.
+
+Linux and macOS use `/usr/bin/curl` and Windows uses `System32\curl.exe`. GitHub release assets may follow up to two HTTPS redirects. API requests and custom static feeds prohibit redirects. The updater sends no account credentials, repository paths or Git tokens. It ignores download URLs and notes in the API response. It rechecks cached metadata and verifies the archive bytes against the signed size and SHA-256.
 
 ## Configure a release
 
-1. Choose a distribution directory controlled by the project. Limit writes to release maintainers. Use a URL ending in a slash, such as `https://downloads.example.org/luxogit/`. Keep credentials out of the URL.
-2. On a trusted signing machine, create a dedicated Ed25519 key outside the checkout. For example, in a private directory on a Unix system with OpenSSL 3, run the following once. The last line prints the public key for the build.
+1. Keep the existing Ed25519 key pair through the transition. A key change requires a manually distributed build. Store the private PEM only as the `LUXOGIT_UPDATE_SIGNING_KEY` secret in the protected `updates` environment. Set the repository variable `LUXOGIT_UPDATE_KEY` to standard Base64 of the raw 32-byte public key. Keep a secure backup.
+2. Follow [Preview release authorization](Preview%20release%20authorization.md) for the two protected environments and the per-tag selection. The official build ignores the old `LUXOGIT_UPDATE_BASE` repository variable. An optional `LUXOGIT_UPDATE_NOTES` variable supplies public plain text. The complete notes including the Linux migration notice must fit in 8,192 UTF-8 bytes. Clear the variable after use.
+3. After the release hold is lifted, follow the [tag instructions](../../README.md#publish-a-windows-and-linux-pre-release). Approve package publication in `preview-release`, then review the public files and approve signing in `updates`. The `signed-preview` artifact contains only the approved packages and manifest for seven days.
+4. Approve `github-feed` in `preview-release`. The [publisher](../../tools/publish_github.py) checks the signature and local packages, downloads each GitHub package anonymously and verifies it before uploading `preview.json`. It reads the manifest back and checks the exact bytes. A retry accepts an identical manifest. Conflicting bytes require a fresh tag. A published package alone never activates an update.
 
-   ```sh
-   umask 077
-   openssl genpkey -algorithm ED25519 -out updates.pem
-   openssl pkey -in updates.pem -pubout -outform DER | tail -c 32 | openssl base64 -A
-   ```
-3. Set the repository variables below before tagging. Configure the secret-free `preview-release` environment for GitHub publication and `updates` for signing and storage. Restrict both to tags matching `v[0-9]*.[0-9]*.[0-9]*`. Restrict creation of release tags to trusted maintainers. Store the PEM and upload credentials only in `updates`. Keep a secure backup of the signing key. Changing the public key requires a manually distributed build that trusts the new key.
-4. For a Mac-enabled Preview, [rehearse and approve the candidate](macOS%20Preview.md#make-a-private-candidate) before tagging. Once the hold is lifted, push the reviewed tag using the [release instructions](../../README.md#publish-a-windows-and-linux-pre-release). Each configured build embeds the tag, revision, Preview channel, HTTPS directory and public key. Without a configured feed, authorized Windows and Linux builds can still be published on GitHub and make no update requests.
+## Upgrade existing installations
 
-| Setting | Where | Value |
-|---|---|---|
-| `LUXOGIT_UPDATE_BASE` | Repository variable | Canonical HTTPS directory for metadata and packages |
-| `LUXOGIT_MACOS_PREVIEW` | Optional repository variable | Approved `run_id:sha256` for exactly one candidate. Leave unset until the first Mac rollout. Replace for each new Preview. |
-| `LUXOGIT_UPDATE_KEY` | Repository variable | Standard Base64 of the raw 32-byte public key |
-| `LUXOGIT_UPDATE_NOTES` | Optional repository variable | Public plain text for this tag. The complete notes including the Linux migration notice must fit in 8,192 UTF-8 bytes. Clear it after use. The default names the release and platforms without including private commit subjects. |
-| `LUXOGIT_UPDATE_SIGNING_KEY` | Environment secret | Dedicated Ed25519 private PEM, including header and footer |
-| `LUXOGIT_R2_BUCKET` | Repository variable | `luxo-downloads` enables R2 publishing for the LuXoGit distribution URL |
-| `R2_ACCOUNT_ID` | Environment secret | Cloudflare account ID from R2 Overview, 32 hex characters |
-| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | Environment secrets | S3 access key pair for the release bucket |
-| `LUXOGIT_UPLOAD_TOKEN` | Optional environment secret | For other distributions only, a bearer token scoped to HTTPS PUT. Ignored when R2 is configured. |
+The first published GitHub release with an uploaded `preview.json` is the transition build. Its tag can be any approved version newer than `v0.1.0-alpha.11`. The [publisher](../../tools/publish_github.py) checks all pages of releases for other published Preview manifests, ignoring the current tag on retry. Only this first release runs `legacy-bridge`.
 
-## Publish to Cloudflare R2
+1. Retain the `LUXOGIT_R2_BUCKET=luxo-downloads` repository variable and the `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY` secrets in `updates` for the bridge. Keep `https://downloads.luxo.games/luxogit/` publicly readable without redirects. Never redirect the old feed to GitHub. Legacy clients reject redirects.
+2. After GitHub verification succeeds, approve the final `updates` deployment. The [R2 publisher](../../tools/publish_r2.py) copies the exact same packages, verifies them publicly and conditionally replaces `preview.json` last. The transition executable itself uses GitHub from its first start.
+3. Verify both public copies and an upgrade from alpha.11 before authorizing a later tag. If the bridge fails, correct the storage configuration and rerun the failed job on the same approved run. A later tag skips R2 even if the bridge failed. Leave the transition release and its GitHub metadata in place.
+4. Keep the bridge files available for users who update late. The signed metadata expires after 90 days. To extend the window, re-sign only the original transition packages under the same key and publish the refreshed metadata to R2 under maintainer approval. Otherwise direct remaining users to a verified manual download. Later builds never check R2.
 
-1. In the account managing `luxo.games`, connect `downloads.luxo.games` to the Standard bucket `luxo-downloads`. Use the default jurisdiction. Everything in this bucket is public through the custom domain. Keep release credentials and source archives out of it.
-2. In [R2 Overview](https://dash.cloudflare.com/?to=/:account/r2/overview), open **Manage API Tokens** and create an account token with **Object Read & Write** scoped to **luxo-downloads**. Store the [S3 access key pair](https://developers.cloudflare.com/r2/api/tokens/) and account ID under **GitHub → Settings → Environments → updates → Environment secrets**. This token has access to the whole bucket. Use a dedicated token so it can be revoked independently.
-3. In **Settings → Secrets and variables → Actions → Variables**, set the public verification key, `LUXOGIT_UPDATE_BASE=https://downloads.luxo.games/luxogit/` and `LUXOGIT_R2_BUCKET=luxo-downloads`. The trailing slash matters. After GitHub publication succeeds, review the exact package set before approving distribution in `updates`.
-4. The [publisher](../../tools/publish_r2.py) verifies the new signature against the public key. It uses the Ubuntu runner's AWS CLI v2 to write only the versioned packages and `luxogit/preview.json`. Every public package must return HTTP 200 without credentials or redirects and match the signed size and digest before the conditional feed write. It reads back the feed too. Keep the feed uncached and let browsers cache immutable packages.
+## Stable and custom builds
 
-If publication fails, check the **distribution** log. Confirm the live feed state, resolve configuration errors and repeat the authorization checks. Retry the failed jobs only if the release is still approved and main and the tag still identify the same reviewed commit. Identical archives can be reused. A conflicting archive requires a new release tag. The publisher rejects older versions and a concurrent feed change. If only the last public check failed, the feed may already be live. Verify it before retrying. Keep the last working archives available to clients with cached notices.
+The tag workflow always targets Preview. For Stable, review a final version with a plain tag and publish the matching packages on a full GitHub release. In a protected signing environment set `LUXOGIT_UPDATE_NOTES`, `LUXOGIT_UPDATE_KEY` and `LUXOGIT_UPDATE_SIGNING_KEY`, then run `python3 -I tools/update-feed.py <archive-directory> v1.0.0 --channel stable` with the actual version. Verify anonymous package downloads before attaching `stable.json`. Publish a new signed release before each active channel expires.
 
-Run `python3 -B -m unittest discover -s tools -p test_publish_r2.py` with Python 3.11+ and OpenSSL 3 for the offline publishing tests. They use a disposable signing key and simulated storage and HTTP responses.
+For local release builds set `LUXOGIT_RELEASE_TAG`, the full commit ID in `LUXOGIT_REVISION`, `LUXOGIT_RELEASE_CHANNEL`, `LUXOGIT_UPDATE_BASE` and `LUXOGIT_UPDATE_KEY`. Local development builds work without these inputs. Distributors using a different canonical HTTPS directory ending in a slash retain the flat layout. Put immutable archives first and the channel JSON last. The standalone `tools/publish_r2.py --https-put` option requires `UPLOAD_TOKEN`, strong ETags and conditional writes. The official workflow never sends a token to a custom host.
 
-### Manual distribution and other HTTPS hosts
+For a separate distribution, generate a dedicated key in a private directory outside the checkout with OpenSSL 3. The second command prints the public key for the build.
 
-The workflow creates a `signed-preview` artifact retained for seven days. It can contain a signed manifest before upload completes. Keep it free of private review evidence. Only a verified channel on the configured distribution host establishes availability. With `LUXOGIT_R2_BUCKET` and `LUXOGIT_UPLOAD_TOKEN` unset, copy the following files from it into the configured directory in order. Never mirror the source repository, GitHub-generated source archives, private release notes or workflow logs. Set only the upload token to enable automatic HTTPS PUT for a compatible host. Use write-once archive names and publish the channel file atomically.
-
-1. `LuXoGit-v<VERSION>-win64.zip`
-2. `LuXoGit-v<VERSION>-linux-x86_64.tar.gz`
-3. `LuXoGit-v<VERSION>-macos-arm64.dmg` if approved
-4. `preview.json` after anonymously verifying each package against the signed payload
-
-Pass `--macos-arm64` to both `tools/update-feed.py` and `tools/publish_r2.py` for an approved three-package Preview. A later Preview must retain the Mac entry. Adding it to an already published version requires a fresh tag. The GitHub pre-release includes separate SHA-256 files. Public clients read the hashes from the signed feed.
-
-The alternative HTTPS publisher uses `--https-put` and an `UPLOAD_TOKEN` scoped to that step. The server must support anonymous GET, a strong quoted ETag on the existing feed, HTTP 404 for a missing feed, and conditional PUT with `If-None-Match: *` for new files and `If-Match` for an existing feed. Successful PUTs return 200, 201 or 204. A 412 on a package is safe only when the public bytes match. A 412 on the feed stops publication. Use manual distribution on hosts without these guarantees.
-
-The authorized tag workflow targets Preview, including tags without a suffix. Stable is an independent opt-in channel. To publish a reviewed stable version, use a plain version tag, set the three signing inputs in a protected process environment (`LUXOGIT_UPDATE_NOTES`, `LUXOGIT_UPDATE_KEY`, `LUXOGIT_UPDATE_SIGNING_KEY`) and run `python3 -I tools/update-feed.py <archive-directory> v1.0.0 --channel stable` with the actual version. Publish all approved archives before `stable.json`. A stable-only build can use `LUXOGIT_RELEASE_CHANNEL=stable`. The signer rejects prerelease tags for Stable. Refresh each active channel before its 90-day expiry by signing the same artifacts again or releasing a newer version.
-
-For local release builds set `LUXOGIT_RELEASE_TAG` and `LUXOGIT_REVISION` to the tag and full 40-character commit ID before building. Use the same public settings as CI. Reserve the private key for the signing step. Local development builds work without these inputs.
+```sh
+umask 077
+openssl genpkey -algorithm ED25519 -out updates.pem
+openssl pkey -in updates.pem -pubout -outform DER | tail -c 32 | openssl base64 -A
+```
 
 ## Acceptance checks
 
+- Run `python3 -B -m unittest discover -s tools -p 'test_publish*.py' -v` with Python 3.11+ and OpenSSL 3 to test GitHub and legacy publishing offline.
 - The [updater workflow](../../.github/workflows/check-updater.yml) runs the recovery tests and launches a disposable desktop profile on each OS. Run `cargo test --locked -p luxogit -- --test-threads=1 updates tests::restart tests::exit` locally. For the desktop smoke test, build a configured binary and run `python3 tools/test-update-startup.py <executable>` in a graphical session. The test uses temporary repositories and a synthetic account.
 - For offline package validation set `LUXOGIT_PACKAGE_DIR` to a directory with both archives and their signed Preview feed, configure the build with the corresponding public key, then run `cargo test --locked -p luxogit extract_published_packages -- --ignored`. To exercise a live configured Preview feed and the native download worker use `cargo test --locked -p luxogit download_preview_without_installing -- --ignored`. Neither test starts downloaded code.
 

@@ -27,7 +27,9 @@ Once the owners lift the hold, re-enable the Preview workflow and identify the a
 
 Set the repository variable `LUXOGIT_PREVIEW_APPROVAL` to `<version-tag>:<40-character-lowercase-main-SHA>` for this release only. This selects the candidate. The independent environment decisions authorize publication. Have an approved maintainer create that new tag at the selected revision. Keep main and the tag fixed through distribution. The read-only [policy](../../tools/release_authorization.py) accepts lightweight and annotated tags resolving to the selected commit. It rejects branch events, forks, tag changes and unprotected refs.
 
-Review the run, source commit, package set and notes before approving `preview-release`. Only this job receives `contents: write`. If an update base is configured, review the published assets before approving `updates`. Its signing and storage credentials remain scoped to the individual steps. The workflow rechecks the live tag and main after approval and again before upload. See [Desktop updates](Desktop%20updates.md) for the R2, HTTPS PUT and manual distribution paths.
+Review the run, source commit, package set and notes before approving `preview-release` for package publication. Review the published assets before approving `updates` for signing. Approve `preview-release` again to verify public downloads and attach the signed metadata. Only these two GitHub publication jobs receive `contents: write`. Neither receives the signing key or storage credentials.
+
+The [first GitHub-enabled Preview](Desktop%20updates.md#upgrade-existing-installations) needs one more `updates` approval for the R2 copy used by older installations. Verify this copy before authorizing a later tag. Only that step receives R2 credentials. The workflow rechecks visibility, the live tag and main after each approval.
 
 When finished, clear the selection. To revoke a pending release, cancel the run, reject pending deployments and clear the selection. Do not rely on variable edits to stop a queued run. If a ref changes, stop and review the new state. Never move a published tag. A failed distribution can leave a GitHub pre-release already visible.
 

@@ -167,8 +167,9 @@ class HttpsPut:
             raise RuntimeError(f"PUT of {path.name} failed (HTTP {status})")
 
 
-def check_public(url, destination, expected):
-    status = curl(url, destination, "--fail", "--retry", "2",
+def check_public(url, destination, expected, *, github=False):
+    redirects = ("--location", "--proto-redir", "=https", "--max-redirs", "2") if github else ()
+    status = curl(url, destination, *redirects, "--fail", "--retry", "2",
                   "--max-filesize", str(expected["bytes"]))
     if (status != "200" or destination.stat().st_size != expected["bytes"]
             or digest(destination) != expected["sha256"]):
@@ -183,9 +184,9 @@ def publish(bucket, directory, tag, *, macos_arm64=False):
         publish_verified(bucket, directory, tag, feed, macos_arm64)
 
 
-def publish_verified(bucket, directory, tag, feed, macos_arm64):
+def verified_packages(directory, tag, feed, macos_arm64):
     new = release(feed, verify=True)
-    order = version_key(new["version"])
+    version_key(new["version"])
     if tag != "v" + new["version"]:
         raise ValueError("Release tag does not match preview.json")
     if ("macos_arm64" in new) != macos_arm64:
@@ -201,6 +202,12 @@ def publish_verified(bucket, directory, tag, feed, macos_arm64):
         if new[platform] != {"bytes": path.stat().st_size, "sha256": digest(path)}:
             raise ValueError(f"{path.name} differs from signed metadata")
         files.append((path, mime, new[platform]))
+    return new, files
+
+
+def publish_verified(bucket, directory, tag, feed, macos_arm64):
+    new, files = verified_packages(directory, tag, feed, macos_arm64)
+    order = version_key(new["version"])
 
     with tempfile.TemporaryDirectory() as temp:
         current = Path(temp) / "current.json"
@@ -212,7 +219,7 @@ def publish_verified(bucket, directory, tag, feed, macos_arm64):
             if "macos_arm64" in previous and not macos_arm64:
                 raise ValueError("Refusing to drop the Apple silicon Preview download")
             if new["version"] == previous["version"] and any(
-                new[p] != previous.get(p) for p in archives
+                new.get(p) != previous.get(p) for p in (*ARCHIVES, "macos_arm64")
             ):
                 raise ValueError("Existing version has different archives. Use a new tag.")
         for path, mime, expected in files:
