@@ -111,7 +111,7 @@ impl WorkingDiff {
             .is_ok_and(|f| f.unstaged == Some('?'))
     }
 
-    // A deleted file has no on-disk line endings for Snapshot::save to
+    // A deleted or empty file has no on-disk line endings for Snapshot::save to
     // preserve. Ask Git how it would check out the locked index entry.
     // Keep the selected bytes verbatim unless Git expands LF to CRLF.
     fn restore_endings(&self, root: &Path, index: &Index, selected: String) -> Result<String> {
@@ -292,10 +292,10 @@ impl Repository {
                 ));
             }
             let rebuilt = view.rebuild(selected, false)?;
-            let updated = if snapshot.exists() {
-                normalize(&rebuilt)
-            } else {
+            let updated = if snapshot.text().is_empty() {
                 view.restore_endings(&self.root, &index, rebuilt)?
+            } else {
+                normalize(&rebuilt)
             };
             snapshot.save(self, &updated)?;
         } else {

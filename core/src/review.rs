@@ -296,7 +296,7 @@ pub(crate) fn filter_overrides(root: &Path) -> Result<Vec<String>> {
 }
 
 pub(crate) fn forecast(root: &Path, target: &str, source: &str) -> Result<Forecast> {
-    forecast_patch(root, target, source, None).map(|(_, status)| status)
+    forecast_patch(root, target, source, None).map(|(_, status, _)| status)
 }
 
 pub(crate) fn forecast_patch(
@@ -304,7 +304,7 @@ pub(crate) fn forecast_patch(
     target: &str,
     source: &str,
     base: Option<&str>,
-) -> Result<(String, Forecast)> {
+) -> Result<(String, Forecast, Vec<u8>)> {
     let preview = TreePreview::new(root)?;
     let (tree, forecast) = preview.merge(target, source, base)?;
     // The merge tree includes rename and file/directory collision paths
@@ -313,8 +313,10 @@ pub(crate) fn forecast_patch(
     command
         .env("GIT_OBJECT_DIRECTORY", preview.temp.path())
         .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", &preview.objects);
-    crate::forward::check_ignored(root, target, &tree, &mut command)?;
-    Ok((tree, forecast))
+    // Keep the NUL-delimited paths for a final check after hook approval.
+    // The temporary merged tree itself disappears when this preview drops.
+    let additions = crate::forward::check_ignored(root, target, &tree, &mut command)?;
+    Ok((tree, forecast, additions))
 }
 
 /// Keep intermediate trees available for successive replay steps. The

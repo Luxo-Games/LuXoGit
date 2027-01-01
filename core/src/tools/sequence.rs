@@ -9,6 +9,7 @@ pub enum Sequence {
     Interactive { base: String, todo: String },
     CherryPick(Vec<String>),
     Resume { rebase: bool, abort: bool },
+    SkipEmptyPick,
     AmendStop(String),
     BisectStart { good: String, bad: String },
     Good,
@@ -147,7 +148,100 @@ fn directory(repo: &Repository, rebase: bool) -> Result<PathBuf> {
     )
 }
 
-fn progress(repo: &Repository, rebase: bool) -> Result<String> {
+struct Progress {
+    original: String,
+    summary: String,
+    empty_pick: Option<String>,
+}
+
+// Resolving a binary conflict with our version can leave both the index and
+// AUTO_MERGE equal to HEAD. Require a clean three-way forecast as well.
+fn empty_pick(root: &Path, dir: &Path, original: &str, todo: &str) -> Result<Option<String>> {
+    let git_dir = dir.parent().ok_or_else(stale)?;
+    if !git_dir.join("CHERRY_PICK_HEAD").is_file() || !git_dir.join("AUTO_MERGE").is_file() {
+        return Ok(None);
+    }
+    let pick = fs::read_to_string(git_dir.join("CHERRY_PICK_HEAD"))?;
+    let pick = pick.trim_end();
+    let refs = read(root, &["rev-parse", "HEAD", "HEAD^{tree}"])?;
+    let (head, tree) = refs.split_once('\n').ok_or_else(stale)?;
+    if !oid(pick)
+        || fs::read_to_string(dir.join("abort-safety"))?.trim_end() != head
+        || fs::read_to_string(git_dir.join("AUTO_MERGE"))?.trim_end() != tree
+        || !run(git(root)
+            .args(crate::review::filter_overrides(root)?)
+            .args([
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=normal",
+                "--ignore-submodules=none",
+            ]))?
+        .is_empty()
+    {
+        return Ok(None);
+    }
+    let picks: Vec<_> = original.split_ascii_whitespace().skip(1).collect();
+    if !(2..=Sequence::MAX_PICKS).contains(&picks.len()) || !picks.iter().all(|id| oid(id)) {
+        return Ok(None);
+    }
+    let Some(index) = picks.iter().position(|&id| id == pick) else {
+        return Ok(None);
+    };
+    let mut remaining = git(root);
+    remaining.args([
+        "rev-list",
+        "--no-walk=unsorted",
+        "--parents",
+        "--end-of-options",
+    ]);
+    let mut count = 0;
+    for line in todo.lines().filter(|line| !line.trim().is_empty()) {
+        let mut words = line.split_ascii_whitespace();
+        let (Some("pick"), Some(short)) = (words.next(), words.next()) else {
+            return Ok(None);
+        };
+        if short.len() < 4
+            || !picks
+                .get(index + count)
+                .is_some_and(|id| id.starts_with(short))
+        {
+            return Ok(None);
+        }
+        remaining.arg(short);
+        count += 1;
+    }
+    if count != picks.len() - index {
+        return Ok(None);
+    }
+    let resolved = text(remaining.arg("--"))?;
+    let ids = resolved
+        .lines()
+        .filter_map(|line| line.split_ascii_whitespace().next());
+    if !ids.eq(picks[index..].iter().copied()) {
+        return Ok(None);
+    }
+    let parents: Vec<_> = resolved
+        .lines()
+        .next()
+        .ok_or_else(stale)?
+        .split_ascii_whitespace()
+        .skip(1)
+        .map(str::to_owned)
+        .collect();
+    if crate::changes::ancestry_blocker(root, pick, &parents)?.is_some() {
+        return Ok(None);
+    }
+    let base = crate::transplant::patch_parent(root, &parents, None)?;
+    if !matches!(
+        crate::review::forecast_patch(root, head, pick, Some(&base)),
+        Ok((result, crate::Forecast::Clean, ..)) if result == tree
+    ) {
+        return Ok(None);
+    }
+    Ok(Some(pick.to_owned()))
+}
+
+fn progress(repo: &Repository, rebase: bool, abort: bool) -> Result<Progress> {
     let dir = directory(repo, rebase)?;
     let marker = dir.join(MARKER);
     if !marker.is_file() {
@@ -173,6 +267,10 @@ fn progress(repo: &Repository, rebase: bool) -> Result<String> {
         .next()
         .filter(|id| oid(id))
         .ok_or_else(stale)?;
+    let restore = dir.join(if rebase { "orig-head" } else { "head" });
+    if fs::read_to_string(restore)?.trim_end() != start {
+        return Err(stale());
+    }
     let completed = read(
         &repo.root,
         &[
@@ -183,9 +281,19 @@ fn progress(repo: &Repository, rebase: bool) -> Result<String> {
             "--",
         ],
     )?;
-    Ok(format!(
+    let empty_pick = if rebase || abort {
+        None
+    } else {
+        empty_pick(&repo.root, &dir, &original, &left)?
+    };
+    let summary = format!(
         "Original tip and plan\n{original}\nCreated since start\n{completed}\nRemaining\n{left}"
-    ))
+    );
+    Ok(Progress {
+        original,
+        summary,
+        empty_pick,
+    })
 }
 
 fn no_local_edits(root: &Path) -> Result<()> {
@@ -321,7 +429,8 @@ impl Sequence {
     fn check_pick_boundaries(&self, root: &Path, data: &str) -> Result<()> {
         let picks = match self {
             Self::CherryPick(_) => data,
-            Self::Resume {
+            Self::SkipEmptyPick
+            | Self::Resume {
                 rebase: false,
                 abort: false,
             } => {
@@ -393,13 +502,18 @@ impl Sequence {
                 review_picks(root, ids, &mut summary, &mut state.payload)?;
                 Ok(summary)
             }
-            Resume { .. } | AmendStop(_) => {
-                let rebase = !matches!(self, Resume { rebase: false, .. });
-                let status = progress(repo, rebase)?;
-                let marker = fs::read_to_string(directory(repo, rebase)?.join(MARKER))?;
-                state.payload = marker.into_bytes();
+            Resume { .. } | AmendStop(_) | SkipEmptyPick => {
+                let rebase = !matches!(self, Resume { rebase: false, .. } | SkipEmptyPick);
+                let progress = progress(repo, rebase, matches!(self, Resume { abort: true, .. }))?;
+                let status = progress.summary;
+                state.payload = progress.original.into_bytes();
                 let changes = repo.working_changes()?;
                 if matches!(self, Resume { abort: false, .. }) {
+                    if progress.empty_pick.is_some() {
+                        return Err(invalid(
+                            "This pick made no changes. Review Skip empty pick to continue, or Abort to restore the starting tip.",
+                        ));
+                    }
                     // Re-editing a staged result leaves an ordinary unstaged
                     // change. Git can otherwise continue with the older bytes.
                     let saved = repo.saved_resolutions()?;
@@ -413,8 +527,13 @@ impl Sequence {
                         ));
                     }
                 }
-                state.changes = Some(changes);
                 let action = match self {
+                    SkipEmptyPick => {
+                        let pick = progress.empty_pick.filter(|_| {
+                            changes.files.is_empty() && changes.resolution_source == Some(crate::ResolutionSource::CherryPickSequence)
+                        }).ok_or_else(|| invalid("Skip requires a verified empty cherry-pick with a clean checkout."))?;
+                        format!("Skip empty cherry-pick {pick}. It made no changes. Keep earlier picks and apply the remaining commits in order.")
+                    }
                     Resume { abort: true, .. } => {
                         "Abort and restore the original checkout. Resolution edits and staged changes may be lost.".into()
                     }
@@ -428,6 +547,7 @@ impl Sequence {
                     }
                     _ => "Continue with staged resolutions.".into(),
                 };
+                state.changes = Some(changes);
                 Ok(format!(
                     "{action}\n{status}\nCurrent paths\n{}",
                     read(root, &["status", "--short"])?
@@ -483,6 +603,88 @@ impl Sequence {
         check_checkout(repo)
     }
 
+    fn check_ignored_paths(&self, root: &Path, head: &str, data: &str) -> Result<()> {
+        use Sequence::*;
+        let mut lines = data.lines().filter(|line| !line.is_empty());
+        let rebase = match self {
+            Interactive { .. } => {
+                let base = lines.next().ok_or_else(stale)?;
+                crate::forward::check_ignored(root, head, base, &mut git(root))?;
+                true
+            }
+            CherryPick(_) => false,
+            Resume { abort: true, .. } => {
+                // Abort restores the starting tree, even when a staged
+                // deletion makes an ignored file invisible to a HEAD diff.
+                let start = lines.next().filter(|id| oid(id)).ok_or_else(stale)?;
+                let paths =
+                    run(git(root).args(["ls-tree", "-r", "--name-only", "-z", start, "--"]))?;
+                return crate::forward::check_ignored_additions(root, &paths);
+            }
+            Resume { .. } | SkipEmptyPick => {
+                // The original tip and rebase base are not replay steps.
+                lines.next().ok_or_else(stale)?;
+                let rebase = matches!(self, Resume { rebase: true, .. });
+                if rebase {
+                    lines.next().ok_or_else(stale)?;
+                }
+                rebase
+            }
+            AmendStop(_) => return Ok(()),
+            BisectStart { .. } | Good | Bad | Skip | Reset => {
+                // The range check runs in the review and again after approval.
+                for id in lines {
+                    crate::forward::check_ignored(root, head, id, &mut git(root))?;
+                }
+                return Ok(());
+            }
+        };
+        // Compare each kept commit with its own parent in a single walk.
+        // Comparing snapshots to HEAD would include omitted work. Checking
+        // only the final tree would miss temporary additions. A modification
+        // can also write a new path when its original addition was omitted.
+        let mut incoming = git(root);
+        incoming.args([
+            "log",
+            "--no-walk=unsorted",
+            "--root",
+            "--no-renames",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=none",
+            "--no-show-signature",
+            "--no-notes",
+            "--format=",
+            "--diff-filter=AMT",
+            "--name-only",
+            "-z",
+            "--end-of-options",
+        ]);
+        let mut count = 0;
+        for line in lines {
+            let id = if rebase {
+                let (verb, id) = line.split_once(' ').ok_or_else(stale)?;
+                match verb {
+                    "drop" => continue,
+                    "pick" | "edit" | "squash" | "fixup" => id,
+                    _ => return Err(stale()),
+                }
+            } else {
+                line
+            };
+            count += 1;
+            if !oid(id) || count > Self::MAX_PICKS {
+                return Err(stale());
+            }
+            incoming.arg(id);
+        }
+        if count == 0 {
+            return Err(stale());
+        }
+        let paths = run(incoming.arg("--"))?;
+        crate::forward::check_ignored_additions(root, &paths)
+    }
+
     pub(super) fn execute(&self, repo: &Repository, plan: &Plan) -> Result<String> {
         use Sequence::*;
         let state = &plan.state;
@@ -490,15 +692,9 @@ impl Sequence {
         let head = repo.head.as_deref().ok_or_else(stale)?;
         let data = std::str::from_utf8(&state.payload).map_err(Error::other)?;
         let target = data.lines().next().unwrap_or(head);
-        let guard = crate::replay::guard(root, head, target)?;
+        let guard = crate::replay::sequence_guard(root, head, target)?;
         plan.recheck(repo)?;
-        for id in data
-            .lines()
-            .filter_map(|l| l.split_ascii_whitespace().next_back())
-            .filter(|id| oid(id))
-        {
-            crate::forward::check_ignored(root, head, id, &mut git(root))?;
-        }
+        self.check_ignored_paths(root, head, data)?;
         let mut cmd = guard.command(root);
         cmd.env("GIT_EDITOR", ":")
             .env("GIT_SEQUENCE_EDITOR", ":")
@@ -539,6 +735,9 @@ impl Sequence {
                 cmd.args(["cherry-pick", "--no-edit", "--no-walk=unsorted"])
                     .args(data.lines());
             }
+            SkipEmptyPick => {
+                cmd.args(["cherry-pick", "--skip"]);
+            }
             Resume { rebase, abort } => {
                 cmd.args([
                     if *rebase { "rebase" } else { "cherry-pick" },
@@ -563,10 +762,13 @@ impl Sequence {
                 ]);
             }
         }
-        // The review and per-commit ignored-path checks can take long enough
+        // The review and ignored-path checks can take long enough
         // for another client to switch branches, even at the same tip.
         self.check_destination(repo)?;
         self.check_pick_boundaries(root, data)?;
+        if matches!(self, SkipEmptyPick) {
+            plan.recheck(repo)?;
+        }
         let out = cmd.output()?;
         drop(input);
         let response = format!(
@@ -578,16 +780,23 @@ impl Sequence {
             self,
             Interactive { .. } | Resume { rebase: true, .. } | AmendStop(_)
         );
-        if rebase || matches!(self, CherryPick(_) | Resume { .. }) {
+        if rebase || matches!(self, CherryPick(_) | Resume { .. } | SkipEmptyPick) {
             let dir = directory(repo, rebase)?;
             if dir.is_dir() {
                 if matches!(self, Interactive { .. } | CherryPick(_)) {
                     let mut marker = fs::File::create_new(dir.join(MARKER))?;
                     writeln!(marker, "{head}\n{data}")?;
                 }
+                let progress = progress(repo, rebase, false)?;
+                if let Some(pick) = progress.empty_pick {
+                    return Ok(format!(
+                        "Paused. Cherry-pick {pick} made no changes. Review Skip empty pick to keep earlier picks and continue, or Abort to restore the starting tip.\n{}",
+                        progress.summary
+                    ));
+                }
                 return Ok(format!(
                     "Paused. Resolve and stage changes before continuing, or abort.\n{response}\n{}",
-                    progress(repo, rebase)?
+                    progress.summary
                 ));
             }
         }
@@ -597,7 +806,7 @@ impl Sequence {
         let current = read(root, &["log", "-1", "--format=%H %s"])?;
         let result = if matches!(
             self,
-            Interactive { .. } | CherryPick(_) | Resume { abort: false, .. }
+            Interactive { .. } | CherryPick(_) | SkipEmptyPick | Resume { abort: false, .. }
         ) {
             read(
                 root,

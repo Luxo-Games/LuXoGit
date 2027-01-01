@@ -248,7 +248,16 @@ fn module_review(root: &Path, path: &str) -> Result<String> {
     }
     let folder = root.join(path);
     let current = if folder.join(".git").exists() {
-        let edits = read(&folder, &["status", "--porcelain=v1", "--ignored"])?;
+        let edits = read(
+            &folder,
+            &[
+                "status",
+                "--porcelain=v1",
+                "--untracked-files=all",
+                "--ignored",
+                "--ignore-submodules=none",
+            ],
+        )?;
         if !edits.is_empty() || !active_operations(&folder)?.is_empty() {
             return Err(Error::other(format!(
                 "Submodule has local changes or an active operation\n{edits}"

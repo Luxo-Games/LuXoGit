@@ -21,9 +21,27 @@ pub struct Remote {
     endpoint: String,
     host: Option<String>,
     ssh: bool,
+    fetch_branch: Option<String>,
 }
 
 impl Remote {
+    /// A remote configured with Git's "remote add -t <branch>".
+    pub fn fetch_branch(&self) -> Option<&str> {
+        self.fetch_branch.as_deref()
+    }
+
+    fn check_branch(&self, branch: &str) -> Result<()> {
+        if let Some(only) = self.fetch_branch()
+            && only != branch
+        {
+            return Err(Error::other(format!(
+                "{} tracks only {only}. Review its fetch mapping in Git before using another branch.",
+                self.name
+            )));
+        }
+        Ok(())
+    }
+
     pub fn endpoint(&self) -> &str {
         &self.endpoint
     }
@@ -94,6 +112,7 @@ impl Remote {
             endpoint,
             host,
             ssh,
+            fetch_branch: None,
         })
     }
 }
@@ -150,9 +169,22 @@ impl Config {
         let url = self
             .one(&key("url"))?
             .ok_or_else(|| Error::other("Missing remote URL."))?;
-        let mapping = format!("+refs/heads/*:refs/remotes/{name}/*");
+        // Accept just one symmetric heads mapping. Keep its exact scope in
+        // the route snapshot so a later configuration change cancels review.
+        let mappings = self.values(&key("fetch"));
+        let branch = match mappings.as_slice() {
+            [mapping] => mapping
+                .strip_prefix("+refs/heads/")
+                .and_then(|spec| spec.split_once(':'))
+                .filter(|(branch, dest)| {
+                    (*branch == "*" || valid_branch(branch))
+                        && *dest == format!("refs/remotes/{name}/{branch}")
+                })
+                .map(|(branch, _)| branch),
+            _ => None,
+        };
         if !valid_branch(name)
-            || self.values(&key("fetch")) != [mapping.as_str()]
+            || branch.is_none()
             || self.one(&key("pushurl"))?.is_some_and(|push| push != url)
             || ["push", "mirror", "receivepack", "uploadpack", "vcs"]
                 .iter()
@@ -166,7 +198,9 @@ impl Config {
                 "Review {name} in Git. LuXoGit needs a standard fetch mapping, one shared URL and no custom push or mirror settings."
             )));
         }
-        Remote::parse(name.to_owned(), url)
+        let mut remote = Remote::parse(name.to_owned(), url)?;
+        remote.fetch_branch = branch.filter(|&b| b != "*").map(str::to_owned);
+        Ok(remote)
     }
 }
 
@@ -281,6 +315,25 @@ impl Routes {
         self.remotes.iter().find(|r| r.name == name)
     }
 
+    pub(crate) fn transfer_remote(&self, name: &str) -> Result<&Remote> {
+        let remote = self
+            .remote(name)
+            .ok_or_else(|| Error::other("Choose a remote."))?;
+        let prefix = format!("{}/", name.to_lowercase());
+        if self.remotes.iter().any(|other| {
+            if other.name == name {
+                return false;
+            }
+            let other = format!("{}/", other.name.to_lowercase());
+            prefix.starts_with(&other) || other.starts_with(&prefix)
+        }) {
+            return Err(Error::other(
+                "Overlapping remote branch namespaces. Review the mappings in Git.",
+            ));
+        }
+        Ok(remote)
+    }
+
     pub fn tracked_push(&self) -> Option<(&str, &str)> {
         let (name, branch) = self.upstream.as_ref()?;
         (self.preferred.as_ref() == Some(name)).then_some((name, branch))
@@ -345,9 +398,8 @@ impl Routes {
                 "Enter a remote branch name, such as feature/share.",
             ));
         }
-        let remote = self
-            .remote(name)
-            .ok_or_else(|| Error::other("Choose a remote."))?;
+        let remote = self.transfer_remote(name)?;
+        remote.check_branch(branch)?;
         if account.as_ref().is_some_and(|a| {
             a.is_empty()
                 || a.starts_with('-')
@@ -431,21 +483,21 @@ impl Routes {
         connection: Option<&Connection>,
         report: bool,
     ) -> Result<Vec<u8>> {
-        let remote = self
-            .remote(name)
-            .ok_or_else(|| Error::other("Choose a remote."))?;
+        let remote = self.transfer_remote(name)?;
         let guard = Transfer::new(&repo.root, false)?;
         self.verify(repo, false)?;
-        let mapping = match tracking {
+        let branch = match tracking {
             Some(reference) => {
                 let branch = reference
                     .strip_prefix(&format!("refs/remotes/{name}/"))
                     .filter(|branch| valid_branch(branch))
                     .ok_or_else(|| Error::other("Choose a remote branch to fetch."))?;
-                format!("+refs/heads/{branch}:{reference}")
+                remote.check_branch(branch)?;
+                branch
             }
-            None => format!("+refs/heads/*:refs/remotes/{name}/*"),
+            None => remote.fetch_branch().unwrap_or("*"),
         };
+        let mapping = format!("+refs/heads/{branch}:refs/remotes/{name}/{branch}");
         let mut command = guard.command(&repo.root, remote, account);
         if let Some(identity) = connection {
             let credential = identity.authorize(remote.endpoint(), account)?;
@@ -840,7 +892,6 @@ impl Destination {
         if let Some(old) = &self.observed
             && old != id
             && !git(&repo.root)
-                .env("GIT_GRAFT_FILE", guard.0.path().join("no-grafts"))
                 .args(["merge-base", "--is-ancestor", old, id])
                 .output()
                 .map_err(crate::dependency::launch_error)?

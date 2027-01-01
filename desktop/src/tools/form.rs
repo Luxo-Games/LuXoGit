@@ -128,6 +128,7 @@ impl Form {
             (Picks, 0) => "Start cherry-picks",
             (Picks | Rebase, 1) => "Continue sequence",
             (Picks | Rebase, 2) => "Abort sequence",
+            (Picks, 3) => "Skip empty pick",
             (Rebase, _) => "Amend stopped commit",
             (Bisect, _) => "Apply bisect step",
             (Flow, _) => "Run Git Flow",
@@ -507,7 +508,7 @@ impl Form {
                 if rebase {
                     self.modes(ui, &["Plan", "Continue", "Abort", "Amend stopped commit"]);
                 } else {
-                    self.modes(ui, &["Plan", "Continue", "Abort"]);
+                    self.modes(ui, &["Plan", "Continue", "Abort", "Skip empty pick"]);
                 }
                 match self.part {
                     0 if rebase => {
@@ -554,6 +555,15 @@ impl Form {
                                     .map(str::to_owned)
                                     .collect(),
                             )));
+                        }
+                    }
+                    3 if !rebase => {
+                        sheet::note(
+                            ui,
+                            "If the current pick made no changes, you can skip it and keep earlier picks. Git will try the remaining commits in order.",
+                        );
+                        if action(ui, "Review skip") {
+                            op = Some(sequence(Sequence::SkipEmptyPick));
                         }
                     }
                     3 => {

@@ -5,6 +5,8 @@ use luxogit_core::{
 };
 use std::{fs, path::Path, process::Command};
 
+mod support;
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .arg("-C")
@@ -632,6 +634,81 @@ fn revert_conflict_survives_reopen_and_allows_abort_or_resolution() {
                 .operations
                 .is_empty()
         );
+    }
+}
+
+#[test]
+fn hook_approval_rechecks_ignored_paths_in_the_resulting_tree() {
+    for (op, incoming, local) in [
+        (None, "share.rs", "share.rs"),
+        (Some(Squash), "share.rs", "share.rs/local"),
+        (Some(CherryPick(None)), "output/share.rs", "output"),
+        (Some(Revert(None)), "share.rs", "share.rs"),
+    ] {
+        let (dir, _, _, _) = fixture(false);
+        let p = dir.path();
+        if incoming != "share.rs" {
+            git(p, &["switch", "feature/share"]);
+            fs::create_dir(p.join("output")).unwrap();
+            git(p, &["mv", "share.rs", incoming]);
+            git(p, &["commit", "--amend", "--no-edit"]);
+            git(p, &["switch", "main"]);
+        }
+        if op == Some(Revert(None)) {
+            git(p, &["switch", "feature/share"]);
+            git(p, &["rm", "share.rs"]);
+            git(p, &["commit", "-m", "Remove share"]);
+            git(p, &["switch", "main"]);
+        }
+        fs::write(
+            p.join(".git/info/exclude"),
+            "output\nshare.rs\nother.cache\n",
+        )
+        .unwrap();
+        fs::write(p.join("other.cache"), "keep").unwrap();
+        support::install_hook(
+            p,
+            if op.is_none() {
+                "post-merge"
+            } else {
+                "post-commit"
+            },
+            "exit 0",
+        );
+        let repo = Repository::open(p).unwrap();
+        let a = named(&repo, "feature/share");
+        let b = named(&repo, "main");
+        let index = git(p, &["write-tree"]);
+        let apply = || match op {
+            None => repo
+                .merge_if_clean(&a, &b)
+                .map(|step| assert!(step.is_some())),
+            Some(Squash) => repo.transplant(&a, &b, Squash, false),
+            Some(op) => repo.transplant(&Revision::Commit(a.id().to_owned()), &b, op, false),
+        };
+        let path = p.join(local);
+        let (result, _) = luxogit_core::with_hook_permissions(
+            move |_| {
+                fs::create_dir_all(path.parent().unwrap())?;
+                fs::write(&path, "local during approval")
+            },
+            apply,
+        );
+        let err = result.unwrap_err();
+        assert!(err.to_string().contains("ignored file"), "{op:?} {err}");
+        assert_eq!(fs::read(p.join(local)).unwrap(), b"local during approval");
+        assert_eq!(git(p, &["rev-parse", "HEAD"]), b.id());
+        assert_eq!(git(p, &["write-tree"]), index);
+        assert!(repo.working_changes().unwrap().operations.is_empty());
+        fs::remove_file(p.join(local)).unwrap();
+        if local.contains('/') {
+            fs::remove_dir(p.join("share.rs")).unwrap();
+        }
+        luxogit_core::with_hook_permissions(|_| Ok(()), apply)
+            .0
+            .unwrap();
+        assert_eq!(fs::read(p.join(incoming)).unwrap(), b"Share\n");
+        assert_eq!(fs::read(p.join("other.cache")).unwrap(), b"keep");
     }
 }
 

@@ -228,6 +228,37 @@ fn preview_forward(repo: &Repository) -> luxogit_core::MergePlan {
 }
 
 #[test]
+fn grafts_cannot_reclassify_a_merge_or_redirect_undo() {
+    let dir = forward_fixture();
+    let p = dir.path();
+    let base = git(p, &["rev-parse", "HEAD"]);
+    let main = commit(p, "only-main", "keep", "Diverge");
+    let repo = Repository::open(p).unwrap();
+    let source = named(&repo, "feature/share");
+    let target = named(&repo, "main");
+    let grafts = p.join(".git/info/grafts");
+    fs::write(&grafts, format!("{} {base} {main}\n", source.id())).unwrap();
+    assert_eq!(preview_forward(&repo).kind, MergeKind::TwoParents);
+    assert!(
+        repo.merge_step(&source, &target, MergeStep::FastForward)
+            .is_err()
+    );
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), main);
+    assert_eq!(fs::read(p.join("only-main")).unwrap(), b"keep");
+
+    let sibling = format!("{main} {}\n", source.id());
+    fs::write(&grafts, sibling).unwrap();
+    let review = repo.review_tip(luxogit_core::TipEdit::Undo).unwrap();
+    assert_eq!(review.parents, std::slice::from_ref(&base));
+    let changed = format!("{main}\n");
+    fs::write(&grafts, &changed).unwrap();
+    repo.reset_tip(&review).unwrap();
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), base);
+    assert_eq!(git(p, &["status", "--short"]), "A  only-main");
+    assert_eq!(fs::read_to_string(grafts).unwrap(), changed);
+}
+
+#[test]
 fn fast_forward_moves_only_the_destination_and_creates_no_commit() {
     let dir = forward_fixture();
     let p = dir.path();
@@ -1140,10 +1171,16 @@ fn checkout_rejects_moved_targets_and_respects_linked_worktree_ownership() {
 fn checkout_protects_a_detached_commit_until_it_has_a_ref() {
     let dir = fixture();
     let p = dir.path();
-    commit(p, "file", "base", "Start");
-    git(p, &["switch", "--detach", "main"]);
+    let base = commit(p, "file", "base", "Start");
+    let main = commit(p, "main", "main", "Main work");
+    git(p, &["switch", "--detach", &base]);
     let detached = commit(p, "file", "save this", "Unattached");
     let repo = Repository::open(p).unwrap();
+    fs::write(
+        p.join(".git/info/grafts"),
+        format!("{main} {base} {detached}\n"),
+    )
+    .unwrap();
     assert!(
         switch(&repo, "main")
             .unwrap_err()
@@ -1288,6 +1325,16 @@ fn hook_merge_preview_is_silent_and_apply_forwards_arguments() {
     assert_eq!(preview_forward(&repo).step, Some(MergeStep::FastForward));
     assert!(!p.join(".git/merged").exists());
     assert!(!p.join(".git/transactions").exists());
+    fs::write(p.join(".git/info/exclude"), "added.txt\n").unwrap();
+    let path = p.join("added.txt");
+    let (result, _) = luxogit_core::with_hook_permissions(
+        move |_| fs::write(&path, "local"),
+        || repo.merge_step(&a, &b, MergeStep::FastForward),
+    );
+    assert!(result.unwrap_err().to_string().contains("ignored file"));
+    assert_eq!(git(p, &["rev-parse", "HEAD"]), b.id());
+    assert_eq!(fs::read(p.join("added.txt")).unwrap(), b"local");
+    fs::remove_file(p.join("added.txt")).unwrap();
     let (result, warnings) = luxogit_core::with_hook_permissions(
         |_| Ok(()),
         || repo.merge_step(&a, &b, MergeStep::FastForward),

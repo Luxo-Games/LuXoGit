@@ -270,6 +270,60 @@ fn frames(ui: &mut BranchUi, key: &str) {
 }
 
 #[test]
+fn reset_review_layout() {
+    use std::{io::Write, process::Stdio};
+
+    for n in [100, 2_000, 10_000, 25_000] {
+        let mut ui = BranchUi::new();
+        let root = ui.app.tabs[0].repo.root.clone();
+        let target = ui.commit_id("Print");
+        let tree = run(&root, &["write-tree"]);
+        let blob = run(&root, &["rev-parse", ":toolbar.toml"]);
+        // Commit identical blobs directly in the index so fixture setup
+        // doesn't need to write thousands of temporary working files.
+        let mut index = git(&root)
+            .args(["update-index", "--index-info"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        {
+            let mut input = std::io::BufWriter::new(index.stdin.take().unwrap());
+            for i in 0..n {
+                writeln!(input, "100644 {blob}\tpatch/path-{i:05}.txt").unwrap();
+            }
+            input.flush().unwrap();
+        }
+        assert!(index.wait().unwrap().success());
+        run(&root, &["commit", "-qm", "Populate paths"]);
+        let head = run(&root, &["rev-parse", "HEAD"]);
+        run(&root, &["rm", "-rq", "--cached", "patch"]);
+        assert_eq!(
+            run(
+                &root,
+                &["diff", "--cached", "--name-only", "--diff-filter=D"]
+            )
+            .lines()
+            .count(),
+            n
+        );
+        ui.app.tabs[0] = Session::open(root.clone()).unwrap();
+        let pos = ui.wait("Print");
+        ui.context(pos);
+        ui.click("Reset to commit…");
+        ui.wait(&format!("Proposed   {target}"));
+        frames(&mut ui, &format!("reset_soft_{n}"));
+        ui.click("Mixed");
+        ui.wait("Staged paths");
+        ui.wait("Staged   patch/path-00000.txt");
+        frames(&mut ui, &format!("reset_mixed_{n}"));
+        ui.click("Cancel");
+        assert!(ui.app.operation.is_none());
+        assert_eq!(run(&root, &["rev-parse", "HEAD"]), head);
+        assert_eq!(run(&root, &["write-tree"]), tree);
+    }
+}
+
+#[test]
 fn changes_layout() {
     for n in [100, 2_000, 10_000, 25_000] {
         let mut ui = BranchUi::new();

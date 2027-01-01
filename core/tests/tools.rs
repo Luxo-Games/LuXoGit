@@ -107,6 +107,9 @@ fn worktree_removal_ignores_status_branch_but_not_ignored_files() {
 fn removing_a_detached_worktree_requires_a_retained_commit() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = init(&tmp.path().join("repo"));
+    let base = repo.head.unwrap();
+    let main = change(&repo.root, "main", "main work");
+    let repo = Repository::open(&repo.root).unwrap();
     let other = tmp.path().join("linked");
     git(
         &repo.root,
@@ -115,10 +118,15 @@ fn removing_a_detached_worktree_requires_a_retained_commit() {
             "add",
             "--detach",
             other.to_str().unwrap(),
-            "HEAD",
+            &base,
         ],
     );
     let tip = change(&other, "readme", "unreferenced");
+    // The branch only appears to contain the detached tip via this graft.
+    let grafts = repo.root.join(".git/info/grafts");
+    let fake = format!("{main} {base} {tip}\n");
+    fs::create_dir_all(repo.root.join(".git/info")).unwrap();
+    fs::write(&grafts, &fake).unwrap();
     let action = Action::RemoveWorktree(other.clone());
     let registered = tools::worktrees(&repo).unwrap();
     let reflog = git(&other, &["reflog", "--format=%H %gs"]);
@@ -148,6 +156,7 @@ fn removing_a_detached_worktree_requires_a_retained_commit() {
     reviewed.apply(&repo).unwrap();
     assert!(!other.exists());
     assert_eq!(git(&repo.root, &["rev-parse", "refs/tags/retained"]), tip);
+    assert_eq!(fs::read_to_string(grafts).unwrap(), fake);
 }
 
 #[test]
@@ -841,7 +850,7 @@ fn submodule_update_reviews_the_gitlink_and_refuses_new_local_edits() {
     init(&root);
     let original = tmp.path().join("child");
     let base = init(&original).head.unwrap();
-    let tip = change(&original, "readme", "new");
+    let tip = change(&original, "local.cache", "recorded");
     git(
         &root,
         &[
@@ -874,8 +883,24 @@ fn submodule_update_reviews_the_gitlink_and_refuses_new_local_edits() {
     assert!(plan.apply(&repo).is_err());
     assert_eq!(fs::read_to_string(child.join("readme")).unwrap(), "draft");
     git(&child, &["restore", "readme"]);
+    git(&child, &["config", "status.showUntrackedFiles", "no"]);
+    let index = git(&child, &["write-tree"]);
+    fs::create_dir_all(child.join(".git/info")).unwrap();
+    fs::write(child.join(".git/info/exclude"), "local.cache\n").unwrap();
+    for path in ["local.cache", "untracked"] {
+        let plan = action.clone().review(&repo).unwrap();
+        fs::write(child.join(path), "local work").unwrap();
+        assert!(action.clone().review(&repo).is_err());
+        assert!(plan.apply(&repo).is_err());
+        assert_eq!(git(&child, &["rev-parse", "HEAD"]), base);
+        assert_eq!(git(&child, &["write-tree"]), index);
+        assert_eq!(git(&root, &["rev-parse", ":lib"]), tip);
+        assert_eq!(fs::read(child.join(path)).unwrap(), b"local work");
+        fs::remove_file(child.join(path)).unwrap();
+    }
     apply(&repo, action);
     assert_eq!(git(&child, &["rev-parse", "HEAD"]), tip);
+    assert_eq!(git(&child, &["config", "status.showUntrackedFiles"]), "no");
     assert_eq!(git(&child, &["config", "status.branch"]), "true");
 }
 
@@ -1035,6 +1060,44 @@ fn init_identity_remote_and_tag_lifecycle() {
             .contains("folio@example.org")
     );
 }
+
+#[test]
+fn annotated_tags_keep_the_reviewed_message_and_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let target = init(&p).head.unwrap();
+    git(&p, &["branch", "release"]);
+    change(&p, "next", "later");
+    let repo = Repository::open(&p).unwrap();
+    let tag = |name: &str, message: &str| Action::Tag {
+        name: name.into(),
+        commit: "release".into(),
+        message: message.into(),
+    };
+    for (name, prefix, message) in [
+        ("heading", "#", "# Release notes\n\nFixes dark mode\n#125"),
+        ("issue", "#", "#125"),
+        ("custom", "!", "!Important\n\nBody"),
+        ("plain", "!", "First line\nSecond line"),
+    ] {
+        git(&p, &["config", "core.commentChar", prefix]);
+        let plan = tag(name, message).review(&repo).unwrap();
+        assert!(plan.summary().contains(message));
+        plan.apply(&repo).unwrap();
+        let object = git(&p, &["cat-file", "tag", &format!("refs/tags/{name}")]);
+        assert!(object.starts_with(&format!("object {target}\ntype commit\ntag {name}\n")));
+        assert_eq!(object.split_once("\n\n").unwrap().1, message);
+        assert_eq!(git(&p, &["config", "core.commentChar"]), prefix);
+    }
+    assert!(tag("issue", "replacement").review(&repo).is_err());
+    apply(&repo, tag("light", ""));
+    assert_eq!(git(&p, &["rev-parse", "refs/tags/light"]), target);
+    let stale = tag("moved", "#125").review(&repo).unwrap();
+    git(&p, &["branch", "-f", "release", "HEAD"]);
+    assert!(stale.apply(&repo).is_err());
+    assert_eq!(git(&p, &["tag", "--list", "moved"]), "");
+}
+
 // A adds readme, B adds only b, and C adds only c. In the clone B appears
 // parentless. Use an unrelated destination to make any extra addition visible.
 fn shallow_history(dir: &Path) -> (Repository, [String; 3]) {
@@ -1403,6 +1466,219 @@ fn linked_worktree_refuses_dirty_removal_and_patch_rechecks_bytes() {
 }
 
 #[test]
+fn patch_exports_round_trip_middle_edits_even_with_zero_display_context() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["config", "diff.context", "0"]);
+    change(&p, "readme", "a\nb\nc\nd\ne");
+    let patch = tmp.path().join("edit.patch");
+    for edit in ["a\nb\nNEW\nc\nd\ne\n", "a\nb\nreplaced\nc\nd\ne\n"] {
+        let before = fs::read(p.join("readme")).unwrap();
+        fs::write(p.join("readme"), edit).unwrap();
+        git(&p, &["add", "readme"]);
+        let staged = git(&p, &["write-tree"]);
+        let repo = Repository::open(&p).unwrap();
+        // A third-party zero-context patch must not silently append the
+        // insertion at EOF. The same guard applies to replacements.
+        git(
+            &p,
+            &["diff", "--cached", "--output", patch.to_str().unwrap()],
+        );
+        fs::write(p.join("readme"), &before).unwrap();
+        let err = Action::Apply(patch.clone()).review(&repo).err().unwrap();
+        assert!(err.to_string().contains("context"), "{err}");
+        fs::remove_file(&patch).unwrap();
+        for committed in [false, true] {
+            if committed {
+                git(&p, &["commit", "-m", "Middle edit"]);
+            }
+            let repo = Repository::open(&p).unwrap();
+            for file in ["", "readme"] {
+                apply(
+                    &repo,
+                    Action::Export {
+                        path: patch.clone(),
+                        file: file.into(),
+                        commit: committed.then(|| "HEAD".into()),
+                    },
+                );
+                fs::write(p.join("readme"), &before).unwrap();
+                apply(&repo, Action::Apply(patch.clone()));
+                assert_eq!(fs::read(p.join("readme")).unwrap(), edit.as_bytes());
+                assert_eq!(git(&p, &["write-tree"]), staged);
+                fs::remove_file(&patch).unwrap();
+            }
+        }
+    }
+    assert_eq!(git(&p, &["config", "diff.context"]), "0");
+}
+
+#[test]
+fn patch_review_keeps_whole_files_and_context_at_either_edge() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = init(&tmp.path().join("repo"));
+    let p = &repo.root;
+    let patch = tmp.path().join("edges.patch");
+    let edges = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\n";
+    change(p, "edges", edges.trim_end());
+    let repo = Repository::open(p).unwrap();
+    let changed = edges.replace('a', "first").replace('k', "last");
+    fs::write(p.join("edges"), &changed).unwrap();
+    fs::write(p.join("new"), "new mode 100755\nindex a..b 160000\n").unwrap();
+    fs::remove_file(p.join("readme")).unwrap();
+    git(p, &["add", "-A"]);
+    apply(
+        &repo,
+        Action::Export {
+            path: patch.clone(),
+            commit: None,
+            file: String::new(),
+        },
+    );
+    git(
+        p,
+        &["restore", "--source=HEAD", "--staged", "--worktree", "."],
+    );
+    let index = git(p, &["write-tree"]);
+    apply(&repo, Action::Apply(patch));
+    assert_eq!(git(p, &["write-tree"]), index);
+    assert_eq!(fs::read_to_string(p.join("edges")).unwrap(), changed);
+    assert_eq!(
+        fs::read_to_string(p.join("new")).unwrap(),
+        "new mode 100755\nindex a..b 160000\n"
+    );
+    assert!(!p.join("readme").exists());
+}
+
+#[test]
+fn patch_exports_preserve_gitlinks_and_worktree_apply_refuses_even_mixed_patches() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    let lib = p.join("lib");
+    let child = tmp.path().join("child");
+    let a = init(&child).head.unwrap();
+    let b = change(&child, "readme", "second");
+    git(
+        &p,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "--",
+            child.to_str().unwrap(),
+            "lib",
+        ],
+    );
+    git(&lib, &["switch", "--detach", &a]);
+    git(&p, &["add", "lib"]);
+    git(&p, &["commit", "-m", "Record A"]);
+    let base = git(&p, &["rev-parse", "HEAD"]);
+    git(&lib, &["switch", "--detach", &b]);
+    git(&p, &["add", "lib"]);
+    let pointer_tree = git(&p, &["write-tree"]);
+    let pointer_patch = tmp.path().join("pointer.patch");
+    let mixed_patch = tmp.path().join("mixed.patch");
+    let export = |path, commit, file: &str| Action::Export {
+        path,
+        commit,
+        file: file.into(),
+    };
+    let repo = Repository::open(&p).unwrap();
+    apply(&repo, export(pointer_patch.clone(), None, ""));
+    fs::write(p.join("readme"), "changed\n").unwrap();
+    git(&p, &["add", "readme"]);
+    let mixed_tree = git(&p, &["write-tree"]);
+    let verify = tmp.path().join("verify");
+    git(
+        &p,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            verify.to_str().unwrap(),
+            &base,
+        ],
+    );
+    let verify_tree = |patch: &Path, expected: &str| {
+        git(&verify, &["read-tree", &base]);
+        git(&verify, &["apply", "--cached", patch.to_str().unwrap()]);
+        assert_eq!(git(&verify, &["rev-parse", ":lib"]), b);
+        assert_eq!(git(&verify, &["write-tree"]), expected);
+    };
+    verify_tree(&pointer_patch, &pointer_tree);
+    for committed in [false, true] {
+        if committed {
+            git(&p, &["commit", "-m", "Update pointer and text"]);
+        }
+        let repo = Repository::open(&p).unwrap();
+        for (format, ignore) in [("log", "none"), ("short", "all")] {
+            git(&p, &["config", "diff.submodule", format]);
+            git(&p, &["config", "diff.ignoreSubmodules", ignore]);
+            for (file, tree) in [("lib", &pointer_tree), ("", &mixed_tree)] {
+                let path = tmp
+                    .path()
+                    .join(format!("{format}-{committed}-{file}.patch"));
+                apply(
+                    &repo,
+                    export(path.clone(), committed.then(|| "HEAD".into()), file),
+                );
+                verify_tree(&path, tree);
+                if file.is_empty() {
+                    fs::copy(path, &mixed_patch).unwrap();
+                }
+            }
+            assert_eq!(git(&p, &["config", "diff.submodule"]), format);
+            assert_eq!(git(&p, &["config", "diff.ignoreSubmodules"]), ignore);
+            assert_eq!(git(&p, &["write-tree"]), mixed_tree);
+            assert_eq!(git(&lib, &["rev-parse", "HEAD"]), b);
+        }
+    }
+
+    git(&p, &["switch", "--detach", &base]);
+    git(&lib, &["switch", "--detach", &a]);
+    let repo = Repository::open(&p).unwrap();
+    for patch in [pointer_patch, mixed_patch] {
+        let err = Action::Apply(patch).review(&repo).err().unwrap();
+        assert!(err.to_string().contains("submodule pointer"), "{err}");
+        assert_eq!(git(&p, &["rev-parse", ":lib"]), a);
+        assert_eq!(git(&lib, &["rev-parse", "HEAD"]), a);
+        assert_eq!(fs::read(p.join("readme")).unwrap(), b"hello\n");
+        assert_eq!(
+            git(&p, &["status", "--short", "--ignore-submodules=none"]),
+            ""
+        );
+    }
+}
+
+#[test]
+fn patch_review_refuses_executable_bit_changes_ignored_by_the_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let repo = init(&p);
+    git(&p, &["config", "core.filemode", "false"]);
+    let index = git(&p, &["write-tree"]);
+    git(&p, &["update-index", "--chmod=+x", "readme"]);
+    let patch = tmp.path().join("mode.patch");
+    apply(
+        &repo,
+        Action::Export {
+            path: patch.clone(),
+            commit: None,
+            file: String::new(),
+        },
+    );
+    git(&p, &["restore", "--staged", "readme"]);
+    let err = Action::Apply(patch).review(&repo).err().unwrap();
+    assert!(err.to_string().contains("executable bit"), "{err}");
+    assert_eq!(git(&p, &["write-tree"]), index);
+    assert_eq!(fs::read(p.join("readme")).unwrap(), b"hello\n");
+    assert_eq!(git(&p, &["status", "--short"]), "");
+}
+
+#[test]
 fn patch_export_checks_the_exact_byte_limit_again_before_creating_a_file() {
     const LIMIT: usize = 8 * 1024 * 1024;
     let tmp = tempfile::tempdir().unwrap();
@@ -1614,6 +1890,43 @@ fn interactive_reorder_fixup_and_drop_only_the_reviewed_list() {
 }
 
 #[test]
+fn interactive_sequence_checks_the_base_and_kept_steps_but_not_dropped_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    let base = init(&p).head.unwrap();
+    let add = change(&p, "generated", "incoming");
+    git(&p, &["rm", "generated"]);
+    git(&p, &["commit", "-m", "remove"]);
+    let remove = git(&p, &["rev-parse", "HEAD"]);
+    let kept = change(&p, "kept", "kept");
+    fs::create_dir_all(p.join(".git/info")).unwrap();
+    fs::write(p.join(".git/info/exclude"), "generated\n").unwrap();
+    fs::write(p.join("generated"), "local").unwrap();
+    let repo = Repository::open(&p).unwrap();
+    let run = |base: &str, todo| {
+        Action::Sequence(Sequence::Interactive {
+            base: base.into(),
+            todo,
+        })
+        .review(&repo)
+        .unwrap()
+        .apply(&repo)
+    };
+    for (target, todo) in [
+        (&base, format!("pick {add}\npick {remove}\npick {kept}")),
+        (&add, format!("drop {remove}\npick {kept}")),
+    ] {
+        let err = run(target, todo).unwrap_err();
+        assert!(err.to_string().contains("ignored file generated"), "{err}");
+        assert_eq!(git(&p, &["rev-parse", "HEAD"]), kept);
+    }
+    run(&base, format!("drop {add}\ndrop {remove}\npick {kept}")).unwrap();
+    assert_eq!(git(&p, &["log", "--format=%s"]), "kept\nhello");
+    assert_eq!(fs::read_to_string(p.join("generated")).unwrap(), "local");
+    assert_eq!(git(&p, &["status", "--short"]), "");
+}
+
+#[test]
 fn reword_stop_can_amend_and_continue_or_abort() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -1721,6 +2034,178 @@ fn finish_paused_sequence(p: &Path, rebase: bool, abort: bool) {
 }
 
 #[test]
+fn sequence_abort_checks_the_restore_tree_instead_of_future_picks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    change(&p, "restore", "original");
+    git(&p, &["switch", "-c", "topic"]);
+    git(&p, &["rm", "restore"]);
+    git(&p, &["commit", "-m", "remove"]);
+    let remove = git(&p, &["rev-parse", "HEAD"]);
+    let conflict = change(&p, "readme", "incoming");
+    let future = change(&p, "generated", "future");
+    git(&p, &["switch", "main"]);
+    let initial = change(&p, "readme", "ours");
+    fs::create_dir_all(p.join(".git/info")).unwrap();
+    fs::write(p.join(".git/info/exclude"), "generated\nrestore\n").unwrap();
+    let pause = apply(
+        &Repository::open(&p).unwrap(),
+        Action::Sequence(Sequence::CherryPick(vec![remove, conflict, future])),
+    );
+    assert!(pause.contains("Paused"), "{pause}");
+    let repo = Repository::open(&p).unwrap();
+    let resume = |abort| {
+        Action::Sequence(Sequence::Resume {
+            rebase: false,
+            abort,
+        })
+        .review(&repo)
+        .unwrap()
+    };
+    let forward = resume(false);
+    fs::write(p.join("generated"), "local").unwrap();
+    let err = forward.apply(&repo).unwrap_err();
+    assert!(err.to_string().contains("ignored file generated"), "{err}");
+    let abort = resume(true);
+    fs::write(p.join("restore"), "late").unwrap();
+    let err = abort.apply(&repo).unwrap_err();
+    assert!(err.to_string().contains("ignored file restore"), "{err}");
+    assert_eq!(fs::read_to_string(p.join("restore")).unwrap(), "late");
+    fs::remove_file(p.join("restore")).unwrap();
+    resume(true).apply(&repo).unwrap();
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), initial);
+    assert_eq!(fs::read_to_string(p.join("restore")).unwrap(), "original\n");
+    assert_eq!(fs::read_to_string(p.join("generated")).unwrap(), "local");
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "ours\n");
+    assert_eq!(git(&p, &["status", "--short"]), "");
+}
+
+#[test]
+fn staged_binary_conflict_kept_as_ours_is_not_an_empty_sequence_pick() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "topic"]);
+    fs::write(p.join("readme"), "binary\0incoming").unwrap();
+    git(&p, &["commit", "-am", "incoming"]);
+    let other = change(&p, "other", "other");
+    git(&p, &["switch", "main"]);
+    fs::write(p.join("readme"), "binary\0ours").unwrap();
+    git(&p, &["commit", "-am", "ours"]);
+    let initial = git(&p, &["rev-parse", "HEAD"]);
+    let pause = apply(
+        &Repository::open(&p).unwrap(),
+        Action::Sequence(Sequence::CherryPick(vec!["topic~".into(), other])),
+    );
+    assert!(
+        pause.contains("Paused") && !pause.contains("Skip empty pick"),
+        "{pause}"
+    );
+    git(&p, &["add", "readme"]);
+    assert_eq!(git(&p, &["status", "--short"]), "");
+    let repo = Repository::open(&p).unwrap();
+    assert!(
+        Action::Sequence(Sequence::SkipEmptyPick)
+            .review(&repo)
+            .is_err()
+    );
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), initial);
+    assert!(!p.join("other").exists());
+}
+
+#[test]
+fn empty_sequence_pick_can_be_reviewed_and_skipped_or_aborted_after_reopen() {
+    let tmp = tempfile::tempdir().unwrap();
+    let p = tmp.path().join("repo");
+    init(&p);
+    git(&p, &["switch", "-c", "topic"]);
+    let a = change(&p, "first", "first");
+    let b = change(&p, "already", "already");
+    let c = change(&p, "needed", "needed");
+    git(&p, &["switch", "main"]);
+    let initial = change(&p, "already", "already");
+    assert_ne!(initial, b);
+    fs::create_dir_all(p.join(".git/info")).unwrap();
+    fs::write(p.join(".git/info/exclude"), "needed\n").unwrap();
+    let start = || {
+        let result = apply(
+            &Repository::open(&p).unwrap(),
+            Action::Sequence(Sequence::CherryPick(vec![a.clone(), b.clone(), c.clone()])),
+        );
+        assert!(
+            result.contains("Skip empty pick") && result.contains(&b),
+            "{result}"
+        );
+        assert_eq!(git(&p, &["rev-parse", "CHERRY_PICK_HEAD"]), b);
+        assert_eq!(git(&p, &["status", "--short"]), "");
+        assert!(!p.join("needed").exists());
+        Repository::open(&p).unwrap()
+    };
+    let repo = start();
+    let resume = |abort| {
+        Action::Sequence(Sequence::Resume {
+            rebase: false,
+            abort,
+        })
+    };
+    let err = resume(false).review(&repo).err().unwrap();
+    assert!(err.to_string().contains("Skip empty pick"), "{err}");
+    fs::remove_file(p.join(".git/AUTO_MERGE")).unwrap();
+    apply(&repo, resume(true));
+    assert_eq!(git(&p, &["rev-parse", "HEAD"]), initial);
+    assert!(!p.join("first").exists());
+    let repo = start();
+    let skip = || {
+        Action::Sequence(Sequence::SkipEmptyPick)
+            .review(&repo)
+            .unwrap()
+    };
+    let plan = skip();
+    assert!(
+        plan.summary()
+            .contains(&format!("Skip empty cherry-pick {b}"))
+    );
+    fs::write(p.join("readme"), "local").unwrap();
+    assert!(plan.apply(&repo).is_err());
+    assert_eq!(fs::read_to_string(p.join("readme")).unwrap(), "local");
+    fs::write(p.join("readme"), "hello\n").unwrap();
+    let plan = skip();
+    let current = p.join(".git/CHERRY_PICK_HEAD");
+    fs::write(&current, format!("{c}\n")).unwrap();
+    assert!(plan.apply(&repo).is_err());
+    fs::write(current, format!("{b}\n")).unwrap();
+    let plan = skip();
+    fs::write(p.join("needed"), "local").unwrap();
+    let err = plan.apply(&repo).unwrap_err();
+    assert!(err.to_string().contains("ignored file needed"), "{err}");
+    assert_eq!(fs::read_to_string(p.join("needed")).unwrap(), "local");
+    fs::remove_file(p.join("needed")).unwrap();
+    let plan = skip();
+    let shallow = p.join(".git/shallow");
+    fs::write(&shallow, format!("{c}\n")).unwrap();
+    let err = plan.apply(&repo).unwrap_err();
+    assert!(err.to_string().contains("--deepen"), "{err}");
+    fs::remove_file(shallow).unwrap();
+    assert_eq!(
+        git(&p, &["rev-parse", "HEAD"]),
+        repo.head.as_deref().unwrap()
+    );
+    skip().apply(&repo).unwrap();
+    assert_eq!(
+        git(&p, &["log", "--format=%s", &format!("{initial}..HEAD")]),
+        "needed\nfirst"
+    );
+    assert_eq!(
+        git(&p, &["rev-parse", "HEAD~"]),
+        repo.head.as_deref().unwrap()
+    );
+    assert_eq!(fs::read_to_string(p.join("needed")).unwrap(), "needed\n");
+    assert!(!p.join(".git/sequencer").exists());
+    assert_eq!(git(&p, &["status", "--short"]), "");
+}
+
+#[test]
 fn cherry_pick_sequence_stops_on_second_and_can_abort_or_continue() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -1740,6 +2225,12 @@ fn cherry_pick_sequence_stops_on_second_and_can_abort_or_continue() {
         assert!(
             result.contains("first") && result.contains("Paused"),
             "{result}"
+        );
+        assert!(!result.contains("Skip empty pick"));
+        assert!(
+            Action::Sequence(Sequence::SkipEmptyPick)
+                .review(&Repository::open(&p).unwrap())
+                .is_err()
         );
         review_paused_result(&p, ResolutionSource::CherryPickSequence, abort);
         finish_paused_sequence(&p, false, abort);
@@ -2093,6 +2584,52 @@ fn cherry_pick_sequence_peels_aliases_and_rejects_ranges_missing_objects_and_dup
 }
 
 #[test]
+fn sequence_checks_temporary_file_and_directory_collisions_after_hook_approval() {
+    for (incoming, ignored) in [
+        ("generated", "generated/cache"),
+        ("generated/cache", "generated"),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("repo");
+        let initial = init(&p).head.unwrap();
+        git(&p, &["switch", "-c", "topic"]);
+        fs::create_dir_all(p.join(incoming).parent().unwrap()).unwrap();
+        let add = change(&p, incoming, "incoming");
+        git(&p, &["rm", incoming]);
+        git(&p, &["commit", "-m", "remove"]);
+        let remove = git(&p, &["rev-parse", "HEAD"]);
+        let other = change(&p, "other", "first");
+        git(&p, &["switch", "main"]);
+        fs::create_dir_all(p.join(".git/info")).unwrap();
+        fs::write(p.join(".git/info/exclude"), "generated\n").unwrap();
+        let repo = Repository::open(&p).unwrap();
+        reference_hook(&repo);
+        let action = Action::Sequence(Sequence::CherryPick(vec![other, add, remove]));
+        let cancelled = action.clone().review(&repo).unwrap();
+        let (result, _) = luxogit_core::with_hook_permissions(
+            |_| Err(std::io::ErrorKind::Interrupted.into()),
+            || cancelled.apply(&repo),
+        );
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
+        let plan = action.review(&repo).unwrap();
+        let path = p.join(ignored);
+        let (result, _) = luxogit_core::with_hook_permissions(
+            move |_| {
+                fs::create_dir_all(path.parent().unwrap())?;
+                fs::write(&path, "local")
+            },
+            || plan.apply(&repo),
+        );
+        let err = result.unwrap_err();
+        assert!(err.to_string().contains("ignored file generated"), "{err}");
+        assert_eq!(git(&p, &["rev-parse", "HEAD"]), initial);
+        assert_eq!(git(&p, &["status", "--short"]), "");
+        assert_eq!(fs::read_to_string(p.join(ignored)).unwrap(), "local");
+        assert!(!p.join(".git/hook-log").exists());
+    }
+}
+
+#[test]
 fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_destination() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path().join("repo");
@@ -2149,6 +2686,9 @@ fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_desti
     assert!(!p.join("a").exists() && !p.join("b").exists());
     fs::write(p.join("readme"), "hello\n").unwrap();
     git(&p, &["add", "readme"]);
+    fs::create_dir_all(p.join(".git/info")).unwrap();
+    fs::write(p.join(".git/info/exclude"), "ignored\n").unwrap();
+    fs::write(p.join("ignored"), "local").unwrap();
     review().apply(&repo).unwrap();
     assert_eq!(
         git(&p, &["log", "--reverse", "--format=%s"]),
@@ -2156,7 +2696,7 @@ fn cherry_pick_sequence_reviews_distinct_commits_in_order_and_rechecks_the_desti
     );
     assert_eq!(fs::read_to_string(p.join("a")).unwrap(), "first\n");
     assert_eq!(fs::read_to_string(p.join("b")).unwrap(), "second\n");
-    assert!(!p.join("ignored").exists());
+    assert_eq!(fs::read_to_string(p.join("ignored")).unwrap(), "local");
 }
 
 #[test]

@@ -96,7 +96,14 @@ pub struct TreeEntry {
     pub path: PathBuf,
     pub mode: String,
     pub id: String,
+    /// Unknown for submodules and blobs missing from the local object store.
     pub size: Option<u64>,
+}
+
+impl TreeEntry {
+    pub fn is_submodule(&self) -> bool {
+        self.mode == "160000"
+    }
 }
 
 fn entries(data: &[u8]) -> Result<Vec<TreeEntry>> {
@@ -109,16 +116,20 @@ fn entries(data: &[u8]) -> Result<Vec<TreeEntry>> {
                 .ok_or_else(malformed)?;
             let info = std::str::from_utf8(&record[..tab]).map_err(Error::other)?;
             let fields: Vec<_> = info.split_ascii_whitespace().collect();
-            let [mode, _, id, length] = fields[..] else {
+            let [mode, kind, id, length] = fields[..] else {
                 return Err(malformed());
             };
             Ok(TreeEntry {
                 path: path(&record[tab + 1..])?,
                 mode: mode.into(),
                 id: object_id(id.as_bytes())?,
-                size: (length != "-")
-                    .then(|| length.parse().map_err(Error::other))
-                    .transpose()?,
+                // With lazy fetching disabled, ls-tree still knows the
+                // path and object ID when a promised blob is unavailable.
+                size: match (kind, length) {
+                    ("blob", "BAD") | ("tree" | "commit", "-") => None,
+                    ("blob", length) => Some(length.parse().map_err(Error::other)?),
+                    _ => return Err(malformed()),
+                },
             })
         })
         .collect()
@@ -179,10 +190,18 @@ impl Repository {
                 "This file is absent from the selected commit.",
             ));
         };
-        if entry.path.as_os_str() != file.as_os_str() || entry.size.is_none() {
+        if entry.path.as_os_str() != file.as_os_str()
+            || entry.is_submodule()
+            || entry.mode == "040000"
+        {
             return Err(Error::other("Only tracked blobs have a file preview."));
         }
-        if entry.size.is_some_and(|n| n > 12 * 1024 * 1024) {
+        let Some(size) = entry.size else {
+            return Err(Error::other(
+                "This file is unavailable locally. Retrieve it in Git, then reopen Browse.",
+            ));
+        };
+        if size > 12 * 1024 * 1024 {
             return Err(Error::other("This blob exceeds the 12 MiB preview limit."));
         }
         run(git(&self.root).args(["cat-file", "blob", &entry.id]))

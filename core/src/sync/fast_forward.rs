@@ -3,7 +3,7 @@ use super::{Config, Routes, valid_branch};
 use crate::{
     MergeStep, Ref, RefKind, Repository, Revision,
     checkout::WriteGuard,
-    git::{git, lookup, lookup_command, run},
+    git::{git, lookup, run},
     hosting::Connection,
     inspect::path,
     review::git_path,
@@ -13,7 +13,7 @@ use std::{
     fs,
     io::{Error, Result, Seek, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Stdio,
 };
 
 #[derive(Default, Debug)]
@@ -47,17 +47,6 @@ fn fetched_tips(output: &[u8]) -> Result<HashMap<&str, &str>> {
     Ok(tips)
 }
 
-// git() disables replacement refs. Ignore legacy grafts in both the
-// batched reachability walk and the individual comparison fallback.
-fn history(root: &Path) -> Command {
-    let mut cmd = git(root);
-    cmd.env(
-        "GIT_GRAFT_FILE",
-        if cfg!(windows) { "NUL" } else { "/dev/null" },
-    );
-    cmd
-}
-
 // Only an exact object ID in the result proves ancestry. Names can move
 // between loading the snapshot and this walk. Feed only the relevant
 // local refs on stdin, independent of the platform command-line limit.
@@ -71,7 +60,7 @@ fn merged_ids<'a>(
         writeln!(names, "{}", local.name)?;
     }
     names.rewind()?;
-    let raw = run(history(root)
+    let raw = run(git(root)
         .args([
             "for-each-ref",
             "--merged",
@@ -154,7 +143,7 @@ impl Routes {
                 // A missing result can mean ahead, diverged or a ref that
                 // moved. Compare the pinned pair just as for a single tip.
                 if !merged.contains(id) {
-                    let base = lookup_command(history(&repo.root).args(["merge-base", id, tip]))?;
+                    let base = lookup(&repo.root, &["merge-base", id, tip])?;
                     if base.as_deref() != Some(id) {
                         if base.as_deref() != Some(tip) {
                             summary.diverged += group.len();

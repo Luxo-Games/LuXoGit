@@ -877,6 +877,22 @@ impl SyncView {
         };
         ui.add_space(3.);
         endpoint(ui, remote);
+        if let Some(only) = remote.fetch_branch() {
+            sheet::note(
+                ui,
+                &format!(
+                    "{} tracks only {only}. Fetch updates just that branch.",
+                    remote.name
+                ),
+            );
+            if purpose == Purpose::Pull && self.branch != only {
+                ui.colored_label(
+                    AMBER,
+                    "Review this branch’s upstream in Git before pulling.",
+                );
+                return false;
+            }
+        }
         if remote.host().is_some() {
             ui.horizontal_wrapped(|ui| {
                 let account = self.account.as_ref().map(|name| {

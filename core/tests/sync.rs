@@ -66,6 +66,109 @@ fn publish(local: &Path) -> String {
 }
 
 #[test]
+fn fetch_keeps_independent_single_branch_mappings_scoped_and_pinned() {
+    use luxogit_core::tools::Action;
+    let (fixture, source, _) = setup();
+    let (_other, upstream, _) = setup();
+    git(&upstream, &["branch", "extra"]);
+    let upstream_tip = commit(&upstream, "upstream-only");
+    git(fixture.path(), &["clone", source.to_str().unwrap(), "fork"]);
+    let local = fixture.path().join("fork");
+    let head = git(&local, &["rev-parse", "HEAD"]);
+    let next = commit(&source, "next");
+    git(
+        &local,
+        &[
+            "remote",
+            "add",
+            "-t",
+            "main",
+            "upstream",
+            upstream.to_str().unwrap(),
+        ],
+    );
+    let repo = Repository::open(&local).unwrap();
+    let routes = Routes::read(&repo).unwrap();
+    assert_eq!(routes.remotes.len(), 2);
+    assert_eq!(routes.upstream, Some(("origin".into(), "main".into())));
+    assert_eq!(routes.preferred.as_deref(), Some("origin"));
+    assert_eq!(
+        routes.remote("upstream").unwrap().fetch_branch(),
+        Some("main")
+    );
+    let key = "remote.upstream.fetch";
+    let mapping = "+refs/heads/main:refs/remotes/upstream/main";
+    Action::RenameRemote("origin".into(), "fork".into())
+        .review(&repo)
+        .unwrap();
+    routes.fetch(&repo, "origin").unwrap();
+    assert_eq!(git(&local, &["rev-parse", "origin/main"]), next);
+    assert_eq!(git(&local, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(&local, &["config", key]), mapping);
+    assert_eq!(git(&local, &["for-each-ref", "refs/remotes/upstream"]), "");
+    routes.fetch(&repo, "upstream").unwrap();
+    assert_eq!(
+        git(
+            &local,
+            &[
+                "for-each-ref",
+                "--format=%(objectname)",
+                "refs/remotes/upstream"
+            ]
+        ),
+        upstream_tip
+    );
+    assert!(
+        routes
+            .fetch_as(&repo, "upstream", None, Some("refs/remotes/upstream/extra"))
+            .is_err()
+    );
+    assert!(
+        routes
+            .destination(&repo, "upstream", "extra", None)
+            .is_err()
+    );
+
+    commit(&source, "late");
+    git(
+        &local,
+        &[
+            "config",
+            key,
+            "+refs/heads/extra:refs/remotes/upstream/extra",
+        ],
+    );
+    assert!(routes.fetch(&repo, "origin").is_err());
+    assert_eq!(git(&local, &["rev-parse", "origin/main"]), next);
+    for bad in [
+        "+refs/heads/main:refs/remotes/origin/main",
+        "+refs/heads/main:refs/heads/main",
+        "+refs/heads/*:refs/remotes/upstream/main",
+    ] {
+        git(&local, &["config", key, bad]);
+        assert!(Routes::read(&repo).is_err());
+    }
+    git(&local, &["config", key, mapping]);
+    git(&local, &["config", "--add", key, mapping]);
+    assert!(Routes::read(&repo).is_err());
+    git(&local, &["config", "--replace-all", key, mapping]);
+    let fresh = Repository::open(&local).unwrap();
+    Action::RemoveRemote("upstream".into())
+        .review(&fresh)
+        .unwrap()
+        .apply(&fresh)
+        .unwrap();
+    let one = Routes::read(&fresh).unwrap();
+    assert_eq!(one.remotes.len(), 1);
+    assert_eq!(one.upstream, routes.upstream);
+    one.fetch(&fresh, "origin").unwrap();
+    assert_eq!(
+        git(&local, &["rev-parse", "origin/main"]),
+        git(&source, &["rev-parse", "HEAD"])
+    );
+}
+
+#[test]
 fn manual_fetch_batches_behind_tips_only_with_complete_history() {
     // Give this test its own Trace2 file without changing the environment
     // of other test threads. Count commands, never elapsed time.
