@@ -134,7 +134,7 @@ fn terminal_keeps_dragged_height_across_repaints_and_reopening() {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn terminal_cancel_preserves_both_jobs_and_end_session_only_stops_the_selected_one() {
     use rustix::process::{Pid, test_kill_process};
@@ -164,6 +164,13 @@ fn terminal_cancel_preserves_both_jobs_and_end_session_only_stops_the_selected_o
         pid().unwrap()
     }
 
+    let interrupt = |ui: &mut BranchUi| {
+        if cfg!(target_os = "macos") {
+            ui.key(Key::C, Modifiers::CTRL);
+        } else {
+            ui.frame(vec![Event::Copy]);
+        }
+    };
     let other = tempfile::tempdir().unwrap();
     fixture(other.path());
     let mut ui = BranchUi::new();
@@ -175,7 +182,7 @@ fn terminal_cancel_preserves_both_jobs_and_end_session_only_stops_the_selected_o
     let unsent = "echo replayed > .git/replayed";
     ui.frame(vec![Event::Text(unsent.into())]);
     ui.click("Hide");
-    ui.key(Key::C, Modifiers::CTRL);
+    interrupt(&mut ui);
     ui.app.active = 1;
     let second = start_job(&mut ui);
     ui.app.active = 0;
@@ -187,11 +194,13 @@ fn terminal_cancel_preserves_both_jobs_and_end_session_only_stops_the_selected_o
     ui.click("Cancel");
     assert!(ui.close_cancelled());
     ui.wait("End terminal sessions?");
-    ui.key(Key::C, Modifiers::CTRL);
+    interrupt(&mut ui);
     ui.click("Cancel");
     ui.app.tools.review_terminal(&root);
     ui.wait(unsent);
-    ui.frame(vec![Event::Copy]);
+    if cfg!(target_os = "macos") {
+        ui.frame(vec![Event::Copy]);
+    }
     assert!(test_kill_process(first).is_ok() && test_kill_process(second).is_ok());
 
     ui.click("End session");
@@ -199,12 +208,16 @@ fn terminal_cancel_preserves_both_jobs_and_end_session_only_stops_the_selected_o
     assert!(test_kill_process(second).is_ok());
     ui.app.tools.toggle_terminal(&ui.app.tabs[0]);
     ui.wait(">");
+    ui.key(Key::ArrowUp, Modifiers::NONE);
     assert!(!ui.labels.iter().any(|(line, _)| line.contains(unsent)));
+    ui.frame(vec![Event::Text("echo fresh > .git/fresh".into())]);
+    ui.key(Key::Enter, Modifiers::NONE);
+    wait_until(|| root.join(".git/fresh").is_file());
     assert!(!root.join(".git/replayed").exists());
     ui.app.active = 1;
     ui.app.tools.review_terminal(&ui.app.tabs[1].repo.root);
     ui.wait(">");
-    ui.key(Key::C, Modifiers::CTRL);
+    interrupt(&mut ui);
     wait_until(|| test_kill_process(second) == Err(rustix::io::Errno::SRCH));
 }
 

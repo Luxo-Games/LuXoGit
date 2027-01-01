@@ -150,13 +150,8 @@ impl Setup {
                     );
                 }
                 #[cfg(target_os = "macos")]
-                if !report.core {
-                    ui.hyperlink_to("Git installation guide", "https://git-scm.com/install/mac");
-                } else {
-                    ui.hyperlink_to(
-                        "Git Credential Manager for macOS",
-                        "https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/install.md#macos",
-                    );
+                if let Some((label, link)) = report.mac_help {
+                    ui.hyperlink_to(label, link);
                 }
             }
         });

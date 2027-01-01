@@ -171,6 +171,14 @@ pub(crate) struct DraftStore {
 }
 
 impl DraftStore {
+    // Deliver the same failure as a denied Keychain lookup on relaunch.
+    // Retry goes through normal preparation with the isolated test provider.
+    #[cfg(test)]
+    pub(crate) fn deny_keychain_once(&mut self, ctx: &Context) {
+        assert!(self.job.is_none() && self.protection.is_none());
+        self.job = Some(Job::spawn(ctx, || Err(super::macos::denied_existing_key())));
+    }
+
     // Closed tabs only need a marker. Opening the worktree verifies the contents.
     pub(crate) fn has_saved(dir: &Path, root: &Path) -> bool {
         draft_path(dir, root).is_file()

@@ -288,14 +288,17 @@ impl Terminal {
         if !ui.is_enabled() || !edit.response.has_focus() {
             return;
         }
+        // Only platforms that reuse Copy as interrupt need an empty
+        // selection. On Mac a selected draft must not block Control+C.
         if prompt_focused
             && ui.input(|i| interrupt_requested(&i.events, cfg!(target_os = "macos")))
-            && edit.cursor_range.is_some_and(|range| range.is_empty())
-            && !ui
-                .ctx()
-                .plugin::<text_selection::LabelSelectionState>()
-                .lock()
-                .has_selection()
+            && (cfg!(target_os = "macos")
+                || (edit.cursor_range.is_some_and(|range| range.is_empty())
+                    && !ui
+                        .ctx()
+                        .plugin::<text_selection::LabelSelectionState>()
+                        .lock()
+                        .has_selection()))
             && let Some((child, console)) = &self.child
             && let Err(error) = console.interrupt(child)
         {
@@ -503,6 +506,23 @@ mod tests {
         if cfg!(target_os = "macos") {
             frame(&mut term, vec![Event::Copy]);
             assert_still_running(&term, "resumed");
+        }
+        let key = |key, modifiers| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        frame(&mut term, vec![key(Key::A, Modifiers::COMMAND)]);
+        let copied = frame(&mut term, vec![Event::Copy]);
+        assert!(copied.platform_output.commands.iter().any(|command| {
+            matches!(command, OutputCommand::CopyText(text) if text == "draft")
+        }));
+        assert_still_running(&term, "resumed");
+        if !cfg!(target_os = "macos") {
+            // These platforms use the same shortcut for Copy and interrupt.
+            frame(&mut term, vec![key(Key::ArrowRight, Modifiers::NONE)]);
         }
         frame(&mut term, interrupt());
         wait_for(&term, "resumed");
