@@ -16,7 +16,7 @@ def require(condition, reason):
 
 
 def api(path):
-    return json.loads(subprocess.check_output(["gh", "api", f"repos/{REPOSITORY}/{path}"]))
+    return json.loads(subprocess.check_output(["gh", "api", f"repos/{REPOSITORY}/{path}".rstrip("/")]))
 
 
 def authorize(env, push, get):
@@ -41,6 +41,7 @@ def authorize(env, push, get):
             and env.get("LUXOGIT_PREVIEW_APPROVAL") == f"{tag}:{revision}",
             "Release hold. Select the reviewed tag and full commit in LUXOGIT_PREVIEW_APPROVAL.")
 
+    require(get("")["visibility"] == "public", "The release repository must be public.")
     main = get("branches/main")
     require(main["name"] == "main" and main["protected"] is True
             and main["commit"]["sha"] == revision,
@@ -65,10 +66,14 @@ def authorize(env, push, get):
             "The release tag must resolve to the reviewed commit.")
 
 
+def verify_current():
+    event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
+    authorize(os.environ, event, api)
+
+
 if __name__ == "__main__":
     try:
-        event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
-        authorize(os.environ, event, api)
+        verify_current()
     except (OSError, KeyError, TypeError, json.JSONDecodeError, subprocess.CalledProcessError):
         sys.exit("Release hold. Could not verify the push or the current GitHub refs.")
     except ValueError as error:
