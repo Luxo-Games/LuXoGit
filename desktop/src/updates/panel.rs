@@ -52,7 +52,9 @@ impl Updates {
                         sheet::note(ui, &format!("Last checked {}", date(checked)));
                     }
                 });
-                if let Some(message) = &self.error {
+                if self.staged.is_none()
+                    && let Some(message) = &self.error
+                {
                     ui.colored_label(AMBER, message);
                     // Updates use a fixed system curl. Setup checks PATH for
                     // sign-in and cannot diagnose the updater's installation.
@@ -100,10 +102,15 @@ impl Updates {
                             }
                         });
                     } else if self.staged.is_some() {
-                        sheet::note(
-                            ui,
-                            "Verified. LuXoGit will reopen your saved tabs. Finish drafts and end terminal sessions first.",
-                        );
+                        // Long release notes can scroll the top of the panel out of view.
+                        if let Some(message) = &self.error {
+                            ui.colored_label(AMBER, message);
+                        } else {
+                            sheet::note(
+                                ui,
+                                "Verified. LuXoGit will reopen your saved tabs. Finish drafts and end terminal sessions first.",
+                            );
+                        }
                         ui.horizontal_wrapped(|ui| {
                             if primary(ui, "Install and restart").clicked() {
                                 self.restart_requested = true;

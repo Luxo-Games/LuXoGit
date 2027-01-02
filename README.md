@@ -31,6 +31,8 @@ Select **Update available** to review the release notes and size. **Later** paus
 1. Select **Download update**. You can cancel, retry or discard the verified download. Keep working until you're ready to restart.
 2. Finish Git operations and unsaved edits, including drafts in recently closed tabs. Use **End session** in each terminal, even hidden ones. Close other LuXoGit windows.
 3. Choose **Install and restart**. The old window stays open until the new version has restored the same settings, accounts and tabs. If it fails, keep working in the original window. Keep using the same shortcut. Your repositories, sample edits, staged files and OS credentials stay in place.
+   - If a saved tab could not reopen, review the open tabs. Choose **Keep working** to leave the saved session unchanged or **Back up and restart** to use the current tabs. LuXoGit saves the old session beside `session.json` as `session-backup-*.json`.
+   - On alpha.11 and alpha.12, if the updater says to resolve session or settings errors, try closing the window. If LuXoGit reports an incomplete restore, choose **Back up, replace session and quit** to keep the current tabs. Reopen LuXoGit, download the update again and retry.
 
 For Windows builds through v0.1.0-alpha.7, or when in-app installation is unavailable, choose **Download in browser**. Compare the archive with **Copy SHA-256**, extract into a fresh folder and quit the old app before launching the new one.
 

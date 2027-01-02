@@ -130,6 +130,94 @@ fn updates_keep_accounts_tabs_and_git_changes_when_staged_files_disappear() {
 }
 
 #[test]
+fn updates_recover_missing_tabs_only_after_reviewing_the_saved_session() {
+    use std::fs;
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    let root = ui.app.tabs[0].repo.root.clone();
+    let original = serde_json::json!({
+        "tabs": [{"root": root}, {"root": dir.path().join("missing")}]
+    })
+    .to_string();
+    fs::write(&file, &original).unwrap();
+    super::restart::restart(&mut ui, &file, None);
+    assert!(ui.app.error.take().unwrap().contains("missing"));
+    assert_eq!(ui.app.tabs.len(), 1);
+    ui.app.updates = crate::updates::tests::staged_example(dir.path());
+    let backups = || {
+        fs::read_dir(dir.path())
+            .unwrap()
+            .map(Result::unwrap)
+            .filter(|f| {
+                f.file_name()
+                    .to_string_lossy()
+                    .starts_with("session-backup-")
+            })
+            .map(|f| fs::read(f.path()).unwrap())
+            .collect::<Vec<_>>()
+    };
+
+    press(&mut ui, "Update available");
+    press(&mut ui, "Install and restart");
+    press(&mut ui, "Keep working");
+    assert_eq!(fs::read_to_string(&file).unwrap(), original);
+    assert!(backups().is_empty());
+    assert!(!ui.app.resume.can_restart());
+
+    press(&mut ui, "Install and restart");
+    ui.wait("Back up and restart");
+    // A second writer changes the session while the question is open.
+    let newer = format!("{original}\n");
+    fs::write(&file, &newer).unwrap();
+    press(&mut ui, "Back up and restart");
+    ui.wait("Couldn’t restart. The saved session changed on disk. This window's tabs have not been saved.");
+    assert_eq!(fs::read_to_string(&file).unwrap(), newer);
+    assert!(backups().is_empty());
+
+    press(&mut ui, "Install and restart");
+    press(&mut ui, "Back up and restart");
+    // The test package has no executable. Reach the usual integrity check
+    // without launching anything and keep the repaired session on failure.
+    ui.wait("Couldn’t restart. Staged files changed. Download again.");
+    assert_eq!(backups(), [newer.into_bytes()]);
+    assert!(ui.app.resume.can_restart());
+    assert!(ui.app.exit == crate::exit::State::Idle);
+    super::restart::restart(&mut ui, &file, None);
+    assert!(ui.app.error.is_none());
+    assert_eq!(ui.app.tabs.len(), 1);
+    assert_eq!(ui.app.tabs[0].repo.root, root);
+}
+
+#[test]
+fn updates_recheck_session_access_and_require_explicit_creation() {
+    use std::fs;
+    let mut ui = BranchUi::new();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("session.json");
+    fs::create_dir(&file).unwrap();
+    ui.app.resume = crate::resume::Resume::load(Some(file.clone())).0;
+    ui.app.updates = crate::updates::tests::staged_example(dir.path());
+    press(&mut ui, "Update available");
+    press(&mut ui, "Install and restart");
+    ui.wait(
+        "Couldn’t restart. Can’t read the saved session. Check access to session.json and retry.",
+    );
+    assert!(file.is_dir());
+
+    fs::remove_dir(&file).unwrap();
+    press(&mut ui, "Install and restart");
+    ui.wait("Create session and restart");
+    assert!(ui.close_cancelled());
+    assert!(!file.exists());
+    press(&mut ui, "Install and restart");
+    press(&mut ui, "Create session and restart");
+    ui.wait("Couldn’t restart. Staged files changed. Download again.");
+    assert!(file.is_file());
+    assert!(ui.app.resume.can_restart());
+}
+
+#[test]
 fn updates_block_save_errors_foreign_settings_and_hidden_terminals() {
     let mut ui = BranchUi::new();
     let dir = tempfile::tempdir().unwrap();

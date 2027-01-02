@@ -60,6 +60,7 @@ pub(super) struct Updates {
     transfer: Option<transfer::Transfer>,
     staged: Option<launcher::Staged>,
     restart_requested: bool,
+    session_recovery: Option<profile::Source>,
     trial: Option<launcher::Trial>,
     retry: bool,
 }

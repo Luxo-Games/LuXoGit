@@ -1,5 +1,11 @@
 use super::{launcher::Trial, package, transfer};
-use crate::{App, exit::State, profile::Profile};
+use crate::{
+    App,
+    accounts::sheet::{self, Reply},
+    exit::State,
+    profile::{Profile, Source},
+    theme::primary,
+};
 use eframe::egui::{CentralPanel, Context, ViewportCommand};
 use semver::Version;
 use std::{
@@ -48,6 +54,48 @@ fn restart_profile(
     Ok(profile)
 }
 
+fn review_session(ctx: &Context, source: &Source) -> Reply {
+    let mut reply = Reply::Wait;
+    let dismissed = sheet::show(
+        ctx,
+        "update session",
+        "BEFORE YOU UPDATE",
+        "Restart with this window’s tabs?",
+        |ui| {
+            sheet::note(
+                ui,
+                "LuXoGit couldn’t fully restore the previous session. The update will reopen only the tabs open now.",
+            );
+            let label = if *source == Source::Missing {
+                sheet::note(
+                    ui,
+                    "The session file is missing. Create it from this window’s tabs?",
+                );
+                "Create session and restart"
+            } else {
+                sheet::note(
+                    ui,
+                    "LuXoGit will save a copy of the previous session as session-backup-*.json before replacing it.",
+                );
+                "Back up and restart"
+            };
+            ui.horizontal_wrapped(|ui| {
+                if primary(ui, "Keep working").clicked() {
+                    reply = Reply::Cancel;
+                }
+                if ui.button(label).clicked() {
+                    reply = Reply::Accept;
+                }
+            });
+        },
+    );
+    if ctx.input(|i| i.viewport().close_requested()) {
+        ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        return Reply::Cancel;
+    }
+    if dismissed { Reply::Cancel } else { reply }
+}
+
 impl App {
     // No account names or checkout paths go in the handoff files. Require
     // the candidate to load the same profile and restore every tab in order.
@@ -75,12 +123,10 @@ impl App {
         Ok(package::digest(&serde_json::to_vec(&state)?))
     }
 
-    fn install(&mut self) -> io::Result<()> {
+    fn install(&mut self, reviewed: Option<&Source>) -> io::Result<()> {
         self.check_restart()?;
-        if !self.resume.can_restart() || self.updates.storage_error.is_some() {
-            return Err(Error::other(
-                "Resolve session or settings errors before restarting.",
-            ));
+        if let Some(error) = &self.updates.storage_error {
+            return Err(Error::other(error.clone()));
         }
         let updates = &self.updates;
         let unavailable =
@@ -98,6 +144,18 @@ impl App {
             &staged.release,
         )?;
         let guard = runtime.exclusive()?;
+        if reviewed.is_none() && !self.resume.can_restart() {
+            // Release the gate while the user decides. Confirmation runs all
+            // checks again and the session writer compares the reviewed bytes.
+            let source = self.resume.recovery_source().ok_or_else(|| {
+                Error::other(
+                    "Can’t read the saved session. Check access to session.json and retry.",
+                )
+            })?;
+            self.updates.session_recovery = Some(source);
+            self.updates.error = None;
+            return Ok(());
+        }
         let graph = updates
             .file
             .as_ref()
@@ -106,7 +164,11 @@ impl App {
         self.settings.flush_for_restart(&graph)?;
         let expected = self.restart_fingerprint(&staged.release.version)?;
         let root = runtime.root.clone();
-        self.save_session()?;
+        if let Some(source) = reviewed {
+            self.write_session(Some(source))?;
+        } else {
+            self.save_session()?;
+        }
         let staged = self.updates.staged.take().unwrap();
         self.updates.trial = Some(Trial::begin(guard, staged, &root, expected)?);
         self.updates.error = None;
@@ -145,6 +207,17 @@ impl App {
             .runtime
             .as_ref()
             .is_some_and(|r| r.probe.is_some());
+        if let Some(source) = &self.updates.session_recovery {
+            match review_session(ctx, source) {
+                Reply::Wait => return true,
+                Reply::Cancel => {
+                    self.updates.session_recovery = None;
+                    ctx.request_repaint();
+                    return true;
+                }
+                Reply::Accept => self.updates.restart_requested = true,
+            }
+        }
         if !probe && self.updates.trial.is_none() && !self.updates.restart_requested {
             return false;
         }
@@ -158,7 +231,8 @@ impl App {
                 close(self);
             }
         } else if std::mem::take(&mut self.updates.restart_requested) {
-            if let Err(e) = self.install() {
+            let reviewed = self.updates.session_recovery.take();
+            if let Err(e) = self.install(reviewed.as_ref()) {
                 self.updates.error = Some(format!("Couldn’t restart. {e}"));
             }
         } else if let Some(trial) = &mut self.updates.trial {
